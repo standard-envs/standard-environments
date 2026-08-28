@@ -1,0 +1,249 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = REPO_ROOT / "scripts" / "validate_beast_wheel.py"
+
+
+def _compatible_wheel(
+    tmp_path: Path,
+    *,
+    registered_agents: tuple[str, ...] = ("agy", "claude-code", "codex"),
+) -> Path:
+    wheel = tmp_path / "harbor_rewardkit-9.9.9-py3-none-any.whl"
+    agents = """
+import json
+import os
+import tempfile
+from pathlib import Path
+
+class AntigravityCLI:
+    cli_name = "agy"
+
+    def __init__(self):
+        self.schema_path = None
+
+    def build_command(self, prompt, schema, allowed_tools=(), cwd=None):
+        fd, self.schema_path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        command = ["agy", "--dangerously-skip-permissions"]
+        if cwd:
+            command += ["--add-dir", str(Path(cwd).resolve())]
+        command += ["--output-format", "json", "--json-schema", self.schema_path]
+        effort = os.environ.get("AGY_MODEL_EFFORT")
+        if effort:
+            command += ["--effort", effort]
+        return command + ["--print", prompt]
+
+    def model_args(self, model):
+        return ["--model", model]
+
+    def parse_output(self, raw):
+        return json.dumps(json.loads(raw)["structured_output"])
+
+    def cleanup(self):
+        if self.schema_path:
+            Path(self.schema_path).unlink(missing_ok=True)
+
+def known_agents():
+    return frozenset(__REGISTERED_AGENTS__)
+
+def get_agent(name):
+    if name != "agy":
+        raise ValueError(name)
+    return AntigravityCLI()
+""".replace("__REGISTERED_AGENTS__", repr(registered_agents))
+    models = """
+class AgentJudge:
+    model_fields = {"reference": object()}
+"""
+    metadata = """Metadata-Version: 2.4
+Name: harbor-rewardkit
+Version: 9.9.9
+Requires-Python: >=3.12
+"""
+    wheel_metadata = """Wheel-Version: 1.0
+Generator: ge-test
+Root-Is-Purelib: true
+Tag: py3-none-any
+"""
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("rewardkit/__init__.py", "")
+        archive.writestr("rewardkit/agents.py", agents)
+        archive.writestr("rewardkit/models.py", models)
+        archive.writestr("harbor_rewardkit-9.9.9.dist-info/METADATA", metadata)
+        archive.writestr("harbor_rewardkit-9.9.9.dist-info/WHEEL", wheel_metadata)
+        archive.writestr("harbor_rewardkit-9.9.9.dist-info/RECORD", "")
+    return wheel
+
+
+def test_a_compatible_wheel_scores_full_capability_at_offline_coverage(
+    tmp_path: Path,
+) -> None:
+    wheel = _compatible_wheel(tmp_path)
+
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(wheel), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["status"] == "compatible"
+    assert report["capability_score"] == 100.0
+    assert report["validation_coverage"] == 80.0
+    assert {
+        check["name"]: (check["state"], check["weight"]) for check in report["checks"]
+    } == {
+        "wheel_archive": ("passed", 5),
+        "rewardkit_import": ("passed", 10),
+        "judge_registry": ("passed", 15),
+        "agent_reference": ("passed", 15),
+        "agy_command": ("passed", 20),
+        "agy_result_parser": ("passed", 15),
+        "agy_live": ("not_run", 20),
+    }
+
+
+def test_an_authenticated_agy_call_raises_coverage_to_live_validated(
+    tmp_path: Path,
+) -> None:
+    wheel = _compatible_wheel(tmp_path)
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir()
+    agy = binary_dir / "agy"
+    agy.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' "
+        '\'{"status":"SUCCESS","structured_output":'
+        '{"score":"yes","reasoning":"live probe"}}\'\n'
+    )
+    agy.chmod(0o755)
+    environment = os.environ.copy()
+    environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(wheel),
+            "--live-agy-model",
+            "gemini-3.7-flash-low",
+            "--live-agy-effort",
+            "low",
+            "--json",
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["status"] == "live_validated"
+    assert report["capability_score"] == 100.0
+    assert report["validation_coverage"] == 100.0
+    assert report["checks"][-1]["state"] == "passed"
+    assert "live probe" in report["checks"][-1]["detail"]
+
+
+def test_a_failed_live_call_is_distinct_from_offline_wheel_compatibility(
+    tmp_path: Path,
+) -> None:
+    wheel = _compatible_wheel(tmp_path)
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir()
+    agy = binary_dir / "agy"
+    agy.write_text("#!/bin/sh\necho 'Please sign in' >&2\nexit 1\n")
+    agy.chmod(0o755)
+    environment = os.environ.copy()
+    environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(wheel),
+            "--live-agy-model",
+            "gemini-3.7-flash-low",
+            "--live-agy-effort",
+            "low",
+            "--json",
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 3
+    report = json.loads(completed.stdout)
+    assert report["status"] == "compatible"
+    assert report["live_validation"] == "failed"
+    assert report["capability_score"] == 80.0
+    assert report["validation_coverage"] == 100.0
+    assert report["checks"][-1]["state"] == "failed"
+    assert "Please sign in" in report["checks"][-1]["detail"]
+
+
+def test_a_wheel_that_cannot_be_installed_is_rejected_before_capability_claims(
+    tmp_path: Path,
+) -> None:
+    source = _compatible_wheel(tmp_path)
+    broken_dir = tmp_path / "broken"
+    broken_dir.mkdir()
+    broken = broken_dir / source.name
+    with zipfile.ZipFile(source) as readable, zipfile.ZipFile(broken, "w") as writable:
+        for name in readable.namelist():
+            if not name.endswith(".dist-info/WHEEL"):
+                writable.writestr(name, readable.read(name))
+
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(broken), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 2
+    report = json.loads(completed.stdout)
+    assert report["status"] == "rejected"
+    checks = {check["name"]: check for check in report["checks"]}
+    assert checks["wheel_archive"]["state"] == "passed"
+    assert checks["rewardkit_import"]["state"] == "failed"
+    assert "install" in checks["rewardkit_import"]["detail"].lower()
+    assert checks["judge_registry"]["state"] == "not_run"
+
+
+def test_a_wheel_missing_a_required_judge_is_rejected_with_a_partial_score(
+    tmp_path: Path,
+) -> None:
+    wheel = _compatible_wheel(
+        tmp_path,
+        registered_agents=("claude-code", "codex"),
+    )
+
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(wheel), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 2
+    report = json.loads(completed.stdout)
+    assert report["status"] == "rejected"
+    assert report["capability_score"] == 81.2
+    assert report["validation_coverage"] == 80.0
+    checks = {check["name"]: check for check in report["checks"]}
+    assert checks["judge_registry"]["state"] == "failed"
+    assert "claude-code,codex" in checks["judge_registry"]["detail"]
