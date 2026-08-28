@@ -25,6 +25,11 @@ from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetTask,
     ImportAttempt,
 )
+from ge_api.db.tables.cli_job_imports import (
+    CLI_TASK_RUN,
+    CLI_TRIAL_ANALYSIS,
+    CliJobImport,
+)
 from ge_api.db.tables.catalog import (
     CatalogApp,
     CatalogAppCredential,
@@ -132,10 +137,13 @@ __all__ = [
     "Base",
     "CalibrationPoint",
     "CalibrationSummary",
+    "CLI_TASK_RUN",
+    "CLI_TRIAL_ANALYSIS",
     "CanonicalDatasetComponent",
     "CanonicalDatasetPrivateComponent",
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
+    "CliJobImport",
     "CatalogApp",
     "CatalogAppCredential",
     "CatalogAppDomain",
