@@ -95,7 +95,7 @@ export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: Ta
             </div>
           </div>
           <div className={styles.signalGrid}>
-            <Signal icon={<Box size={15} />} label="Domain" value={task.domain} />
+            <Signal icon={<Box size={15} />} label="Domain" value={task.domain ?? "—"} />
             <Signal icon={<Layers3 size={15} />} label="Version" value={`v${task.version}`} />
             <Signal icon={<Files size={15} />} label="Bundle" value={fileCount === undefined ? "…" : `${fileCount} files`} />
             <Signal icon={<Activity size={15} />} label="Runs" value={runs.data ? String(runs.data.items.length) : "…"} />

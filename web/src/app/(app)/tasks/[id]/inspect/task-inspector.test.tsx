@@ -246,6 +246,18 @@ describe("TaskInspector", () => {
     expect(await screen.findByText("accepted")).toBeInTheDocument();
   });
 
+  it("renders an empty taxonomy domain without breaking the inspector", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({ domain: null }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+
+    const domain = await screen.findByText("Domain");
+    expect(domain.parentElement).toHaveTextContent("Domain—");
+  });
+
   it("uses semantic pill colors for taxonomy and tools", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
