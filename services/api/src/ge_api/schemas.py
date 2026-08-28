@@ -142,7 +142,8 @@ class TaskRead(ORMModel):
     forked_from_digest: str | None
     title: str
     summary: str | None
-    domain: str
+    domain: str | None
+    category: str | None
     difficulty: str | None
     tags: list[str]
     profile_version: str | None

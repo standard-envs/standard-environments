@@ -1,0 +1,224 @@
+"""Independent, evidence-based task taxonomy extraction and resolution."""
+
+from __future__ import annotations
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import TaskTaxonomySuggestion, TaskTaxonomyTerm
+from ge_api.services.task_taxonomy import (
+    ExtractedTaxonomy,
+    TaxonomyCandidate,
+    extract_taxonomy,
+    normalize_taxonomy_key,
+    resolve_taxonomy,
+    set_taxonomy_alias,
+)
+
+
+def test_domain_and_category_are_not_synonyms() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"domain": "Sports", "category": "Research"}},
+        dataset=None,
+        readmes={},
+        dataset_id="gair/agencybench",
+    )
+
+    assert extracted.domain == TaxonomyCandidate("Sports", "task.metadata.domain")
+    assert extracted.category == TaxonomyCandidate("Research", "task.metadata.category")
+
+
+def test_cosmetic_variants_share_one_key() -> None:
+    assert normalize_taxonomy_key(" Private-Equity ") == "private equity"
+    assert normalize_taxonomy_key("private_equity") == "private equity"
+
+
+def test_agencybench_legacy_upstream_domain_means_category() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"upstream_domain": "Research"}},
+        dataset=None,
+        readmes={},
+        dataset_id="gair/agencybench",
+    )
+
+    assert extracted.domain is None
+    assert extracted.category == TaxonomyCandidate(
+        "Research", "task.metadata.upstream_domain:agencybench-category"
+    )
+
+
+def test_unmarked_prose_and_generic_tags_do_not_guess() -> None:
+    extracted = extract_taxonomy(
+        task={"task": {"keywords": ["sports", "research"]}},
+        dataset=None,
+        readmes={"README.md": "An NBA research task."},
+        dataset_id="gair/agencybench",
+    )
+
+    assert extracted == ExtractedTaxonomy(domain=None, category=None)
+
+
+def test_task_metadata_precedes_dataset_taxonomy() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"domain": "Healthcare", "category": "Investigation"}},
+        dataset={"domain": "Medicine", "category": "Research"},
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain == TaxonomyCandidate("Healthcare", "task.metadata.domain")
+    assert extracted.category == TaxonomyCandidate(
+        "Investigation", "task.metadata.category"
+    )
+
+
+def test_marked_tags_are_evidence_for_their_own_namespace() -> None:
+    extracted = extract_taxonomy(
+        task={
+            "metadata": {"tags": ["domain:Sports", "category/research"]},
+            "task": {"keywords": ["domain/Media"]},
+        },
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain == TaxonomyCandidate("Sports", "task.tags.domain")
+    assert extracted.category == TaxonomyCandidate("research", "task.tags.category")
+
+
+def test_readme_headings_and_tables_are_explicit_evidence() -> None:
+    heading = extract_taxonomy(
+        task={},
+        dataset=None,
+        readmes={"README.md": "# Domain: Sports\n## Category: Research\n"},
+        dataset_id=None,
+    )
+    table = extract_taxonomy(
+        task={},
+        dataset=None,
+        readmes={
+            "README.md": "| Field | Value |\n| --- | --- |\n| Domain | Medicine |\n"
+            "| Category | Diagnosis |\n"
+        },
+        dataset_id=None,
+    )
+
+    assert heading.domain == TaxonomyCandidate(
+        "Sports", "readme.heading.domain:README.md"
+    )
+    assert heading.category == TaxonomyCandidate(
+        "Research", "readme.heading.category:README.md"
+    )
+    assert table.domain == TaxonomyCandidate(
+        "Medicine", "readme.table.domain:README.md"
+    )
+    assert table.category == TaxonomyCandidate(
+        "Diagnosis", "readme.table.category:README.md"
+    )
+
+
+def test_converter_description_prefix_is_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={"task": {"description": "Bioinformatics / hb002: find organism"}},
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain == TaxonomyCandidate(
+        "Bioinformatics", "task.task.description:domain-prefix"
+    )
+    assert extracted.category is None
+
+
+async def test_confirmed_alias_resolves_to_the_canonical_label(session, users) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="category",
+            normalized_key="investigation",
+            canonical_label="Investigation",
+        )
+    )
+    await session.flush()
+    await set_taxonomy_alias(
+        session,
+        kind="category",
+        alias="Research",
+        canonical_label="Investigation",
+        created_by=users["admin"],
+    )
+
+    resolved = await resolve_taxonomy(
+        session,
+        ExtractedTaxonomy(
+            domain=None,
+            category=TaxonomyCandidate("research", "task.metadata.category"),
+        ),
+        catalog_dataset_id=None,
+        source_task_id=None,
+        persist=True,
+    )
+
+    assert resolved.category == "Investigation"
+
+
+async def test_first_seen_canonical_display_is_stable(session) -> None:
+    first = await resolve_taxonomy(
+        session,
+        ExtractedTaxonomy(
+            domain=TaxonomyCandidate("Private Equity", "task.metadata.domain"),
+            category=None,
+        ),
+        catalog_dataset_id=None,
+        source_task_id=None,
+        persist=True,
+    )
+    second = await resolve_taxonomy(
+        session,
+        ExtractedTaxonomy(
+            domain=TaxonomyCandidate("private-equity", "task.metadata.domain"),
+            category=None,
+        ),
+        catalog_dataset_id=None,
+        source_task_id=None,
+        persist=True,
+    )
+
+    assert first.domain == "Private Equity"
+    assert second.domain == "Private Equity"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TaskTaxonomyTerm))
+        == 1
+    )
+
+
+async def test_near_match_stays_separate_and_creates_a_suggestion(session) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="category",
+            normalized_key="customer support",
+            canonical_label="Customer Support",
+        )
+    )
+    await session.flush()
+
+    resolved = await resolve_taxonomy(
+        session,
+        ExtractedTaxonomy(
+            domain=None,
+            category=TaxonomyCandidate("Customer Supports", "task.metadata.category"),
+        ),
+        catalog_dataset_id="example/benchmark",
+        source_task_id="task-1",
+        persist=True,
+    )
+
+    assert resolved.category == "Customer Supports"
+    assert len(resolved.suggestions) == 1
+    assert resolved.suggestions[0].proposed_label == "Customer Support"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskTaxonomySuggestion)
+        )
+        == 1
+    )
