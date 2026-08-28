@@ -254,10 +254,29 @@ class LiveTrialPublisher:
     def _tail(
         self, trial: Path, *, agent_name: str, last_step_id: int
     ) -> NativeTailResult:
-        """Codex keeps its structured projector; every other agent streams text."""
+        """Pin Codex to its first durable shape, with a raw-text floor."""
         if agent_name == "codex":
-            self._raw_tailer.evict(trial)
-            return self._tailer.tail(trial, last_step_id=last_step_id)
+            published = read_latest_step_batch(trial)
+            if published is not None and published.cursor.source.startswith(
+                "agent/sessions/"
+            ):
+                self._raw_tailer.evict(trial)
+                return self._tailer.tail(trial, last_step_id=last_step_id)
+            if published is not None and published.cursor.source == "agent/codex.txt":
+                self._tailer.evict(trial)
+                return self._raw_tailer.tail(
+                    trial, last_step_id=last_step_id, agent_name=agent_name
+                )
+            structured = self._tailer.tail(trial, last_step_id=last_step_id)
+            if structured.cursor is not None:
+                self._raw_tailer.evict(trial)
+                return structured
+            raw = self._raw_tailer.tail(
+                trial, last_step_id=last_step_id, agent_name=agent_name
+            )
+            if not raw.projection.steps:
+                return NativeTailResult(raw.projection, None)
+            return raw
         self._tailer.evict(trial)
         return self._raw_tailer.tail(
             trial, last_step_id=last_step_id, agent_name=agent_name

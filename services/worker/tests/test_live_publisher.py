@@ -487,6 +487,92 @@ def test_codex_keeps_its_structured_projector_beside_a_raw_transcript(
     ]
 
 
+def test_codex_without_a_structured_session_streams_its_raw_transcript(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="codex")
+    transcript.write_text("raw codex output")
+
+    meta = LiveTrialPublisher().publish(
+        trial,
+        job_id=uuid4(),
+        agent_name="codex",
+    )
+
+    assert meta.state is LiveStreamState.RUNNING
+    assert read_steps(trial) == [
+        {
+            "step_id": 1,
+            "timestamp": None,
+            "source": "agent",
+            "message": "raw codex output",
+        }
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/codex.txt"
+
+
+def test_empty_codex_transcript_does_not_preempt_a_later_session(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="codex")
+    transcript.write_text("")
+    job_id = uuid4()
+
+    waiting = LiveTrialPublisher().publish(
+        trial,
+        job_id=job_id,
+        agent_name="codex",
+    )
+
+    assert waiting.last_step_id == 0
+    assert read_latest_step_batch(trial) is None
+
+    sessions = trial / "agent" / "sessions" / "2026" / "08" / "27"
+    sessions.mkdir(parents=True)
+    native = sessions / "rollout.jsonl"
+    native.write_text(_message("user", "structured start") + "\n")
+    selected = LiveTrialPublisher().publish(
+        trial,
+        job_id=job_id,
+        agent_name="codex",
+    )
+
+    assert selected.last_step_id == 1
+    assert [step["message"] for step in read_steps(trial)] == ["structured start"]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/sessions/2026/08/27/rollout.jsonl"
+
+
+def test_codex_raw_selection_stays_raw_when_a_session_appears(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="codex")
+    transcript.write_text("shared output")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    sessions = trial / "agent" / "sessions" / "2026" / "08" / "27"
+    sessions.mkdir(parents=True)
+    native = sessions / "rollout.jsonl"
+    native.write_text(_message("user", "shared output") + "\n")
+    with transcript.open("a") as stream:
+        stream.write(" continued")
+    stable = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
+
+    assert stable.last_step_id == 2
+    assert [step["message"] for step in read_steps(trial)] == [
+        "shared output",
+        " continued",
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/codex.txt"
+
+
 def test_malformed_complete_native_record_degrades_categorically(
     tmp_path: Path,
 ) -> None:
