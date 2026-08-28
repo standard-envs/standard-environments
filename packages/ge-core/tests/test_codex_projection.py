@@ -47,8 +47,14 @@ def test_codex_projection_matches_harbor_grouping_and_metrics() -> None:
         _message("user", "Inspect the sample.", timestamp="t2"),
         _event("turn_context", {"model": "gpt-5-mini"}),
         _message("assistant", "I will inspect it.", timestamp="t3"),
-        _event("response_item", {"type": "function_call", "name": "read_file"}),
-        _event("response_item", {"type": "function_call_output", "output": "ok"}),
+        _event(
+            "response_item",
+            {"type": "function_call", "call_id": "call-1", "name": "read_file"},
+        ),
+        _event(
+            "response_item",
+            {"type": "function_call_output", "call_id": "call-1", "output": "ok"},
+        ),
         _event(
             "event_msg",
             {
@@ -89,6 +95,16 @@ def test_codex_projection_matches_harbor_grouping_and_metrics() -> None:
         "The sample is valid.",
     ]
     assert [step["step_id"] for step in projected.steps] == [1, 2, 3, 4]
+    assert projected.steps[2]["tool_calls"] == [
+        {
+            "tool_call_id": "call-1",
+            "function_name": "read_file",
+            "arguments": {},
+        }
+    ]
+    assert projected.steps[2]["observation"] == {
+        "results": [{"source_call_id": "call-1", "content": "ok"}]
+    }
     assert projected.total_tokens == 1100
     assert projected.estimated_cost_usd == 0.0123
     assert estimates == [
@@ -153,6 +169,251 @@ def test_projection_refuses_oversized_native_line(monkeypatch) -> None:
     monkeypatch.setattr(projection_module, "MAX_NATIVE_LINE_BYTES", 10)
     with pytest.raises(TailLimitError, match="line limit"):
         IncrementalCodexProjector().feed_line("{}" + "x" * 10)
+
+
+def test_oversized_mcp_result_is_omitted_and_later_steps_continue(monkeypatch) -> None:
+    monkeypatch.setattr(projection_module, "MAX_NATIVE_LINE_BYTES", 200)
+    projector = IncrementalCodexProjector()
+    projector.feed_line(
+        _event(
+            "response_item",
+            {
+                "type": "function_call",
+                "call_id": "mcp-1",
+                "name": "read_document",
+                "arguments": '{"path":"report.xml"}',
+            },
+        )
+    )
+    oversized = _event(
+        "event_msg",
+        {
+            "type": "mcp_tool_call_end",
+            "call_id": "mcp-1",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"path": "report.xml"},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+            "result": {
+                "Ok": {
+                    "content": [{"type": "text", "text": "x" * 500}],
+                    "isError": False,
+                }
+            },
+        },
+    )
+
+    assert projector.feed_line(oversized, strict=True) == []
+    emitted = projector.feed_line(
+        _message("user", "continue", timestamp="t2"), strict=True
+    )
+
+    assert emitted[0]["tool_calls"][0]["function_name"] == "read_document"
+    assert emitted[0]["observation"]["results"] == [
+        {
+            "source_call_id": "mcp-1",
+            "content": (
+                f"[Tool result omitted from live preview: {len(oversized.encode())} "
+                "bytes; download raw agent output for full retained evidence.]"
+            ),
+        }
+    ]
+    assert emitted[1]["message"] == "continue"
+
+
+def test_normal_mcp_result_is_rendered_for_its_pending_call() -> None:
+    projector = IncrementalCodexProjector()
+    projector.feed_line(
+        _event(
+            "response_item",
+            {
+                "type": "function_call",
+                "call_id": "mcp-1",
+                "name": "read_document",
+                "arguments": '{"path":"report.xml"}',
+            },
+        )
+    )
+
+    projector.feed_line(
+        _event(
+            "event_msg",
+            {
+                "type": "mcp_tool_call_end",
+                "call_id": "mcp-1",
+                "invocation": {
+                    "server": "files",
+                    "tool": "read_document",
+                    "arguments": {"path": "report.xml"},
+                },
+                "duration": {"secs": 0, "nanos": 3313167},
+                "result": {
+                    "Ok": {
+                        "content": [
+                            {"type": "text", "text": "first page"},
+                            {"type": "text", "text": "second page"},
+                        ],
+                        "isError": False,
+                    }
+                },
+            },
+        ),
+        strict=True,
+    )
+
+    emitted = projector.feed_line(
+        _message("user", "continue", timestamp="t2"), strict=True
+    )
+
+    assert emitted[0]["observation"]["results"] == [
+        {"source_call_id": "mcp-1", "content": "first page\nsecond page"}
+    ]
+    assert emitted[1]["message"] == "continue"
+
+
+@pytest.mark.parametrize(
+    "call_id,result",
+    [
+        ("unseen", {"Ok": {"content": [], "isError": False}}),
+        (
+            "mcp-1",
+            {
+                "Ok": {
+                    "content": [{"type": "image", "text": "nope"}],
+                    "isError": False,
+                }
+            },
+        ),
+    ],
+    ids=["unseen-call", "malformed-result"],
+)
+def test_normal_mcp_result_ignores_unmatched_or_malformed_completion(
+    call_id, result
+) -> None:
+    projector = IncrementalCodexProjector()
+    projector.feed_line(
+        _event(
+            "response_item",
+            {"type": "function_call", "call_id": "mcp-1", "name": "read_document"},
+        )
+    )
+
+    assert (
+        projector.feed_line(
+            _event(
+                "event_msg",
+                {
+                    "type": "mcp_tool_call_end",
+                    "call_id": call_id,
+                    "invocation": {
+                        "server": "files",
+                        "tool": "read_document",
+                        "arguments": {},
+                    },
+                    "duration": {"secs": 0, "nanos": 3313167},
+                    "result": result,
+                },
+            ),
+            strict=True,
+        )
+        == []
+    )
+
+    emitted = projector.feed_line(
+        _message("user", "continue", timestamp="t2"), strict=True
+    )
+    assert emitted[0]["observation"]["results"] == [
+        {"source_call_id": "mcp-1", "content": "[no output recorded]"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "type": "mcp_tool_call_end",
+            "call_id": "mcp-1",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"path": "report.xml"},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+        },
+        {
+            "type": "mcp_tool_call_progress",
+            "call_id": "mcp-1",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"path": "report.xml"},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+            "result": {
+                "Ok": {
+                    "content": [{"type": "text", "text": "x" * 500}],
+                    "isError": False,
+                }
+            },
+        },
+        {
+            "type": "mcp_tool_call_end",
+            "call_id": "mcp-1",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"path": "report.xml"},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+            "result": {},
+        },
+    ],
+    ids=["missing-result", "unknown-envelope", "missing-completion"],
+)
+def test_oversized_mcp_input_must_be_a_completed_result(monkeypatch, payload) -> None:
+    monkeypatch.setattr(projection_module, "MAX_NATIVE_LINE_BYTES", 200)
+    projector = IncrementalCodexProjector()
+    projector.feed_line(
+        _event(
+            "response_item",
+            {
+                "type": "function_call",
+                "call_id": "mcp-1",
+                "name": "read_document",
+            },
+        )
+    )
+
+    with pytest.raises(TailLimitError, match="line limit"):
+        projector.feed_line(_event("event_msg", payload), strict=True)
+
+
+def test_oversized_mcp_result_cannot_synthesize_an_unseen_call(monkeypatch) -> None:
+    monkeypatch.setattr(projection_module, "MAX_NATIVE_LINE_BYTES", 200)
+    oversized = _event(
+        "event_msg",
+        {
+            "type": "mcp_tool_call_end",
+            "call_id": "unseen",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"path": "report.xml"},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+            "result": {
+                "Ok": {
+                    "content": [{"type": "text", "text": "x" * 500}],
+                    "isError": False,
+                }
+            },
+        },
+    )
+
+    with pytest.raises(TailLimitError, match="line limit"):
+        IncrementalCodexProjector().feed_line(oversized, strict=True)
 
 
 def test_projector_registry_is_explicit() -> None:
