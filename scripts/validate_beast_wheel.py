@@ -230,7 +230,6 @@ def _offline_probe(
                     uv,
                     "pip",
                     "install",
-                    "--no-deps",
                     "--target",
                     str(installed),
                     str(wheel),

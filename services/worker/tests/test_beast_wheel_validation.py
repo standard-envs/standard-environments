@@ -16,6 +16,7 @@ def _compatible_wheel(
     *,
     registered_agents: tuple[str, ...] = ("agy", "claude-code", "codex"),
     import_stdout: str | None = None,
+    dependency_wheel: Path | None = None,
 ) -> Path:
     wheel = tmp_path / "harbor_rewardkit-9.9.9-py3-none-any.whl"
     agents = """
@@ -25,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 __IMPORT_STDOUT__
+__DEPENDENCY_IMPORT__
 
 class AntigravityCLI:
     cli_name = "agy"
@@ -61,19 +63,37 @@ def get_agent(name):
     if name != "agy":
         raise ValueError(name)
     return AntigravityCLI()
-""".replace("__REGISTERED_AGENTS__", repr(registered_agents)).replace(
-        "__IMPORT_STDOUT__",
-        f"print({import_stdout!r})" if import_stdout is not None else "",
+"""
+    agents = (
+        agents.replace("__REGISTERED_AGENTS__", repr(registered_agents))
+        .replace(
+            "__IMPORT_STDOUT__",
+            f"print({import_stdout!r})" if import_stdout is not None else "",
+        )
+        .replace(
+            "__DEPENDENCY_IMPORT__",
+            (
+                "from beast_probe_dependency import PROBE_DEPENDENCY_READY\n"
+                "assert PROBE_DEPENDENCY_READY"
+                if dependency_wheel is not None
+                else ""
+            ),
+        )
     )
     models = """
 class AgentJudge:
     model_fields = {"reference": object()}
 """
-    metadata = """Metadata-Version: 2.4
+    dependency_requirement = (
+        f"Requires-Dist: ge-beast-probe-dependency @ {dependency_wheel.as_uri()}\n"
+        if dependency_wheel is not None
+        else ""
+    )
+    metadata = f"""Metadata-Version: 2.4
 Name: harbor-rewardkit
 Version: 9.9.9
 Requires-Python: >=3.12
-"""
+{dependency_requirement}"""
     wheel_metadata = """Wheel-Version: 1.0
 Generator: ge-test
 Root-Is-Purelib: true
@@ -86,6 +106,31 @@ Tag: py3-none-any
         archive.writestr("harbor_rewardkit-9.9.9.dist-info/METADATA", metadata)
         archive.writestr("harbor_rewardkit-9.9.9.dist-info/WHEEL", wheel_metadata)
         archive.writestr("harbor_rewardkit-9.9.9.dist-info/RECORD", "")
+    return wheel
+
+
+def _probe_dependency_wheel(tmp_path: Path) -> Path:
+    wheel = tmp_path / "ge_beast_probe_dependency-1.0.0-py3-none-any.whl"
+    metadata = """Metadata-Version: 2.4
+Name: ge-beast-probe-dependency
+Version: 1.0.0
+Requires-Python: >=3.12
+"""
+    wheel_metadata = """Wheel-Version: 1.0
+Generator: ge-test
+Root-Is-Purelib: true
+Tag: py3-none-any
+"""
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(
+            "beast_probe_dependency/__init__.py",
+            "PROBE_DEPENDENCY_READY = True\n",
+        )
+        archive.writestr("ge_beast_probe_dependency-1.0.0.dist-info/METADATA", metadata)
+        archive.writestr(
+            "ge_beast_probe_dependency-1.0.0.dist-info/WHEEL", wheel_metadata
+        )
+        archive.writestr("ge_beast_probe_dependency-1.0.0.dist-info/RECORD", "")
     return wheel
 
 
@@ -117,6 +162,25 @@ def test_a_compatible_wheel_scores_full_capability_at_offline_coverage(
         "agy_result_parser": ("passed", 15),
         "agy_live": ("not_run", 20),
     }
+
+
+def test_wheel_dependencies_are_installed_into_the_fresh_probe_target(
+    tmp_path: Path,
+) -> None:
+    dependency = _probe_dependency_wheel(tmp_path)
+    wheel = _compatible_wheel(tmp_path, dependency_wheel=dependency)
+
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(wheel), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["status"] == "compatible"
+    assert report["capability_score"] == 100.0
 
 
 def test_an_authenticated_agy_call_raises_coverage_to_live_validated(
