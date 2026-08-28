@@ -68,7 +68,7 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
     )
     slugs = ["gpt-5.6-sol", "gpt-5.4"]
     api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_codex(
-        slugs
+        slugs, {"gpt-5.6-sol": "low"}
     )
     try:
         judges = await client.get(
@@ -83,6 +83,11 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
     codex_judge = next(row for row in judges.json()["sources"] if row["id"] == "codex")
     assert codex_judge["state"] == "live"
     assert [model["slug"] for model in codex_judge["models"]] == slugs
+    assert codex_judge["models"][0] == {
+        "slug": "gpt-5.6-sol",
+        "efforts": ["low", "ultra"],
+        "default_effort": "low",
+    }
     assert codex_judge["judge_selector"] == JudgeSelector.CLI_NAME.value
 
     codex_run = next(row for row in roster.json()["items"] if row["name"] == "codex")

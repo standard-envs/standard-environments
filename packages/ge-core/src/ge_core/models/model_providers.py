@@ -18,6 +18,7 @@ from ge_core.models.model_shapes import is_codex_judge_model, is_openrouter_judg
 
 __all__ = [
     "MODEL_PROVIDERS",
+    "CODEX_MODEL_EFFORTS",
     "AccessMode",
     "CatalogSource",
     "JudgeSelector",
@@ -27,6 +28,9 @@ __all__ = [
     "provider_for_harness",
     "providers_for_surface",
 ]
+
+
+CODEX_MODEL_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max", "ultra"})
 
 
 class AccessMode(StrEnum):
@@ -88,6 +92,10 @@ class ModelProvider:
     admits: Callable[[str], bool] | None = field(default=None, compare=False)
     #: Selector name carrying this provider's per-slug reasoning effort.
     effort_env: str | None = None
+    #: Closed vocabulary accepted by the provider's CLI effort consumer.
+    effort_values: frozenset[str] = frozenset()
+    #: Whether a catalog model that names an effort tier requires the selector.
+    effort_required: bool = False
     disabled_reason: str | None = None
 
     def __post_init__(self) -> None:
@@ -102,10 +110,10 @@ class ModelProvider:
             self.harness is not None
         ):
             raise ValueError("exactly the CLI providers name a run harness")
-        if self.effort_env is not None and not any(
-            model.efforts for model in self.frozen_models
-        ):
-            raise ValueError("an effort selector needs measured per-slug efforts")
+        if (self.effort_env is None) != (not self.effort_values):
+            raise ValueError("an effort selector and its closed values travel together")
+        if self.effort_required and self.effort_env is None:
+            raise ValueError("a required effort policy needs an effort selector")
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -164,6 +172,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.OPENAI.value,
                 harness="codex",
                 admits=is_codex_judge_model,
+                effort_env="CODEX_MODEL_EFFORT",
+                effort_values=CODEX_MODEL_EFFORTS,
             ),
             ModelProvider(
                 id="claude-code",
@@ -204,6 +214,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     for model in AGY_MODELS
                 ),
                 effort_env="AGY_MODEL_EFFORT",
+                effort_values=frozenset(
+                    effort for model in AGY_MODELS for effort in model.efforts
+                ),
+                effort_required=True,
             ),
         )
     }

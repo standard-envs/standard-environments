@@ -28,6 +28,7 @@ router = APIRouter(prefix="/judges", tags=["judges"])
 class JudgeModelRead(BaseModel):
     slug: str
     efforts: list[str] = []
+    default_effort: str | None = None
 
 
 class JudgeSourceRead(BaseModel):
@@ -80,7 +81,9 @@ async def judge_model_catalogs(
                 reason=catalog.reason,
                 models=[
                     JudgeModelRead(
-                        slug=model.provider_model_id, efforts=list(model.efforts)
+                        slug=model.provider_model_id,
+                        efforts=list(model.efforts),
+                        default_effort=model.default_effort,
                     )
                     for model in catalog.models
                 ],

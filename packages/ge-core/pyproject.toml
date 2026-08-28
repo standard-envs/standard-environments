@@ -45,9 +45,11 @@ requires-python = ">=3.12"
 # `packages/rewardkit`, which Harbor declares as `{ workspace = true }` -- a
 # source that applies only while building inside Harbor's own repo. Installing
 # `harbor` from git therefore brings none of it, and `rewardkit.known_agents()`
-# still answered `codex, claude-code` after the first resolve. Same SHA in both
-# entries, because half a fork is not a pin, and `harbor_pin()` refuses a
-# mismatch.
+# still answered `codex, claude-code` after the first resolve. Ticket 145 moves
+# both declarations to descendant `501431bc`, which retains those patches and
+# adds the Codex effort flag. Both entries must name one tree: `harbor_pin()`
+# rejects a split agent/runtime and judge dependency even when only RewardKit's
+# files changed between the two commits.
 #
 # Making these required does NOT put the private repo in the path of a *task*
 # container. The verifier image installs ge-core with `--no-deps`; what it does
@@ -60,8 +62,8 @@ requires-python = ">=3.12"
 # at all, so there is nothing left to drift from.
 dependencies = [
     "google-cloud-storage==3.13.1",
-    "harbor @ git+https://github.com/davidbzyk/harbor-patches@5197e85b4885fd67971554398579b4d6bdf06686",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@5197e85b4885fd67971554398579b4d6bdf06686#subdirectory=packages/rewardkit",
+    "harbor @ git+https://github.com/davidbzyk/harbor-patches@501431bc5abc186beb7e9a18438712fb9b5c489b",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@501431bc5abc186beb7e9a18438712fb9b5c489b#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",

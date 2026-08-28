@@ -2091,6 +2091,15 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
             assert not accepts(
                 {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "sk-or-v1-0a1b"}
             )
+            for effort in JOB_ENV_SELECTOR_VALUES["CODEX_MODEL_EFFORT"]:
+                assert accepts(
+                    {
+                        "REWARDKIT_JUDGE": "codex",
+                        "REWARDKIT_MODEL": "gpt-5.6-sol",
+                        "CODEX_MODEL_EFFORT": effort,
+                    }
+                )
+                exercised.add(("CODEX_MODEL_EFFORT", effort))
             continue
         for model in JUDGE_MODEL_VALUES[judge]:
             env = {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model}
