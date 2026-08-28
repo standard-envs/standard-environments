@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    JobSubmission,
     RegistryComponent,
     Task,
 )
@@ -40,6 +41,7 @@ from ge_api.testing import as_user
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.runner import RunStatus
 
 CURATOR = "dev-admin"
 READER = "dev-contributor"
@@ -168,6 +170,28 @@ async def _member(
     return task
 
 
+async def _run(
+    session: AsyncSession,
+    task: Task,
+    *,
+    status: RunStatus,
+    kind: str = "harbor_run",
+    submitted_by: str = READER,
+) -> JobSubmission:
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=kind,
+        submitted_by=submitted_by,
+        task_id=task.task_id,
+        status=status,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(job)
+    await session.flush()
+    return job
+
+
 @pytest.fixture
 async def two_publications(session: AsyncSession, users) -> dict[str, UUID]:
     """Two published datasets, three tasks and two tasks.
@@ -211,6 +235,56 @@ async def test_list_datasets_returns_both_publications(
     assert alpha["source_revision_kind"] == "git_commit"
     assert alpha["description"] == "alpha corpus"
     assert alpha["source_published_at"] == "2026-06-18T21:09:53Z"
+
+
+async def test_list_datasets_counts_only_completed_platform_runs(
+    client, session, two_publications
+) -> None:
+    memberships = await session.scalars(
+        sa.select(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .order_by(CanonicalDatasetTask.ordinal)
+    )
+    tasks = [await session.get(Task, row.task_id) for row in memberships]
+    assert all(task is not None for task in tasks)
+
+    await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _run(session, tasks[1], status=RunStatus.FAILED)
+    await _run(session, tasks[1], status=RunStatus.RUNNING)
+    await _run(session, tasks[2], status=RunStatus.PENDING)
+    await _run(session, tasks[2], status=RunStatus.CANCELLED)
+    await _run(session, tasks[2], status=RunStatus.SUCCEEDED, kind="validity_gate")
+
+    response = await client.get("/datasets", headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    by_name = {row["name"]: row for row in response.json()["items"]}
+
+    assert by_name["alpha"]["completed_run_count"] == 2
+    assert by_name["beta"]["completed_run_count"] == 0
+
+
+async def test_completed_run_count_obeys_run_visibility(client, session, users) -> None:
+    dataset_id = await _publication(
+        session, name="private-member", seed="private", task_count=1
+    )
+    task = await _member(
+        session,
+        dataset_id,
+        ordinal=0,
+        seed="private",
+        contributor_id=READER,
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=READER)
+
+    owner_response = await client.get("/datasets", headers=as_user(READER))
+    stranger_response = await client.get("/datasets", headers=as_user(STRANGER))
+
+    assert owner_response.status_code == 200, owner_response.text
+    assert stranger_response.status_code == 200, stranger_response.text
+    assert owner_response.json()["items"][0]["completed_run_count"] == 1
+    assert stranger_response.json()["items"][0]["completed_run_count"] == 0
 
 
 async def test_list_datasets_is_newest_first_and_paginates(
@@ -474,6 +548,28 @@ async def test_membership_is_in_ordinal_order_with_per_membership_facts(
     # And the task row it names, in the shape every other endpoint returns.
     assert first["task"]["name"] == "task-a-0"
     assert first["task"]["provenance"] == TaskProvenance.BENCHMARK_REFERENCE.value
+
+
+async def test_membership_reports_live_platform_run_activity(
+    client, session, two_publications
+) -> None:
+    memberships = await session.scalars(
+        sa.select(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .order_by(CanonicalDatasetTask.ordinal)
+    )
+    tasks = [await session.get(Task, row.task_id) for row in memberships]
+    assert all(task is not None for task in tasks)
+    await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _run(session, tasks[0], status=RunStatus.RUNNING)
+    await _run(session, tasks[0], status=RunStatus.SUCCEEDED, kind="validity_gate")
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/tasks", headers=as_user(READER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert [item["run_count"] for item in response.json()["items"]] == [2, 0, 0]
 
 
 async def test_membership_paginates_within_ordinal_order(

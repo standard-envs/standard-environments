@@ -52,6 +52,7 @@ def _summary(row: PublicationRow) -> DatasetRead:
         name=publication.name,
         version=publication.version,
         task_count=row.dataset.task_count,
+        completed_run_count=row.completed_run_count,
         description=row.dataset.description,
         license_expression=publication.license_expression,
         source_revision_kind=publication.source_revision_kind,
@@ -84,9 +85,10 @@ async def list_datasets(
     makes the route require authentication at all, which is the access rule
     this endpoint actually has.
     """
-    del principal
     limit = min(limit, settings.max_page_size)
-    rows, total = await list_publications(session, limit=limit, offset=offset)
+    rows, total = await list_publications(
+        session, principal, limit=limit, offset=offset
+    )
     return Page(
         items=[_summary(row) for row in rows],
         total=total,
@@ -114,8 +116,7 @@ async def get_dataset(
     The private component bindings are deliberately absent; see
     `services.dataset_reads`.
     """
-    del principal
-    found = await get_publication(session, dataset_id)
+    found = await get_publication(session, principal, dataset_id)
     if found is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
@@ -123,7 +124,11 @@ async def get_dataset(
     publication = found.publication
     return DatasetDetail(
         **_summary(
-            PublicationRow(publication=publication, dataset=found.dataset)
+            PublicationRow(
+                publication=publication,
+                dataset=found.dataset,
+                completed_run_count=found.completed_run_count,
+            )
         ).model_dump(),
         manifest_digest=publication.manifest_digest,
         manifest_format=publication.manifest_format,
@@ -195,6 +200,7 @@ async def list_dataset_tasks(
                 app_identities=list(row.membership.app_identities),
                 environment_type=row.membership.environment_type,
                 verifier_environment_mode=row.membership.verifier_environment_mode,
+                run_count=row.run_count,
                 task=TaskRead.model_validate(row.task),
             )
             for row in rows

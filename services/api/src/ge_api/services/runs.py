@@ -52,20 +52,13 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-
-#: The one job kind this surface lists. `job_submissions` is a single queue for
-#: every kind of work the worker does -- validity gates (`validity_gate`) and
-#: image builds share the table -- so a runs list that does not filter on kind
-#: shows a contributor the platform's own bookkeeping as if it were their runs.
-HARBOR_RUN_KIND = "harbor_run"
 
 #: rewardkit's name for the single reward of a one-dimension task, and the one
 #: a caller means by "the score" when a task has several. Preferred rather than
@@ -122,74 +115,6 @@ class RunRow:
 # --------------------------------------------------------------------------
 # who may read a run
 # --------------------------------------------------------------------------
-
-
-def job_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """The `WHERE` clause deciding which job rows *principal* may read.
-
-    Two disjuncts:
-
-    1. **Your own runs**, at any status. "I currently cant see my runs when i
-       exit this screen" is round 2's first complaint, and an errored run is a
-       row here rather than a gap -- the failure is the thing worth reading.
-    2. **Runs of a task that is itself public** -- `benchmark`, or `listed` and
-       accepted. A run's audience is the task's audience.
-
-    **A run is never public on its own account** (principal ruling,
-    2026-08-27): *"anything private by nature shouldnt be included.. including
-    a users unpublished tasks that he or she is testing and running."* An
-    earlier draft of this predicate carried a third disjunct making every
-    `succeeded` run readable whatever its task's visibility, on the theory that
-    a finished run is a result and results are what a marketplace publishes.
-    That was wrong in the case that matters most: a contributor iterating on an
-    unpublished task produces successful runs constantly, and publishing them
-    publishes their work in progress, their spend, and the fact that they are
-    working on it at all. Publication is a decision someone makes about the
-    task, so it is the only thing that can carry the run.
-
-    The public set mirrors `services.visibility.visible_to`'s two public
-    disjuncts exactly -- `TaskVisibility.is_public` names the same pair -- and
-    `listed` additionally requires `state = accepted` there for the reason it
-    gives: a marketplace listing genuinely is a review outcome. Restating it
-    here rather than importing it because `visible_to` also carries `own` and
-    `shared` clauses over `tasks`, which are not what a *job* inherits; a test
-    pins the two against each other so the restatement cannot drift.
-
-    An `EXISTS` on `tasks` rather than a join, for the reason
-    `services.visibility` gives: a join can multiply rows and quietly break
-    `count()`. `JobSubmission.task_id` is nullable -- gate and historical rows
-    may carry none -- and `EXISTS` matches nothing for a null, which is the
-    safe direction: a run whose task row is gone inherits no audience and stays
-    with its submitter.
-
-    Note what this does **not** grant: reading a run row is not reading its
-    trials or its live stream. `trial_visible_to` and `services.trial_stream`
-    keep their own rules, so seeing that a run happened is not seeing what it
-    did. Two predicates, each enforced where it belongs, rather than one that
-    has to be right about both.
-    """
-    if principal.is_admin:
-        return sa.true()
-    own = JobSubmission.submitted_by == principal.user_id
-    # Load-bearing: the list query LEFT JOINs Task in its outer FROM, and only
-    # this correlate keeps the EXISTS's Task local instead of binding to it.
-    public_task = (
-        sa.exists()
-        .where(
-            sa.and_(
-                Task.task_id == JobSubmission.task_id,
-                sa.or_(
-                    Task.visibility == TaskVisibility.BENCHMARK,
-                    sa.and_(
-                        Task.visibility == TaskVisibility.LISTED,
-                        Task.state == ReviewState.ACCEPTED,
-                    ),
-                ),
-            )
-        )
-        .correlate(JobSubmission)
-    )
-    return sa.or_(own, public_task)
 
 
 def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
