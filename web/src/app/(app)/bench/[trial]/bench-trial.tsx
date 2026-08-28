@@ -70,7 +70,7 @@ export function BenchTrial({ trialId }: { trialId: string }) {
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
-      <header className="flex h-[37px] shrink-0 items-center gap-2.5 overflow-x-auto border-b border-border bg-panel px-3.5">
+      <header className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 overflow-x-auto px-3.5">
         <Link href="/bench" className="shrink-0 text-[13px] text-muted hover:text-text">
           bench
         </Link>

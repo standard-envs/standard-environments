@@ -229,7 +229,7 @@ export function Workbench({ taskId }: { taskId: string }) {
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto] overflow-hidden">
-      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
@@ -292,7 +292,7 @@ export function Workbench({ taskId }: { taskId: string }) {
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
         <section className="flex min-h-0 flex-col overflow-hidden">
-          <div className="flex h-[37px] shrink-0 items-center gap-2 border-b border-border bg-panel px-3">
+          <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
             <span className="section-label">Task definition</span>
             <div className="flex-1" />
             <Chip>task.toml</Chip>

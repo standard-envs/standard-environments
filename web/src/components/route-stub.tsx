@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { Chip } from "@/components/ui/chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
 import { useIdentity } from "@/lib/identity";
 import { NAV } from "@/lib/nav";
 
@@ -32,8 +33,8 @@ export function RouteStub({ href, title, spec, summary, children }: RouteStubPro
   if (!permitted) {
     return (
       <div className="grid h-full place-content-center justify-items-center gap-3 p-10 text-center">
-        <div className="text-[26px] opacity-35">◈</div>
-        <h1 className="text-sm font-medium text-muted">Not available for this identity</h1>
+        <div className="grid h-14 w-14 place-items-center rounded-2xl border border-accent/30 bg-accent-dim text-[26px] text-accent shadow-[0_0_35px_var(--accent-dim)]">◈</div>
+        <h1 className="text-base font-semibold text-text">Not available for this identity</h1>
         <p className="max-w-[320px] text-[12.5px] leading-relaxed text-faint">
           {title} is gated by capability, not by a separate route tree. Switch
           identity in the top bar to see it.
@@ -44,15 +45,27 @@ export function RouteStub({ href, title, spec, summary, children }: RouteStubPro
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <span className="section-label">{title}</span>
-        <Chip>{spec}</Chip>
-        <div className="flex-1" />
-        <Chip tone="warn">not built</Chip>
-      </header>
-      <div className="max-w-2xl p-4">
-        <p className="text-[13px] leading-relaxed text-muted">{summary}</p>
+      <WorkspaceHeader
+        eyebrow="product surface"
+        title={title}
+        description={summary}
+        spec={spec}
+        actions={<Chip tone="warn">not built</Chip>}
+      />
+      <div className="mx-auto max-w-4xl p-5">
+        <div className="surface-card p-5">
+          <div className="mb-4 flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-accent shadow-[0_0_14px_var(--accent)]" />
+            <span className="section-label">system preview</span>
+          </div>
         {children}
+          {!children ? (
+            <p className="max-w-xl text-[13px] leading-relaxed text-muted">
+              This capability already has its route, permissions, and product
+              contract in place. Its operational modules will land here.
+            </p>
+          ) : null}
+        </div>
       </div>
     </div>
   );

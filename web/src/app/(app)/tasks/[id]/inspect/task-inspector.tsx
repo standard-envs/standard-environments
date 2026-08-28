@@ -89,7 +89,7 @@ export function TaskInspectorView({
 }: TaskInspectorViewProps) {
   return (
     <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
-      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>

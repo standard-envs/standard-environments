@@ -1,4 +1,15 @@
 @import "tailwindcss";
+@import "@heroui/styles/themes/default";
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";
+@import "@heroui/styles/components/accordion.css";
+@import "@heroui/styles/components/button.css";
+@import "@heroui/styles/components/card.css";
+@import "@heroui/styles/components/chip.css";
+@import "@heroui/styles/components/empty-state.css";
+@import "@heroui/styles/components/separator.css";
+@import "@heroui/styles/components/surface.css";
+@import "@heroui/styles/components/tabs.css";
 
 /* ─────────────────────────────────────────────────────────────────────────
    Theme variant
@@ -19,18 +30,18 @@
    that a palette change is one edit in one file.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
-  --bg: #09090b;
-  --panel: #0f0f11;
-  --elev: #16161a;
-  --elev2: #1c1c21;
-  --border: #26262b;
-  --border-soft: #1c1c21;
-  --text: #ededf0;
-  --muted: #b0b0ba;
-  --faint: #8d8d98;
-  --accent: #7c8cff;
-  --accent-dim: #7c8cff22;
-  --accent-fg: #ffffff;
+  --bg: oklch(0.105 0.012 242);
+  --panel: oklch(0.145 0.015 242);
+  --elev: oklch(0.18 0.018 242);
+  --elev2: oklch(0.225 0.024 242);
+  --border: oklch(0.29 0.032 238);
+  --border-soft: oklch(0.22 0.024 240);
+  --text: oklch(0.965 0.012 232);
+  --muted: oklch(0.72 0.025 234);
+  --faint: oklch(0.62 0.03 235);
+  --accent: oklch(0.79 0.125 230);
+  --accent-dim: color-mix(in oklab, var(--accent) 16%, transparent);
+  --accent-fg: oklch(0.16 0.025 235);
   --ok: #4ac26b;
   --ok-dim: #4ac26b1a;
   --err: #f4645c;
@@ -43,24 +54,47 @@
   --cost-dim: #56cfe11a;
   --scrim: #000000a6;
 
-  --radius: 7px;
-  --radius-lg: 11px;
+  --radius: 10px;
+  --radius-lg: 16px;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+
+  /* HeroUI semantic aliases. The component package stays framework-native,
+     while both old and new surfaces speak one visual language. */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --surface: var(--panel);
+  --surface-foreground: var(--text);
+  --surface-secondary: var(--elev);
+  --surface-secondary-foreground: var(--text);
+  --surface-tertiary: var(--elev2);
+  --surface-tertiary-foreground: var(--text);
+  --overlay: var(--elev);
+  --overlay-foreground: var(--text);
+  --default: var(--elev2);
+  --default-foreground: var(--text);
+  --accent-foreground: var(--accent-fg);
+  --field-background: var(--elev);
+  --field-foreground: var(--text);
+  --field-placeholder: var(--faint);
+  --field-border: var(--border);
+  --focus: var(--accent);
+  --link: var(--accent);
+  --separator: var(--border-soft);
 }
 
 [data-theme="light"] {
-  --bg: #fbfbfc;
-  --panel: #ffffff;
-  --elev: #f7f7f8;
-  --elev2: #f0f0f2;
-  --border: #e3e3e8;
-  --border-soft: #ededf0;
-  --text: #18181b;
-  --muted: #5b5b66;
-  --faint: #74747e;
-  --accent: #5b5bd6;
-  --accent-dim: #5b5bd612;
+  --bg: oklch(0.975 0.012 230);
+  --panel: oklch(0.995 0.005 230);
+  --elev: oklch(0.955 0.018 230);
+  --elev2: oklch(0.925 0.028 230);
+  --border: oklch(0.855 0.038 230);
+  --border-soft: oklch(0.91 0.025 230);
+  --text: oklch(0.21 0.035 240);
+  --muted: oklch(0.48 0.035 238);
+  --faint: oklch(0.55 0.035 235);
+  --accent: oklch(0.63 0.16 235);
+  --accent-dim: color-mix(in oklab, var(--accent) 12%, transparent);
   --accent-fg: #ffffff;
   --ok: #1a7f37;
   --ok-dim: #1a7f3712;
@@ -117,7 +151,9 @@
   }
 
   body {
-    background: var(--bg);
+    background:
+      radial-gradient(circle at 14% -10%, var(--accent-dim), transparent 32rem),
+      var(--bg);
     color: var(--text);
     font-family: var(--sans);
     font-size: 14px;
@@ -152,6 +188,11 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 32%, transparent);
+    color: var(--text);
+  }
 }
 
 @layer components {
@@ -162,6 +203,104 @@
     font-weight: 600;
     letter-spacing: 0.07em;
     text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .app-atmosphere {
+    position: relative;
+    isolation: isolate;
+    background:
+      linear-gradient(180deg, color-mix(in oklab, var(--accent) 4%, transparent), transparent 11rem),
+      var(--bg);
+  }
+
+  .app-atmosphere::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    content: "";
+    opacity: 0.32;
+    background-image: linear-gradient(var(--border-soft) 1px, transparent 1px),
+      linear-gradient(90deg, var(--border-soft) 1px, transparent 1px);
+    background-size: 42px 42px;
+    mask-image: linear-gradient(to bottom, black, transparent 36%);
+  }
+
+  .workspace-header {
+    border-bottom: 1px solid var(--border);
+    background:
+      linear-gradient(105deg, color-mix(in oklab, var(--accent) 12%, transparent), transparent 48%),
+      color-mix(in oklab, var(--panel) 92%, transparent);
+    box-shadow: 0 1px 0 color-mix(in oklab, var(--accent) 8%, transparent);
+    backdrop-filter: blur(18px);
+  }
+
+  .surface-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background:
+      linear-gradient(145deg, color-mix(in oklab, var(--accent) 5%, transparent), transparent 45%),
+      var(--panel);
+    box-shadow: 0 18px 55px color-mix(in oklab, var(--bg) 70%, transparent);
+  }
+
+  .input {
+    min-height: 30px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--elev);
+    padding: 5px 9px;
+    color: var(--text);
+  }
+
+  .input:hover,
+  .input:focus {
+    border-color: color-mix(in oklab, var(--accent) 58%, var(--border));
+  }
+
+  .button-primary,
+  .button-secondary {
+    display: inline-flex;
+    min-height: 30px;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius);
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 650;
+    transition: 140ms ease;
+  }
+
+  .button-primary {
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+    box-shadow: 0 8px 24px color-mix(in oklab, var(--accent) 20%, transparent);
+  }
+
+  .button-secondary {
+    border: 1px solid var(--border);
+    background: var(--elev);
+    color: var(--text);
+  }
+
+  .button-primary:hover,
+  .button-secondary:hover {
+    transform: translateY(-1px);
+    border-color: var(--accent);
+  }
+
+  main table tbody tr {
+    transition: background-color 120ms ease;
+  }
+
+  main table tbody tr:hover {
+    background: color-mix(in oklab, var(--accent) 5%, transparent);
+  }
+
+  main input::placeholder,
+  main textarea::placeholder {
     color: var(--faint);
   }
 

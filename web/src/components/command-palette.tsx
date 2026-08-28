@@ -91,7 +91,7 @@ export function CommandPalette() {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="w-[min(520px,92vw)] overflow-hidden rounded-[var(--radius-lg)] border border-border bg-elev shadow-2xl">
+      <div className="surface-card w-[min(560px,92vw)] overflow-hidden shadow-2xl">
         <input
           autoFocus
           value={query}
@@ -114,7 +114,7 @@ export function CommandPalette() {
               runAt(selected);
             }
           }}
-          className="w-full border-b border-border bg-transparent px-4 py-3.5 text-sm text-text outline-none"
+          className="w-full border-b border-border bg-transparent px-4 py-4 text-[15px] text-text outline-none"
         />
         <div className="max-h-[46vh] overflow-y-auto py-1">
           {filtered.map((command, i) => (
@@ -125,7 +125,7 @@ export function CommandPalette() {
               onClick={() => runAt(i)}
               className={cn(
                 "flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px]",
-                i === selected ? "bg-elev2 text-text" : "text-muted",
+                i === selected ? "bg-accent-dim text-accent" : "text-muted",
               )}
             >
               <span className="w-4 text-center text-[11px] text-faint">{command.icon}</span>

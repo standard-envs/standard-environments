@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
 import type { Identity } from "@/contracts";
 import { createNewDraft, createOrResumeForkDraft } from "@/data/authoring-client";
 import { useDraftList, useTaskList } from "@/data/hooks";
@@ -120,29 +121,36 @@ function IdentityTasksPage({
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="flex h-[37px] items-center gap-3 border-b border-border bg-panel px-3.5">
-        <span className="section-label">My tasks</span>
-        <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          {data ? `${data.total} tasks` : "—"}
-        </span>
-        {capabilities.canWrite ? (
-          <button
-            type="button"
-            className="button-secondary"
-            onClick={() => {
-              setCreateOpen((open) => !open);
-              setCreateError(undefined);
-            }}
-          >
-            New task
-          </button>
-        ) : null}
-      </header>
+      <WorkspaceHeader
+        eyebrow="authoring workspace"
+        title="My tasks"
+        description="Draft, validate, run, and publish environments from one focused workspace."
+        actions={
+          <>
+            <span className="font-mono text-[11px] text-faint">
+              {data ? `${data.total} tasks` : "—"}
+            </span>
+            {capabilities.canWrite ? (
+              <button
+                type="button"
+                className="button-primary"
+                onClick={() => {
+                  setCreateOpen((open) => !open);
+                  setCreateError(undefined);
+                }}
+              >
+                <span aria-hidden="true">+</span> New task
+              </button>
+            ) : null}
+          </>
+        }
+      />
+
+      <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
 
       {createOpen && capabilities.canWrite ? (
         <form
-          className="m-3.5 grid max-w-md gap-2 rounded border border-border p-3"
+          className="surface-card mb-4 grid max-w-md gap-3 p-4"
           onSubmit={submitCreate}
         >
           <p className="font-mono text-[11px] text-muted">
@@ -189,19 +197,19 @@ function IdentityTasksPage({
       ) : null}
 
       {drafts.data && drafts.data.length > 0 ? (
-        <section aria-label="Drafts" className="border-b border-border-soft">
-          <div className="flex items-center gap-2 px-3.5 pt-3">
+        <section aria-label="Drafts" className="surface-card mb-4 overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
             <span className="section-label">Drafts</span>
             <span className="font-mono text-[10.5px] text-faint">
               {drafts.data.length}
             </span>
           </div>
-          <ul className="px-3.5 py-2">
+          <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
             {drafts.data.map((draft) => (
-              <li key={draft.draftId} className="py-1">
+              <li key={draft.draftId}>
                 <Link
                   href={`/tasks/drafts/${draft.draftId}`}
-                  className="block hover:bg-elev"
+                  className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
                 >
                   <span className="font-mono text-[12px] text-faint">
                     {draft.org}/
@@ -226,12 +234,12 @@ function IdentityTasksPage({
           {error.message}
         </p>
       ) : data?.items.length === 0 ? (
-        <p className="p-4 font-mono text-[11.5px] text-faint">
+        <p className="surface-card p-5 font-mono text-[11.5px] text-faint">
           You haven&apos;t authored any tasks yet. Create one, or clone a task
           from a <Link href="/benchmarks" className="underline">benchmark</Link>.
         </p>
       ) : (
-        <>
+        <div className="surface-card overflow-hidden">
           <table className="w-full border-collapse text-[12.5px]">
             <thead>
               <tr className="border-b border-border-soft text-left">
@@ -400,7 +408,7 @@ function IdentityTasksPage({
               ) : null}
             </form>
           ) : null}
-        </>
+        </div>
       )}
 
       {!capabilities.canWrite ? (
@@ -408,6 +416,7 @@ function IdentityTasksPage({
           Read-only identity — authoring is disabled.
         </p>
       ) : null}
+      </div>
     </div>
   );
 }

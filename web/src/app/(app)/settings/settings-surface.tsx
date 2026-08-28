@@ -19,6 +19,7 @@ import Link from "next/link";
 
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
@@ -33,17 +34,24 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
 
   return (
     <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
-      <header className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <span className="section-label">Settings</span>
-        <Chip>SPEC §5.3c · §8.4j</Chip>
-        <div className="flex-1" />
-        <Chip tone="accent">{identity.displayName}</Chip>
-        <span className="font-mono text-[10.5px] text-faint">{identity.userId}</span>
-      </header>
+      <WorkspaceHeader
+        eyebrow="personal control plane"
+        title="Settings"
+        description="Credentials, identity context, and dataset publication controls."
+        spec="SPEC §5.3c · §8.4j"
+        actions={
+          <>
+            <Chip tone="accent">{identity.displayName}</Chip>
+            <span className="hidden font-mono text-[10.5px] text-faint sm:inline">
+              {identity.userId}
+            </span>
+          </>
+        }
+      />
 
       <nav
         aria-label="Settings sections"
-        className="flex gap-1 border-b border-border bg-panel px-4 py-2"
+        className="flex gap-1 border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
       >
         <Link
           href="/settings"
