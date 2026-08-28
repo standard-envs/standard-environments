@@ -157,19 +157,7 @@ def pick_reward(
 
 
 def _best_reward_lateral() -> LateralFromClause:
-    """`pick_reward`'s value half, as one lateral row per job.
-
-    The aggregate stays outside the main rowset: a job has many trials and each
-    trial many reward dimensions, so joining those raw rows would multiply the
-    page and break its `total`. A lateral aggregate gives the page one nullable
-    reward row per job and lets SELECT and ORDER BY reuse that value instead of
-    evaluating the same correlated scalar subquery twice.
-
-    The `COALESCE` is `pick_reward`'s preference expressed in SQL: the `reward`
-    dimension when the run produced one, the best of whatever else it produced
-    otherwise. Sorting needs this in the database -- ordering a page by a value
-    computed in Python sorts the page rather than the result set.
-    """
+    """Return `pick_reward`'s value as one nullable aggregate row per job."""
     return (
         sa.select(
             sa.func.coalesce(
