@@ -1,7 +1,5 @@
 """155: attach imported analyzer jobs to their canonical task.
-
-Revision ID: 155a1b2c3d4e
-Revises: 154a1b2c3d4e
+Revision ID: 155a1b2c3d4e; revises: 154a1b2c3d4e.
 """
 
 from __future__ import annotations

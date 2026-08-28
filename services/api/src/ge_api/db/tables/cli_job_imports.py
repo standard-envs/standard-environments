@@ -1,9 +1,5 @@
 """Immutable provenance for historical Harbor CLI job projections.
-
-The projected rows deliberately use the ordinary ``job_submissions``, ``jobs``,
-``trials``, and ``trial_analyses`` surfaces.  This table records the additional
-fact that those normal records came from retained CLI artifacts, without making
-CLI execution a second kind of run in product reads or benchmark aggregates.
+Projections use normal run models while preserving CLI source and replay identity.
 """
 
 from __future__ import annotations
@@ -21,16 +17,8 @@ CLI_TRIAL_ANALYSIS = "trial_analysis"
 
 
 class CliJobImport(Base):
-    """One source Harbor trial projected into one durable platform job.
-
-    ``source_trial_id`` is globally unique so replay is idempotent even when a
-    caller changes dataset scope or selects the same source directory twice.
-    Task-run projections pin both the bytes that actually executed and the
-    exact canonical task/publication to which the historical result is
-    attributed. Analyzer projections pin that same canonical target so their
-    durable job is grouped under the task it analyzed. Their output still
-    belongs to ``TrialAnalysis`` and their job kind keeps them out of benchmark
-    run counts.
+    """Map one source Harbor trial to one durable platform job.
+    Unique source IDs ensure replay safety; canonical task pins preserve attribution.
     """
 
     __tablename__ = "cli_job_imports"

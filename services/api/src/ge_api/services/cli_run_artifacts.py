@@ -1,8 +1,5 @@
 """Bounded, read-only inventory of accepted historical Harbor CLI evidence.
-
-Candidate selection comes only from the portfolio catalog and exact structured
-paths in ``verification.json``.  This module intentionally has no Git or
-subprocess dependency: the catalog/progress document is the runtime authority.
+Candidates come only from the catalog and exact structured verification paths.
 """
 
 from __future__ import annotations

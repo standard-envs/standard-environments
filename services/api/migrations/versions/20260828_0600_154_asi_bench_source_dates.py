@@ -1,7 +1,5 @@
 """154: backfill the ASI Bench repository publication date.
-
-Revision ID: 154a1b2c3d4e
-Revises: 153a1b2c3d4e
+Revision ID: 154a1b2c3d4e; revises: 153a1b2c3d4e.
 """
 
 from __future__ import annotations

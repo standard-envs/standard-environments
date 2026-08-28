@@ -1,7 +1,5 @@
 """153: immutable provenance for historical Harbor CLI projections.
-
-Revision ID: 153a1b2c3d4e
-Revises: 135b1c2d3e4f
+Revision ID: 153a1b2c3d4e; revises: 135b1c2d3e4f.
 """
 
 from collections.abc import Sequence
