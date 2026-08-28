@@ -31,6 +31,8 @@ docker logout "https://$HOST" || true
 rm -rf /root/.docker
 docker image ls --digests
 sync
+curl -sf -X PUT -H 'Metadata-Flavor: Google' -d ok \
+  "$MD/instance/guest-attributes/ge-bake/status"
 shutdown -h now
 """
 
@@ -83,6 +85,7 @@ def main() -> int:
             "--shielded-vtpm",
             "--shielded-integrity-monitoring",
             "--labels=ge-managed=true,ge-role=bake",
+            "--metadata=enable-guest-attributes=TRUE",
             "--metadata-from-file=startup-script=/dev/stdin",
         ],
         input=script,
@@ -107,11 +110,22 @@ def main() -> int:
         if time.time() > deadline:
             sys.exit("bake VM did not shut down within an hour; inspect serial log")
         time.sleep(20)
-    serial = run(
-        g + ["compute", "instances", "get-serial-port-output", vm, f"--zone={a.zone}"]
-    ).stdout
-    if "startup-script exit status 0" not in serial:
-        sys.exit("startup script did not exit 0; serial output:\n" + serial[-4000:])
+    status = subprocess.run(
+        g
+        + [
+            "compute",
+            "instances",
+            "get-guest-attributes",
+            vm,
+            f"--zone={a.zone}",
+            "--query-path=ge-bake/status",
+            "--format=value(value)",
+        ],
+        text=True,
+        capture_output=True,
+    ).stdout.strip()
+    if status != "ok":
+        sys.exit(f"startup script did not report ok (got {status!r}); VM {vm} kept")
     print(f"creating image {image} (family {a.family})", flush=True)
     run(
         g
