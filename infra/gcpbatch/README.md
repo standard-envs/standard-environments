@@ -36,6 +36,8 @@ the runner image parse share `ge_core.gcp_batch.manifest` with
 at manifest load (`extra_forbidden`). Rebuild and re-pin the runner image
 (`make build-batch-runner`) whenever `ge_core` changes.
 
+See also `docs/benchmark-onboarding.md` for the per-dataset checklist.
+
 ## Boot image with pre-pulled platform images
 
 Every Batch phase boots a fresh VM, so a stock image re-pulls every task image
