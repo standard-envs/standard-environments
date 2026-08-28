@@ -9,6 +9,7 @@ import {
   fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
+  parseRecordedTrajectoryText,
   streamTrial,
   traceDownloadName,
   type TrialStreamEvent,
@@ -34,6 +35,22 @@ function streamedResponse(
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("parseRecordedTrajectoryText", () => {
+  it("accepts complete ATIF documents and rejects raw or invalid JSON", () => {
+    expect(
+      parseRecordedTrajectoryText(
+        JSON.stringify({
+          schema_version: "ATIF-v1.7",
+          agent: { name: "codex" },
+          steps: [{ step_id: 1, source: "agent", message: "recorded" }],
+        }),
+      )?.steps[0]?.message,
+    ).toBe("recorded");
+    expect(parseRecordedTrajectoryText("plain agent output")).toBeNull();
+    expect(parseRecordedTrajectoryText('{"schema_version":"ATIF-v1.7"}')).toBeNull();
+  });
+});
 
 describe("streamTrial", () => {
   it("parses chunked state, step, and authoritative completion events", async () => {
