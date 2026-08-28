@@ -691,9 +691,13 @@ export function GatePanel({
   const queued = queuedFor === offered;
   const setQueued = (value: boolean) => setQueuedFor(value ? offered : null);
   const [gateError, setGateError] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const analyze = checks.find(
+    (check) => check.id === "check" && check.trialId && check.report,
+  );
 
   return (
-    <footer className="flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
+    <footer className="relative flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
       {checks.map((check) => (
         <GateIndicator key={check.id} check={check} />
       ))}
@@ -715,6 +719,40 @@ export function GatePanel({
         >
           {queued ? "Gate queued…" : `Run ${offered}`}
         </Button>
+      ) : null}
+      {analyze?.report ? (
+        <Button
+          variant="ghost"
+          onClick={() => setReportOpen((open) => !open)}
+          title={`${analyze.report?.criteria.length ?? 0} criteria · ${analyze.report?.agent ?? "analyze"} · ${analyze.report?.model ?? "unknown model"}`}
+        >
+          View analyze report
+        </Button>
+      ) : null}
+      {reportOpen && analyze?.report ? (
+        <section
+          role="dialog"
+          aria-label="Analyze report"
+          className="absolute bottom-full right-3 z-20 mb-2 max-h-[60vh] w-[min(620px,calc(100vw-24px))] overflow-auto rounded border border-border bg-panel p-3 text-text shadow-xl"
+        >
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <strong>Analyze report</strong>
+            <span>{analyze.report.agent} · {analyze.report.model}</span>
+          </div>
+          <div className="space-y-2">
+            {analyze.report.criteria.map((criterion) => (
+              <article key={criterion.id} className="rounded border border-border p-2">
+                <div className="flex justify-between gap-3 text-text">
+                  <span>{criterion.id}</span>
+                  <span>{criterion.outcome.replace("_", " ")}</span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-muted">
+                  {criterion.explanation}
+                </p>
+              </article>
+            ))}
+          </div>
+        </section>
       ) : null}
       {gateError ? (
         <span role="alert" className="text-err">

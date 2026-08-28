@@ -47,6 +47,31 @@ export const gateWireSchema = z.object({
     "checks_failed",
     "passing",
   ]),
+  rungs: z
+    .array(
+      z.object({
+        rung: z.enum(["nop", "oracle", "check"]),
+        status: z.enum(["not_run", "pending", "running", "pass", "fail", "void"]),
+        job_id: uuid.nullable(),
+        trial_id: uuid.nullable(),
+      }),
+    )
+    .default([]),
+  analyze_report: z
+    .object({
+      trial_id: uuid,
+      agent: z.string().min(1),
+      model: z.string().min(1),
+      criteria: z.array(
+        z.object({
+          id: z.string().min(1),
+          outcome: z.enum(["pass", "fail", "not_applicable"]),
+          explanation: z.string().min(1),
+        }),
+      ),
+    })
+    .nullable()
+    .default(null),
 });
 
 const taskWireSchema = z.object({
@@ -859,6 +884,17 @@ function rungCheck(
   target: number,
   running: boolean,
 ): GateCheck {
+  const recorded = gate?.rungs.find((rung) => rung.rung === id);
+  if (recorded) {
+    return {
+      id,
+      label,
+      kind: "check",
+      status: recorded.status === "pending" ? "running" : recorded.status,
+      offerable: recorded.status === "not_run",
+      ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
+    };
+  }
   if (!gate || (reward === null && exceptions === null)) {
     return {
       id,
@@ -968,6 +1004,26 @@ function checkRung(
   climbing: boolean,
 ): GateCheck {
   const label = "check · harbor analyze";
+  const recorded = gate?.rungs.find((rung) => rung.rung === "check");
+  if (recorded) {
+    const report = gate?.analyze_report;
+    return {
+      id: "check",
+      label,
+      kind: "check",
+      status: recorded.status === "pending" ? "running" : recorded.status,
+      ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
+      ...(report && report.trial_id === recorded.trial_id
+        ? {
+            report: {
+              agent: report.agent,
+              model: report.model,
+              criteria: report.criteria,
+            },
+          }
+        : {}),
+    };
+  }
   if (!gate) return { id: "check", label, kind: "check", status: "not_run" };
   if (gate.quality_check_passed) {
     return { id: "check", label, kind: "check", status: "pass" };

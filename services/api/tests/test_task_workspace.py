@@ -67,6 +67,11 @@ weight = 2.0
     expected_gate = ValidityGateRead.model_validate(ingested.gate).model_dump(
         mode="json"
     )
+    expected_gate["rungs"] = [
+        {"rung": "nop", "status": "not_run", "job_id": None, "trial_id": None},
+        {"rung": "oracle", "status": "not_run", "job_id": None, "trial_id": None},
+        {"rung": "check", "status": "not_run", "job_id": None, "trial_id": None},
+    ]
 
     response = await client.get(
         f"/tasks/{ingested.task.task_id}/workspace",

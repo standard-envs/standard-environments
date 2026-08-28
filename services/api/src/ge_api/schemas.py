@@ -159,6 +159,37 @@ class TaskRead(ORMModel):
         return f"{self.org}/{self.name}"
 
 
+GateRungName = Literal["nop", "oracle", "check"]
+GateRungStatus = Literal["not_run", "pending", "running", "pass", "fail", "void"]
+AnalyzeOutcome = Literal["pass", "fail", "not_applicable"]
+
+
+class ValidityGateRungRead(BaseModel):
+    """One gate rung's latest server-owned lifecycle and evidence state."""
+
+    rung: GateRungName
+    status: GateRungStatus
+    job_id: UUID | None = None
+    trial_id: UUID | None = None
+
+
+class AnalyzeCriterionRead(BaseModel):
+    """One bounded criterion from Harbor's retained analyze report."""
+
+    id: str
+    outcome: AnalyzeOutcome
+    explanation: str
+
+
+class AnalyzeReportRead(BaseModel):
+    """The normalized Harbor analyze report retained for a completed check."""
+
+    trial_id: UUID
+    agent: str
+    model: str
+    criteria: list[AnalyzeCriterionRead]
+
+
 class ValidityGateRead(ORMModel):
     """The public, categorical view of the recorded SPEC 3.4 gate.
 
@@ -200,6 +231,8 @@ class ValidityGateRead(ORMModel):
     checked_at: datetime | None
     passed: bool
     outcome: GateOutcome
+    rungs: list[ValidityGateRungRead] = Field(default_factory=list)
+    analyze_report: AnalyzeReportRead | None = None
 
     @field_validator("schema_diagnostics", mode="before")
     @classmethod

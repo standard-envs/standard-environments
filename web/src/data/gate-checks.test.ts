@@ -30,6 +30,8 @@ function wire(overrides: Partial<NonNullable<GateWire>> = {}): GateWire {
     checked_at: null,
     passed: false,
     outcome: "not_run",
+    rungs: [],
+    analyze_report: null,
     ...overrides,
   };
 }
@@ -122,6 +124,42 @@ describe("gateChecks", () => {
       }),
     );
     expect(passed.check.status).toBe("pass");
+  });
+
+  it("uses server-owned rung lifecycle and retains the analyze report", () => {
+    const checks = byId(
+      wire({
+        rungs: [
+          { rung: "nop", status: "pass", job_id: crypto.randomUUID(), trial_id: null },
+          {
+            rung: "oracle",
+            status: "running",
+            job_id: crypto.randomUUID(),
+            trial_id: null,
+          },
+          {
+            rung: "check",
+            status: "pass",
+            job_id: crypto.randomUUID(),
+            trial_id: "11111111-1111-4111-8111-111111111111",
+          },
+        ],
+        analyze_report: {
+          trial_id: "11111111-1111-4111-8111-111111111111",
+          agent: "claude-code",
+          model: "claude-sonnet-4-6",
+          criteria: [
+            { id: "taskgen_quality", outcome: "pass", explanation: "checked" },
+          ],
+        },
+      }),
+    );
+
+    expect(checks.oracle.status).toBe("running");
+    expect(checks.check.trialId).toBe("11111111-1111-4111-8111-111111111111");
+    expect(checks.check.report?.criteria).toEqual([
+      { id: "taskgen_quality", outcome: "pass", explanation: "checked" },
+    ]);
   });
 
   it("renders an unknown server error code verbatim rather than dropping it", () => {

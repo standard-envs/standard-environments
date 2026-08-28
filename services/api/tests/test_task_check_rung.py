@@ -49,7 +49,7 @@ from ge_api.services.submission_eligibility import (
     SubmissionEligibilityError,
     evaluate_submission_eligibility,
 )
-from ge_api.testing import write_bundle
+from ge_api.testing import as_user, write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.review import SubmissionTarget
@@ -418,6 +418,84 @@ async def test_the_check_run_is_recorded_against_the_task_it_checked(
     assert history.outcome is GateOutcome.PASSING
     assert history.quality_check_passed is True
     assert check.evidence_history_id == history.history_id
+
+
+async def test_task_detail_reports_each_completed_rung_and_the_analyze_report(
+    client, session, gated_task, claude_credential, bundle_storage, tmp_path
+) -> None:
+    """The task read is the public seam for gate progress and check evidence."""
+    _, gate = await _drive(
+        session,
+        gated_task,
+        bundle_storage,
+        tmp_path / "bundles",
+        credential_id=claude_credential.credential_id,
+        quality_estimated_usd=0.10,
+    )
+    assert gate is not None and gate.passed
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}", headers=as_user(CONTRIBUTOR.user_id)
+    )
+
+    assert response.status_code == 200, response.text
+    validity_gate = response.json()["validity_gate"]
+    assert [(rung["rung"], rung["status"]) for rung in validity_gate["rungs"]] == [
+        ("nop", "pass"),
+        ("oracle", "pass"),
+        ("check", "pass"),
+    ]
+    report = validity_gate["analyze_report"]
+    assert UUID(report["trial_id"])
+    assert report["agent"] == QUALITY_AGENT
+    assert report["model"] == QUALITY_MODEL
+    assert report["criteria"] == [
+        {
+            "id": name,
+            "outcome": "pass",
+            "explanation": "checked",
+        }
+        for name in load_quality_definition().criteria
+    ]
+
+
+async def test_task_workspace_reports_pending_then_running_rung_lifecycle(
+    client, session, gated_task, bundle_storage, tmp_path
+) -> None:
+    """Null rewards never make the browser guess whether a rung is active."""
+    service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
+    job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.25,
+    )
+
+    async def statuses() -> list[tuple[str, str]]:
+        response = await client.get(
+            f"/tasks/{gated_task.task_id}/workspace",
+            headers=as_user(CONTRIBUTOR.user_id),
+        )
+        assert response.status_code == 200, response.text
+        return [
+            (rung["rung"], rung["status"])
+            for rung in response.json()["validity_gate"]["rungs"]
+        ]
+
+    assert await statuses() == [
+        ("nop", "pending"),
+        ("oracle", "not_run"),
+        ("check", "not_run"),
+    ]
+    job.status = RunStatus.RUNNING
+    await session.flush()
+    assert await statuses() == [
+        ("nop", "running"),
+        ("oracle", "not_run"),
+        ("check", "not_run"),
+    ]
 
 
 async def test_a_failed_check_criterion_keeps_the_gate_shut(

@@ -282,6 +282,18 @@ export type TaskProvenance = "contributed" | "benchmark_reference";
  * ours — so it renders as neutral information and is excluded from "is this
  * gate satisfied".
  */
+export interface AnalyzeCriterion {
+  readonly id: string;
+  readonly outcome: "pass" | "fail" | "not_applicable";
+  readonly explanation: string;
+}
+
+export interface AnalyzeReport {
+  readonly agent: string;
+  readonly model: string;
+  readonly criteria: readonly AnalyzeCriterion[];
+}
+
 export interface GateCheck {
   readonly id: string;
   readonly label: string;
@@ -300,6 +312,10 @@ export interface GateCheck {
    * (principal, 2026-08-26), so the button gives way to the result.
    */
   readonly offerable?: boolean;
+  /** The retained trial backing a completed Analyze report. */
+  readonly trialId?: string;
+  /** Normalized criterion evidence; raw/private trial payloads stay elsewhere. */
+  readonly report?: AnalyzeReport;
 }
 
 /** A catalog app installed into the agent container (SPEC §5.3). */
