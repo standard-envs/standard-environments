@@ -135,6 +135,9 @@ finally:
 
 live_model = os.environ.get("GE_WHEEL_LIVE_AGY_MODEL")
 if live_model:
+    # Preserve proven offline capability if the parent watchdog interrupts only
+    # the optional live validation envelope.
+    write_result()
     backend = None
     try:
         live_effort = os.environ.get("GE_WHEEL_LIVE_AGY_EFFORT")
@@ -277,6 +280,20 @@ def _offline_probe(
                 check=False,
             )
         except subprocess.TimeoutExpired:
+            try:
+                checkpoint = json.loads(result_path.read_text())
+            except (OSError, json.JSONDecodeError):
+                checkpoint = None
+            if isinstance(checkpoint, dict) and live_agy_model:
+                checkpoint["agy_live"] = [
+                    False,
+                    f"live capability probe timed out after {probe_timeout:g}s",
+                ]
+                return {
+                    name: (bool(outcome[0]), str(outcome[1]))
+                    for name, outcome in checkpoint.items()
+                    if isinstance(outcome, list) and len(outcome) == 2
+                }
             return {
                 "rewardkit_import": (
                     False,

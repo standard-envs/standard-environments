@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
+
+from pytest import MonkeyPatch
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "validate_beast_wheel.py"
@@ -212,6 +215,63 @@ def test_install_timeout_is_configurable_and_reported(tmp_path: Path) -> None:
     report = json.loads(completed.stdout)
     assert report["status"] == "rejected"
     assert report["checks"][1]["detail"] == "wheel install timed out after 0.05s"
+
+
+def test_live_watchdog_timeout_preserves_checkpointed_offline_passes(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    validator = runpy.run_path(str(SCRIPT))
+    offline_probe = validator["_offline_probe"]
+    function_globals = offline_probe.__globals__
+    calls = 0
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        environment = kwargs["env"]
+        assert isinstance(environment, dict)
+        Path(environment["GE_WHEEL_PROBE_RESULT"]).write_text(
+            json.dumps(
+                {
+                    "rewardkit_import": [True, "rewardkit imports"],
+                    "judge_registry": [True, "registered=agy,claude-code,codex"],
+                    "agent_reference": [True, "AgentJudge.reference available"],
+                    "agy_command": [True, "command ok"],
+                    "agy_result_parser": [True, "parser ok"],
+                }
+            )
+        )
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(function_globals["shutil"], "which", lambda _name: "uv")
+    monkeypatch.setattr(function_globals["subprocess"], "run", fake_run)
+
+    outcomes = offline_probe(
+        tmp_path / "harbor_rewardkit.whl",
+        install_timeout=180.0,
+        live_agy_model="gemini-3.7-flash-low",
+        live_agy_effort="low",
+        live_agy_timeout=0.1,
+    )
+
+    assert all(
+        outcomes[name][0]
+        for name in (
+            "rewardkit_import",
+            "judge_registry",
+            "agent_reference",
+            "agy_command",
+            "agy_result_parser",
+        )
+    )
+    assert outcomes["agy_live"] == (
+        False,
+        "live capability probe timed out after 5.1s",
+    )
 
 
 def test_an_authenticated_agy_call_raises_coverage_to_live_validated(
