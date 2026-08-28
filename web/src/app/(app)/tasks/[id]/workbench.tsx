@@ -320,6 +320,9 @@ export function Workbench({ taskId }: { taskId: string }) {
               actions={actions}
               capabilities={capabilities}
               className="h-full"
+              missingResourceFallback={(missing) => (
+                <RunDataPending missing={missing} />
+              )}
               toolbar={
                 <div className="flex items-center gap-1.5">
                   <EntityChip
@@ -396,6 +399,22 @@ export function Workbench({ taskId }: { taskId: string }) {
         onRunGate={runGate}
         runError={run.error?.message ?? null}
       />
+    </div>
+  );
+}
+
+export function RunDataPending({ missing }: { missing: readonly string[] }) {
+  return (
+    <div className="m-3 rounded-[var(--radius)] border border-border-soft bg-panel p-3.5">
+      <div className="text-[12.5px] font-medium text-muted">
+        {missing.includes("grade")
+          ? "Grades awaiting ingestion"
+          : "Run data awaiting ingestion"}
+      </div>
+      <p className="mt-1 text-[12px] leading-relaxed text-faint">
+        Harbor has started this run, but this panel&apos;s retained data is not
+        available yet.
+      </p>
     </div>
   );
 }
