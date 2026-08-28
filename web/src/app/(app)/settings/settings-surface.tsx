@@ -35,6 +35,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
   return (
     <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
       <WorkspaceHeader
+        sticky={false}
         eyebrow="personal control plane"
         title="Settings"
         description="Credentials, identity context, and dataset publication controls."
