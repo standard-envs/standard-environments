@@ -37,8 +37,11 @@ import asyncio
 import json
 import logging
 import math
+import os
 import re
 import sys
+import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from uuid import UUID
 
@@ -54,6 +57,18 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.bundles import BundleError
+from ge_api.services.cli_run_artifacts import (
+    DatasetRunInventory,
+    InventoryIssue,
+    inventory_cli_runs,
+)
+from ge_api.services.cli_run_import import (
+    CliRunImportConflict,
+    CliRunImportIssue,
+    CliRunImportReport,
+    apply_cli_run_import,
+    plan_cli_run_import,
+)
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -297,6 +312,26 @@ def build_parser() -> argparse.ArgumentParser:
         "job",
         parents=[common],
         help="Ingest a Harbor job output directory (result.json + trial dirs).",
+    )
+
+    cli_runs = sub.add_parser(
+        "cli-runs",
+        help="Project accepted historical CLI trials into task-specific runs.",
+    )
+    cli_runs.add_argument("catalog_root", type=Path)
+    cli_runs.add_argument("--jobs-root", type=Path, required=True)
+    cli_runs.add_argument("--dataset", action="append", default=[])
+    cli_runs.add_argument(
+        "--run-id", action="append", default=[], metavar="DATASET=RUN_ID"
+    )
+    cli_runs.add_argument("--as-user", default=DEFAULT_OWNER)
+    cli_runs.add_argument("--report", type=Path, required=True)
+    cli_runs.add_argument(
+        "--apply",
+        action="store_true",
+        help=(
+            "Write the reviewed inventory. Without this flag the command is read-only."
+        ),
     )
 
     cost_backfill = sub.add_parser(
@@ -1424,6 +1459,167 @@ async def _run_job(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+def _parse_run_ids(values: list[str]) -> dict[str, str]:
+    selected: dict[str, str] = {}
+    for value in values:
+        dataset, separator, run_id = value.partition("=")
+        if not separator or not dataset or not run_id:
+            raise ValueError("--run-id expects DATASET=RUN_ID")
+        previous = selected.get(dataset)
+        if previous is not None and previous != run_id:
+            raise ValueError(f"--run-id selects two runs for {dataset}")
+        selected[dataset] = run_id
+    return selected
+
+
+async def _cli_run_principal(user_id: str) -> Principal:
+    principal = await DevHeaderIdentity().principal_for(user_id)
+    if principal is None or not principal.is_admin:
+        raise ValueError("CLI run import requires an admin identity")
+    return principal
+
+
+def _failed_cli_run_report(
+    dataset: DatasetRunInventory,
+    issues: tuple[CliRunImportIssue, ...],
+    *,
+    dry_run: bool,
+) -> CliRunImportReport:
+    return CliRunImportReport(
+        catalog_dataset_id=dataset.catalog_dataset_id,
+        verification_run_id=dataset.verification_run_id,
+        dry_run=dry_run,
+        candidate_runs=len(dataset.trials),
+        candidate_analyses=len(dataset.trials),
+        would_create_runs=0,
+        would_create_analyses=0,
+        created_runs=0,
+        created_analyses=0,
+        already_present=0,
+        conflicts=sum(issue.code == "import_conflict" for issue in issues),
+        quarantined=issues,
+        observed_task_run_count=0,
+    )
+
+
+def _atomic_json_report(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, path)
+    except BaseException:
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def _inventory_issue(issue: InventoryIssue) -> CliRunImportIssue:
+    return CliRunImportIssue(issue.code, issue.detail, issue.artifact_ref)
+
+
+async def _run_cli_runs(args: argparse.Namespace) -> int:
+    """Plan by default; apply only explicit, exact catalog-selected evidence."""
+    try:
+        run_ids = _parse_run_ids(args.run_id)
+        principal = await _cli_run_principal(args.as_user)
+        inventory = inventory_cli_runs(
+            args.catalog_root,
+            args.jobs_root,
+            dataset_ids=tuple(args.dataset),
+            run_ids=run_ids,
+        )
+    except (CatalogCheckoutRefused, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    issues_by_dataset: dict[str, list[CliRunImportIssue]] = {}
+    for inventory_issue in inventory.issues:
+        issues_by_dataset.setdefault(inventory_issue.dataset_id, []).append(
+            _inventory_issue(inventory_issue)
+        )
+    reports: list[CliRunImportReport] = []
+    if not args.apply:
+        async with session_scope() as session:
+            for dataset in inventory.datasets:
+                dataset_issues = tuple(
+                    issues_by_dataset.get(dataset.catalog_dataset_id, ())
+                )
+                if dataset_issues:
+                    reports.append(
+                        _failed_cli_run_report(dataset, dataset_issues, dry_run=True)
+                    )
+                    continue
+                try:
+                    reports.append(
+                        await plan_cli_run_import(session, dataset, principal)
+                    )
+                except CliRunImportConflict as exc:
+                    conflict_issue = CliRunImportIssue("import_conflict", str(exc))
+                    issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                        conflict_issue
+                    )
+                    reports.append(
+                        _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
+                    )
+    else:
+        for dataset in inventory.datasets:
+            dataset_issues = tuple(
+                issues_by_dataset.get(dataset.catalog_dataset_id, ())
+            )
+            if dataset_issues:
+                reports.append(
+                    _failed_cli_run_report(dataset, dataset_issues, dry_run=False)
+                )
+                continue
+            try:
+                async with session_scope() as session:
+                    persisted = await _ensure_user(session, principal.user_id)
+                    if not persisted.is_admin:
+                        raise CliRunImportConflict(
+                            "CLI run import requires an admin identity"
+                        )
+                    report = await apply_cli_run_import(session, dataset, persisted)
+                reports.append(report)
+            except CliRunImportConflict as exc:
+                conflict_issue = CliRunImportIssue("import_conflict", str(exc))
+                issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                    conflict_issue
+                )
+                reports.append(
+                    _failed_cli_run_report(dataset, (conflict_issue,), dry_run=False)
+                )
+
+    payload: dict[str, object] = {
+        "schema_version": "ge.cli-run-import-report/v1",
+        "dry_run": not args.apply,
+        "catalog_root": str(args.catalog_root.resolve()),
+        "jobs_root": str(args.jobs_root.resolve()),
+        "datasets": [asdict(report) for report in reports],
+        "inventory_issues": [asdict(issue) for issue in inventory.issues],
+    }
+    try:
+        _atomic_json_report(args.report, payload)
+    except OSError as exc:
+        print(f"error: cannot write report: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"mode               {'apply' if args.apply else 'dry-run'}")
+    print(f"datasets           {len(reports)}")
+    print(f"inventory issues   {len(inventory.issues)}")
+    print(f"report             {args.report}")
+    failed = bool(inventory.issues) or any(
+        report.conflicts or report.quarantined for report in reports
+    )
+    return 1 if failed else 0
+
+
 async def _run_cost_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
@@ -2111,6 +2307,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_taxonomy_alias_set(args)
         if args.command == "dataset":
             return await _run_dataset(args)
+        if args.command == "cli-runs":
+            return await _run_cli_runs(args)
         if args.command == "image":
             if args.image_command == "compose":
                 return await _run_image_compose(args)

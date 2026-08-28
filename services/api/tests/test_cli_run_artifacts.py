@@ -213,6 +213,17 @@ def test_inventory_pairs_three_exact_source_and_analysis_trials(tmp_path: Path) 
     assert inventory.issues == ()
 
 
+def test_dataset_root_slug_can_select_catalog_dataset(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root, dataset_ids=("example",))
+
+    assert [dataset.catalog_dataset_id for dataset in inventory.datasets] == [
+        "example/benchmark"
+    ]
+    assert inventory.issues == ()
+
+
 def test_two_exact_runs_require_explicit_run_selection(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
     path = catalog_root / "example/verification.json"

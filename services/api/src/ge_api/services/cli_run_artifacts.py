@@ -521,12 +521,15 @@ def inventory_cli_runs(
     requested = set(dataset_ids)
     datasets: list[DatasetRunInventory] = []
     issues: list[InventoryIssue] = []
-    seen: set[str] = set()
+    seen_selectors: set[str] = set()
     for entry in snapshot.entries:
         dataset_id = entry.definition.catalog_dataset_id
-        if requested and dataset_id not in requested:
+        dataset_root = entry.definition.dataset_root.as_posix()
+        selectors = {dataset_id, dataset_root}
+        matched = requested & selectors
+        if requested and not matched:
             continue
-        seen.add(dataset_id)
+        seen_selectors.update(matched)
         if entry.blockers or entry.definition.readiness == "blocked":
             issues.append(
                 InventoryIssue(
@@ -540,12 +543,13 @@ def inventory_cli_runs(
             catalog_root,
             jobs_root,
             entry,
-            selected_run_id=(run_ids or {}).get(dataset_id),
+            selected_run_id=(run_ids or {}).get(dataset_id)
+            or (run_ids or {}).get(dataset_root),
         )
         issues.extend(dataset_issues)
         if dataset is not None:
             datasets.append(dataset)
-    for missing in sorted(requested - seen):
+    for missing in sorted(requested - seen_selectors):
         issues.append(
             InventoryIssue(
                 missing, "dataset_not_found", "dataset is absent from catalog"
