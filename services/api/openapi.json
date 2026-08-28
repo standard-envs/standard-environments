@@ -462,6 +462,75 @@
         "title": "AgyModelJobEnvSelectors",
         "type": "object"
       },
+      "AnalyzeCriterionRead": {
+        "description": "One bounded criterion from Harbor's retained analyze report.",
+        "properties": {
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "pass",
+              "fail",
+              "not_applicable"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "explanation"
+        ],
+        "title": "AnalyzeCriterionRead",
+        "type": "object"
+      },
+      "AnalyzeReportRead": {
+        "description": "The normalized Harbor analyze report retained for a completed check.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyzeCriterionRead"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "agent",
+          "model",
+          "criteria"
+        ],
+        "title": "AnalyzeReportRead",
+        "type": "object"
+      },
       "AppSelectionBaseImageRead": {
         "properties": {
           "image_id": {
@@ -9093,6 +9162,16 @@
       "ValidityGateRead": {
         "description": "The public, categorical view of the recorded SPEC 3.4 gate.\n\n`nop_reward` and `oracle_reward` are nullable and that nullability is\nmeaningful: NULL means the check has not run, which is different from\nhaving run and failed. A client that renders them as 0 is wrong.\n\n`outcome` exists so no client has to work that out for itself. It is the\nserver's reading of the row in SPEC 8.4b's vocabulary, and it is the field a\nUI should branch on -- a void trial produced no reward file and must not be\ndrawn as a zero (R9).\n\nFree-text ``gate_error_detail`` and ``quality_check_notes`` deliberately\nremain internal ORM columns. Runner, verifier, provider, and bundle\ndiagnostics can contain paths or credential material. Live authorized\nresponses expose only the error enum, check booleans, and\n``schema_diagnostics`` values mapped from the server's fixed ingest errors;\nthe public static snapshot deliberately omits even that authoring aid.",
         "properties": {
+          "analyze_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalyzeReportRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "canary_present": {
             "title": "Canary Present",
             "type": "boolean"
@@ -9178,6 +9257,13 @@
             "title": "Quality Check Passed",
             "type": "boolean"
           },
+          "rungs": {
+            "items": {
+              "$ref": "#/components/schemas/ValidityGateRungRead"
+            },
+            "title": "Rungs",
+            "type": "array"
+          },
           "schema_diagnostics": {
             "description": "Safe categories derived only from fixed bundle-schema errors. Raw quality notes are never returned.",
             "items": {
@@ -9212,6 +9298,62 @@
           "outcome"
         ],
         "title": "ValidityGateRead",
+        "type": "object"
+      },
+      "ValidityGateRungRead": {
+        "description": "One gate rung's latest server-owned lifecycle and evidence state.",
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "rung": {
+            "enum": [
+              "nop",
+              "oracle",
+              "check"
+            ],
+            "title": "Rung",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "not_run",
+              "pending",
+              "running",
+              "pass",
+              "fail",
+              "void"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Id"
+          }
+        },
+        "required": [
+          "rung",
+          "status"
+        ],
+        "title": "ValidityGateRungRead",
         "type": "object"
       },
       "VisibilityUpdate": {
