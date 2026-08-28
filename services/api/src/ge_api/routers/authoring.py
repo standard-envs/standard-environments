@@ -14,12 +14,16 @@ from ge_api.authoring_schemas import (
     AppSelectionBuildRead,
     AppSelectionRead,
     AuthenticationErrorRead,
+    AuthoringCompileRead,
+    AuthoringCompileRequest,
     AuthoringDraftDetailRead,
     AuthoringDraftRead,
     AuthoringErrorRead,
     AuthoringFileRead,
     AuthoringFileWrite,
+    AuthoringPreviewRead,
     AuthoringRevisionRead,
+    AuthoringTaskSchemaRead,
     AuthoringTreeEntryRead,
     AuthoringTreeRead,
     DraftAppSelectionRead,
@@ -71,6 +75,7 @@ from ge_api.services.authoring import (
     AuthoringNotFound,
     AuthoringValidationError,
     DraftRevisionGate,
+    compile_draft,
     create_or_resume_draft,
     create_or_resume_fork_draft,
     create_or_resume_new_draft,
@@ -106,6 +111,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.image_compose import ComposeResult, record_composition
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
+from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.catalog import (
     ComponentKind,
     ContractVerbStatus,
@@ -156,6 +162,17 @@ _GATE_ERRORS = {
     **_ERROR_RESPONSES,
     402: {"model": AuthoringErrorRead, "description": "Spending limit exceeded"},
 }
+
+
+@router.get(
+    "/authoring/task-schema",
+    response_model=AuthoringTaskSchemaRead,
+    responses=_READ_ERRORS,
+    summary="Read the pinned Harbor task schema for authoring",
+)
+async def read_authoring_task_schema(principal: CurrentUser) -> AuthoringTaskSchemaRead:
+    del principal
+    return AuthoringTaskSchemaRead.model_validate(task_authoring_schema())
 
 
 def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
@@ -322,6 +339,7 @@ async def read_draft_workspace(
             settings.gate_estimated_usd + settings.gate_quality_estimated_usd
         ),
     )
+    schema = task_authoring_schema()
     return DraftWorkspaceRead(
         draft=await _draft_detail_response(session, workspace.draft),
         parent_task_id=workspace.parent_task_id,
@@ -340,6 +358,17 @@ async def read_draft_workspace(
         active_job_status=gate.active_job_status,
         active_live_trial_ids=gate.active_live_trial_ids,
         validity_gate=gate.validity_gate,
+        config=tomllib.loads(workspace.task_toml),
+        tree=AuthoringTreeRead(
+            entries=[
+                AuthoringTreeEntryRead.model_validate(entry) for entry in workspace.tree
+            ],
+            total=len(workspace.tree),
+            limit=len(workspace.tree),
+            offset=0,
+        ),
+        diagnostics=[],
+        schema_digest=schema["schema_digest"],
     )
 
 
@@ -562,6 +591,56 @@ async def patch_authoring_config(
     """
     draft = await patch_draft_config(session, storage, principal, draft_id, body)
     return _draft_response(draft)
+
+
+@router.post(
+    "/drafts/{draft_id}/preview",
+    response_model=AuthoringPreviewRead,
+    responses=_ERROR_RESPONSES,
+    summary="Preview one Harbor-shaped authoring change",
+)
+async def preview_authoring_compile(
+    body: AuthoringCompileRequest,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+) -> AuthoringPreviewRead:
+    result = await compile_draft(
+        session, storage, principal, draft_id, body, persist=False
+    )
+    return AuthoringPreviewRead(
+        task_toml=result.task_toml,
+        config=result.config,
+        diagnostics=[],
+        valid=True,
+        would_change=result.changed,
+    )
+
+
+@router.post(
+    "/drafts/{draft_id}/compile",
+    response_model=AuthoringCompileRead,
+    responses=_ERROR_RESPONSES,
+    summary="Compile one Harbor-shaped authoring revision",
+)
+async def save_authoring_compile(
+    body: AuthoringCompileRequest,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+) -> AuthoringCompileRead:
+    result = await compile_draft(
+        session, storage, principal, draft_id, body, persist=True
+    )
+    return AuthoringCompileRead(
+        draft=_draft_response(result.draft),
+        task_toml=result.task_toml,
+        config=result.config,
+        diagnostics=[],
+        changed=result.changed,
+    )
 
 
 @router.get(

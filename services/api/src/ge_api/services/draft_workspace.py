@@ -46,6 +46,7 @@ class DraftWorkspace:
     app_slugs: tuple[str, ...]
     criteria: CriteriaProjection
     gate: DraftRevisionGate
+    tree: tuple[AuthoringTreeEntry, ...]
 
 
 def _criterion_paths(entries: tuple[AuthoringTreeEntry, ...]) -> list[str]:
@@ -141,4 +142,5 @@ async def read_draft_workspace(
         gate=await read_draft_revision_gate(
             session, principal, draft.draft_id, revision.revision_id
         ),
+        tree=entries,
     )

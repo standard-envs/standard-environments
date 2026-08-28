@@ -68,6 +68,7 @@ dependencies = [
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",
     "pyyaml==6.0.3",
+    "tomlkit==0.13.3",
 ]
 
 [build-system]

@@ -22,6 +22,7 @@ from ge_api.deps import get_object_storage
 from ge_api.services.bundles import archive_dir, harbor_content_digest
 from ge_api.testing import API_ROOT, as_user, write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -29,6 +30,9 @@ from ge_core.ports.identity import Principal, Role
 def _assert_private(response) -> None:
     assert response.headers["cache-control"] == "private, no-store"
     assert "x-dev-user" in response.headers["vary"].lower()
+
+
+SCHEMA_DIGEST = task_authoring_schema()["schema_digest"]
 
 
 def test_shared_scaffold_is_a_schema_valid_canary_bundle(tmp_path: Path) -> None:
@@ -117,6 +121,358 @@ async def test_post_drafts_creates_and_resumes_one_cas_backed_new_draft(
     assert admin.status_code == 200
     for response in (hidden, admin):
         _assert_private(response)
+
+
+async def test_schema_preview_and_compile_are_revision_coherent(
+    client, session, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    schema = await client.get("/authoring/task-schema", headers=headers)
+    assert schema.status_code == 200, schema.text
+    assert schema.json()["schema_digest"].startswith("sha256:")
+
+    created = await client.post(
+        "/drafts",
+        headers=headers,
+        json={"org": "acme", "name": "compiled-task"},
+    )
+    draft = created.json()
+    revision_id = draft["current"]["revision_id"]
+    body = {
+        "expected_revision_id": revision_id,
+        "schema_digest": SCHEMA_DIGEST,
+        "config_operations": [
+            {"op": "set", "path": ["environment", "cpus"], "value": 4}
+        ],
+        "file_mutations": [
+            {
+                "op": "write_text",
+                "path": "environment/notes.txt",
+                "content": "build input",
+            }
+        ],
+    }
+    before = await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+    preview = await client.post(
+        f"/drafts/{draft['draft_id']}/preview", headers=headers, json=body
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["config"]["environment"]["cpus"] == 4
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before
+    )
+
+    compiled = await client.post(
+        f"/drafts/{draft['draft_id']}/compile", headers=headers, json=body
+    )
+    assert compiled.status_code == 200, compiled.text
+    assert compiled.json()["draft"]["current"]["sequence"] == 2
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before + 1
+    )
+    workspace = await client.get(
+        f"/drafts/{draft['draft_id']}/workspace", headers=headers
+    )
+    assert workspace.status_code == 200, workspace.text
+    payload = workspace.json()
+    assert payload["config"]["environment"]["cpus"] == 4
+    assert payload["schema_digest"] == schema.json()["schema_digest"]
+    assert any(
+        entry["path"] == "environment/notes.txt" for entry in payload["tree"]["entries"]
+    )
+
+
+async def test_compile_noop_does_not_append_a_revision(
+    client, session, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "compile-noop"}
+    )
+    draft = created.json()
+    before = await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "config_operations": [],
+            "file_mutations": [],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["changed"] is False
+    assert response.json()["draft"]["current"] == draft["current"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before
+    )
+
+    missing_delete = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "file_mutations": [{"op": "delete", "path": "solution/missing.sh"}],
+        },
+    )
+    assert missing_delete.status_code == 200, missing_delete.text
+    assert missing_delete.json()["changed"] is False
+    assert missing_delete.json()["draft"]["current"] == draft["current"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before
+    )
+
+
+async def test_compile_requires_current_schema_and_empty_secret_reference(
+    client, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "compile-guards"}
+    )
+    draft = created.json()
+    endpoint = f"/drafts/{draft['draft_id']}/preview"
+    stale = await client.post(
+        endpoint,
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": "sha256:" + "0" * 64,
+        },
+    )
+    secret = await client.post(
+        endpoint,
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "config_operations": [
+                {
+                    "op": "set",
+                    "path": ["environment", "env"],
+                    "value": {"OPENAI_API_KEY": "not-a-reference"},
+                }
+            ],
+        },
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "schema_conflict"
+    assert secret.status_code == 422
+    assert "not-a-reference" not in secret.text
+
+
+async def test_compile_rejects_duplicate_and_candidate_tree_collisions(
+    client, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "compile-tree"}
+    )
+    draft = created.json()
+    base = {
+        "expected_revision_id": draft["current"]["revision_id"],
+        "schema_digest": SCHEMA_DIGEST,
+    }
+    duplicate = await client.post(
+        f"/drafts/{draft['draft_id']}/preview",
+        headers=headers,
+        json={
+            **base,
+            "file_mutations": [
+                {"op": "write_text", "path": "environment/a", "content": "one"},
+                {"op": "write_text", "path": "environment/a", "content": "two"},
+            ],
+        },
+    )
+    collision = await client.post(
+        f"/drafts/{draft['draft_id']}/preview",
+        headers=headers,
+        json={
+            **base,
+            "file_mutations": [
+                {"op": "write_text", "path": "environment/A", "content": "one"},
+                {"op": "write_text", "path": "environment/a", "content": "two"},
+            ],
+        },
+    )
+    assert duplicate.status_code == collision.status_code == 422
+
+
+async def test_compile_rejects_stale_revision_without_partial_write(
+    client, session, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "compile-stale"}
+    )
+    draft = created.json()
+    request = {
+        "expected_revision_id": draft["current"]["revision_id"],
+        "schema_digest": SCHEMA_DIGEST,
+        "config_operations": [
+            {"op": "set", "path": ["environment", "cpus"], "value": 2}
+        ],
+        "file_mutations": [],
+    }
+    first = await client.post(
+        f"/drafts/{draft['draft_id']}/compile", headers=headers, json=request
+    )
+    assert first.status_code == 200, first.text
+    before = await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+
+    stale = await client.post(
+        f"/drafts/{draft['draft_id']}/compile", headers=headers, json=request
+    )
+
+    assert stale.status_code == 409, stale.text
+    assert (
+        stale.json()["current_revision_id"]
+        == first.json()["draft"]["current"]["revision_id"]
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before
+    )
+
+
+async def test_compile_validation_is_atomic_across_config_and_files(
+    client, session, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "compile-atomic"}
+    )
+    draft = created.json()
+    before = await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+    original_workspace = await client.get(
+        f"/drafts/{draft['draft_id']}/workspace", headers=headers
+    )
+    original_config = original_workspace.json()["config"]
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "config_operations": [
+                {"op": "set", "path": ["environment", "cpus"], "value": 8}
+            ],
+            "file_mutations": [
+                {"op": "write_text", "path": "../secret", "content": "nope"}
+            ],
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "authoring_validation"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before
+    )
+    workspace = await client.get(
+        f"/drafts/{draft['draft_id']}/workspace", headers=headers
+    )
+    assert workspace.json()["config"] == original_config
+
+
+async def test_compile_writes_executable_text_and_deletes_it_in_one_revision_each(
+    client, users, bundle_storage, tmp_path: Path
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "compile-files"}
+    )
+    draft = created.json()
+    written = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "file_mutations": [
+                {
+                    "op": "write_text",
+                    "path": "solution/solve.sh",
+                    "content": "#!/bin/sh\nexit 0\n",
+                    "mode": "0755",
+                }
+            ],
+        },
+    )
+    assert written.status_code == 200, written.text
+    written_revision = written.json()["draft"]["current"]
+    materialized = tmp_path / "written"
+    await bundle_storage.materialise_dir(
+        written_revision["manifest_digest"], materialized
+    )
+    assert (materialized / "solution/solve.sh").read_text() == "#!/bin/sh\nexit 0\n"
+    assert (materialized / "solution/solve.sh").stat().st_mode & 0o777 == 0o755
+
+    deleted = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": written_revision["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "file_mutations": [{"op": "delete", "path": "solution/solve.sh"}],
+        },
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["draft"]["current"]["sequence"] == 3
+    materialized = tmp_path / "deleted"
+    await bundle_storage.materialise_dir(
+        deleted.json()["draft"]["current"]["manifest_digest"], materialized
+    )
+    assert not (materialized / "solution/solve.sh").exists()
+
+
+async def test_compile_refuses_task_identity_change_and_required_file_deletion(
+    client, session, users, bundle_storage
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/drafts", headers=headers, json={"org": "acme", "name": "fixed-identity"}
+    )
+    draft = created.json()
+    before = await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+
+    identity = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "config_operations": [
+                {"op": "set", "path": ["task", "name"], "value": "acme/renamed"}
+            ],
+        },
+    )
+    required = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=headers,
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": SCHEMA_DIGEST,
+            "file_mutations": [{"op": "delete", "path": "instruction.md"}],
+        },
+    )
+
+    assert identity.status_code == required.status_code == 422
+    assert "must remain" in identity.json()["detail"]
+    assert "required" in required.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision))
+        == before
+    )
 
 
 @pytest.mark.docker
