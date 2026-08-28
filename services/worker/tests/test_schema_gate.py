@@ -9,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_worker import main as worker_main
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
@@ -31,7 +32,7 @@ async def test_startup_refuses_a_database_behind_the_worker_code(engine) -> None
         try:
             await assert_database_schema_current(factory)
         except DatabaseSchemaMismatch as exc:
-            assert exc.code_revision == "142a1b2c3d4e"
+            assert exc.code_revision == ALEMBIC_HEAD
             assert exc.database_revisions == ("136a1b2c3d4e",)
         else:  # pragma: no cover - the assertion explains the contract
             raise AssertionError("stale database was allowed to start polling")
@@ -103,5 +104,5 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
     messages = [record.getMessage() for record in caplog.records]
     assert messages == [
         "worker refused to poll: database schema mismatch: "
-        "code=142a1b2c3d4e database=136a1b2c3d4e"
+        f"code={ALEMBIC_HEAD} database=136a1b2c3d4e"
     ]

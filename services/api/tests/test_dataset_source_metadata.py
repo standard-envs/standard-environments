@@ -77,3 +77,38 @@ async def test_source_metadata_mismatch_does_not_claim_a_date() -> None:
         )
 
     assert result.published_at is None
+
+
+async def test_github_repo_creation_requires_the_pinned_revision() -> None:
+    revision = "e" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if f"/commits/{revision}" in request.url.path:
+            return httpx.Response(200, json={"sha": "f" * 40})
+        raise AssertionError(
+            "repository metadata must not be read for a mismatched commit"
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "github:example/dataset", revision, client=client
+        )
+
+    assert result.upstream == "https://github.com/example/dataset"
+    assert result.published_at is None
+
+
+async def test_github_repo_creation_is_used_for_a_valid_pinned_revision() -> None:
+    revision = "e" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if f"/commits/{revision}" in request.url.path:
+            return httpx.Response(200, json={"sha": revision})
+        return httpx.Response(200, json={"created_at": "2026-01-02T03:04:05Z"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "github:example/dataset", revision, client=client
+        )
+
+    assert result.published_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)

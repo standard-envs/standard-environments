@@ -75,10 +75,16 @@ async def _hugging_face_metadata(
 
 
 async def _github_metadata(
-    source_id: str, client: httpx.AsyncClient
+    source_id: str, revision: str, client: httpx.AsyncClient
 ) -> ResolvedSourceMetadata:
     repository = source_id.removeprefix("github:")
     upstream = f"https://github.com/{repository}"
+    commit = await client.get(
+        f"https://api.github.com/repos/{repository}/commits/{quote(revision, safe='')}"
+    )
+    commit_payload = commit.json() if commit.status_code == 200 else None
+    if not isinstance(commit_payload, dict) or commit_payload.get("sha") != revision:
+        return ResolvedSourceMetadata(upstream, None)
     response = await client.get(f"https://api.github.com/repos/{repository}")
     if response.status_code != 200:
         return ResolvedSourceMetadata(upstream, None)
@@ -101,7 +107,7 @@ async def resolve_source_metadata(
     async def resolve(active: httpx.AsyncClient) -> ResolvedSourceMetadata:
         try:
             if source_id.startswith("github:"):
-                return await _github_metadata(source_id, active)
+                return await _github_metadata(source_id, revision, active)
             return await _hugging_face_metadata(source_id, revision, active)
         except (httpx.HTTPError, TypeError, ValueError):
             return ResolvedSourceMetadata(upstream, None)

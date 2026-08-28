@@ -33,6 +33,7 @@ from ge_api.services.bundles import (
     harbor_content_digest,
     index_prepared_bundle,
     infer_dataset_domain,
+    infer_dataset_summary,
     ingest_bundle,
     parse_bundle,
     prepare_bundle,
@@ -200,6 +201,35 @@ def test_dataset_domain_keeps_fallback_when_keyword_evidence_is_ambiguous(
             fallback="deliverable-rubric",
         )
         == "deliverable-rubric"
+    )
+
+
+def test_dataset_summary_uses_a_controlled_common_keyword_domain(
+    tmp_path: Path,
+) -> None:
+    roots: list[Path] = []
+    for name in ("w1-t1", "w1-t2"):
+        root = write_bundle(tmp_path / name, name=f"aa-briefcase/{name}")
+        task_toml = root / "task.toml"
+        task_toml.write_text(
+            task_toml.read_text()
+            .replace('category = "accounting"\n', "")
+            .replace(
+                'keywords = ["reconciliation", "spreadsheets"]',
+                'keywords = ["aa-briefcase", '
+                '"private-equity-commercial-due-diligence"]',
+            )
+        )
+        roots.append(root)
+
+    assert (
+        infer_dataset_summary(
+            "aa-briefcase/lite",
+            None,
+            roots,
+            fallback_domain="aa-briefcase",
+        )
+        == "Lite is a Private Equity benchmark containing 2 tasks."
     )
 
 

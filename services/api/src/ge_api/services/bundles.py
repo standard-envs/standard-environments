@@ -425,6 +425,16 @@ def infer_dataset_domain(
     if not keyword_sets or any(not values for values in keyword_sets):
         return fallback
     common = set.intersection(*keyword_sets)
+    keyword_domains = {
+        domain
+        for keyword in common
+        for phrase, domain in _SEMANTIC_DOMAINS
+        if set(_words(phrase)).issubset(_words(keyword))
+    }
+    if len(keyword_domains) == 1:
+        return keyword_domains.pop()
+    if len(keyword_domains) > 1:
+        return fallback
     fallback_words = set(_words(fallback))
     prose_words = set(_words(description or ""))
     scored: list[tuple[int, str]] = []

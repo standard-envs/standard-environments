@@ -16,7 +16,7 @@ import time
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
@@ -29,6 +29,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -153,6 +154,21 @@ class ProvenanceRecord(_ClosedModel):
     source_digest: Digest | None
     source_published_at: datetime | None = None
     notices: list[str]
+
+    @field_validator("source_published_at", mode="before")
+    @classmethod
+    def parse_source_published_at(cls, value: object) -> object:
+        """Round-trip the canonical JSON timestamp through strict validation."""
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("invalid source publication timestamp") from exc
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                raise ValueError("source publication timestamp must include a timezone")
+            return value.astimezone(UTC)
+        return value
 
     @model_validator(mode="after")
     def valid_locations(self) -> Self:

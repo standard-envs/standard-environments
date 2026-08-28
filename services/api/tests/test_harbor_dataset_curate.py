@@ -425,7 +425,8 @@ async def test_the_curated_envelope_passes_the_importer_s_own_preflight(
         source, tasks=("zulu", "alpha"), shared_payload=b"shared world\n"
     )
 
-    envelope = curate_dataset(source, out)
+    published_at = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+    envelope = curate_dataset(source, out, source_published_at=published_at)
 
     importer = HarborDatasetImporter(
         principal=Principal(
@@ -444,6 +445,7 @@ async def test_the_curated_envelope_passes_the_importer_s_own_preflight(
     assert report.status == "dry_run_valid"
     assert report.diagnostics == ()
     assert report.task_total == 2
+    assert envelope.manifest.provenance.source_published_at == published_at
 
 
 def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(
