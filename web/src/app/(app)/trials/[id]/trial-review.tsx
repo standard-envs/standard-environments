@@ -23,19 +23,26 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
-import { useTrialAssociation, useWorkspace } from "@/data/hooks";
+import {
+  transcriptFromAtif,
+  useTrialAssociation,
+  useWorkspace,
+} from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import {
   fetchTrialTrace,
   fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
+  parseRecordedTrajectoryText,
   type TrialTrace,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
 import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
+import type { ModuleCapabilities } from "@/modules/types";
+import type { Transcript } from "@/contracts";
 
 import {
   OutputLinkBoundary,
@@ -176,6 +183,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
                     row.kind !== "output-archive" && row.kind !== "output-file",
                 )}
                 isPending={traces.isPending}
+                transcript={transcript}
+                capabilities={capabilities}
               />
               <TrialOutputs
                 trialId={trialId}
@@ -291,16 +300,20 @@ const KIND_LABEL: Record<TrialTrace["kind"], string> = {
  * scrubbed and already bounded — the server serves the tail of anything too
  * large and says so, which is why the pane can print it verbatim.
  */
-function Traces({
+export function Traces({
   trialId,
   devUserId,
   rows,
   isPending,
+  transcript,
+  capabilities,
 }: {
   trialId: string;
   devUserId: string;
   rows: readonly TrialTrace[] | undefined;
   isPending: boolean;
+  transcript: Transcript | undefined;
+  capabilities: ModuleCapabilities;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const content = useQuery({
@@ -308,6 +321,16 @@ function Traces({
     queryFn: () => fetchTrialTrace(trialId, open as string, devUserId),
     enabled: open !== null,
   });
+  const parsedTranscript = useMemo(() => {
+    if (!content.data || content.data.truncated) return null;
+    const trajectory = parseRecordedTrajectoryText(content.data.text);
+    if (!trajectory) return null;
+    const status =
+      transcript?.status === "queued"
+        ? "running"
+        : (transcript?.status ?? "complete");
+    return transcriptFromAtif(trialId, trajectory, status);
+  }, [content.data, transcript, trialId]);
 
   return (
     <section className="border-t border-border">
@@ -345,7 +368,17 @@ function Traces({
                 label="download"
               />
             </div>
-            {open === row.name ? (
+            {open === row.name && parsedTranscript ? (
+              <div className="mx-3 mb-2.5 overflow-hidden rounded-[var(--radius)] border border-border bg-panel">
+                <ModuleHost
+                  layout={trialReviewLayout}
+                  slot="transcript"
+                  resources={{ transcript: parsedTranscript }}
+                  actions={{}}
+                  capabilities={capabilities}
+                />
+              </div>
+            ) : open === row.name ? (
               <pre className="mx-3 mb-2.5 max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11px] leading-[1.55] text-muted">
                 {content.isPending
                   ? "loading…"

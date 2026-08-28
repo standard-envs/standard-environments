@@ -108,6 +108,16 @@ const trajectorySchema: z.ZodType<AtifTrajectory> = z
     }
   });
 
+/** Parse a complete ATIF artifact without making callers duplicate its schema. */
+export function parseRecordedTrajectoryText(text: string): AtifTrajectory | null {
+  try {
+    const parsed = trajectorySchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 const streamStateSchema = z.enum([
   "supported",
   "running",
@@ -635,14 +645,8 @@ export async function fetchRecordedTrajectory(
   if (artifact.truncated) {
     return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
   }
-  try {
-    return {
-      kind: "trajectory",
-      trajectory: trajectorySchema.parse(JSON.parse(artifact.text)),
-    };
-  } catch {
-    return null;
-  }
+  const trajectory = parseRecordedTrajectoryText(artifact.text);
+  return trajectory ? { kind: "trajectory", trajectory } : null;
 }
 
 const rewardRowSchema = z.object({
