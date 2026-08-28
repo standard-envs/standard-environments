@@ -7,7 +7,11 @@ import type { Transcript } from "@/contracts";
 import type { TrialTrace } from "@/data/trial-stream";
 import type { ModuleCapabilities } from "@/modules/types";
 
-import { TrialAnalysisControl, Traces } from "./trial-review";
+import {
+  shouldOfferTrialAnalysis,
+  TrialAnalysisControl,
+  Traces,
+} from "./trial-review";
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const CAPS: ModuleCapabilities = {
@@ -38,6 +42,16 @@ const ROW: TrialTrace = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("offers Analyze only for an owned completed API trial", () => {
+  expect(
+    shouldOfferTrialAnalysis(true, { ...BASE_TRANSCRIPT, canAnalyze: true }),
+  ).toBe(true);
+  expect(
+    shouldOfferTrialAnalysis(true, { ...BASE_TRANSCRIPT, canAnalyze: false }),
+  ).toBe(false);
+  expect(shouldOfferTrialAnalysis(false, BASE_TRANSCRIPT)).toBe(false);
+});
 
 it("offers Analyze on a completed trial and renders Harbor's report", async () => {
   const fetchMock = vi

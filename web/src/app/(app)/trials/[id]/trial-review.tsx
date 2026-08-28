@@ -54,6 +54,15 @@ import {
 
 const TRAJECTORY = "agent/trajectory.json";
 
+export function shouldOfferTrialAnalysis(
+  apiTrial: boolean,
+  transcript: Transcript | undefined,
+): transcript is Transcript {
+  return Boolean(
+    apiTrial && transcript?.status === "complete" && transcript.canAnalyze !== false,
+  );
+}
+
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
@@ -134,7 +143,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
         {transcript ? <Chip tone="model">{transcript.model}</Chip> : null}
         {transcript ? <Chip tone="cost">{formatUsd(transcript.costUsd)}</Chip> : null}
         <div className="flex-1" />
-        {apiTrial && transcript?.status === "complete" ? (
+        {shouldOfferTrialAnalysis(apiTrial, transcript) ? (
           <TrialAnalysisControl
             trialId={trialId}
             devUserId={identity.userId}

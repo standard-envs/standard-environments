@@ -162,6 +162,45 @@ describe("gateChecks", () => {
     ]);
   });
 
+  it("keeps failure detail on server-owned rung lifecycle", () => {
+    const checks = byId(
+      wire({
+        nop_reward: 0.5,
+        nop_exceptions: 0,
+        oracle_reward: null,
+        oracle_exceptions: 1,
+        gate_error: "verifier_failed",
+        rungs: [
+          { rung: "nop", status: "fail", job_id: crypto.randomUUID(), trial_id: null },
+          {
+            rung: "oracle",
+            status: "void",
+            job_id: crypto.randomUUID(),
+            trial_id: null,
+          },
+          { rung: "check", status: "not_run", job_id: null, trial_id: null },
+        ],
+      }),
+    );
+
+    expect(checks.nop.detail).toBe("scored 0.5");
+    expect(checks.oracle.detail).toBe(gateErrorLabel("verifier_failed"));
+  });
+
+  it("offers no rung while a server-owned ladder is active", () => {
+    const offered = gateChecks(
+      wire({
+        rungs: [
+          { rung: "nop", status: "pending", job_id: crypto.randomUUID(), trial_id: null },
+          { rung: "oracle", status: "not_run", job_id: null, trial_id: null },
+          { rung: "check", status: "not_run", job_id: null, trial_id: null },
+        ],
+      }),
+    ).filter((check) => check.offerable);
+
+    expect(offered).toEqual([]);
+  });
+
   it("never offers the worker-chained check rung as independently runnable", () => {
     const checks = byId(
       wire({

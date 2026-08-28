@@ -565,6 +565,8 @@ export interface Transcript {
   readonly model: string;
   readonly modelProvider: string | null;
   readonly status: TrialStatus;
+  /** False for a redacted public benchmark trial that this viewer does not own. */
+  readonly canAnalyze?: boolean;
   readonly startedAt: string;
   readonly durationMs: number;
   /** Null on subscription-billed runs: there is no metered cost to report. */

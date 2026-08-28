@@ -885,7 +885,20 @@ function rungCheck(
   running: boolean,
 ): GateCheck {
   const recorded = recordedRungCheck(id, label, gate);
-  if (recorded) return recorded;
+  if (recorded) {
+    if (recorded.status === "void") {
+      return {
+        ...recorded,
+        detail:
+          gateErrorLabel(gate?.gate_error ?? null) ??
+          "the rung produced no trustworthy score",
+      };
+    }
+    if (recorded.status === "fail" && reward !== null && reward !== undefined) {
+      return { ...recorded, detail: `scored ${reward}` };
+    }
+    return recorded;
+  }
   if (!gate || (reward === null && exceptions === null)) {
     return {
       id,
@@ -925,6 +938,9 @@ function recordedRungCheck(
 ): GateCheck | null {
   const recorded = gate?.rungs.find((rung) => rung.rung === id);
   if (!recorded) return null;
+  const ladderActive = gate?.rungs.some(
+    (rung) => rung.status === "pending" || rung.status === "running",
+  );
   return {
     id,
     label,
@@ -933,7 +949,8 @@ function recordedRungCheck(
     // The check rung is chained by the worker after oracle; it has no
     // independent launch endpoint. Offering it here made "Run check" restart
     // the whole ladder while implying a narrower action.
-    offerable: id !== "check" && recorded.status === "not_run",
+    offerable:
+      id !== "check" && recorded.status === "not_run" && !ladderActive,
     ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
   };
 }
