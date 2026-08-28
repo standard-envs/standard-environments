@@ -1765,6 +1765,18 @@ def test_exactly_one_alembic_head() -> None:
     )
 
 
+def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from ge_api.db.schema_revision import ALEMBIC_HEAD
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+
+    assert ScriptDirectory.from_config(config).get_heads() == [ALEMBIC_HEAD]
+
+
 def test_canonical_dataset_migration_descends_from_ratified_head() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory

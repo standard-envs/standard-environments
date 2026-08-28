@@ -97,6 +97,12 @@ from ge_worker.image_build import (
     process_image_build,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.schema_gate import (
+    WorkerFailFast,
+    WorkerRestartRequired,
+    assert_database_schema_current,
+    is_schema_programming_error,
+)
 from ge_worker.settings import WorkerSettings
 from ge_worker.trial_watcher import TrialWatcher
 
@@ -1155,11 +1161,15 @@ class JobService:
             )
             terminal_scrub = await self._live_preview_scrubber(session, job)
         except Exception as exc:  # noqa: BLE001 -- never publish without exact scrub
-            logger.exception("credential scrubber resolution failed for %s", job.job_id)
+            if not is_schema_programming_error(exc):
+                logger.exception(
+                    "credential scrubber resolution failed for %s", job.job_id
+                )
             return await self._retry_after_terminal_error(
                 session,
                 job,
                 f"credential scrubber resolution failed: {type(exc).__name__}: {exc}",
+                cause=exc,
             )
 
         try:
@@ -1189,9 +1199,12 @@ class JobService:
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("ingest failed for job %s", job.job_id)
+            if not is_schema_programming_error(exc):
+                logger.exception("ingest failed for job %s", job.job_id)
             error = f"ingest failed: {type(exc).__name__}: {exc}"
-            return await self._retry_after_terminal_error(session, job, error)
+            return await self._retry_after_terminal_error(
+                session, job, error, cause=exc
+            )
 
         if job.kind == GATE_KIND and current.status is not RunStatus.CANCELLED:
             try:
@@ -1203,11 +1216,13 @@ class JobService:
                     meter=self._services.meter,
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
-                logger.exception("gate bookkeeping failed for job %s", job.job_id)
+                if not is_schema_programming_error(exc):
+                    logger.exception("gate bookkeeping failed for job %s", job.job_id)
                 return await self._retry_after_terminal_error(
                     session,
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
+                    cause=exc,
                 )
 
         try:
@@ -1218,11 +1233,13 @@ class JobService:
                 prior_reconciled_trial_ids=prior_reconciled_trial_ids,
             )
         except Exception as exc:  # noqa: BLE001 -- retry terminal reconciliation
-            logger.exception("model usage reconciliation failed for %s", job.job_id)
+            if not is_schema_programming_error(exc):
+                logger.exception("model usage reconciliation failed for %s", job.job_id)
             return await self._retry_after_terminal_error(
                 session,
                 job,
                 f"model usage reconciliation failed: {type(exc).__name__}: {exc}",
+                cause=exc,
             )
 
         await self._reconcile_terminal_previews(
@@ -1378,7 +1395,12 @@ class JobService:
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
     async def _retry_after_terminal_error(
-        self, session: AsyncSession, job: JobSubmission, error: str
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        error: str,
+        *,
+        cause: BaseException | None = None,
     ) -> PollOutcome:
         """Rollback partial ingest and reacquire the exact terminal lease."""
         job_id = job.job_id
@@ -1393,6 +1415,11 @@ class JobService:
         )
         if claimed is None:
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
+        if cause is not None and is_schema_programming_error(cause):
+            await store.park_terminalization(session, claimed, error=error)
+            await session.commit()
+            await assert_database_schema_current(self._sessionmaker)
+            raise WorkerRestartRequired(error)
         return await self._retry_terminalization(session, claimed, error)
 
     async def _finalize_terminalization_failure(
@@ -1892,6 +1919,8 @@ class JobService:
         while not stop.is_set():
             try:
                 await self.tick()
+            except WorkerFailFast:
+                raise
             except Exception:  # noqa: BLE001 -- the loop must outlive one bad tick
                 logger.exception("worker tick failed; continuing")
             try:

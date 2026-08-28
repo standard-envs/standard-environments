@@ -17,6 +17,7 @@ import signal
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_core.adapters.factory import build_services
+from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
 from ge_worker.settings import get_worker_settings
 from ge_worker.verifier_parity import assert_verifier_parity
@@ -31,12 +32,15 @@ async def run() -> None:
         format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
     )
 
+    sessionmaker = get_sessionmaker()
+    await assert_database_schema_current(sessionmaker)
+
     # Before the loop, not inside it: a judge the platform accepts and the
     # verifier cannot run costs a whole trajectory before anything notices
     # (job 3990fc52). Raising here means the worker never claims that job.
     await assert_verifier_parity(settings.verifier_image)
 
-    service = JobService(get_sessionmaker(), build_services(), settings)
+    service = JobService(sessionmaker, build_services(), settings)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -52,7 +56,11 @@ async def run() -> None:
 
 
 def main() -> None:
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    except WorkerFailFast as exc:
+        logger.critical("worker refused to poll: %s", exc)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

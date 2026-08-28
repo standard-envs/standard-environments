@@ -481,6 +481,21 @@ async def nack(
     await session.flush()
 
 
+async def park_terminalization(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    error: str,
+) -> None:
+    """Release completed work after a non-retryable bookkeeping fault."""
+    _require_lease(job)
+    job.terminalization_attempts += 1
+    job.last_error = error
+    job.lease_token = None
+    job.lease_expires_at = None
+    await session.flush()
+
+
 async def adopt_running(
     session: AsyncSession,
     *,
