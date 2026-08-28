@@ -13,10 +13,16 @@ production bundle to a container's filesystem and lose it on the next deploy.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+import google.cloud.storage as storage
+from google.oauth2 import service_account
 
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+from ge_core.adapters.gcp_batch_runner import GcpBatchClients, GcpBatchRunner
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -27,11 +33,13 @@ from ge_core.config import (
     IdentityBackend,
     MeterBackend,
     QueueBackend,
+    RunnerEnvironment,
     SecretsBackend,
     Settings,
     StorageBackend,
     get_settings,
 )
+from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.ports.identity import IdentityProvider
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
@@ -84,6 +92,64 @@ def build_job_runner(settings: Settings) -> JobRunner:
         settings.runner_work_dir,
         harbor_bin=settings.runner.harbor_bin,
         environment=settings.runner.environment.value,
+        n_concurrent_trials=settings.runner.n_concurrent_trials,
+    )
+
+
+def build_gcp_batch_runner(
+    settings: Settings, secrets: SecretStore
+) -> GcpBatchRunner | None:
+    """The `gcpbatch` lane, or None when the estate names are not configured.
+
+    Google clients are built lazily on first use from the platform worker
+    credential in the vault, so constructing `Services` stays credential-free.
+    """
+    batch = settings.gcpbatch
+    if batch.missing():
+        return None
+    assert batch.project and batch.region and batch.bucket
+    project, region, bucket = batch.project, batch.region, batch.bucket
+    task_cas = (
+        CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
+        if settings.storage.backend is StorageBackend.GCS
+        and settings.storage.bucket
+        and settings.storage.project
+        else None
+    )
+    ref = batch.worker_credential_ref
+    assert ref is not None
+
+    async def clients() -> GcpBatchClients:
+        from ge_core.gcp_batch.client import GoogleBatchClient, GoogleSecretClient
+        from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+        info = json.loads(await secrets.get(ref))
+        credentials = service_account.Credentials.from_service_account_info(
+            info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
+        )
+        return GcpBatchClients(
+            batch=GoogleBatchClient(
+                project=project, region=region, credentials_info=info
+            ),
+            secrets=GoogleSecretClient(project=project, credentials_info=info),
+            named=GcsNamedObjectStore(
+                bucket,
+                project=project,
+                client=storage.Client(credentials=credentials, project=project),
+            ),
+            batch_cas=GcsStorage(
+                bucket,
+                project=project,
+                client=storage.Client(credentials=credentials, project=project),
+                credentials=credentials,
+            ),
+        )
+
+    return GcpBatchRunner(
+        settings.runner_work_dir / "gcpbatch",
+        settings=batch,
+        task_cas=task_cas,
+        clients=clients,
         n_concurrent_trials=settings.runner.n_concurrent_trials,
     )
 
@@ -148,11 +214,26 @@ class Services:
     meter: CostMeter
     secrets: SecretStore
     model_gateway: ModelGateway
+    #: Per-environment runners beyond the default (`gcpbatch` today). A job
+    #: whose environment has no row here and is not the default is refused at
+    #: claim time with the environment named -- never silently run locally.
+    runners: Mapping[str, JobRunner] = field(default_factory=dict)
+
+    def runner_for(self, environment: str) -> JobRunner | None:
+        if environment in self.runners:
+            return self.runners[environment]
+        if environment == self.settings.runner.environment.value:
+            return self.runner
+        return None
 
 
 def build_services(settings: Settings | None = None) -> Services:
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
+    runners: dict[str, JobRunner] = {}
+    gcpbatch = build_gcp_batch_runner(resolved, secrets)
+    if gcpbatch is not None:
+        runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
     return Services(
         settings=resolved,
         storage=build_object_storage(resolved),
@@ -162,12 +243,14 @@ def build_services(settings: Settings | None = None) -> Services:
         meter=build_cost_meter(resolved),
         secrets=secrets,
         model_gateway=build_model_gateway(resolved, secrets),
+        runners=runners,
     )
 
 
 __all__ = [
     "Services",
     "build_cost_meter",
+    "build_gcp_batch_runner",
     "build_identity_provider",
     "build_job_queue",
     "build_job_runner",

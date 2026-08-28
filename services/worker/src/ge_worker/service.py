@@ -45,6 +45,7 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     Job,
+    JobProviderPhase,
     JobSubmission,
     Trial,
     UserCredential,
@@ -91,7 +92,13 @@ from ge_core.ports.model_gateway import (
     ReplayDisposition,
     UsageDisposition,
 )
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import (
+    JobRunner,
+    JobSpec,
+    RunHandle,
+    RunStatus,
+    RuntimeState,
+)
 from ge_core.ports.secrets import SecretNotFound
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
@@ -219,6 +226,44 @@ def _route_target_for_trial(
     return None
 
 
+def apply_provider_metadata(job: JobSubmission, metadata: dict[str, Any]) -> None:
+    """Persist a remote lane's per-phase report as `job_provider_phases` rows."""
+    artifact_ref = metadata.get("artifact_ref")
+    if isinstance(artifact_ref, str):
+        job.artifact_ref = artifact_ref
+    provider = str(metadata.get("provider") or job.environment)
+    existing = {row.phase: row for row in job.provider_phases}
+    for phase, record in (metadata.get("phases") or {}).items():
+        if not isinstance(record, dict) or not record.get("job_name"):
+            continue
+        row = existing.get(phase)
+        if row is None:
+            row = JobProviderPhase(phase=phase, provider=provider)
+            job.provider_phases.append(row)
+        row.provider = provider
+        row.external_job_name = str(record["job_name"])
+        row.external_uid = record.get("uid")
+        row.state = record.get("state")
+        row.machine_type = metadata.get("machine_type")
+        for name in ("created_at", "scheduled_at", "running_at", "ended_at"):
+            raw = record.get(name)
+            setattr(row, name, datetime.fromisoformat(raw) if raw else None)
+        row.harbor_status = record.get("harbor_status")
+        row.harbor_exit_code = record.get("harbor_exit_code")
+        row.output_digest = record.get("output_digest")
+
+
+class UnservedEnvironment(RuntimeError):
+    """No runner on this worker serves the job's environment."""
+
+    def __init__(self, environment: str) -> None:
+        super().__init__(
+            f"no runner for environment {environment!r} on this worker; "
+            "configure GE_GCPBATCH__* or route the job elsewhere"
+        )
+        self.environment = environment
+
+
 class ConflictingModelUsageReplay(ValueError):
     def __init__(self, result: ReconciliationResult) -> None:
         self.result = result
@@ -250,6 +295,7 @@ class JobService:
         self._services = services
         self._settings = settings
         self._trial_watcher = trial_watcher or TrialWatcher()
+        self._last_reconcile_at: float | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -292,6 +338,78 @@ class JobService:
         )
 
     # -- run -------------------------------------------------------------
+
+    def _served_environments(self) -> list[str]:
+        """Lanes this worker claims: its default plus every registered runner."""
+        served = [self._services.settings.runner.environment.value]
+        served.extend(name for name in self._services.runners if name not in served)
+        return served
+
+    async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
+        """Sweep every registered remote lane on its interval (121)."""
+        interval = self._settings.reconcile_interval_seconds
+        if interval <= 0 or not self._services.runners:
+            return
+        now = time.monotonic()
+        if (
+            self._last_reconcile_at is not None
+            and now - self._last_reconcile_at < interval
+        ):
+            return
+        self._last_reconcile_at = now
+        for environment, runner in self._services.runners.items():
+            reconcile = getattr(runner, "reconcile", None)
+            if reconcile is None:
+                continue
+            active = await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.environment == environment,
+                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                )
+            )
+            try:
+                report = await reconcile(list(active))
+            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+                logger.exception("reconcile failed for lane %s", environment)
+                continue
+            if report.deleted_jobs or report.deleted_secrets:
+                logger.info(
+                    "reconciled lane %s: deleted jobs=%s secrets=%s",
+                    environment,
+                    report.deleted_jobs,
+                    report.deleted_secrets,
+                )
+
+    def _record_provider_metadata(self, job: JobSubmission) -> None:
+        """Persist what a remote lane knows about the run that the tree does not."""
+        describe = self._runner_attr(job, "provider_metadata")
+        if describe is None:
+            return
+        try:
+            metadata = describe(job.job_id)
+        except Exception:  # noqa: BLE001 -- metadata must not fail a finished job
+            logger.warning("provider metadata unavailable for %s", job.job_id)
+            return
+        if isinstance(metadata, dict):
+            apply_provider_metadata(job, metadata)
+
+    def _runner_attr(self, job: JobSubmission, name: str) -> Any:
+        """An optional runner method for this job, or None when unserved."""
+        try:
+            return getattr(self._runner_for(job), name, None)
+        except UnservedEnvironment:
+            return None
+
+    def _runner_for(self, job: JobSubmission) -> JobRunner:
+        """The runner registered for this job's environment.
+
+        A job whose environment no runner on this worker serves is a
+        configuration fault, never something to run locally by accident.
+        """
+        runner = self._services.runner_for(job.environment)
+        if runner is None:
+            raise UnservedEnvironment(job.environment)
+        return runner
 
     async def _runner_ready(self) -> bool:
         """Probe runtime readiness without claiming or consuming an attempt."""
@@ -398,6 +516,7 @@ class JobService:
             job = await store.claim(
                 session,
                 kinds=self._settings.kinds,
+                environments=self._served_environments(),
                 lease_seconds=self._settings.lease_seconds,
             )
         if job is None:
@@ -540,10 +659,17 @@ class JobService:
             )
             return job
 
+        try:
+            runner = self._runner_for(job)
+        except UnservedEnvironment as exc:
+            await self._nack(session, job, error=str(exc))
+            return job
+
         spec = JobSpec(
             job_id=job.job_id,
             harbor_job_config=job.harbor_job_config,
             environment=job.environment,
+            environment_kwargs=dict(job.environment_kwargs),
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
@@ -559,7 +685,7 @@ class JobService:
         job.credential_source = spec.credential_source
         await session.commit()
         try:
-            handle = await self._services.runner.submit(spec)
+            handle = await runner.submit(spec)
         except EvidenceCleanupIncomplete as exc:
             cleanup = exc.cleanup
             if cleanup.progressed:
@@ -711,7 +837,7 @@ class JobService:
         runners still return ``None`` and therefore retain their prior complete
         cleanup semantics.
         """
-        discard = getattr(self._services.runner, "discard_secrets", None)
+        discard = self._runner_attr(job, "discard_secrets")
         if discard is None:
             return EvidenceCleanupResult(complete=True, progressed=False)
         try:
@@ -735,7 +861,7 @@ class JobService:
 
     async def _runtime_state(self, job: JobSubmission) -> RuntimeState | None:
         """Return durable runtime proof, treating probe failure as unknown."""
-        probe = getattr(self._services.runner, "runtime_state", None)
+        probe = self._runner_attr(job, "runtime_state")
         if probe is None:
             return None
         try:
@@ -789,7 +915,7 @@ class JobService:
         self, job: JobSubmission
     ) -> tuple[RunHandle | None, bool]:
         """Return a strictly job-bound persisted handle and invalidity flag."""
-        read_handle = getattr(self._services.runner, "read_handle", None)
+        read_handle = self._runner_attr(job, "read_handle")
         if read_handle is None:
             return None, False
         try:
@@ -861,7 +987,7 @@ class JobService:
             # already paid for: inspect the durable handle and route a real
             # terminal result through the ordinary ingest path.
             try:
-                current = await self._services.runner.status(rehydrated or handle)
+                current = await self._runner_for(job).status(rehydrated or handle)
             except Exception as exc:  # noqa: BLE001 -- retry under the lease
                 logger.exception(
                     "terminal status check failed during cancellation for %s",
@@ -897,7 +1023,7 @@ class JobService:
             runtime_state is None and job.external_ref is not None
         ):
             try:
-                cancelled = await self._services.runner.cancel(handle)
+                cancelled = await self._runner_for(job).cancel(handle)
             except Exception as exc:  # noqa: BLE001 -- retry under the lease
                 logger.exception("cancellation failed for job %s", job.job_id)
                 await store.heartbeat(
@@ -1180,7 +1306,7 @@ class JobService:
             )
 
         try:
-            result = await self._services.runner.collect(handle)
+            result = await self._runner_for(job).collect(handle)
             resolve_task_by_digest = True
             if job.kind == GATE_KIND:
                 gate_run = await session.get(ValidityGateRun, job.job_id)
@@ -1281,6 +1407,8 @@ class JobService:
             }[current.status],
             scrub=terminal_scrub or _reject_untrusted_artifact,
         )
+
+        self._record_provider_metadata(job)
 
         # Receipt publication and relational replacement must be durable before
         # irreversible cleanup begins. A crash after this boundary re-enters
@@ -1659,7 +1787,7 @@ class JobService:
             )
         else:
             try:
-                current = await self._services.runner.status(handle)
+                current = await self._runner_for(job).status(handle)
             except Exception as exc:  # noqa: BLE001
                 logger.exception("status check failed for job %s", job.job_id)
                 return PollOutcome(
@@ -1851,6 +1979,7 @@ class JobService:
                     claimed = await store.claim(
                         session,
                         kinds=claim_kinds,
+                        environments=self._served_environments(),
                         lease_seconds=self._settings.lease_seconds,
                     )
                     if claimed is None:
@@ -1914,6 +2043,8 @@ class JobService:
                         *(task for _, task in heartbeat_guards.values()),
                         return_exceptions=True,
                     )
+
+            await self._maybe_reconcile_remote_lanes(session)
 
             # Include the jobs launched above, while retaining adoption of
             # durable RUNNING rows from before this worker/tick.

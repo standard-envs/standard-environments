@@ -1,0 +1,52 @@
+# The GCP Batch runner image (ticket 121): what the Batch VM's container runs.
+#
+# It carries ge-core, the exactly pinned Harbor fork, and a Docker CLI +
+# Compose plugin; the VM's daemon is reached over the mounted socket, so
+# Harbor's docker provider runs on the VM exactly as it does on a worker.
+# Nothing here resolves the private fork: the build script stages wheels and
+# a locked requirements file (`scripts/build_batch_runner_image.py`).
+
+FROM python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
+
+ARG DOCKER_CLI_VERSION=29.7.2
+ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
+ARG COMPOSE_VERSION=v5.5.0
+ARG COMPOSE_SHA256=c57ab918abd5b05ca7e7d0f275875dd1330a695074f309dc9eab1b49efafcd4b
+ARG GE_CORE_WHEEL
+ARG HARBOR_WHEEL
+ARG REWARDKIT_WHEEL
+ARG HARBOR_COMMIT
+
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ca-certificates curl git \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    curl -fsSL -o /tmp/docker.tgz \
+      "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"; \
+    echo "${DOCKER_CLI_SHA256}  /tmp/docker.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/docker.tgz -C /tmp docker/docker; \
+    install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
+    rm -rf /tmp/docker /tmp/docker.tgz; \
+    mkdir -p /usr/local/lib/docker/cli-plugins; \
+    curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+      "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64"; \
+    echo "${COMPOSE_SHA256}  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c -; \
+    chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose; \
+    docker --version; docker compose version
+
+COPY .ge-data/batch-runner-stage /stage
+RUN set -eux; \
+    pip install --no-cache-dir --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --no-deps \
+      "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}" "/stage/${GE_CORE_WHEEL}"; \
+    rm -rf /stage; \
+    harbor --version; \
+    python -c "import ge_core.gcp_batch.runner, harbor; print('runner import ok')"
+
+LABEL org.opencontainers.image.title="ge-batch-runner" \
+      ge.harbor.commit="${HARBOR_COMMIT}"
+
+RUN mkdir -p /work
+WORKDIR /work
+ENTRYPOINT ["python", "-m", "ge_core.gcp_batch.runner"]

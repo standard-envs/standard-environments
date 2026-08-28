@@ -47,7 +47,12 @@ class _PinnedTrialBytes(NamedTuple):
 #: No document was pinned, so no topology was declared.
 _NO_PINNED_BYTES = _PinnedTrialBytes(None, None)
 
-EvidenceAuthority = Literal["host_attested", "legacy_unverified", "absent", "invalid"]
+#: `batch_attested` is granted only by `ge_core.harbor.batch_evidence`, never
+#: by this module: a Batch run is a claim about a tree that came back over the
+#: wire, not about a process this host watched (121).
+EvidenceAuthority = Literal[
+    "host_attested", "batch_attested", "legacy_unverified", "absent", "invalid"
+]
 EvidenceInvalidReason = Literal[
     "agent_session_absence_unproven",
     "verifier_session_absence_unproven",
@@ -68,6 +73,13 @@ EvidenceInvalidReason = Literal[
     "receipt_temp_conflict",
     "receipt_payload_conflict",
     "receipt_state_conflict",
+    "batch_handle_missing",
+    "batch_phase_not_succeeded",
+    "batch_output_digest_mismatch",
+    "batch_shim_state_missing",
+    "batch_source_trial_mismatch",
+    "batch_task_digest_mismatch",
+    "batch_grader_incomplete",
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason

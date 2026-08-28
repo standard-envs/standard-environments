@@ -1,0 +1,322 @@
+"""Thin, typed edges over the Google clients the Batch lane touches.
+
+Protocols so the adapter is testable with in-memory fakes; the Google
+implementations are the only code that imports the SDKs. Every call is
+wrapped in `asyncio.to_thread` because the SDK clients are synchronous.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Protocol, runtime_checkable
+
+from google.api_core.exceptions import AlreadyExists, NotFound
+from google.cloud import batch_v1, secretmanager
+from google.oauth2 import service_account
+
+#: The runner's working root, identical on the VM host and in its container.
+WORK_DIR = "/work"
+
+#: Batch job states as strings, so callers never import the SDK enum.
+QUEUED = "QUEUED"
+SCHEDULED = "SCHEDULED"
+RUNNING = "RUNNING"
+SUCCEEDED = "SUCCEEDED"
+FAILED = "FAILED"
+DELETION_IN_PROGRESS = "DELETION_IN_PROGRESS"
+CANCELLATION_IN_PROGRESS = "CANCELLATION_IN_PROGRESS"
+CANCELLED = "CANCELLED"
+TERMINAL_STATES = frozenset({SUCCEEDED, FAILED, CANCELLED})
+LIVE_STATES = frozenset({QUEUED, SCHEDULED, RUNNING, CANCELLATION_IN_PROGRESS})
+
+
+@dataclass(frozen=True, slots=True)
+class BatchEvent:
+    type: str
+    time: datetime
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class BatchJobView:
+    """What the adapter needs from a Batch job, and nothing else."""
+
+    name: str
+    uid: str
+    state: str
+    labels: dict[str, str] = field(default_factory=dict)
+    create_time: datetime | None = None
+    events: tuple[BatchEvent, ...] = ()
+
+    def last_description(self) -> str | None:
+        return self.events[-1].description if self.events else None
+
+
+@dataclass(frozen=True, slots=True)
+class BatchJobRequest:
+    job_id: str
+    image: str
+    args: Sequence[str]
+    secret_env: dict[str, str]
+    """env name -> Secret Manager version resource name."""
+    plain_env: dict[str, str]
+    instance_template: str
+    service_account: str
+    machine_type: str
+    max_run_seconds: int
+    labels: dict[str, str]
+    network: str | None = None
+    subnetwork: str | None = None
+
+
+class BatchJobExists(Exception):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+class BatchJobMissing(Exception):
+    pass
+
+
+@runtime_checkable
+class BatchClient(Protocol):
+    async def create_job(self, request: BatchJobRequest) -> BatchJobView: ...
+
+    async def get_job(self, name: str) -> BatchJobView: ...
+
+    async def cancel_job(self, name: str) -> None: ...
+
+    async def delete_job(self, name: str) -> None: ...
+
+    async def list_jobs(self, label_filter: str) -> list[BatchJobView]: ...
+
+
+@runtime_checkable
+class SecretClient(Protocol):
+    async def create_secret(
+        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+    ) -> str:
+        """Create `secret_id` holding `payload`; return the version resource name.
+
+        `accessor` is the one service account granted `secretAccessor` on it.
+        Idempotent on an existing secret: adds a new version.
+        """
+        ...
+
+    async def delete_secret(self, secret_id: str) -> None: ...
+
+    async def list_secret_ids(self, prefix: str) -> list[str]: ...
+
+
+def _event(raw: Any) -> BatchEvent:
+    when = raw.event_time
+    stamp = (
+        when.replace(tzinfo=UTC)
+        if isinstance(when, datetime) and when.tzinfo is None
+        else when
+    )
+    return BatchEvent(type=str(raw.type_), time=stamp, description=str(raw.description))
+
+
+def _view(job: Any) -> BatchJobView:
+    state = batch_v1.JobStatus.State(job.status.state).name
+    created = getattr(job, "create_time", None)
+    if isinstance(created, datetime) and created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return BatchJobView(
+        name=str(job.name),
+        uid=str(job.uid),
+        state=state,
+        labels=dict(job.labels),
+        create_time=created if isinstance(created, datetime) else None,
+        events=tuple(_event(e) for e in job.status.status_events),
+    )
+
+
+class GoogleBatchClient:
+    def __init__(
+        self, *, project: str, region: str, credentials_info: dict[str, Any]
+    ) -> None:
+        self._parent = f"projects/{project}/locations/{region}"
+        creds = service_account.Credentials.from_service_account_info(
+            credentials_info,
+            scopes=("https://www.googleapis.com/auth/cloud-platform",),
+        )
+        self._client = batch_v1.BatchServiceClient(credentials=creds)
+
+    def _build(self, request: BatchJobRequest) -> batch_v1.Job:
+        container = batch_v1.Runnable.Container(
+            image_uri=request.image,
+            commands=list(request.args),
+            # The VM's Docker daemon is the Harbor provider; the runner drives
+            # it over the socket and never runs privileged itself. `/work` is
+            # bind-mounted at the same path on host and container because the
+            # daemon resolves Harbor's log-dir bind mounts on the host.
+            volumes=[
+                "/var/run/docker.sock:/var/run/docker.sock",
+                f"{WORK_DIR}:{WORK_DIR}",
+            ],
+        )
+        runnable = batch_v1.Runnable(container=container)
+        environment = batch_v1.Environment(
+            variables=dict(request.plain_env),
+            secret_variables=dict(request.secret_env),
+        )
+        task = batch_v1.TaskSpec(
+            runnables=[runnable],
+            environment=environment,
+            max_run_duration={"seconds": request.max_run_seconds},
+            max_retry_count=0,
+        )
+        group = batch_v1.TaskGroup(task_spec=task, task_count=1, parallelism=1)
+        instance = batch_v1.AllocationPolicy.InstancePolicyOrTemplate(
+            instance_template=request.instance_template
+        )
+        allocation = batch_v1.AllocationPolicy(
+            instances=[instance],
+            service_account=batch_v1.ServiceAccount(email=request.service_account),
+            labels=dict(request.labels),
+        )
+        if request.network and request.subnetwork:
+            allocation.network = batch_v1.AllocationPolicy.NetworkPolicy(
+                network_interfaces=[
+                    batch_v1.AllocationPolicy.NetworkInterface(
+                        network=request.network,
+                        subnetwork=request.subnetwork,
+                        no_external_ip_address=True,
+                    )
+                ]
+            )
+        return batch_v1.Job(
+            task_groups=[group],
+            allocation_policy=allocation,
+            labels=dict(request.labels),
+            logs_policy=batch_v1.LogsPolicy(
+                destination=batch_v1.LogsPolicy.Destination.CLOUD_LOGGING
+            ),
+        )
+
+    async def create_job(self, request: BatchJobRequest) -> BatchJobView:
+        job = self._build(request)
+
+        def _run() -> Any:
+            try:
+                return self._client.create_job(
+                    batch_v1.CreateJobRequest(
+                        parent=self._parent, job_id=request.job_id, job=job
+                    )
+                )
+            except AlreadyExists as exc:
+                raise BatchJobExists(f"{self._parent}/jobs/{request.job_id}") from exc
+
+        return _view(await asyncio.to_thread(_run))
+
+    async def get_job(self, name: str) -> BatchJobView:
+        def _run() -> Any:
+            try:
+                return self._client.get_job(name=name)
+            except NotFound as exc:
+                raise BatchJobMissing(name) from exc
+
+        return _view(await asyncio.to_thread(_run))
+
+    async def cancel_job(self, name: str) -> None:
+        def _run() -> None:
+            try:
+                self._client.cancel_job(name=name)
+            except NotFound as exc:
+                raise BatchJobMissing(name) from exc
+
+        await asyncio.to_thread(_run)
+
+    async def delete_job(self, name: str) -> None:
+        def _run() -> None:
+            try:
+                self._client.delete_job(name=name)
+            except NotFound:
+                return
+
+        await asyncio.to_thread(_run)
+
+    async def list_jobs(self, label_filter: str) -> list[BatchJobView]:
+        def _run() -> list[BatchJobView]:
+            request = batch_v1.ListJobsRequest(parent=self._parent, filter=label_filter)
+            return [_view(job) for job in self._client.list_jobs(request=request)]
+
+        return await asyncio.to_thread(_run)
+
+
+class GoogleSecretClient:
+    def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
+        self._project = project
+        creds = service_account.Credentials.from_service_account_info(
+            credentials_info,
+            scopes=("https://www.googleapis.com/auth/cloud-platform",),
+        )
+        self._client = secretmanager.SecretManagerServiceClient(credentials=creds)
+
+    async def create_secret(
+        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+    ) -> str:
+        parent = f"projects/{self._project}"
+        name = f"{parent}/secrets/{secret_id}"
+
+        def _run() -> str:
+            with contextlib.suppress(AlreadyExists):
+                self._client.create_secret(
+                    parent=parent,
+                    secret_id=secret_id,
+                    secret=secretmanager.Secret(
+                        replication=secretmanager.Replication(
+                            automatic=secretmanager.Replication.Automatic()
+                        ),
+                        labels=labels,
+                    ),
+                )
+            policy = self._client.get_iam_policy(request={"resource": name})
+            member = f"serviceAccount:{accessor}"
+            role = "roles/secretmanager.secretAccessor"
+            binding = next((b for b in policy.bindings if b.role == role), None)
+            if binding is None:
+                policy.bindings.add(role=role, members=[member])
+                self._client.set_iam_policy(
+                    request={"resource": name, "policy": policy}
+                )
+            elif member not in binding.members:
+                binding.members.append(member)
+                self._client.set_iam_policy(
+                    request={"resource": name, "policy": policy}
+                )
+            version = self._client.add_secret_version(
+                parent=name, payload=secretmanager.SecretPayload(data=payload)
+            )
+            return str(version.name)
+
+        return await asyncio.to_thread(_run)
+
+    async def delete_secret(self, secret_id: str) -> None:
+        name = f"projects/{self._project}/secrets/{secret_id}"
+
+        def _run() -> None:
+            try:
+                self._client.delete_secret(name=name)
+            except NotFound:
+                return
+
+        await asyncio.to_thread(_run)
+
+    async def list_secret_ids(self, prefix: str) -> list[str]:
+        def _run() -> list[str]:
+            ids: list[str] = []
+            for secret in self._client.list_secrets(parent=f"projects/{self._project}"):
+                secret_id = str(secret.name).rsplit("/", 1)[-1]
+                if secret_id.startswith(prefix):
+                    ids.append(secret_id)
+            return ids
+
+        return await asyncio.to_thread(_run)

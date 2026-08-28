@@ -1,0 +1,221 @@
+"""Build and push the GCP Batch runner image, pinned by digest (ticket 121).
+
+Stages three wheels into the build context -- `harbor` and `harbor-rewardkit`
+from the exactly pinned private fork commit, `ge-core` from this checkout --
+plus a `requirements.txt` exported from `uv.lock` for everything else. The
+Dockerfile installs the requirements, then the wheels with `--no-deps`, so no
+version is named twice (the 138.D lesson). Prints the pushed digest reference
+to put in `GE_GCPBATCH__RUNNER_IMAGE`.
+
+    uv run python scripts/build_batch_runner_image.py --registry <host>/<proj>/ge
+    uv run python scripts/build_batch_runner_image.py --print
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from ge_core.harbor.pin import HarborPin
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GE_CORE = REPO_ROOT / "packages" / "ge-core"
+DOCKERFILE = REPO_ROOT / "images" / "batch-runner" / "Dockerfile"
+STAGE_DIR = REPO_ROOT / ".ge-data" / "batch-runner-stage"
+DEFAULT_IMAGE_VERSION = "0.1.0"
+DEFAULT_REPOSITORY = "batch-runner"
+
+
+class PinMismatch(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class BuildInputs:
+    harbor_url: str
+    harbor_commit: str
+    harbor_wheel: str
+    rewardkit_wheel: str
+    ge_core_wheel: str
+    tag: str
+
+    def build_args(self) -> dict[str, str]:
+        return {
+            "HARBOR_WHEEL": self.harbor_wheel,
+            "REWARDKIT_WHEEL": self.rewardkit_wheel,
+            "GE_CORE_WHEEL": self.ge_core_wheel,
+            "HARBOR_COMMIT": self.harbor_commit,
+        }
+
+    def docker_command(self, *, push: bool) -> list[str]:
+        command = [
+            "docker",
+            "buildx",
+            "build",
+            "--platform",
+            "linux/amd64",
+            "-t",
+            self.tag,
+            "-f",
+            str(DOCKERFILE),
+        ]
+        for name, value in self.build_args().items():
+            command += ["--build-arg", f"{name}={value}"]
+        command.append("--push" if push else "--load")
+        command.append(str(REPO_ROOT))
+        return command
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def declared_harbor_spec() -> str:
+    import tomllib
+
+    data = tomllib.loads((GE_CORE / "pyproject.toml").read_text())
+    for spec in data["project"]["dependencies"]:
+        if spec.split("@", 1)[0].strip() == "harbor":
+            return spec
+    raise PinMismatch("ge-core declares no harbor dependency")
+
+
+def stage(stage_dir: Path = STAGE_DIR) -> BuildInputs:
+    pin = HarborPin.parse(declared_harbor_spec(), distribution="harbor")
+    if pin.kind != "git" or pin.commit is None or pin.url is None:
+        raise PinMismatch(f"harbor is pinned as {pin.identity}, not a fork commit")
+    if shutil.which("git") is None or shutil.which("uv") is None:
+        raise PinMismatch("git and uv must be on PATH")
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True)
+
+    with tempfile.TemporaryDirectory(prefix="ge-harbor-") as scratch:
+        checkout = Path(scratch) / "fork"
+        _git(
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--filter=blob:none",
+            pin.url,
+            str(checkout),
+        )
+        _git(
+            "-C",
+            str(checkout),
+            "fetch",
+            "--quiet",
+            "--depth",
+            "1",
+            "origin",
+            pin.commit,
+        )
+        _git("-C", str(checkout), "checkout", "--quiet", pin.commit)
+        head = _git("-C", str(checkout), "rev-parse", "HEAD").strip().lower()
+        if head != pin.commit:
+            raise PinMismatch(f"{pin.url} resolved to {head}, not {pin.commit}")
+        for source in (checkout, checkout / "packages" / "rewardkit"):
+            subprocess.run(
+                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage_dir)],
+                cwd=source,
+                check=True,
+            )
+    subprocess.run(
+        ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage_dir)],
+        cwd=GE_CORE,
+        check=True,
+    )
+    requirements = subprocess.run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--no-hashes",
+            "--no-dev",
+            "--package",
+            "ge-core",
+            "--no-emit-project",
+            "--no-emit-package",
+            "harbor",
+            "--no-emit-package",
+            "harbor-rewardkit",
+        ],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    (stage_dir / "requirements.txt").write_text(requirements)
+
+    wheels = {w.name.split("-", 1)[0]: w.name for w in stage_dir.glob("*.whl")}
+    try:
+        return BuildInputs(
+            harbor_url=pin.url,
+            harbor_commit=pin.commit,
+            harbor_wheel=wheels["harbor"],
+            rewardkit_wheel=wheels["harbor_rewardkit"],
+            ge_core_wheel=wheels["ge_core"],
+            tag="",
+        )
+    except KeyError as exc:
+        raise PinMismatch(f"staged wheels {sorted(wheels)} lack {exc}") from exc
+
+
+def pushed_digest(tag: str) -> str:
+    out = subprocess.run(
+        [
+            "docker",
+            "buildx",
+            "imagetools",
+            "inspect",
+            "--format",
+            "{{json .Manifest}}",
+            tag,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    digest = json.loads(out)["digest"]
+    repository = tag.rsplit(":", 1)[0]
+    return f"{repository}@{digest}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--registry", default=None, help="<host>/<project>/<repo>")
+    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
+    parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
+    parser.add_argument("--print", dest="print_only", action="store_true")
+    parser.add_argument("--no-push", action="store_true")
+    args = parser.parse_args(argv)
+
+    prefix = f"{args.registry}/" if args.registry else ""
+    tag = f"{prefix}{args.repository}:{args.image_version}"
+    if args.print_only:
+        print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
+        return 0
+    inputs = stage()
+    inputs = BuildInputs(**{**inputs.__dict__, "tag": tag})
+    command = inputs.docker_command(push=not args.no_push)
+    print(shlex.join(command), flush=True)
+    status = subprocess.call(command)
+    if status != 0:
+        return status
+    if not args.no_push:
+        reference = pushed_digest(tag)
+        print(f"GE_GCPBATCH__RUNNER_IMAGE={reference}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

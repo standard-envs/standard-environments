@@ -28,7 +28,7 @@ pretending otherwise.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -104,12 +104,14 @@ async def claim(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     lease_seconds: int = 300,
 ) -> JobSubmission | None:
     """Lease the next available job, or None.
 
     Oldest-available first, so a job that has been waiting cannot be starved by
-    a steady arrival of new ones.
+    a steady arrival of new ones. `environments` names the execution lanes this
+    worker serves; a job for another lane is left for the worker that has it.
     """
     while True:
         now = datetime.now(UTC)
@@ -121,6 +123,8 @@ async def claim(
         ]
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
+        if environments is not None:
+            conditions.append(JobSubmission.environment.in_(list(environments)))
 
         candidate = await session.scalar(
             sa.select(JobSubmission)

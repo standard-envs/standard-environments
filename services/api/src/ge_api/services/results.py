@@ -72,6 +72,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.harbor.batch_evidence import batch_job_dir, inspect_batch_runs
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
@@ -138,6 +139,13 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "result_identity_mismatch",
         "lock_identity_mismatch",
         "harbor_job_identity_mismatch",
+        "batch_handle_missing",
+        "batch_phase_not_succeeded",
+        "batch_output_digest_mismatch",
+        "batch_shim_state_missing",
+        "batch_source_trial_mismatch",
+        "batch_task_digest_mismatch",
+        "batch_grader_incomplete",
         "platform_job_identity_mismatch",
         "output_identity_mismatch",
         "child_exit_unproven",
@@ -294,7 +302,14 @@ def _read_trial_results(
         parsed.append((result_path, payload, _uuid(payload.get("id"))))
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
-    if _publish_receipt and expected_platform_job_id is not None:
+    if batch_job_dir(root) is not None:
+        # A GCP Batch tree (121): its own conjunction, never the local one.
+        evidence_by_trial_id = inspect_batch_runs(
+            root,
+            expected_platform_job_id=expected_platform_job_id,
+            trial_ids=trial_ids,
+        )
+    elif _publish_receipt and expected_platform_job_id is not None:
         evidence_by_trial_id = reconcile_completed_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,
@@ -753,13 +768,13 @@ async def ingest_job_result(
 
 def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     """Return the closed set of authority states ingest is allowed to persist."""
-    if evidence.authority == "host_attested":
+    if evidence.authority in ("host_attested", "batch_attested"):
         # Attestation is the absence of any refusal, so a reason alongside it is
         # a contradiction rather than extra detail: quarantine the trial instead
         # of persisting a trusted authority nobody can account for.
         if evidence.reason is not None:
             raise ValueError("unsupported attested evidence reason")
-        return {_EVIDENCE_AUTHORITY: "host_attested"}
+        return {_EVIDENCE_AUTHORITY: evidence.authority}
     if evidence.authority == "absent":
         if evidence.reason != "trial_cancelled":
             raise ValueError("unsupported absent evidence reason")
@@ -965,7 +980,11 @@ async def ingest_trial_result(
     # what makes the END-hashed sidecars believable. Keep this guard at ingestion
     # as well as the filesystem reader so a typed internal candidate cannot
     # accidentally carry sidecars across the authority boundary.
-    sidecars_allowed = evidence.authority in ("host_attested", "legacy_unverified")
+    sidecars_allowed = evidence.authority in (
+        "host_attested",
+        "batch_attested",
+        "legacy_unverified",
+    )
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a
         # numeric aggregate, error document, or criterion document behind.

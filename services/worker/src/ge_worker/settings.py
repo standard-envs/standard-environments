@@ -73,6 +73,11 @@ class WorkerSettings(BaseSettings):
     #: against a staged image before the scaffold default moves.
     verifier_image: str = DEFAULT_VERIFIER_IMAGE
 
+    #: How often the remote-lane reconciler sweeps the estate for jobs and
+    #: secrets no live GE job explains (ticket 121). Provider-first, both
+    #: directions; `0` disables it.
+    reconcile_interval_seconds: int = 300
+
     log_level: str = "INFO"
 
 

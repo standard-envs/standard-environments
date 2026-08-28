@@ -1,0 +1,82 @@
+"""The worker claims only the lanes it serves (ticket 121)."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+from ge_api.db.tables.jobs import JobSubmission
+from ge_core.ports.runner import RunStatus
+from ge_worker import store
+from ge_worker.service import apply_provider_metadata
+
+
+async def _enqueue(session, environment: str) -> JobSubmission:
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        status=RunStatus.PENDING,
+        environment=environment,
+        sandbox_project_id="p" if environment == "gcpbatch" else None,
+        sandbox_region="r" if environment == "gcpbatch" else None,
+        harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+        max_attempts=3,
+    )
+    session.add(job)
+    await session.commit()
+    return job
+
+
+async def test_claim_leaves_unserved_lanes_for_another_worker(session, users) -> None:
+    batch = await _enqueue(session, "gcpbatch")
+    local = await _enqueue(session, "docker")
+
+    claimed = await store.claim(session, environments=["docker"])
+    assert claimed is not None and claimed.job_id == local.job_id
+    await session.commit()
+
+    assert await store.claim(session, environments=["docker"]) is None
+    await session.commit()
+
+    claimed = await store.claim(session, environments=["docker", "gcpbatch"])
+    assert claimed is not None and claimed.job_id == batch.job_id
+    assert claimed.environment_kwargs == {"project_id": "p", "region": "r"}
+
+
+async def test_provider_metadata_lands_as_phase_rows(session, users) -> None:
+    job = await _enqueue(session, "gcpbatch")
+    await session.refresh(job, attribute_names=["provider_phases"])
+    apply_provider_metadata(
+        job,
+        {
+            "provider": "gcpbatch",
+            "machine_type": "e2-standard-4",
+            "artifact_ref": "gs://b/jobs/x/",
+            "phases": {
+                "agent": {
+                    "job_name": "projects/p/locations/r/jobs/ge-x-agent",
+                    "uid": "u1",
+                    "state": "SUCCEEDED",
+                    "created_at": "2026-08-28T19:43:19+00:00",
+                    "running_at": "2026-08-28T19:44:32+00:00",
+                    "ended_at": "2026-08-28T19:45:42+00:00",
+                    "harbor_status": "succeeded",
+                    "harbor_exit_code": 0,
+                    "output_digest": "sha256:" + "a" * 64,
+                },
+                "grader": {"job_name": "projects/p/locations/r/jobs/ge-x-grader"},
+            },
+        },
+    )
+    await session.commit()
+    await session.refresh(job, attribute_names=["provider_phases", "artifact_ref"])
+    rows = {row.phase: row for row in job.provider_phases}
+    assert set(rows) == {"agent", "grader"}
+    assert rows["agent"].running_at is not None and rows["agent"].harbor_exit_code == 0
+    assert rows["agent"].machine_type == "e2-standard-4"
+    assert rows["grader"].state is None
+    assert job.artifact_ref == "gs://b/jobs/x/"
+    # Idempotent on replay: the same report updates rather than duplicates.
+    apply_provider_metadata(job, {"phases": {"agent": {"job_name": "n", "state": "X"}}})
+    await session.commit()
+    await session.refresh(job, attribute_names=["provider_phases"])
+    assert len(job.provider_phases) == 2

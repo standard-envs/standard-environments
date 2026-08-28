@@ -1,0 +1,376 @@
+"""The in-VM runner against a directory-backed bucket and a fake `harbor`."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import textwrap
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import bundle_path
+from ge_core.gcp_batch.manifest import (
+    SECRET_ENV_NAME,
+    SOURCE_PATH_PLACEHOLDER,
+    TASK_PATH_SCHEME,
+    BatchPhase,
+    CasLocation,
+    PhaseDone,
+    PhaseManifest,
+    SecretPayload,
+    done_object,
+    manifest_object,
+)
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.gcp_batch.runner import (
+    PhaseSetupError,
+    _load_secret_from_env,
+    resolve_job_config,
+    run_phase,
+)
+from ge_core.models.credential import CredentialMaterial
+from ge_core.models.market import CredentialSource
+from ge_core.ports.runner import RunStatus
+
+TASK_TOML = """schema_version = "1.4"
+
+[task]
+name = "ge/batch-probe"
+version = "1.0.0"
+description = "probe"
+authors = []
+keywords = []
+
+[metadata]
+
+[verifier]
+environment_mode = "separate"
+"""
+
+
+def _fake_harbor(tmp_path: Path, *, exit_code: int = 0) -> Path:
+    """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env."""
+    script = tmp_path / "fake-harbor.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""\
+            import json, os, pathlib, sys, yaml
+            args = sys.argv[1:]
+            config_path = pathlib.Path(args[args.index("-c") + 1])
+            config = yaml.safe_load(config_path.read_text())
+            job_dir = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+            trial = job_dir / "trial-1"
+            (trial / "agent").mkdir(parents=True)
+            (trial / "artifacts").mkdir()
+            trial_id = "00000000-0000-0000-0000-000000000001"
+            (trial / "result.json").write_text(json.dumps({{"id": trial_id}}))
+            lock = {{"environment": {{"docker_image": "example/img:1"}}}}
+            (trial / "lock.json").write_text(json.dumps(lock))
+            result = {{"id": config["job_name"], "config": config}}
+            (job_dir / "result.json").write_text(json.dumps(result))
+            prefixes = ("OPENAI", "ANTHROPIC", "GE_BATCH")
+            seen = {{k: v for k, v in os.environ.items() if k.startswith(prefixes)}}
+            (job_dir / "seen-env.json").write_text(json.dumps(seen))
+            agent_env = (config.get("agents") or [{{}}])[0].get("env") or {{}}
+            (job_dir / "agent-env.json").write_text(json.dumps(sorted(agent_env)))
+            raise SystemExit({exit_code})
+            """
+        )
+    )
+    binary = tmp_path / "harbor"
+    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    binary.chmod(0o755)
+    return binary
+
+
+def _task_bundle(tmp_path: Path) -> Path:
+    bundle = tmp_path / "task"
+    (bundle / "environment").mkdir(parents=True)
+    (bundle / "tests").mkdir()
+    (bundle / "task.toml").write_text(TASK_TOML)
+    (bundle / "instruction.md").write_text("do the thing\n")
+    return bundle
+
+
+async def _stage(
+    tmp_path: Path, *, phase: BatchPhase, source_digest: str | None = None
+) -> tuple[LocalNamedObjectStore, LocalFileStorage, LocalFileStorage, PhaseManifest]:
+    task_cas = LocalFileStorage(tmp_path / "task-cas")
+    batch_cas = LocalFileStorage(tmp_path / "batch-cas")
+    named = LocalNamedObjectStore(tmp_path / "named")
+    stored = await task_cas.put_dir_layered(_task_bundle(tmp_path))
+    config: dict = {
+        "tasks": [{"path": f"{TASK_PATH_SCHEME}{stored.digest}"}],
+        "agents": [{"name": "oracle"}],
+        "n_attempts": 1,
+    }
+    if phase is BatchPhase.AGENT:
+        config["verifier"] = {"disable": True}
+    else:
+        config["source_jobs"] = [
+            {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+        ]
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=phase,
+        harbor_job_config=config,
+        task_archive_digests=[stored.digest],
+        task_cas=CasLocation(bucket="task-cas", project="p"),
+        source_output_digest=source_digest,
+        extra_env={"REWARDKIT_JUDGE": "codex"},
+    )
+    await named.write(
+        manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
+    )
+    return named, batch_cas, task_cas, manifest
+
+
+async def test_agent_phase_runs_harbor_and_reports_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harbor = _fake_harbor(tmp_path)
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    remote = "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "d" * 64
+    manifest = manifest.model_copy(update={"images": {"ge-minimal:0.1.0": remote}})
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    staged: list[dict[str, str]] = []
+    secret = SecretPayload(
+        credential=CredentialMaterial(
+            env={"OPENAI_API_KEY": "sk-byo"}, source=CredentialSource.BYO_API_KEY
+        )
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work",
+        secret=secret,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {"example/img:1": "sha256:abc"},
+        stage=staged.append,
+    )
+    assert staged == [{"ge-minimal:0.1.0": remote}]
+    assert done.status is RunStatus.SUCCEEDED
+    assert done.harbor_exit_code == 0
+    assert done.image_digests == {"example/img:1": "sha256:abc"}
+    persisted = PhaseDone.model_validate_json(
+        await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert persisted == done
+
+    # The whole runner job dir round-trips through the batch CAS.
+    restored = tmp_path / "restored"
+    await batch_cas.materialise_dir(done.output_digest, restored)
+    job_out = restored / "jobs" / str(manifest.job_id)
+    result = json.loads((job_out / "result.json").read_text())
+    assert result["config"]["verifier"]["disable"] is True
+    assert result["config"]["environment"]["type"] == "docker"
+    assert result["config"]["tasks"][0]["path"] == str(
+        bundle_path(tmp_path / "work" / "bundles", manifest.task_archive_digests[0])
+    )
+    # The BYO key reached the agent role through the channel, not the ambient env.
+    assert json.loads((job_out / "agent-env.json").read_text()) == ["OPENAI_API_KEY"]
+    seen = json.loads((job_out / "seen-env.json").read_text())
+    assert "OPENAI_API_KEY" not in seen
+    assert SECRET_ENV_NAME not in seen
+    # No secret material survives in the shipped tree, but the shim's private
+    # state does: it is the receipt the worker re-checks.
+    assert not any(p.name.endswith("-channel.json") for p in restored.rglob("*"))
+    assert not (restored / "secrets").exists()
+    assert any(p.name == "hmac.key" for p in (restored / "evidence").rglob("*"))
+
+
+async def test_grader_phase_materialises_agent_output_as_regrade_source(
+    tmp_path: Path,
+) -> None:
+    harbor = _fake_harbor(tmp_path)
+    # Stage an agent output tree the way the agent phase ships it.
+    named, batch_cas, task_cas, agent_manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    agent_done = await run_phase(
+        job_id=agent_manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work-agent",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    grader_manifest = PhaseManifest(
+        job_id=agent_manifest.job_id,
+        phase=BatchPhase.GRADER,
+        harbor_job_config={
+            "tasks": list(agent_manifest.harbor_job_config["tasks"]),
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+        task_archive_digests=agent_manifest.task_archive_digests,
+        task_cas=agent_manifest.task_cas,
+        source_output_digest=agent_done.output_digest,
+    )
+    await named.write(
+        manifest_object(grader_manifest.job_id, BatchPhase.GRADER),
+        grader_manifest.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=grader_manifest.job_id,
+        phase=BatchPhase.GRADER,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work-grader",
+        # The same per-job payload the agent phase received: the grader must
+        # drop the agent credential rather than fail its launch on it.
+        secret=SecretPayload(
+            credential=CredentialMaterial(
+                env={"OPENAI_API_KEY": "sk-byo"}, source=CredentialSource.BYO_API_KEY
+            ),
+            judge_credential=CredentialMaterial(
+                env={"ANTHROPIC_API_KEY": "sk-judge"},
+                source=CredentialSource.BYO_API_KEY,
+            ),
+        ),
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    restored = tmp_path / "restored"
+    await batch_cas.materialise_dir(done.output_digest, restored)
+    result = json.loads(
+        (restored / "jobs" / str(grader_manifest.job_id) / "result.json").read_text()
+    )
+    source_path = Path(result["config"]["source_jobs"][0]["path"])
+    assert source_path == tmp_path / "work-grader" / "source" / "jobs" / str(
+        grader_manifest.job_id
+    )
+    assert (source_path / "result.json").is_file()
+
+
+async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:
+    harbor = _fake_harbor(tmp_path, exit_code=3)
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    assert done.status is RunStatus.FAILED
+    assert done.harbor_exit_code == 3
+    assert await named.exists(done_object(manifest.job_id, BatchPhase.AGENT))
+
+
+async def test_grader_without_source_digest_is_a_setup_error(tmp_path: Path) -> None:
+    harbor = _fake_harbor(tmp_path)
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.GRADER
+    )
+    with pytest.raises(PhaseSetupError):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.GRADER,
+            named=named,
+            batch_cas=batch_cas,
+            task_cas_for=lambda _loc: task_cas,
+            work=tmp_path / "work",
+            secret=None,
+            harbor_bin=str(harbor),
+            poll_seconds=0.05,
+        )
+    assert not await named.exists(done_object(manifest.job_id, BatchPhase.GRADER))
+
+
+def test_resolve_job_config_refuses_undeclared_digest() -> None:
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=BatchPhase.AGENT,
+        harbor_job_config={"tasks": [{"path": f"{TASK_PATH_SCHEME}sha256:{'0' * 64}"}]},
+        task_archive_digests=[],
+        task_cas=CasLocation(bucket="b", project="p"),
+    )
+    with pytest.raises(PhaseSetupError):
+        resolve_job_config(manifest, bundle_root=Path("/b"), source_root=Path("/s"))
+
+
+def test_secret_payload_is_popped_from_the_environment() -> None:
+    env = {
+        SECRET_ENV_NAME: SecretPayload(litellm_key="lk").model_dump_json(),
+        "PATH": "/bin",
+    }
+    payload = _load_secret_from_env(env)
+    assert payload is not None and payload.litellm_key == "lk"
+    assert SECRET_ENV_NAME not in env
+    assert "lk" not in repr(payload)
+
+
+async def test_stop_event_cancels_a_running_phase(tmp_path: Path) -> None:
+    script = tmp_path / "slow-harbor.py"
+    script.write_text("import time\ntime.sleep(60)\n")
+    harbor = tmp_path / "harbor"
+    harbor.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    harbor.chmod(0o755)
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    stop = asyncio.Event()
+
+    async def _trip() -> None:
+        await asyncio.sleep(0.5)
+        stop.set()
+
+    asyncio.get_running_loop().create_task(_trip())
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stop=stop,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    assert done.status is RunStatus.CANCELLED
+
+
+def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> None:
+    from ge_core.gcp_batch.runner import stage_images
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    remote = "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "a" * 64
+    stage_images({"ge-minimal:0.1.0": remote}, docker=str(fake))
+    assert log.read_text().splitlines() == [
+        f"pull --quiet {remote}",
+        f"tag {remote} ge-minimal:0.1.0",
+    ]

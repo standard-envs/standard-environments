@@ -119,6 +119,54 @@ class JobCredential(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="credentials")
 
 
+class JobSandboxImage(Base):
+    """One local image name a job's task uses, and the registry digest a
+    remote VM pulls for it (121). Resolved at submit from `environment_images`."""
+
+    __tablename__ = "job_sandbox_images"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    reference: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    registry_reference: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
+
+
+class JobProviderPhase(Base):
+    """One remote execution phase of a job (121): what the provider reported.
+
+    Timings are the cost basis 226 reads; `output_digest` addresses the phase's
+    shipped tree in the lane's bucket.
+    """
+
+    __tablename__ = "job_provider_phases"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    phase: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    provider: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    external_job_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    external_uid: Mapped[str | None] = mapped_column(sa.Text)
+    state: Mapped[str | None] = mapped_column(sa.Text)
+    machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    scheduled_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    running_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    harbor_status: Mapped[str | None] = mapped_column(sa.Text)
+    harbor_exit_code: Mapped[int | None] = mapped_column(sa.Integer)
+    output_digest: Mapped[str | None] = mapped_column(sa.Text)
+
+    job: Mapped[JobSubmission] = relationship(back_populates="provider_phases")
+
+
 class JobSubmission(Base):
     """One job we accepted, from queue to completion."""
 
@@ -172,6 +220,14 @@ class JobSubmission(Base):
     environment: Mapped[str] = mapped_column(
         sa.Text, nullable=False, server_default="docker"
     )
+    #: Per-job provider selection (121), names only: the estate a `gcpbatch`
+    #: job runs in. NULL on the local lane. Image mappings are rows
+    #: (`sandbox_images`); per-phase facts are rows (`provider_phases`).
+    sandbox_project_id: Mapped[str | None] = mapped_column(sa.Text)
+    sandbox_region: Mapped[str | None] = mapped_column(sa.Text)
+    sandbox_machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    #: Object-storage prefix holding a remote lane's bulk output (121).
+    artifact_ref: Mapped[str | None] = mapped_column(sa.Text)
     harbor_job_config: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict
     )
@@ -252,6 +308,29 @@ class JobSubmission(Base):
         lazy="selectin",
         uselist=False,
     )
+    sandbox_images: Mapped[list[JobSandboxImage]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", lazy="selectin"
+    )
+    provider_phases: Mapped[list[JobProviderPhase]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+    @property
+    def environment_kwargs(self) -> dict[str, Any]:
+        """The provider selection as the runner port carries it (121)."""
+        if self.sandbox_project_id is None and self.sandbox_region is None:
+            return {}
+        kwargs: dict[str, Any] = {
+            "project_id": self.sandbox_project_id,
+            "region": self.sandbox_region,
+        }
+        if self.sandbox_machine_type:
+            kwargs["machine_type"] = self.sandbox_machine_type
+        if self.sandbox_images:
+            kwargs["images"] = {
+                row.reference: row.registry_reference for row in self.sandbox_images
+            }
+        return kwargs
 
     def credential_for(self, role: CredentialRole) -> UUID | None:
         """The credential id bound to *role*, or None.

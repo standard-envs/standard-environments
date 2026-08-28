@@ -89,6 +89,16 @@ test-apex:
 # The pooled upload path against the real GCS bucket, on a small synthetic
 # envelope. Needs ADC, GE_STORAGE__* pointing at a bucket, and its own
 # database. Never runs in CI: it writes objects that are never deleted.
+# -- GCP Batch lane (ticket 121) ------------------------------------------
+tf-plan:
+	terraform -chdir=infra/gcpbatch plan -input=false
+
+tf-apply:
+	terraform -chdir=infra/gcpbatch apply -input=false
+
+build-batch-runner:
+	uv run python scripts/build_batch_runner_image.py --registry $(GE_BATCH_REGISTRY)
+
 test-gcs:
 	uv run pytest services/api/tests/test_z_gcs_pool_acceptance.py -q -m gcs
 
