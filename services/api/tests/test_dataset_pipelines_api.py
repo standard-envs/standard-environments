@@ -45,8 +45,8 @@ def _entry(
             family="test-family",
             readiness="runnable",
             task_count=2,
-            adapter_name="test-adapter",
-            adapter_version="plugin@" + "b" * 40,
+            adapter_name="catalog-adoption",
+            adapter_version="1",
             mapping_digest="sha256:" + "c" * 64,
         ),
         blockers=blockers,
@@ -55,9 +55,7 @@ def _entry(
 
 def _snapshot(*entries: CatalogPipelineEntry) -> ParsedCatalogSnapshot:
     return ParsedCatalogSnapshot(
-        catalog_commit="d" * 40,
         catalog_digest="sha256:" + "f" * 64,
-        plugin_commit="e" * 40,
         entries=entries,
     )
 
@@ -84,6 +82,8 @@ async def test_catalog_sync_preserves_logical_variants_and_deactivates_absent_ro
         ("enterpriseops/full", False),
         ("enterpriseops/rag", True),
     ]
+    assert all(row.catalog_commit is None for row in rows)
+    assert all(row.plugin_commit is None for row in rows)
 
 
 async def test_definition_pages_are_stable_across_logical_variants(session) -> None:

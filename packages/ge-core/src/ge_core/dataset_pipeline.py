@@ -23,6 +23,8 @@ from pydantic import (
 
 Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
+CATALOG_ADAPTER_NAME = "catalog-adoption"
+CATALOG_ADAPTER_VERSION = "1"
 
 
 class _ClosedModel(BaseModel):
@@ -134,6 +136,8 @@ def conversion_identity(
 
 
 __all__ = [
+    "CATALOG_ADAPTER_NAME",
+    "CATALOG_ADAPTER_VERSION",
     "DatasetPipelineDefinition",
     "DatasetSource",
     "SourceIdentity",
