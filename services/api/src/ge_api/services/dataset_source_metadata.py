@@ -63,7 +63,20 @@ async def _hugging_face_metadata(
         f"https://huggingface.co/api/datasets/{escaped_id}/revision/{escaped_revision}"
     )
     if api.status_code != 200:
-        return ResolvedSourceMetadata(upstream, None)
+        repository = await client.get(
+            f"https://huggingface.co/api/datasets/{escaped_id}"
+        )
+        repository_payload = (
+            repository.json() if repository.status_code == 200 else None
+        )
+        if (
+            not isinstance(repository_payload, dict)
+            or repository_payload.get("id") != source_id
+        ):
+            return ResolvedSourceMetadata(upstream, None)
+        return ResolvedSourceMetadata(
+            upstream, _timestamp(repository_payload.get("createdAt"))
+        )
     payload = api.json()
     if not isinstance(payload, dict) or payload.get("sha") != revision:
         return ResolvedSourceMetadata(upstream, None)
