@@ -72,6 +72,48 @@ reward. Anything else names its reason (`batch_grader_incomplete`, `batch_task_d
 ...). Grader stdout is under `<GE_DATA_DIR>/runs/gcpbatch/<job>/grader/jobs/<job>/<trial>/verifier/`.
 The VM's own log is in Cloud Logging, `batch_task_logs`, filtered by the job uid.
 
+## How a run actually assembles itself on the VM
+
+Nothing task-specific is baked into an image. Per trial, on a fresh private VM:
+
+1. **Runner container** (`batch-runner@sha256`, resident on the boot disk) reads the phase
+   manifest from the staging bucket and materialises the task bundle by digest from the CAS
+   into `/work`: `task.toml`, `instruction.md`, `environment/`, `tests/`, `solution/`.
+2. **Images** are `docker pull`ed by digest from Artifact Registry and re-tagged to the local
+   names the bundle uses (`<ds>-env:<ver>`, `<ds>-grader:<ver>`). With the dataset's baked
+   boot image the layers are already present and this is a manifest check (~1 s).
+3. **Agent phase**: Harbor brings the agent container up from `<ds>-env` (docker compose,
+   `[environment]` cpus/memory/network), runs any `environment/entrypoint.sh` the task
+   declares, writes the instruction in, then the *agent adapter* takes over. Adapters live in
+   Harbor (`harbor/agents/installed/*.py`: codex, claude_code, trae_agent, grok_build,
+   gemini_cli, ...). Each one checks whether its CLI is already in the container and installs
+   it if not (codex: apt `curl bash nodejs npm ripgrep` + `npm install -g @openai/codex`), then
+   execs the CLI inside the container with the credential env the platform injected from the
+   job's *agent* credential channel (`CODEX_AUTH_JSON`, `CLAUDE_CODE_OAUTH_TOKEN`,
+   `OPENROUTER_API_KEY`, ...). Baking the CLIs into `<ds>-env` only saves the install time.
+   When the agent exits, Harbor copies `artifacts` out of the world, tears the container down,
+   and the runner uploads the trial tree (`agent/`, `artifacts/`, logs) to the bucket.
+4. **Grader phase** (second VM): the runner materialises the task and the agent tree, then
+   `harbor jobs regrade` builds the per-task verifier image on the spot (`tests/Dockerfile`:
+   `FROM <ds>-grader:<ver>` + `COPY . /tests/`, seconds because the base is resident), starts
+   it with the collected artifacts mounted, injects only `[verifier.env]` names from the
+   *judge* credential channel, and runs `tests/test.sh`, which seeds judge auth and calls
+   Reward Kit. `reward.json` + `reward-details.json` come back; the tree is uploaded.
+5. The worker materialises the grader tree, runs the batch evidence conjunction, and ingests
+   the trial through the same path as a local run.
+
+## What each harness (agent adapter) needs
+
+| adapter (`--agent`) | needs in the agent image | credential channel env | notes |
+|---|---|---|---|
+| `codex` | nodejs/npm (installs `@openai/codex` if absent) | `CODEX_AUTH_JSON` (oauth) or `OPENAI_API_KEY` | model via `--model openai/<name>` |
+| `claude-code` | nodejs/npm (installs `@anthropic-ai/claude-code` if absent) | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | |
+| `trae-agent`, `grok-build`, `gemini-cli`, ... | python/node per adapter | the provider key the adapter names | not validated on this lane this session |
+| `nop` / `oracle` | nothing | none | `oracle` copies `solution/` into the world; used for smoke |
+
+Judges are separate: `REWARDKIT_JUDGE=codex|claude-code` with the *judge* credential;
+they run in the grader image, never the agent image.
+
 ## Known gaps
 
 - Multi-container tasks (`apex-swe`: main + services + collector) are untested on this lane.
