@@ -128,6 +128,7 @@ export interface DatasetSummary {
   readonly name: string;
   readonly version: string | null;
   readonly taskCount: number;
+  readonly completedRunCount: number;
   readonly licenseExpression: string | null;
   readonly sourceRevision: string | null;
   readonly description: string | null;
@@ -160,6 +161,7 @@ const datasetWireSchema = z.object({
   name: z.string().min(1),
   version: z.string().nullable(),
   task_count: z.number().int().nonnegative(),
+  completed_run_count: z.number().int().nonnegative(),
   license_expression: z.string().nullable(),
   source_revision_value: z.string().nullable(),
   description: z.string().nullable(),
@@ -192,6 +194,7 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
     name: wire.name,
     version: wire.version,
     taskCount: wire.task_count,
+    completedRunCount: wire.completed_run_count,
     licenseExpression: wire.license_expression,
     sourceRevision: wire.source_revision_value,
     description: wire.description,
@@ -225,6 +228,7 @@ export async function fetchDatasets(
       name: "benchmark corpus",
       version: null,
       taskCount: corpus.total,
+      completedRunCount: 0,
       licenseExpression: null,
       sourceRevision: null,
       description: null,
@@ -499,9 +503,23 @@ export function qualifiedTaskName(task: CorpusTask): string {
 
 export interface BenchmarkTaskNames {
   readonly names: ReadonlySet<string>;
+  /** Caller-visible live platform-run count, keyed by qualified task name. */
+  readonly runCounts: ReadonlyMap<string, number>;
   /** The walk hit `MAX_DERIVED_PAGES`, so membership may be incomplete. */
   readonly truncated: boolean;
 }
+
+const datasetMembershipPageWireSchema = z.object({
+  items: z.array(
+    z.object({
+      run_count: z.number().int().nonnegative(),
+      task: taskReadWireSchema,
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
 
 /**
  * Every task name in one benchmark, for deciding which trials belong to it.
@@ -525,23 +543,40 @@ export async function fetchBenchmarkTaskNames(
   devUserId: string,
   signal?: AbortSignal,
 ): Promise<BenchmarkTaskNames> {
-  const scope: CorpusQuery =
-    datasetId === DERIVED_CORPUS_ID ? {} : { datasetId };
   const names = new Set<string>();
+  const runCounts = new Map<string, number>();
   let offset = 0;
   let truncated = false;
   for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
-    const result = await fetchCorpusTaskPage(
-      devUserId,
-      { ...scope, limit: MAX_PAGE, offset },
-      signal,
-    );
-    for (const task of result.items) names.add(qualifiedTaskName(task));
-    offset += result.items.length;
-    if (result.items.length === 0 || offset >= result.total) break;
+    if (datasetId === DERIVED_CORPUS_ID) {
+      const result = await fetchCorpusTaskPage(
+        devUserId,
+        { limit: MAX_PAGE, offset },
+        signal,
+      );
+      for (const task of result.items) names.add(qualifiedTaskName(task));
+      offset += result.items.length;
+      if (result.items.length === 0 || offset >= result.total) break;
+    } else {
+      const result = datasetMembershipPageWireSchema.parse(
+        await datasetJson(
+          `/datasets/${encodeURIComponent(datasetId)}/tasks?limit=${MAX_PAGE}&offset=${offset}`,
+          devUserId,
+          signal,
+        ),
+      );
+      for (const item of result.items) {
+        const task = corpusTaskFromWire(item.task);
+        const name = qualifiedTaskName(task);
+        names.add(name);
+        runCounts.set(name, item.run_count);
+      }
+      offset += result.items.length;
+      if (result.items.length === 0 || offset >= result.total) break;
+    }
     truncated = page === MAX_DERIVED_PAGES - 1;
   }
-  return { names, truncated };
+  return { names, runCounts, truncated };
 }
 
 /**

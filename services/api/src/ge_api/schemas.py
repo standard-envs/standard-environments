@@ -739,6 +739,7 @@ class DatasetRead(ORMModel):
     name: str
     version: str
     task_count: int
+    completed_run_count: int
     description: str | None
     license_expression: str
     source_revision_kind: str
@@ -813,6 +814,7 @@ class DatasetTaskRead(BaseModel):
     app_identities: list[str]
     environment_type: str
     verifier_environment_mode: str
+    run_count: int
     task: TaskRead
 
 

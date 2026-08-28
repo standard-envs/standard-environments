@@ -35,10 +35,15 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    JobSubmission,
     Task,
 )
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+
+HARBOR_RUN_KIND = "harbor_run"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +57,7 @@ class PublicationRow:
 
     publication: CanonicalDatasetPublication
     dataset: Dataset
+    completed_run_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,12 +65,14 @@ class PublicationDetail:
     publication: CanonicalDatasetPublication
     dataset: Dataset
     components: tuple[CanonicalDatasetComponent, ...]
+    completed_run_count: int
 
 
 @dataclass(frozen=True, slots=True)
 class MembershipRow:
     membership: CanonicalDatasetTask
     task: Task
+    run_count: int
 
 
 def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]]:
@@ -80,7 +88,7 @@ def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]
 
 
 async def list_publications(
-    session: AsyncSession, *, limit: int, offset: int
+    session: AsyncSession, principal: Principal, *, limit: int, offset: int
 ) -> tuple[tuple[PublicationRow, ...], int]:
     """Every canonical publication, newest first.
 
@@ -110,8 +118,10 @@ async def list_publications(
         ),
     )
     total = await session.scalar(sa.select(sa.func.count()).select_from(current))
+    completed_run_count = _completed_run_count(principal)
     rows = await session.execute(
         _publication_join()
+        .add_columns(completed_run_count)
         .join(ranked, ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id)
         .where(ranked.c.position == 1)
         .order_by(
@@ -123,27 +133,31 @@ async def list_publications(
     )
     return (
         tuple(
-            PublicationRow(publication=publication, dataset=dataset)
-            for publication, dataset in rows.all()
+            PublicationRow(
+                publication=publication,
+                dataset=dataset,
+                completed_run_count=completed_count,
+            )
+            for publication, dataset, completed_count in rows.all()
         ),
         total or 0,
     )
 
 
 async def get_publication(
-    session: AsyncSession, dataset_id: UUID
+    session: AsyncSession, principal: Principal, dataset_id: UUID
 ) -> PublicationDetail | None:
     """One publication with its approved component bindings, or None."""
     row = (
         await session.execute(
-            _publication_join().where(
-                CanonicalDatasetPublication.dataset_id == dataset_id
-            )
+            _publication_join()
+            .add_columns(_completed_run_count(principal))
+            .where(CanonicalDatasetPublication.dataset_id == dataset_id)
         )
     ).first()
     if row is None:
         return None
-    publication, dataset = row
+    publication, dataset, completed_run_count = row
     components = await session.scalars(
         sa.select(CanonicalDatasetComponent)
         .where(CanonicalDatasetComponent.dataset_id == dataset_id)
@@ -153,6 +167,33 @@ async def get_publication(
         publication=publication,
         dataset=dataset,
         components=tuple(components),
+        completed_run_count=completed_run_count,
+    )
+
+
+def _completed_run_count(principal: Principal) -> sa.ScalarSelect[int]:
+    """Caller-visible terminal platform runs in the current publication."""
+    exact_member = (
+        sa.exists()
+        .where(
+            sa.and_(
+                CanonicalDatasetTask.dataset_id
+                == CanonicalDatasetPublication.dataset_id,
+                CanonicalDatasetTask.task_id == JobSubmission.task_id,
+            )
+        )
+        .correlate(CanonicalDatasetPublication, JobSubmission)
+    )
+    return (
+        sa.select(sa.func.count(JobSubmission.job_id))
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.status.in_((RunStatus.SUCCEEDED, RunStatus.FAILED)),
+            exact_member,
+            job_visible_to(principal),
+        )
+        .correlate(CanonicalDatasetPublication)
+        .scalar_subquery()
     )
 
 
@@ -209,8 +250,18 @@ async def list_publication_tasks(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(join).where(where)
     )
+    run_count = (
+        sa.select(sa.func.count(JobSubmission.job_id))
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.task_id == Task.task_id,
+            job_visible_to(principal),
+        )
+        .correlate(Task)
+        .scalar_subquery()
+    )
     rows = await session.execute(
-        sa.select(CanonicalDatasetTask, Task)
+        sa.select(CanonicalDatasetTask, Task, run_count)
         .select_from(join)
         .where(where)
         .order_by(CanonicalDatasetTask.ordinal.asc())
@@ -219,8 +270,12 @@ async def list_publication_tasks(
     )
     return (
         tuple(
-            MembershipRow(membership=membership, task=task)
-            for membership, task in rows.all()
+            MembershipRow(
+                membership=membership,
+                task=task,
+                run_count=task_run_count,
+            )
+            for membership, task, task_run_count in rows.all()
         ),
         total or 0,
     )
