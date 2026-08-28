@@ -401,7 +401,7 @@ async def test_compile_writes_executable_text_and_deletes_it_in_one_revision_eac
             "file_mutations": [
                 {
                     "op": "write_text",
-                    "path": "solution/solve.sh",
+                    "path": "solution/generated/solve.sh",
                     "content": "#!/bin/sh\nexit 0\n",
                     "mode": "0755",
                 }
@@ -414,8 +414,12 @@ async def test_compile_writes_executable_text_and_deletes_it_in_one_revision_eac
     await bundle_storage.materialise_dir(
         written_revision["manifest_digest"], materialized
     )
-    assert (materialized / "solution/solve.sh").read_text() == "#!/bin/sh\nexit 0\n"
-    assert (materialized / "solution/solve.sh").stat().st_mode & 0o777 == 0o755
+    assert (
+        materialized / "solution/generated/solve.sh"
+    ).read_text() == "#!/bin/sh\nexit 0\n"
+    assert (
+        materialized / "solution/generated/solve.sh"
+    ).stat().st_mode & 0o777 == 0o755
 
     deleted = await client.post(
         f"/drafts/{draft['draft_id']}/compile",
@@ -423,7 +427,7 @@ async def test_compile_writes_executable_text_and_deletes_it_in_one_revision_eac
         json={
             "expected_revision_id": written_revision["revision_id"],
             "schema_digest": SCHEMA_DIGEST,
-            "file_mutations": [{"op": "delete", "path": "solution/solve.sh"}],
+            "file_mutations": [{"op": "delete", "path": "solution/generated/solve.sh"}],
         },
     )
     assert deleted.status_code == 200, deleted.text
@@ -432,7 +436,8 @@ async def test_compile_writes_executable_text_and_deletes_it_in_one_revision_eac
     await bundle_storage.materialise_dir(
         deleted.json()["draft"]["current"]["manifest_digest"], materialized
     )
-    assert not (materialized / "solution/solve.sh").exists()
+    assert not (materialized / "solution/generated").exists()
+    assert (materialized / "solution").is_dir()
 
 
 async def test_compile_refuses_task_identity_change_and_required_file_deletion(

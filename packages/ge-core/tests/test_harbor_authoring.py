@@ -1,6 +1,8 @@
 import tomllib
+from importlib.metadata import version
 
 import pytest
+from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.authoring import (
     AuthoringCompileError,
@@ -21,6 +23,10 @@ cpus = 1
 
 def test_schema_is_derived_from_pinned_harbor() -> None:
     schema = task_authoring_schema()
+    assert schema["harbor_version"] == version("harbor")
+    assert schema["schema_version"] == str(
+        TaskConfig.model_fields["schema_version"].default
+    )
     assert schema["schema_digest"].startswith("sha256:")
     assert "environment" in schema["root"]["properties"]
 

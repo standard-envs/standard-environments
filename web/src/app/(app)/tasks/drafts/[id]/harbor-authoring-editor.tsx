@@ -98,10 +98,18 @@ function ScalarField({
   const options = Array.isArray(resolved.enum) ? resolved.enum : undefined;
   const type = typeof resolved.type === "string" ? resolved.type : "object";
   const complex = type === "object" || type === "array" || !["string", "number", "integer", "boolean"].includes(type);
-  const [draft, setDraft] = useState(() =>
-    complex ? JSON.stringify(value ?? resolved.default ?? (type === "array" ? [] : {}), null, 2) : String(value ?? resolved.default ?? ""),
-  );
+  const formattedValue = complex
+    ? JSON.stringify(value ?? resolved.default ?? (type === "array" ? [] : {}), null, 2)
+    : String(value ?? resolved.default ?? "");
+  const [draftState, setDraftState] = useState({ source: formattedValue, value: formattedValue });
+  const [editing, setEditing] = useState(false);
   const [jsonError, setJsonError] = useState<string>();
+  const draft = !editing && draftState.source !== formattedValue ? formattedValue : draftState.value;
+  const beginEditing = () => {
+    setDraftState({ source: formattedValue, value: formattedValue });
+    setEditing(true);
+  };
+  const updateDraft = (next: string) => setDraftState((current) => ({ ...current, value: next }));
 
   const commit = (raw: string) => {
     let next: JsonValue;
@@ -162,8 +170,9 @@ function ScalarField({
           className="input min-h-24 resize-y font-mono text-[11px]"
           value={draft}
           disabled={immutable}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => commit(draft)}
+          onFocus={beginEditing}
+          onChange={(event) => updateDraft(event.target.value)}
+          onBlur={() => { commit(draft); setEditing(false); }}
           aria-label={labelFor(fieldKey, node)}
         />
       ) : options ? (
@@ -172,7 +181,7 @@ function ScalarField({
           value={draft}
           disabled={immutable}
           onChange={(event) => {
-            setDraft(event.target.value);
+            updateDraft(event.target.value);
             commit(event.target.value);
           }}
           aria-label={labelFor(fieldKey, node)}
@@ -187,7 +196,7 @@ function ScalarField({
           value={draft}
           disabled={immutable}
           onChange={(event) => {
-            setDraft(event.target.value);
+            updateDraft(event.target.value);
             commit(event.target.value);
           }}
           aria-label={labelFor(fieldKey, node)}
@@ -201,8 +210,9 @@ function ScalarField({
           type={type === "number" || type === "integer" ? "number" : "text"}
           value={draft}
           disabled={immutable}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => commit(draft)}
+          onFocus={beginEditing}
+          onChange={(event) => updateDraft(event.target.value)}
+          onBlur={() => { commit(draft); setEditing(false); }}
           aria-label={labelFor(fieldKey, node)}
         />
       )}

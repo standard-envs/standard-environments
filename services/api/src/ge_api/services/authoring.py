@@ -82,6 +82,7 @@ _EMPTY_ENV_REFERENCE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*:-\}$")
 
 _EDITABLE_ROOTS = frozenset({"instruction.md", "task.toml"})
 _EDITABLE_DIRS = frozenset({"tests", "solution"})
+_PRESERVED_AUTHORING_DIRS = frozenset({"environment", "solution", "tests"})
 _STORAGE_CAPABILITIES = (
     "get_bytes",
     "put_bytes",
@@ -353,6 +354,21 @@ def _batch_editable_path(raw: str) -> str:
         return editable_authoring_path(raw)
     except AuthoringPathError as exc:
         raise AuthoringValidationError(str(exc)) from exc
+
+
+def _prune_empty_parent_directories(
+    entries: list[LayerEntry], deleted_paths: set[str]
+) -> list[LayerEntry]:
+    updated = entries
+    for path in deleted_paths:
+        for parent in PurePosixPath(path).parents:
+            relative = parent.as_posix()
+            if relative == "." or relative in _PRESERVED_AUTHORING_DIRS:
+                break
+            prefix = f"{relative}/"
+            if not any(entry.path.startswith(prefix) for entry in updated):
+                updated = [entry for entry in updated if entry.path != relative]
+    return updated
 
 
 async def _draft_row(
@@ -1495,6 +1511,7 @@ async def compile_draft(
     )
     changed_paths = set(replacements) | removals
     updated = [entry for entry in entries if entry.path not in changed_paths]
+    updated = _prune_empty_parent_directories(updated, removals)
     for path, (data, mode) in replacements.items():
         for parent in PurePosixPath(path).parents:
             relative = parent.as_posix()
@@ -1606,13 +1623,7 @@ async def delete_draft_file(
     if existing is None:
         raise AuthoringNotFound(f"draft has no file {path}")
     updated = [entry for entry in entries if entry.path != path]
-    for parent in PurePosixPath(path).parents:
-        relative = parent.as_posix()
-        if relative in {".", "tests", "solution"}:
-            break
-        prefix = f"{relative}/"
-        if not any(entry.path.startswith(prefix) for entry in updated):
-            updated = [entry for entry in updated if entry.path != relative]
+    updated = _prune_empty_parent_directories(updated, {path})
     revision = await _append_manifest_revision(
         session,
         storage,

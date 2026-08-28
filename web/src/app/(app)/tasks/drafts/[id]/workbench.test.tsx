@@ -229,6 +229,7 @@ describe("DraftWorkbench", () => {
       && String(init?.body).includes("/tmp/from-yaml"),
     )).toBe(true));
     const artifacts = screen.getByLabelText("Artifacts");
+    await vi.waitFor(() => expect(artifacts).toHaveValue('[\n  "/tmp/result"\n]'));
     fireEvent.change(artifacts, { target: { value: '["/tmp/result"]' } });
     fireEvent.blur(artifacts);
     expect(await screen.findByText('artifacts = ["/tmp/result"]', { exact: false })).toBeInTheDocument();
