@@ -184,6 +184,23 @@ describe("TaskInspector", () => {
     expect(await screen.findByText("accepted")).toBeInTheDocument();
   });
 
+  it("uses semantic pill colors for taxonomy and tools", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(await screen.findByText("Domain · finance")).toHaveClass("text-model");
+    expect(screen.getByText("Category · Research")).toHaveClass("text-model");
+    expect(screen.getByText("ledger")).toHaveClass("text-model");
+    expect(screen.getByText("sheets")).toHaveClass("text-cost");
+    expect(
+      screen.getAllByTitle(DIGEST).find((element) =>
+        element.classList.contains("rounded-full"),
+      ),
+    ).toHaveClass("text-muted");
+  });
+
   it("surfaces the MCP servers the task declares in task.toml", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);

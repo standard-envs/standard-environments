@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ge_core.codex_projection import (
     MAX_PREVIEW_STEPS,
+    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
     CostEstimator,
     IncrementalCodexProjector,
     Projection,
@@ -175,6 +176,7 @@ class CodexNativeTailer:
                 projector=IncrementalCodexProjector(
                     next_step_id=last_step_id + 1,
                     estimate_cost=self._estimate_cost,
+                    native_line_limit=MAX_LINE_BYTES,
                 ),
             )
             self._tails[trial] = state
@@ -193,10 +195,10 @@ class CodexNativeTailer:
         complete = state.partial + chunk
         lines = complete.split(b"\n")
         state.partial = lines.pop()
-        if len(state.partial) > MAX_LINE_BYTES:
+        if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
             raise TailLimitError("native line length limit exceeded")
         nonempty = [line for line in lines if line]
-        if any(len(line) > MAX_LINE_BYTES for line in nonempty):
+        if any(len(line) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES for line in nonempty):
             raise TailLimitError("native line length limit exceeded")
         if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
             raise TailLimitError("native source event limit exceeded")
@@ -213,7 +215,14 @@ class CodexNativeTailer:
                     decoded = line.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
-                steps.extend(state.projector.feed_line(decoded, strict=True))
+                try:
+                    steps.extend(state.projector.feed_line(decoded, strict=True))
+                except TailLimitError as exc:
+                    if len(line) > MAX_LINE_BYTES:
+                        raise TailLimitError(
+                            "native line length limit exceeded"
+                        ) from exc
+                    raise
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
@@ -681,6 +690,7 @@ def _restore_tail_state(
     projector = IncrementalCodexProjector(
         next_step_id=last_step_id + 1,
         estimate_cost=estimate_cost,
+        native_line_limit=MAX_LINE_BYTES,
     )
     projector.model_name = published.model_name
     projector.agent_version = published.agent_version or "unknown"

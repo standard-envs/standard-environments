@@ -6,8 +6,12 @@ import type {
 } from "./authoring-client";
 import {
   AuthoringRequestError,
+  compileDraftAuthoring,
+  loadAuthoringTaskSchema,
+  loadDraftTextFile,
   loadDraftAuthoringWorkspace,
   loadAuthoringWorkspace,
+  previewDraftAuthoring,
   removeAuthoringCriterion,
   updateAuthoringCriterion,
   writeAuthoringInstruction,
@@ -143,8 +147,10 @@ it("projects only an exact draft subject without fake task metadata", async () =
   expect(Object.keys(workspace).sort()).toEqual([
     "apps",
     "baseImageId",
+    "config",
     "contributorId",
     "criteria",
+    "diagnostics",
     "digest",
     "document",
     "draftId",
@@ -155,8 +161,11 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "org",
     "parentTaskId",
     "revisionId",
+    "schemaDigest",
     "sequence",
     "state",
+    "taskToml",
+    "tree",
     "updatedAt",
   ]);
   expect(JSON.stringify(workspace)).not.toMatch(/root-secret|nested-secret|title/);
@@ -175,6 +184,171 @@ it("projects only an exact draft subject without fake task metadata", async () =
   await expect(
     loadDraftAuthoringWorkspace(DRAFT_ID, "dev-contributor", signal),
   ).rejects.toThrow();
+});
+
+it("loads the pinned schema and sends the same typed batch to preview and compile", async () => {
+  const nextRevision = "f9469e6b-8100-475a-b64f-132576118cc3";
+  const schemaDigest = `sha256:${"9".repeat(64)}`;
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(response({
+      harbor_version: "0.21.0",
+      schema_version: "1.4",
+      schema_digest: schemaDigest,
+      root: { type: "object", properties: { artifacts: { type: "array" } } },
+    }))
+    .mockResolvedValueOnce(response({
+      task_toml: 'schema_version = "1.4"\nartifacts = ["/tmp/out"]\n',
+      config: { schema_version: "1.4", artifacts: ["/tmp/out"] },
+      diagnostics: [],
+      valid: true,
+      would_change: true,
+    }))
+    .mockResolvedValueOnce(response({
+      draft: {
+        draft_id: DRAFT_ID,
+        base_task_id: null,
+        org: "acme",
+        name: "task",
+        current: {
+          revision_id: nextRevision,
+          sequence: 2,
+          manifest_digest: `sha256:${"a".repeat(64)}`,
+          harbor_digest: `sha256:${"b".repeat(64)}`,
+        },
+      },
+      task_toml: 'schema_version = "1.4"\nartifacts = ["/tmp/out"]\n',
+      config: { schema_version: "1.4", artifacts: ["/tmp/out"] },
+      diagnostics: [],
+      changed: true,
+    }))
+    .mockResolvedValueOnce(response(draftWorkspaceWire({
+      revision_id: nextRevision,
+      sequence: 2,
+      draft: {
+        ...draftWorkspaceWire().draft,
+        current: {
+          revision_id: nextRevision,
+          sequence: 2,
+          manifest_digest: `sha256:${"b".repeat(64)}`,
+          harbor_digest: `sha256:${"c".repeat(64)}`,
+        },
+      },
+    })));
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const schema = await loadAuthoringTaskSchema("dev-contributor", signal);
+  expect(schema).toMatchObject({ harborVersion: "0.21.0", schemaDigest });
+
+  const base = {
+    draftId: DRAFT_ID,
+    revisionId: REVISION_ID,
+  } as DraftAuthoringWorkspace;
+  const operations = [{ op: "set" as const, path: ["artifacts"], value: ["/tmp/out"] }];
+  const preview = await previewDraftAuthoring(base, schemaDigest, operations, [], "dev-contributor", signal);
+  expect(preview.wouldChange).toBe(true);
+  await compileDraftAuthoring(base, schemaDigest, operations, [], "dev-contributor", signal);
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+    expected_revision_id: REVISION_ID,
+    schema_digest: schemaDigest,
+    config_operations: operations,
+    file_mutations: [],
+  });
+  expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({
+    expected_revision_id: REVISION_ID,
+    schema_digest: schemaDigest,
+    config_operations: operations,
+    file_mutations: [],
+  });
+});
+
+it("maps structured preview diagnostics and rejects an incoherent compile reload", async () => {
+  const nextRevision = "f9469e6b-8100-475a-b64f-132576118cc3";
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(response({
+      task_toml: '[task]\nname = "acme/task"\n',
+      config: { task: { name: "acme/task" } },
+      diagnostics: [{
+        severity: "warning",
+        code: "provider_unverified",
+        message: "Provider support is unverified",
+        config_path: ["environment", "gpus", 0],
+        file_path: null,
+        source: "provider",
+      }],
+      valid: true,
+      would_change: false,
+    }))
+    .mockResolvedValueOnce(response({
+      draft: {
+        draft_id: DRAFT_ID,
+        base_task_id: null,
+        org: "acme",
+        name: "task",
+        current: {
+          revision_id: nextRevision,
+          sequence: 2,
+          manifest_digest: `sha256:${"a".repeat(64)}`,
+          harbor_digest: `sha256:${"b".repeat(64)}`,
+        },
+      },
+      task_toml: '[task]\nname = "acme/task"\n',
+      config: { task: { name: "acme/task" } },
+      diagnostics: [],
+      changed: true,
+    }))
+    .mockResolvedValueOnce(response(draftWorkspaceWire()));
+  vi.stubGlobal("fetch", fetch);
+  const workspace = { draftId: DRAFT_ID, revisionId: REVISION_ID } as DraftAuthoringWorkspace;
+  const signal = new AbortController().signal;
+
+  const preview = await previewDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], "dev-contributor", signal);
+  expect(preview.diagnostics).toEqual([{
+    severity: "warning",
+    code: "provider_unverified",
+    message: "Provider support is unverified",
+    configPath: ["environment", "gpus", 0],
+    filePath: null,
+    source: "provider",
+  }]);
+  await expect(
+    compileDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], "dev-contributor", signal),
+  ).rejects.toThrow("Compile did not return one coherent revision");
+});
+
+it("encodes nested file paths and rejects files from a different revision", async () => {
+  const fetch = vi.fn().mockResolvedValue(response({
+    revision_id: REVISION_ID,
+    path: "environment/my file.txt",
+    content: "hello",
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const workspace = { draftId: DRAFT_ID, revisionId: REVISION_ID } as DraftAuthoringWorkspace;
+  const signal = new AbortController().signal;
+
+  await expect(loadDraftTextFile(
+    workspace,
+    "environment/my file.txt",
+    "dev-contributor",
+    signal,
+  )).resolves.toBe("hello");
+  expect(fetch).toHaveBeenCalledWith(
+    `http://localhost:8000/drafts/${DRAFT_ID}/files/environment/my%20file.txt`,
+    expect.objectContaining({ signal }),
+  );
+
+  fetch.mockResolvedValue(response({
+    revision_id: "f9469e6b-8100-475a-b64f-132576118cc3",
+    path: "environment/my file.txt",
+    content: "stale",
+  }));
+  await expect(loadDraftTextFile(
+    workspace,
+    "environment/my file.txt",
+    "dev-contributor",
+    signal,
+  )).rejects.toThrow("not from the loaded revision");
 });
 
 it("fails closed when nested and root draft lineage describe different revisions", async () => {

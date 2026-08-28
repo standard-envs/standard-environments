@@ -128,8 +128,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
         >
           {transcript?.status ?? "queued"}
         </Chip>
-        {transcript ? <Chip>{transcript.model}</Chip> : null}
-        {transcript ? <Chip>{formatUsd(transcript.costUsd)}</Chip> : null}
+        {transcript ? <Chip tone="model">{transcript.model}</Chip> : null}
+        {transcript ? <Chip tone="cost">{formatUsd(transcript.costUsd)}</Chip> : null}
         <div className="flex-1" />
         {apiTrial && traces.data?.some((row) => row.name === TRAJECTORY) ? (
           <DownloadTrace
@@ -142,7 +142,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
         {capabilities.canReview ? (
           <Chip tone="accent">can_review</Chip>
         ) : (
-          <Chip>ground truth locked</Chip>
+          <Chip tone="warn">ground truth locked</Chip>
         )}
         {associatedTaskId ? (
           <Button
@@ -354,7 +354,7 @@ export function Traces({
                 className="flex min-w-0 flex-1 items-baseline gap-2.5 py-2 text-left"
               >
                 <span className="min-w-0 flex-1 font-mono text-[12px]">{row.name}</span>
-                <span className="shrink-0 font-mono text-[10.5px] text-faint">
+                <span className="shrink-0 font-mono text-[10.5px] text-muted">
                   {KIND_LABEL[row.kind]} · {formatBytes(row.sizeBytes)}
                   {row.truncated ? " · tail only" : ""}
                 </span>

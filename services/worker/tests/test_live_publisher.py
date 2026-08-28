@@ -326,6 +326,100 @@ def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
     assert batch.steps[0]["message"] == "do not publish [redacted:openai-api-key]"
 
 
+def test_oversized_mcp_result_advances_fenced_cursor_and_keeps_later_steps(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    call = _event(
+        "response_item",
+        {
+            "type": "function_call",
+            "call_id": "mcp-1",
+            "name": "read_document",
+            "arguments": '{"path":"report.xml"}',
+        },
+    )
+    oversized = _event(
+        "event_msg",
+        {
+            "type": "mcp_tool_call_end",
+            "call_id": "mcp-1",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"path": "report.xml"},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+            "result": {
+                "Ok": {
+                    "content": [{"type": "text", "text": "x" * 345_483}],
+                    "isError": False,
+                }
+            },
+        },
+    )
+    later = _message("user", "continue after omission", timestamp="t2")
+    native.write_text(f"{call}\n{oversized}\n{later}\n")
+
+    meta = LiveTrialPublisher().publish(
+        trial,
+        job_id=uuid4(),
+        agent_name="codex",
+    )
+
+    assert meta.state is LiveStreamState.RUNNING
+    assert meta.last_step_id == 2
+    steps = read_steps(trial)
+    assert steps[0]["tool_calls"][0]["function_name"] == "read_document"
+    assert (
+        "omitted from live preview" in steps[0]["observation"]["results"][0]["content"]
+    )
+    assert steps[1]["message"] == "continue after omission"
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.offset == native.stat().st_size
+
+
+def test_malformed_oversized_mcp_input_does_not_advance_fenced_cursor(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    initial = _message("user", "before malformed input", timestamp="t1")
+    native.write_text(f"{initial}\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+
+    assert publisher.publish(trial, job_id=job_id, agent_name="codex").state is (
+        LiveStreamState.RUNNING
+    )
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    committed_offset = batch.cursor.offset
+
+    malformed = _event(
+        "event_msg",
+        {
+            "type": "mcp_tool_call_end",
+            "call_id": "unseen",
+            "invocation": {
+                "server": "files",
+                "tool": "read_document",
+                "arguments": {"padding": "x" * 345_483},
+            },
+            "duration": {"secs": 0, "nanos": 3313167},
+        },
+    )
+    with native.open("a") as stream:
+        stream.write(f"{malformed}\n")
+
+    degraded = publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    assert degraded.state is LiveStreamState.DEGRADED
+    unchanged = read_latest_step_batch(trial)
+    assert unchanged is not None
+    assert unchanged.cursor.offset == committed_offset
+
+
 def test_default_publisher_prices_known_model_usage(tmp_path: Path) -> None:
     trial, native = _native_trial(tmp_path)
     native.write_text(

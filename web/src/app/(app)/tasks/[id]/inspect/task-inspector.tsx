@@ -54,8 +54,12 @@ export function TaskInspector({ taskId }: { taskId: string }) {
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
         <span className="font-mono text-[10.5px] text-faint">v{task.version}</span>
         <StateChip state={task.state} provenance={task.provenance} />
-        {task.domain ? <Chip>Domain · {task.domain}</Chip> : null}
-        {task.category ? <Chip>Category · {task.category}</Chip> : null}
+        {task.domain ? (
+          <Chip tone="taxonomy">Domain · {task.domain}</Chip>
+        ) : null}
+        {task.category ? (
+          <Chip tone="taxonomy">Category · {task.category}</Chip>
+        ) : null}
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
         <Link href={`/tasks/${task.id}`}>
@@ -184,7 +188,9 @@ function Instruction({ task }: { task: TaskInspection }) {
       {task.tags.length > 0 ? (
         <div className="flex flex-wrap gap-1 px-3.5 pb-3">
           {task.tags.map((tag) => (
-            <Chip key={tag}>{tag}</Chip>
+            <Chip key={tag} tone="taxonomy">
+              {tag}
+            </Chip>
           ))}
         </div>
       ) : null}
@@ -219,7 +225,11 @@ function Environment({
         <dd className="flex flex-wrap gap-1">
           {appSlugs.length === 0
             ? "—"
-            : appSlugs.map((slug) => <Chip key={slug}>{slug}</Chip>)}
+            : appSlugs.map((slug) => (
+                <Chip key={slug} tone="tool">
+                  {slug}
+                </Chip>
+              ))}
         </dd>
       </dl>
 

@@ -576,6 +576,223 @@
         "title": "AuthenticationErrorRead",
         "type": "object"
       },
+      "AuthoringCompileRead": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Config",
+            "type": "object"
+          },
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/AuthoringDiagnosticRead"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/AuthoringDraftRead"
+          },
+          "task_toml": {
+            "title": "Task Toml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "task_toml",
+          "config",
+          "diagnostics",
+          "changed"
+        ],
+        "title": "AuthoringCompileRead",
+        "type": "object"
+      },
+      "AuthoringCompileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "config_operations": {
+            "items": {
+              "$ref": "#/components/schemas/AuthoringConfigOperation"
+            },
+            "maxItems": 500,
+            "title": "Config Operations",
+            "type": "array"
+          },
+          "expected_revision_id": {
+            "format": "uuid",
+            "title": "Expected Revision Id",
+            "type": "string"
+          },
+          "file_mutations": {
+            "items": {
+              "$ref": "#/components/schemas/AuthoringFileMutation"
+            },
+            "maxItems": 500,
+            "title": "File Mutations",
+            "type": "array"
+          },
+          "schema_digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Schema Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision_id",
+          "schema_digest"
+        ],
+        "title": "AuthoringCompileRequest",
+        "type": "object"
+      },
+      "AuthoringConfigOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "from_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Index"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
+          },
+          "op": {
+            "enum": [
+              "set",
+              "remove",
+              "insert",
+              "move",
+              "delete"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "minItems": 1,
+            "title": "Path",
+            "type": "array"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "path"
+        ],
+        "title": "AuthoringConfigOperation",
+        "type": "object"
+      },
+      "AuthoringDiagnosticRead": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "config_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Path"
+          },
+          "file_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Path"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "harbor",
+              "ge_profile",
+              "provider",
+              "authoring"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "code",
+          "message",
+          "source"
+        ],
+        "title": "AuthoringDiagnosticRead",
+        "type": "object"
+      },
       "AuthoringDraftDetailRead": {
         "properties": {
           "base_task_id": {
@@ -712,6 +929,7 @@
           "authoring_not_found",
           "authoring_conflict",
           "revision_conflict",
+          "schema_conflict",
           "authoring_validation",
           "request_validation",
           "layered_authoring_unavailable",
@@ -750,6 +968,55 @@
           "detail"
         ],
         "title": "AuthoringErrorRead",
+        "type": "object"
+      },
+      "AuthoringFileMutation": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "0644",
+                  "0755"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "op": {
+            "enum": [
+              "write_text",
+              "delete"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "path"
+        ],
+        "title": "AuthoringFileMutation",
         "type": "object"
       },
       "AuthoringFileRead": {
@@ -796,6 +1063,45 @@
         "title": "AuthoringFileWrite",
         "type": "object"
       },
+      "AuthoringPreviewRead": {
+        "properties": {
+          "config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Config",
+            "type": "object"
+          },
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/AuthoringDiagnosticRead"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "task_toml": {
+            "title": "Task Toml",
+            "type": "string"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "would_change": {
+            "title": "Would Change",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "task_toml",
+          "config",
+          "diagnostics",
+          "valid",
+          "would_change"
+        ],
+        "title": "AuthoringPreviewRead",
+        "type": "object"
+      },
       "AuthoringRevisionRead": {
         "description": "The immutable revision pinned by a draft review submission.",
         "properties": {
@@ -824,6 +1130,37 @@
           "harbor_digest"
         ],
         "title": "AuthoringRevisionRead",
+        "type": "object"
+      },
+      "AuthoringTaskSchemaRead": {
+        "properties": {
+          "harbor_version": {
+            "title": "Harbor Version",
+            "type": "string"
+          },
+          "root": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Root",
+            "type": "object"
+          },
+          "schema_digest": {
+            "title": "Schema Digest",
+            "type": "string"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harbor_version",
+          "schema_version",
+          "schema_digest",
+          "root"
+        ],
+        "title": "AuthoringTaskSchemaRead",
         "type": "object"
       },
       "AuthoringTreeEntryRead": {
@@ -3698,8 +4035,22 @@
             ],
             "title": "Base Image Id"
           },
+          "config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Config",
+            "type": "object"
+          },
           "criteria": {
             "$ref": "#/components/schemas/TaskCriteriaRead"
+          },
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/AuthoringDiagnosticRead"
+            },
+            "title": "Diagnostics",
+            "type": "array"
           },
           "draft": {
             "$ref": "#/components/schemas/AuthoringDraftDetailRead"
@@ -3749,6 +4100,10 @@
             "title": "Revision Id",
             "type": "string"
           },
+          "schema_digest": {
+            "title": "Schema Digest",
+            "type": "string"
+          },
           "sequence": {
             "title": "Sequence",
             "type": "integer"
@@ -3756,6 +4111,9 @@
           "task_toml": {
             "title": "Task Toml",
             "type": "string"
+          },
+          "tree": {
+            "$ref": "#/components/schemas/AuthoringTreeRead"
           },
           "validity_gate": {
             "anyOf": [
@@ -3782,7 +4140,10 @@
           "base_image_id",
           "criteria",
           "estimated_usd",
-          "active_live_trial_ids"
+          "active_live_trial_ids",
+          "config",
+          "tree",
+          "schema_digest"
         ],
         "title": "DraftWorkspaceRead",
         "type": "object"
@@ -9048,6 +9409,92 @@
         ]
       }
     },
+    "/authoring/task-schema": {
+      "get": {
+        "operationId": "readAuthoringTaskSchema",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringTaskSchemaRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Read the pinned Harbor task schema for authoring",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
     "/bundles": {
       "post": {
         "description": "Store a bundle under its content digest and index it.\n\nThe digest is computed from a *re-packed* archive, not from the upload as\nreceived, so two contributors packing the same tree get the same digest.\nSee `services.bundles` for why that is load-bearing.",
@@ -10559,6 +11006,122 @@
         ]
       }
     },
+    "/drafts/{draft_id}/compile": {
+      "post": {
+        "operationId": "saveAuthoringCompile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthoringCompileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringCompileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Compile one Harbor-shaped authoring revision",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
     "/drafts/{draft_id}/config": {
       "patch": {
         "description": "The authoring form's write path: field-level edits, not raw TOML.\n\ntomlkit round-trips the file, so form saves and raw-file edits coexist;\nthe revision, identity, and concurrency rules are `write_draft_file`'s,\nunchanged.",
@@ -11369,6 +11932,122 @@
           }
         },
         "summary": "Run the validity gate on an exact draft revision",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/preview": {
+      "post": {
+        "operationId": "previewAuthoringCompile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthoringCompileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Preview one Harbor-shaped authoring change",
         "tags": [
           "authoring"
         ]

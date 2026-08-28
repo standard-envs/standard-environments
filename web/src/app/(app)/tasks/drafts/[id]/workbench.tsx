@@ -20,6 +20,7 @@ import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
 
 import { AppSelector } from "./app-selector";
+import { HarborAuthoringEditor } from "./harbor-authoring-editor";
 
 const draftInstructionLayout: LayoutConfig = {
   id: "draft.instruction",
@@ -169,6 +170,10 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
             },
           }}
           capabilities={capabilities}
+        />
+        <HarborAuthoringEditor
+          workspace={draft}
+          principalId={identity.userId}
         />
         {catalog.data ? (
           <AppSelector
