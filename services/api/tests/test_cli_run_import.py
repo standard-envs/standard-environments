@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -33,10 +34,11 @@ from ge_api.services.cli_run_import import (
     plan_cli_run_import,
 )
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
-from ge_api.services.runs import HARBOR_RUN_KIND
+from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
+from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
@@ -96,6 +98,7 @@ async def _publication(session) -> tuple[UUID, list[Task]]:
             domain="science",
             state=ReviewState.DRAFT,
             provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
         )
         session.add(task)
         await session.flush()
@@ -228,7 +231,7 @@ def _inventory() -> DatasetRunInventory:
 async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     session, users
 ) -> None:
-    _, tasks = await _publication(session)
+    dataset_id, tasks = await _publication(session)
     inventory = _inventory()
 
     report = await apply_cli_run_import(session, inventory, ADMIN)
@@ -285,6 +288,58 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     } == {CLI_TASK_RUN, CLI_TRIAL_ANALYSIS}
     assert report.observed_task_run_count == 3
     assert report.catalog_dataset_id == "example/benchmark"
+
+    visible, total = await list_runs(
+        session, ADMIN, dataset_id=dataset_id, limit=50, offset=0
+    )
+    assert total == 3
+    assert {row.job.task_id for row in visible} == {task.task_id for task in tasks}
+    assert all(len(row.trial_ids) == 1 for row in visible)
+    for task in tasks:
+        task_rows, task_total = await list_runs(
+            session, ADMIN, task_id=task.task_id, limit=50, offset=0
+        )
+        assert task_total == 1
+        assert task_rows[0].job.task_id == task.task_id
+
+
+async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
+    client, session, users
+) -> None:
+    await _publication(session)
+    inventory = _inventory()
+    await apply_cli_run_import(session, inventory, ADMIN)
+
+    for artifact in inventory.trials:
+        imported_analysis = await session.scalar(
+            sa.select(TrialAnalysis).where(
+                TrialAnalysis.source_trial_id == artifact.source_trial_id
+            )
+        )
+        assert imported_analysis is not None
+        response = await client.get(
+            f"/trials/{artifact.source_trial_id}/analysis",
+            headers=as_user("dev-reviewer"),
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body == {
+            "job_id": str(imported_analysis.job_id),
+            "source_trial_id": str(artifact.source_trial_id),
+            "status": "succeeded",
+            "agent": artifact.analysis.agent,
+            "model": artifact.analysis.model,
+            "report": artifact.analysis.report,
+            "error": None,
+        }
+        serialized = json.dumps(body)
+        assert artifact.job_ref not in serialized
+        assert artifact.trial_ref not in serialized
+        assert artifact.analysis.job_ref not in serialized
+        assert artifact.analysis.trial_ref not in serialized
+        assert "trial_uri" not in serialized
+        assert "harbor_job_config" not in serialized
 
 
 async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> None:
