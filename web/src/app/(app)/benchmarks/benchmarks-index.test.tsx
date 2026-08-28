@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -131,8 +130,7 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("0 completed runs")).toBeInTheDocument();
   });
 
-  it("sorts by completed activity descending with a stable name tie", async () => {
-    const user = userEvent.setup();
+  it("naturally sorts by completed activity, then newest publication", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
       APEX_AGENTS,
       {
@@ -146,18 +144,19 @@ describe("BenchmarksPage", () => {
 
     renderPage();
     await screen.findByText("Zebra Suite");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Sort benchmarks" }), "completed");
 
     const headings = screen.getAllByRole("heading", { level: 2 });
     expect(headings.map((heading) => heading.textContent)).toEqual([
       "Zebra Suite",
-      "Agency Bench",
       "Apex Agents",
+      "Agency Bench",
     ]);
+    expect(
+      screen.queryByRole("combobox", { name: "Sort benchmarks" }),
+    ).not.toBeInTheDocument();
   });
 
   it("uses newest publication first when benchmarks have no completed runs", async () => {
-    const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
       {
         ...AGENCY_BENCH,
@@ -175,10 +174,6 @@ describe("BenchmarksPage", () => {
 
     renderPage();
     await screen.findByText("Zebra Suite");
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Sort benchmarks" }),
-      "completed",
-    );
 
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
@@ -186,7 +181,6 @@ describe("BenchmarksPage", () => {
   });
 
   it("orders undated zero-run benchmarks by name", async () => {
-    const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
       {
         ...APEX_AGENTS,
@@ -204,10 +198,6 @@ describe("BenchmarksPage", () => {
 
     renderPage();
     await screen.findByText("Zebra Suite");
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Sort benchmarks" }),
-      "completed",
-    );
 
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
