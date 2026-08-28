@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -161,6 +162,23 @@ def _resolved_source(trial: Trial, source_job: JobSubmission) -> ResolvedTrialAr
     )
 
 
+def read_trial_analysis_report(
+    paths: Sequence[Path],
+) -> tuple[dict | None, str | None]:
+    """Read and scrub the first retained analysis report in authority order."""
+    result_path = next((path for path in paths if path.is_file()), None)
+    if result_path is None:
+        return None, "analysis result invalid: result artifact is missing"
+    try:
+        value = json.loads(scrub(result_path.read_text()))
+    except (OSError, json.JSONDecodeError) as exc:
+        detail = exc.msg if isinstance(exc, json.JSONDecodeError) else "unreadable file"
+        return None, f"analysis result invalid: malformed JSON: {detail}"
+    if not isinstance(value, dict):
+        return None, "analysis result invalid: result is not an object"
+    return value, None
+
+
 async def prepare_trial_analysis(session: AsyncSession, job: JobSubmission) -> Path:
     """Build Harbor's wrapper from a bounded, scrubbed trial snapshot."""
     analysis = await session.get(TrialAnalysis, job.job_id)
@@ -249,21 +267,9 @@ async def record_trial_analysis(
         trial_dir / "artifacts" / "analysis.json",
         trial_dir / "analysis.json",
     )
-    result_path = next((path for path in candidates if path.is_file()), None)
-    if result_path is None:
-        analysis.error = "analysis result invalid: result artifact is missing"
-        analysis.result_recorded_at = datetime.now(UTC)
-        await session.flush()
-        return
-    try:
-        report = json.loads(scrub(result_path.read_text()))
-    except json.JSONDecodeError as exc:
-        analysis.error = f"analysis result invalid: malformed JSON: {exc.msg}"
-        analysis.result_recorded_at = datetime.now(UTC)
-        await session.flush()
-        return
-    if not isinstance(report, dict):
-        analysis.error = "analysis result invalid: result is not an object"
+    report, error = read_trial_analysis_report(candidates)
+    if error is not None:
+        analysis.error = error
         analysis.result_recorded_at = datetime.now(UTC)
         await session.flush()
         return

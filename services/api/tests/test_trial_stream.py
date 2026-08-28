@@ -58,6 +58,7 @@ async def _stream_job(session, task: Task, tmp_path: Path):
     output = tmp_path / "jobs" / str(job_id)
     trial = output / "widget__live"
     trial.mkdir(parents=True)
+    output.chmod(0o700)
     job = JobSubmission(
         job_id=job_id,
         task_id=task.task_id,
@@ -226,6 +227,7 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
     output = tmp_path / "draft-stream-jobs" / str(job_id)
     trial_dir = output / "nop__live"
     trial_dir.mkdir(parents=True)
+    output.chmod(0o700)
     job = JobSubmission(
         job_id=job_id,
         task_id=None,

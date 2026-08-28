@@ -181,8 +181,15 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
     marker = uuid4().hex
     user_id = f"taxonomy-migration-{marker}"
     task_id = uuid4()
-    publication_ids = [uuid4(), uuid4()]
-    names = ["apex-agents/apex-agents", "gair/agencybench"]
+    publication_ids = [uuid4() for _ in range(6)]
+    names = [
+        "apex-agents/apex-agents",
+        "gair/agencybench",
+        "apexintelligence-ai/asi-bench-seed31415-b1",
+        "apexintelligence-ai/asi-bench-seed31415-b2",
+        "apexintelligence-ai/asi-bench-seed31415-b3",
+        "apexintelligence-ai/asi-bench-seed31415-b4",
+    ]
 
     try:
         command.downgrade(config, "150a1b2c3d4e")
@@ -276,6 +283,18 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
                     2026, 1, 14, 15, 14, 34, tzinfo=UTC
                 ),
                 "gair/agencybench": datetime(2026, 1, 19, 10, 43, 31, tzinfo=UTC),
+                "apexintelligence-ai/asi-bench-seed31415-b1": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "apexintelligence-ai/asi-bench-seed31415-b2": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "apexintelligence-ai/asi-bench-seed31415-b3": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "apexintelligence-ai/asi-bench-seed31415-b4": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
             }
             assert {
                 "task_taxonomy_terms",
@@ -315,6 +334,18 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
                     2026, 1, 14, 15, 14, 34, tzinfo=UTC
                 ),
                 "gair/agencybench": datetime(2026, 1, 19, 10, 43, 31, tzinfo=UTC),
+                "apexintelligence-ai/asi-bench-seed31415-b1": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "apexintelligence-ai/asi-bench-seed31415-b2": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "apexintelligence-ai/asi-bench-seed31415-b3": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "apexintelligence-ai/asi-bench-seed31415-b4": datetime(
+                    2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
             }
     finally:
         command.upgrade(config, "head")

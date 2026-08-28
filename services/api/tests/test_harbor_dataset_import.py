@@ -2494,7 +2494,7 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
     #: A control-plane consumer of the finished publication, not a row the
     #: publication transaction owns. A pipeline run may point at the dataset
     #: only after the atomic importer has committed it.
-    external_consumers = {"dataset_pipeline_runs"}
+    external_consumers = {"cli_job_imports", "dataset_pipeline_runs"}
     assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (
         (_transitively_under("canonical_dataset_publications") - external_consumers)
         | created_but_not_owned

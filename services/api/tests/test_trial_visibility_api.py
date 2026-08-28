@@ -247,9 +247,9 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     trial_dir = source_output / trial.trial_name
     (trial_dir / "agent").mkdir(parents=True)
     secret = "sk-proj-" + "A7b9C2d4" * 8
-    (trial_dir / "agent" / "trajectory.json").write_text(
-        json.dumps({"schema_version": "ATIF-v1.7", "secret": secret})
-    )
+    trajectory = trial_dir / "agent" / "trajectory.json"
+    trajectory.write_text(json.dumps({"schema_version": "ATIF-v1.7", "secret": secret}))
+    trajectory.chmod(0o600)
     source = JobSubmission(
         submitted_by=RUNNER,
         status=RunStatus.SUCCEEDED,

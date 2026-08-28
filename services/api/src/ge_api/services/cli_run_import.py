@@ -1,0 +1,619 @@
+"""Project accepted historical CLI trials into ordinary durable run records."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CLI_TASK_RUN,
+    CLI_TRIAL_ANALYSIS,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CliJobImport,
+    Job,
+    JobSubmission,
+    Task,
+    Trial,
+    TrialAnalysis,
+)
+from ge_api.services.cli_run_artifacts import (
+    CliAnalysisArtifact,
+    CliTrialArtifact,
+    DatasetRunInventory,
+)
+from ge_api.services.results import ingest_job_result
+from ge_api.services.runs import HARBOR_RUN_KIND
+from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
+from ge_core.models.market import CredentialSource
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub
+
+IMPORTER_VERSION = "ge.cli-run-import/v1"
+CLI_IMPORT_NAMESPACE = uuid5(NAMESPACE_URL, "general-environments/ge.cli-run-import/v1")
+
+
+class CliRunImportConflict(RuntimeError):
+    """The selected evidence cannot be projected without changing identity."""
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalTarget:
+    publication: CanonicalDatasetPublication
+    membership: CanonicalDatasetTask
+    task: Task
+
+
+@dataclass(frozen=True, slots=True)
+class CliRunImportIssue:
+    code: str
+    detail: str
+    artifact_ref: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CliRunImportReport:
+    catalog_dataset_id: str
+    verification_run_id: str
+    dry_run: bool
+    candidate_runs: int
+    candidate_analyses: int
+    would_create_runs: int
+    would_create_analyses: int
+    created_runs: int
+    created_analyses: int
+    already_present: int
+    conflicts: int
+    quarantined: tuple[CliRunImportIssue, ...]
+    observed_task_run_count: int
+
+
+def projected_job_id(kind: str, source_job_id: UUID, source_trial_id: UUID) -> UUID:
+    """Stable platform identity for one source trial projection."""
+    return uuid5(CLI_IMPORT_NAMESPACE, f"{kind}:{source_job_id}:{source_trial_id}")
+
+
+async def resolve_canonical_target(
+    session: AsyncSession, artifact: CliTrialArtifact
+) -> CanonicalTarget:
+    publication = await session.scalar(
+        sa.select(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.name == artifact.catalog_dataset_id)
+        .order_by(
+            CanonicalDatasetPublication.created_at.desc(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        )
+        .limit(1)
+    )
+    if publication is None:
+        raise CliRunImportConflict("canonical publication is missing")
+    rows = list(
+        (
+            await session.execute(
+                sa.select(CanonicalDatasetTask, Task)
+                .join(
+                    Task,
+                    sa.and_(
+                        Task.task_id == CanonicalDatasetTask.task_id,
+                        Task.digest == CanonicalDatasetTask.task_digest,
+                    ),
+                )
+                .where(
+                    CanonicalDatasetTask.dataset_id == publication.dataset_id,
+                    CanonicalDatasetTask.harbor_name == artifact.task_name,
+                )
+            )
+        ).all()
+    )
+    if len(rows) != 1:
+        raise CliRunImportConflict("canonical task attribution is not unique")
+    membership, task = rows[0]
+    if (
+        artifact.source_task_id_hint is not None
+        and membership.source_task_id != artifact.source_task_id_hint
+    ):
+        raise CliRunImportConflict(
+            "verification task id disagrees with canonical membership"
+        )
+    return CanonicalTarget(publication, membership, task)
+
+
+def _candidate_payload(artifact: CliTrialArtifact | CliAnalysisArtifact) -> dict:
+    result = artifact.trial_candidate.result
+    if not isinstance(result, dict):
+        raise CliRunImportConflict("selected trial payload is not an object")
+    return result
+
+
+def _payload_uuid(payload: dict, field: str) -> UUID | None:
+    try:
+        return UUID(str(payload.get(field)))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _status(payload: dict) -> RunStatus:
+    exception = payload.get("exception_info")
+    if not isinstance(exception, dict) or not exception:
+        return RunStatus.SUCCEEDED
+    exception_type = str(exception.get("exception_type") or "")
+    if "cancel" in exception_type.lower():
+        return RunStatus.CANCELLED
+    return RunStatus.FAILED
+
+
+def _timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _safe_job_config(payload: dict) -> dict:
+    agent_info = payload.get("agent_info")
+    if not isinstance(agent_info, dict):
+        agent_info = {}
+    model_info = agent_info.get("model_info")
+    if not isinstance(model_info, dict):
+        model_info = {}
+    provider = model_info.get("provider")
+    model_name = model_info.get("name")
+    qualified_model = (
+        f"{provider}/{model_name}" if provider and model_name else model_name
+    )
+    return {
+        "agents": [
+            {
+                "name": str(agent_info.get("name") or "unknown"),
+                "model_name": str(qualified_model or "unknown"),
+            }
+        ],
+        "tasks": [{"name": str(payload.get("task_name") or "unknown")}],
+    }
+
+
+def _one_trial_job_payload(source: dict, *, status: RunStatus) -> dict:
+    payload = {
+        key: value
+        for key, value in source.items()
+        if key not in {"id", "stats", "trial_results", "n_total_trials"}
+    }
+    payload["n_total_trials"] = 1
+    payload["stats"] = {
+        "n_completed_trials": int(status is RunStatus.SUCCEEDED),
+        "n_errored_trials": int(status is RunStatus.FAILED),
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": int(status is RunStatus.CANCELLED),
+        "n_retries": 0,
+    }
+    return payload
+
+
+def _scrubbed_report(report: dict) -> dict:
+    try:
+        value = json.loads(scrub(json.dumps(report, ensure_ascii=False)))
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise CliRunImportConflict("analysis report is invalid") from exc
+    if not isinstance(value, dict):
+        raise CliRunImportConflict("analysis report is not an object")
+    return value
+
+
+def _expected_run_record(
+    artifact: CliTrialArtifact, target: CanonicalTarget
+) -> dict[str, object]:
+    return {
+        "projection_kind": CLI_TASK_RUN,
+        "source_harbor_job_id": artifact.source_harbor_job_id,
+        "source_trial_id": artifact.source_trial_id,
+        "source_job_digest": artifact.job_digest,
+        "source_trial_digest": artifact.trial_digest,
+        "source_report_digest": None,
+        "executed_task_digest": artifact.executed_task_digest,
+        "canonical_task_id": target.task.task_id,
+        "canonical_task_digest": target.task.digest,
+        "dataset_id": target.publication.dataset_id,
+        "artifact_ref": artifact.trial_ref,
+        "importer_version": IMPORTER_VERSION,
+    }
+
+
+def _expected_analysis_record(
+    artifact: CliAnalysisArtifact,
+    target: CanonicalTarget,
+) -> dict[str, object]:
+    return {
+        "projection_kind": CLI_TRIAL_ANALYSIS,
+        "source_harbor_job_id": artifact.source_harbor_job_id,
+        "source_trial_id": artifact.source_analysis_trial_id,
+        "source_job_digest": artifact.job_digest,
+        "source_trial_digest": artifact.trial_digest,
+        "source_report_digest": artifact.report_digest,
+        "executed_task_digest": None,
+        "canonical_task_id": target.task.task_id,
+        "canonical_task_digest": target.task.digest,
+        "dataset_id": target.publication.dataset_id,
+        "artifact_ref": artifact.trial_ref,
+        "importer_version": IMPORTER_VERSION,
+    }
+
+
+def _record_matches(record: CliJobImport, expected: dict[str, object]) -> bool:
+    return all(getattr(record, key) == value for key, value in expected.items())
+
+
+@dataclass(frozen=True, slots=True)
+class _PlannedTrial:
+    artifact: CliTrialArtifact
+    target: CanonicalTarget
+    run_job_id: UUID
+    analysis_job_id: UUID
+    run_exists: bool
+    analysis_exists: bool
+
+
+async def _existing_projection(
+    session: AsyncSession,
+    *,
+    source_trial_id: UUID,
+    projected_id: UUID,
+    expected: dict[str, object],
+    changed_message: str,
+) -> bool:
+    record = await session.scalar(
+        sa.select(CliJobImport).where(CliJobImport.source_trial_id == source_trial_id)
+    )
+    if record is None:
+        if await session.get(JobSubmission, projected_id) is not None:
+            raise CliRunImportConflict("projected job identity is already occupied")
+        if await session.get(Trial, source_trial_id) is not None:
+            raise CliRunImportConflict("source trial identity is already occupied")
+        return False
+    if record.job_id != projected_id or not _record_matches(record, expected):
+        raise CliRunImportConflict(changed_message)
+    if await session.get(JobSubmission, record.job_id) is None:
+        raise CliRunImportConflict("projection provenance has no durable job")
+    return True
+
+
+async def _plan(
+    session: AsyncSession, inventory: DatasetRunInventory
+) -> tuple[list[_PlannedTrial], int]:
+    source_ids = [artifact.source_trial_id for artifact in inventory.trials]
+    analysis_ids = [
+        artifact.analysis.source_analysis_trial_id for artifact in inventory.trials
+    ]
+    if len(source_ids) != len(set(source_ids)) or len(analysis_ids) != len(
+        set(analysis_ids)
+    ):
+        raise CliRunImportConflict("inventory contains duplicate source identities")
+    if set(source_ids) & set(analysis_ids):
+        raise CliRunImportConflict("run and analyzer source identities overlap")
+
+    targets = [
+        await resolve_canonical_target(session, artifact)
+        for artifact in inventory.trials
+    ]
+    planned: list[_PlannedTrial] = []
+    already_present = 0
+    for artifact, target in zip(inventory.trials, targets, strict=True):
+        payload = _candidate_payload(artifact)
+        if _payload_uuid(payload, "id") != artifact.source_trial_id:
+            raise CliRunImportConflict("source trial identity disagrees with payload")
+        if artifact.analysis.target_trial_name != artifact.trial_name:
+            raise CliRunImportConflict("analyzer target mismatch")
+        analysis_payload = _candidate_payload(artifact.analysis)
+        if (
+            _payload_uuid(analysis_payload, "id")
+            != artifact.analysis.source_analysis_trial_id
+        ):
+            raise CliRunImportConflict("analysis trial identity disagrees with payload")
+
+        run_job_id = projected_job_id(
+            CLI_TASK_RUN, artifact.source_harbor_job_id, artifact.source_trial_id
+        )
+        analysis_job_id = projected_job_id(
+            CLI_TRIAL_ANALYSIS,
+            artifact.analysis.source_harbor_job_id,
+            artifact.analysis.source_analysis_trial_id,
+        )
+        run_exists = await _existing_projection(
+            session,
+            source_trial_id=artifact.source_trial_id,
+            projected_id=run_job_id,
+            expected=_expected_run_record(artifact, target),
+            changed_message="source trial changed or attribution differs",
+        )
+        analysis_exists = await _existing_projection(
+            session,
+            source_trial_id=artifact.analysis.source_analysis_trial_id,
+            projected_id=analysis_job_id,
+            expected=_expected_analysis_record(artifact.analysis, target),
+            changed_message="source analysis changed",
+        )
+        already_present += int(run_exists) + int(analysis_exists)
+        planned.append(
+            _PlannedTrial(
+                artifact,
+                target,
+                run_job_id,
+                analysis_job_id,
+                run_exists,
+                analysis_exists,
+            )
+        )
+    return planned, already_present
+
+
+async def _observed_count(session: AsyncSession, dataset_id: UUID) -> int:
+    value = await session.scalar(
+        sa.select(sa.func.count(sa.distinct(JobSubmission.job_id)))
+        .select_from(JobSubmission)
+        .join(
+            CanonicalDatasetTask,
+            CanonicalDatasetTask.task_id == JobSubmission.task_id,
+        )
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            CanonicalDatasetTask.dataset_id == dataset_id,
+        )
+    )
+    return int(value or 0)
+
+
+def _report(
+    inventory: DatasetRunInventory,
+    *,
+    dry_run: bool,
+    planned: list[_PlannedTrial],
+    already_present: int,
+    created_runs: int,
+    created_analyses: int,
+    observed_task_run_count: int,
+) -> CliRunImportReport:
+    return CliRunImportReport(
+        catalog_dataset_id=inventory.catalog_dataset_id,
+        verification_run_id=inventory.verification_run_id,
+        dry_run=dry_run,
+        candidate_runs=len(planned),
+        candidate_analyses=len(planned),
+        would_create_runs=sum(not item.run_exists for item in planned),
+        would_create_analyses=sum(not item.analysis_exists for item in planned),
+        created_runs=created_runs,
+        created_analyses=created_analyses,
+        already_present=already_present,
+        conflicts=0,
+        quarantined=(),
+        observed_task_run_count=observed_task_run_count,
+    )
+
+
+async def plan_cli_run_import(
+    session: AsyncSession,
+    inventory: DatasetRunInventory,
+    principal: Principal,
+) -> CliRunImportReport:
+    """Validate and report the exact writes without mutating the database."""
+    del (
+        principal
+    )  # authorization happens at the CLI/API boundary; planning is read-only.
+    planned, already_present = await _plan(session, inventory)
+    dataset_id = planned[0].target.publication.dataset_id if planned else None
+    observed = await _observed_count(session, dataset_id) if dataset_id else 0
+    return _report(
+        inventory,
+        dry_run=True,
+        planned=planned,
+        already_present=already_present,
+        created_runs=0,
+        created_analyses=0,
+        observed_task_run_count=observed,
+    )
+
+
+def _submission(
+    *,
+    job_id: UUID,
+    kind: str,
+    task_id: UUID | None,
+    payload: dict,
+    principal: Principal,
+    status: RunStatus,
+) -> JobSubmission:
+    started_at = _timestamp(payload.get("started_at"))
+    finished_at = _timestamp(payload.get("finished_at"))
+    return JobSubmission(
+        job_id=job_id,
+        kind=kind,
+        submitted_by=principal.user_id,
+        task_id=task_id,
+        status=status,
+        terminal_status=status,
+        environment="docker",
+        harbor_job_config=_safe_job_config(payload),
+        attempts=1,
+        max_attempts=1,
+        started_at=started_at,
+        finished_at=finished_at,
+        submitted_at=started_at or datetime.now(UTC),
+        last_error=(
+            str(payload.get("exception_info")) if status is RunStatus.FAILED else None
+        ),
+    )
+
+
+async def _set_one_trial_stats(
+    session: AsyncSession, job_id: UUID, status: RunStatus, trial_id: UUID
+) -> None:
+    job = await session.get(Job, job_id)
+    trial = await session.get(Trial, trial_id)
+    if job is None or trial is None:
+        raise CliRunImportConflict("projected result ingest was incomplete")
+    job.n_total_trials = 1
+    job.n_completed_trials = int(status is RunStatus.SUCCEEDED)
+    job.n_errored_trials = int(status is RunStatus.FAILED)
+    job.n_running_trials = 0
+    job.n_pending_trials = 0
+    job.n_cancelled_trials = int(status is RunStatus.CANCELLED)
+    job.n_retries = 0
+    job.n_input_tokens = trial.n_input_tokens
+    job.n_cache_tokens = trial.n_cache_tokens
+    job.n_output_tokens = trial.n_output_tokens
+    job.cost_usd = trial.cost_usd
+    job.started_at = trial.started_at
+    job.finished_at = trial.finished_at
+    job.updated_at = trial.finished_at
+
+
+async def _create_run(
+    session: AsyncSession, item: _PlannedTrial, principal: Principal
+) -> None:
+    artifact = item.artifact
+    payload = _candidate_payload(artifact)
+    status = _status(payload)
+    session.add(
+        _submission(
+            job_id=item.run_job_id,
+            kind=HARBOR_RUN_KIND,
+            task_id=item.target.task.task_id,
+            payload=payload,
+            principal=principal,
+            status=status,
+        )
+    )
+    await session.flush()
+    summary = await ingest_job_result(
+        session,
+        item.run_job_id,
+        _one_trial_job_payload(artifact.job_payload, status=status),
+        submitted_by=principal.user_id,
+        credential_source=CredentialSource.UNKNOWN,
+        resolve_task_by_digest=False,
+        _trial_candidates=[artifact.trial_candidate],
+        _record_harbor_job_id=False,
+        _task_id_overrides={artifact.source_trial_id: item.target.task.task_id},
+    )
+    if summary.n_trials != 1 or summary.n_quarantined:
+        raise CliRunImportConflict("source trial could not be projected")
+    await _set_one_trial_stats(
+        session, item.run_job_id, status, artifact.source_trial_id
+    )
+    session.add(
+        CliJobImport(
+            job_id=item.run_job_id, **_expected_run_record(artifact, item.target)
+        )
+    )
+    await session.flush()
+
+
+async def _create_analysis(
+    session: AsyncSession, item: _PlannedTrial, principal: Principal
+) -> None:
+    artifact = item.artifact.analysis
+    payload = _candidate_payload(artifact)
+    status = _status(payload)
+    if status is not RunStatus.SUCCEEDED:
+        raise CliRunImportConflict("selected analyzer trial did not succeed")
+    session.add(
+        _submission(
+            job_id=item.analysis_job_id,
+            kind=TRIAL_ANALYZE_KIND,
+            task_id=item.target.task.task_id,
+            payload=payload,
+            principal=principal,
+            status=status,
+        )
+    )
+    await session.flush()
+    analysis = TrialAnalysis(
+        job_id=item.analysis_job_id,
+        source_trial_id=item.artifact.source_trial_id,
+        agent=artifact.agent,
+        model=artifact.model,
+    )
+    session.add(analysis)
+    await session.flush()
+    summary = await ingest_job_result(
+        session,
+        item.analysis_job_id,
+        _one_trial_job_payload(artifact.job_payload, status=status),
+        submitted_by=principal.user_id,
+        credential_source=CredentialSource.UNKNOWN,
+        resolve_task_by_digest=False,
+        _trial_candidates=[artifact.trial_candidate],
+        _record_harbor_job_id=False,
+    )
+    if summary.n_trials != 1 or summary.n_quarantined:
+        raise CliRunImportConflict("analysis trial could not be projected")
+    await _set_one_trial_stats(
+        session,
+        item.analysis_job_id,
+        status,
+        artifact.source_analysis_trial_id,
+    )
+    analysis.analysis_trial_id = artifact.source_analysis_trial_id
+    analysis.report = _scrubbed_report(artifact.report)
+    analysis.result_recorded_at = _timestamp(
+        payload.get("finished_at")
+    ) or datetime.now(UTC)
+    session.add(
+        CliJobImport(
+            job_id=item.analysis_job_id,
+            **_expected_analysis_record(artifact, item.target),
+        )
+    )
+    await session.flush()
+
+
+async def apply_cli_run_import(
+    session: AsyncSession,
+    inventory: DatasetRunInventory,
+    principal: Principal,
+) -> CliRunImportReport:
+    """Apply one dataset atomically inside a caller-owned transaction."""
+    planned, already_present = await _plan(session, inventory)
+    created_runs = 0
+    created_analyses = 0
+    async with session.begin_nested():
+        for item in planned:
+            if not item.run_exists:
+                await _create_run(session, item, principal)
+                created_runs += 1
+            if not item.analysis_exists:
+                await _create_analysis(session, item, principal)
+                created_analyses += 1
+    dataset_id = planned[0].target.publication.dataset_id if planned else None
+    observed = await _observed_count(session, dataset_id) if dataset_id else 0
+    return _report(
+        inventory,
+        dry_run=False,
+        planned=planned,
+        already_present=already_present,
+        created_runs=created_runs,
+        created_analyses=created_analyses,
+        observed_task_run_count=observed,
+    )
+
+
+__all__ = [
+    "CLI_IMPORT_NAMESPACE",
+    "IMPORTER_VERSION",
+    "CanonicalTarget",
+    "CliRunImportConflict",
+    "CliRunImportIssue",
+    "CliRunImportReport",
+    "apply_cli_run_import",
+    "plan_cli_run_import",
+    "projected_job_id",
+    "resolve_canonical_target",
+]

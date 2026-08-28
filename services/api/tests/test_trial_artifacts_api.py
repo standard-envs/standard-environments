@@ -51,6 +51,12 @@ AGENT = "antigravity-cli"
 LEAKED = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
 
 
+def _private(path: Path) -> Path:
+    """Make a synthetic artifact satisfy the production reader's file contract."""
+    path.chmod(0o600)
+    return path
+
+
 def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
@@ -87,13 +93,19 @@ def _write_trial_tree(root: Path, job_id: UUID, trial_name: str) -> Path:
     trial_dir = output_dir / trial_name
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "verifier").mkdir(parents=True)
-    (job_dir / "harbor.log").write_text("harbor: launching trial\n")
-    (trial_dir / "agent" / f"{AGENT}.txt").write_text(
+    harbor_log = job_dir / "harbor.log"
+    harbor_log.write_text("harbor: launching trial\n")
+    _private(harbor_log)
+    transcript = trial_dir / "agent" / f"{AGENT}.txt"
+    transcript.write_text(
         f"thinking about the task\nexport OPENAI_API_KEY={LEAKED}\ndone\n"
     )
-    (trial_dir / "agent" / "trajectory.json").write_text(
+    _private(transcript)
+    trajectory = trial_dir / "agent" / "trajectory.json"
+    trajectory.write_text(
         '{"schema_version":"ATIF-v1.7","agent":{"name":"antigravity-cli"},"steps":[]}'
     )
+    _private(trajectory)
     return output_dir
 
 
@@ -122,7 +134,8 @@ def _write_output_archive(
             binary_member = tarfile.TarInfo("app/result.bin")
             binary_member.size = len(binary_payload)
             bundle.addfile(binary_member, io.BytesIO(binary_payload))
-    (trial_dir / "artifacts" / "manifest.json").write_text(
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    manifest.write_text(
         json.dumps(
             [
                 {
@@ -135,6 +148,8 @@ def _write_output_archive(
             ]
         )
     )
+    _private(manifest)
+    _private(archive)
     return payload
 
 
@@ -144,7 +159,9 @@ def _write_output_file(trial_dir: Path, *, payload: bytes | None = None) -> byte
     output = trial_dir / "artifacts" / "final.md"
     output.parent.mkdir(parents=True)
     output.write_bytes(payload)
-    (trial_dir / "artifacts" / "manifest.json").write_text(
+    _private(output)
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    manifest.write_text(
         json.dumps(
             [
                 {
@@ -157,6 +174,7 @@ def _write_output_file(trial_dir: Path, *, payload: bytes | None = None) -> byte
             ]
         )
     )
+    _private(manifest)
     return payload
 
 
@@ -517,6 +535,7 @@ async def test_reward_details_appears_once_the_verifier_writes_it(
         / "reward-details.json"
     )
     details.write_text('{"reward":{"score":1.0,"criteria":[]}}')
+    _private(details)
 
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)

@@ -1,0 +1,566 @@
+"""Bounded, read-only inventory of accepted historical Harbor CLI evidence.
+Candidates come only from the catalog and exact structured verification paths.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal, cast
+from uuid import UUID
+
+from ge_api.services.dataset_catalog import CatalogPipelineEntry, load_catalog_snapshot
+from ge_api.services.results import _read_trial_results, _TrialCandidate
+
+_MAX_JSON_BYTES = 32 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class CliAnalysisArtifact:
+    source_harbor_job_id: UUID
+    source_analysis_trial_id: UUID
+    target_trial_name: str
+    job_ref: str
+    trial_ref: str
+    job_digest: str
+    trial_digest: str
+    report_digest: str
+    report: dict[str, Any]
+    agent: str
+    model: str
+    job_payload: dict[str, Any]
+    trial_candidate: _TrialCandidate
+
+
+@dataclass(frozen=True, slots=True)
+class CliTrialArtifact:
+    catalog_dataset_id: str
+    verification_run_id: str
+    source_harbor_job_id: UUID
+    source_trial_id: UUID
+    trial_name: str
+    task_name: str
+    source_task_id_hint: str | None
+    executed_task_digest: str
+    job_ref: str
+    trial_ref: str
+    job_digest: str
+    trial_digest: str
+    job_payload: dict[str, Any]
+    trial_candidate: _TrialCandidate
+    analysis: CliAnalysisArtifact
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetRunInventory:
+    catalog_dataset_id: str
+    verification_run_id: str
+    trials: tuple[CliTrialArtifact, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryIssue:
+    dataset_id: str
+    code: str
+    detail: str
+    artifact_ref: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CliRunInventory:
+    datasets: tuple[DatasetRunInventory, ...]
+    issues: tuple[InventoryIssue, ...]
+
+
+def _digest(raw: bytes) -> str:
+    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
+
+
+def _artifact_digest(result_path: Path, lock_path: Path) -> str:
+    """Bind both exact trial documents into one stable provenance digest."""
+    result = result_path.read_bytes()
+    lock = lock_path.read_bytes()
+    framed = (
+        len(result).to_bytes(8, "big")
+        + b"result.json"
+        + result
+        + len(lock).to_bytes(8, "big")
+        + b"lock.json"
+        + lock
+    )
+    return _digest(framed)
+
+
+def _read_json_object(path: Path) -> tuple[dict[str, Any], bytes]:
+    if not path.is_file() or path.stat().st_size > _MAX_JSON_BYTES:
+        raise ValueError("JSON artifact is missing or exceeds the size limit")
+    raw = path.read_bytes()
+    try:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("JSON artifact is unreadable") from exc
+    if not isinstance(value, dict):
+        raise ValueError("JSON artifact is not an object")
+    return cast(dict[str, Any], value), raw
+
+
+def resolve_logical_path(
+    root: Path,
+    value: str,
+    expected_kind: Literal["file", "directory"],
+) -> Path:
+    """Resolve one relative logical path without permitting root escape."""
+    logical = PurePosixPath(value)
+    if (
+        not value
+        or logical.is_absolute()
+        or any(part in {"", ".", ".."} for part in logical.parts)
+    ):
+        raise ValueError("artifact reference must be an exact relative path")
+    try:
+        resolved_root = root.resolve(strict=True)
+        resolved = (resolved_root / Path(*logical.parts)).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("artifact reference cannot be resolved") from exc
+    if not resolved.is_relative_to(resolved_root):
+        raise ValueError("artifact reference escapes its configured root")
+    if expected_kind == "file" and not resolved.is_file():
+        raise ValueError("artifact reference does not identify a file")
+    if expected_kind == "directory" and not resolved.is_dir():
+        raise ValueError("artifact reference does not identify a directory")
+    return resolved
+
+
+def _job_directory(jobs_root: Path, value: object) -> tuple[Path, str]:
+    if not isinstance(value, str):
+        raise ValueError("job reference is not a string")
+    logical = PurePosixPath(value.rstrip("/"))
+    if logical.name == "result.json":
+        logical = logical.parent
+    if not logical.parts or logical.parts[0] != "jobs":
+        raise ValueError("job reference must begin with jobs/")
+    job_ref = logical.as_posix()
+    path = resolve_logical_path(
+        jobs_root, PurePosixPath(*logical.parts[1:]).as_posix(), "directory"
+    )
+    return path, job_ref
+
+
+def _verification_path(catalog_root: Path, entry: CatalogPipelineEntry) -> Path:
+    dataset_root = entry.definition.dataset_root.as_posix()
+    return resolve_logical_path(
+        catalog_root, f"{dataset_root}/verification.json", "file"
+    )
+
+
+def _source_task_hints(run: Mapping[str, Any]) -> dict[str, str]:
+    raw_trials = run.get("trials")
+    if not isinstance(raw_trials, list):
+        return {}
+    hints: dict[str, str] = {}
+    duplicates: set[str] = set()
+    for value in raw_trials:
+        if not isinstance(value, Mapping):
+            continue
+        trial_name = value.get("trial_name")
+        task_id = value.get("task_id")
+        if not isinstance(trial_name, str) or not isinstance(task_id, str):
+            continue
+        if trial_name in hints:
+            duplicates.add(trial_name)
+        hints[trial_name] = task_id
+    for trial_name in duplicates:
+        hints.pop(trial_name, None)
+    return hints
+
+
+def _uuid(value: object) -> UUID | None:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _candidate_map(batch: Any) -> dict[str, _TrialCandidate]:
+    candidates: dict[str, _TrialCandidate] = {}
+    duplicates: set[str] = set()
+    for candidate in batch.candidates:
+        if not isinstance(candidate.result, dict):
+            continue
+        trial_name = candidate.result.get("trial_name")
+        if not isinstance(trial_name, str) or not trial_name:
+            continue
+        if trial_name in candidates:
+            duplicates.add(trial_name)
+        candidates[trial_name] = candidate
+    for trial_name in duplicates:
+        candidates.pop(trial_name, None)
+    return candidates
+
+
+def _report_core(report: Mapping[str, Any]) -> str:
+    """Canonical comparison key for the fields copied into retained sidecars."""
+    return json.dumps(
+        {"checks": report.get("checks"), "summary": report.get("summary")},
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _AnalysisIndex:
+    directory: Path
+    job_ref: str
+    job_id: UUID
+    job_payload: dict[str, Any]
+    job_digest: str
+    reports: Mapping[str, tuple[dict[str, Any], bytes]]
+    candidates: Mapping[str, tuple[str, _TrialCandidate]]
+
+
+def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
+    directory, job_ref = _job_directory(jobs_root, value)
+    job_payload, job_raw = _read_json_object(directory / "result.json")
+    job_id = _uuid(job_payload.get("id"))
+    if job_id is None:
+        raise ValueError("analysis job has no UUID identity")
+    aggregate, aggregate_raw = _read_json_object(directory / "analysis.json")
+    raw_results = aggregate.get("results")
+    if not isinstance(raw_results, list):
+        raise ValueError("analysis aggregate has no results list")
+    reports: dict[str, tuple[dict[str, Any], bytes]] = {}
+    for value in raw_results:
+        if not isinstance(value, dict):
+            continue
+        target = value.get("trial_name")
+        if not isinstance(target, str) or not target or target in reports:
+            continue
+        reports[target] = (cast(dict[str, Any], value), aggregate_raw)
+
+    batch = _read_trial_results(directory)
+    candidate_by_core: dict[str, tuple[str, _TrialCandidate]] = {}
+    duplicate_cores: set[str] = set()
+    for trial_name, candidate in _candidate_map(batch).items():
+        artifact_path = directory / trial_name / "artifacts/analysis.json"
+        if not artifact_path.is_file():
+            artifact_path = directory / trial_name / "analysis.json"
+        try:
+            artifact, _ = _read_json_object(artifact_path)
+        except (OSError, ValueError):
+            continue
+        core = _report_core(artifact)
+        if core in candidate_by_core:
+            duplicate_cores.add(core)
+        candidate_by_core[core] = (trial_name, candidate)
+    for core in duplicate_cores:
+        candidate_by_core.pop(core, None)
+    return _AnalysisIndex(
+        directory=directory,
+        job_ref=job_ref,
+        job_id=job_id,
+        job_payload=job_payload,
+        job_digest=_digest(job_raw),
+        reports=reports,
+        candidates=candidate_by_core,
+    )
+
+
+def _analysis_indexes(
+    jobs_root: Path, run: Mapping[str, Any]
+) -> tuple[_AnalysisIndex, ...]:
+    singular = run.get("analyze_job")
+    plural = run.get("analyze_jobs")
+    if singular is not None and plural is not None:
+        raise ValueError("accepted run has both analyze_job and analyze_jobs")
+    if singular is not None:
+        values: list[object] = [singular]
+    elif isinstance(plural, list) and plural:
+        values = list(plural)
+    else:
+        raise ValueError("accepted run has no exact analyzer job reference")
+    if any(not isinstance(value, str) for value in values):
+        raise ValueError("analyzer job references must be strings")
+    if len(values) != len(set(cast(list[str], values))):
+        raise ValueError("analyzer job references must be unique")
+    return tuple(_analysis_index(jobs_root, value) for value in values)
+
+
+def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
+    agent_info = payload.get("agent_info")
+    if not isinstance(agent_info, Mapping):
+        return "unknown", "unknown"
+    agent = agent_info.get("name")
+    model_info = agent_info.get("model_info")
+    if not isinstance(model_info, Mapping):
+        return str(agent or "unknown"), "unknown"
+    name = model_info.get("name")
+    provider = model_info.get("provider")
+    model = f"{provider}/{name}" if provider and name else str(name or "unknown")
+    return str(agent or "unknown"), model
+
+
+def _analysis_for_trial(
+    indexes: tuple[_AnalysisIndex, ...],
+    *,
+    source_directory: Path,
+    source_trial_name: str,
+) -> CliAnalysisArtifact:
+    matching_indexes = [
+        index for index in indexes if source_trial_name in index.reports
+    ]
+    if len(matching_indexes) != 1:
+        raise ValueError("source trial must appear in exactly one analyzer job")
+    index = matching_indexes[0]
+    aggregate = index.reports.get(source_trial_name)
+    if aggregate is None:
+        raise ValueError("analysis aggregate does not name the source trial")
+    aggregate_report, aggregate_raw = aggregate
+    sidecar_path = source_directory / source_trial_name / "analysis.json"
+    if sidecar_path.is_file():
+        report, report_raw = _read_json_object(sidecar_path)
+        if report.get("trial_name") != source_trial_name:
+            raise LookupError("analysis target differs from its source trial")
+        if _report_core(report) != _report_core(aggregate_report):
+            raise ValueError("retained analysis disagrees with the analyzer job")
+    else:
+        report = aggregate_report
+        report_raw = aggregate_raw
+    matched = index.candidates.get(_report_core(report))
+    if matched is None:
+        raise ValueError("analysis result does not identify one analyzer trial")
+    analysis_trial_name, candidate = matched
+    if not isinstance(candidate.result, dict):
+        raise ValueError("analysis trial result is invalid")
+    analysis_trial_id = _uuid(candidate.result.get("id"))
+    if analysis_trial_id is None:
+        raise ValueError("analysis trial has no UUID identity")
+    result_path = index.directory / analysis_trial_name / "result.json"
+    lock_path = index.directory / analysis_trial_name / "lock.json"
+    agent, model = _agent_and_model(candidate.result)
+    return CliAnalysisArtifact(
+        source_harbor_job_id=index.job_id,
+        source_analysis_trial_id=analysis_trial_id,
+        target_trial_name=source_trial_name,
+        job_ref=index.job_ref,
+        trial_ref=f"{index.job_ref}/{analysis_trial_name}",
+        job_digest=index.job_digest,
+        trial_digest=_artifact_digest(result_path, lock_path),
+        report_digest=_digest(report_raw),
+        report=report,
+        agent=agent,
+        model=model,
+        job_payload=index.job_payload,
+        trial_candidate=candidate,
+    )
+
+
+def _select_run(
+    verification: Mapping[str, Any], selected_run_id: str | None
+) -> Mapping[str, Any]:
+    raw_runs = verification.get("runs")
+    if not isinstance(raw_runs, list):
+        raise LookupError("run_evidence_invalid")
+    candidates = [
+        value
+        for value in raw_runs
+        if isinstance(value, Mapping)
+        and value.get("kind") == "real_agent"
+        and isinstance(value.get("run_id"), str)
+        and bool(value.get("run_id"))
+        and isinstance(value.get("job"), str)
+    ]
+    if selected_run_id is not None:
+        candidates = [
+            value for value in candidates if value["run_id"] == selected_run_id
+        ]
+    if len(candidates) != 1:
+        raise LookupError(
+            "run_selection_ambiguous" if len(candidates) > 1 else "run_evidence_invalid"
+        )
+    return candidates[0]
+
+
+def _inventory_dataset(
+    catalog_root: Path,
+    jobs_root: Path,
+    entry: CatalogPipelineEntry,
+    *,
+    selected_run_id: str | None,
+) -> tuple[DatasetRunInventory | None, list[InventoryIssue]]:
+    dataset_id = entry.definition.catalog_dataset_id
+    issues: list[InventoryIssue] = []
+    try:
+        verification, _ = _read_json_object(_verification_path(catalog_root, entry))
+        run = _select_run(verification, selected_run_id)
+    except LookupError as exc:
+        code = str(exc)
+        return None, [InventoryIssue(dataset_id, code, code)]
+    except (OSError, ValueError) as exc:
+        return None, [InventoryIssue(dataset_id, "run_evidence_invalid", str(exc))]
+
+    run_id = cast(str, run["run_id"])
+    try:
+        source_directory, job_ref = _job_directory(jobs_root, run.get("job"))
+        job_payload, job_raw = _read_json_object(source_directory / "result.json")
+        source_job_id = _uuid(job_payload.get("id"))
+        if source_job_id is None:
+            raise ValueError("source job has no UUID identity")
+        analysis_indexes = _analysis_indexes(jobs_root, run)
+    except (OSError, ValueError) as exc:
+        return None, [
+            InventoryIssue(
+                dataset_id,
+                "run_evidence_invalid",
+                str(exc),
+                job_ref if "job_ref" in locals() else None,
+            )
+        ]
+
+    batch = _read_trial_results(source_directory)
+    if batch.unreadable:
+        issues.append(
+            InventoryIssue(
+                dataset_id,
+                "source_trial_unreadable",
+                f"{batch.unreadable} source trial result(s) were unreadable",
+                job_ref,
+            )
+        )
+    hints = _source_task_hints(run)
+    trials: list[CliTrialArtifact] = []
+    for trial_name, candidate in sorted(_candidate_map(batch).items()):
+        if not isinstance(candidate.result, dict):
+            continue
+        payload = candidate.result
+        source_trial_id = _uuid(payload.get("id"))
+        task_name = payload.get("task_name")
+        executed_digest = payload.get("_lock_task_digest")
+        trial_ref = f"{job_ref}/{trial_name}"
+        if (
+            source_trial_id is None
+            or not isinstance(task_name, str)
+            or not task_name
+            or not isinstance(executed_digest, str)
+        ):
+            issues.append(
+                InventoryIssue(
+                    dataset_id,
+                    "source_trial_incomplete",
+                    "source trial lacks an id, task name, or lock digest",
+                    trial_ref,
+                )
+            )
+            continue
+        try:
+            analysis = _analysis_for_trial(
+                analysis_indexes,
+                source_directory=source_directory,
+                source_trial_name=trial_name,
+            )
+        except LookupError as exc:
+            issues.append(
+                InventoryIssue(
+                    dataset_id, "analysis_target_mismatch", str(exc), trial_ref
+                )
+            )
+            continue
+        except (OSError, ValueError) as exc:
+            issues.append(
+                InventoryIssue(dataset_id, "analysis_invalid", str(exc), trial_ref)
+            )
+            continue
+        result_path = source_directory / trial_name / "result.json"
+        lock_path = source_directory / trial_name / "lock.json"
+        try:
+            trial_digest = _artifact_digest(result_path, lock_path)
+        except OSError as exc:
+            issues.append(
+                InventoryIssue(
+                    dataset_id, "source_trial_unreadable", str(exc), trial_ref
+                )
+            )
+            continue
+        trials.append(
+            CliTrialArtifact(
+                catalog_dataset_id=dataset_id,
+                verification_run_id=run_id,
+                source_harbor_job_id=source_job_id,
+                source_trial_id=source_trial_id,
+                trial_name=trial_name,
+                task_name=task_name,
+                source_task_id_hint=hints.get(trial_name),
+                executed_task_digest=executed_digest,
+                job_ref=job_ref,
+                trial_ref=trial_ref,
+                job_digest=_digest(job_raw),
+                trial_digest=trial_digest,
+                job_payload=job_payload,
+                trial_candidate=candidate,
+                analysis=analysis,
+            )
+        )
+    return DatasetRunInventory(dataset_id, run_id, tuple(trials)), issues
+
+
+def inventory_cli_runs(
+    catalog_root: Path,
+    jobs_root: Path,
+    *,
+    dataset_ids: tuple[str, ...] = (),
+    run_ids: Mapping[str, str] | None = None,
+) -> CliRunInventory:
+    """Inventory accepted real-run evidence without writing or invoking Git."""
+    snapshot = load_catalog_snapshot(catalog_root)
+    requested = set(dataset_ids)
+    datasets: list[DatasetRunInventory] = []
+    issues: list[InventoryIssue] = []
+    seen_selectors: set[str] = set()
+    for entry in snapshot.entries:
+        dataset_id = entry.definition.catalog_dataset_id
+        dataset_root = entry.definition.dataset_root.as_posix()
+        selectors = {dataset_id, dataset_root}
+        matched = requested & selectors
+        if requested and not matched:
+            continue
+        seen_selectors.update(matched)
+        if entry.blockers or entry.definition.readiness == "blocked":
+            issues.append(
+                InventoryIssue(
+                    dataset_id,
+                    "dataset_blocked",
+                    ", ".join(entry.blockers) or "catalog readiness is blocked",
+                )
+            )
+            continue
+        dataset, dataset_issues = _inventory_dataset(
+            catalog_root,
+            jobs_root,
+            entry,
+            selected_run_id=(run_ids or {}).get(dataset_id)
+            or (run_ids or {}).get(dataset_root),
+        )
+        issues.extend(dataset_issues)
+        if dataset is not None:
+            datasets.append(dataset)
+    for missing in sorted(requested - seen_selectors):
+        issues.append(
+            InventoryIssue(
+                missing, "dataset_not_found", "dataset is absent from catalog"
+            )
+        )
+    return CliRunInventory(tuple(datasets), tuple(issues))
+
+
+__all__ = [
+    "CliAnalysisArtifact",
+    "CliRunInventory",
+    "CliTrialArtifact",
+    "DatasetRunInventory",
+    "InventoryIssue",
+    "inventory_cli_runs",
+    "resolve_logical_path",
+]

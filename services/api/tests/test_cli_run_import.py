@@ -1,0 +1,441 @@
+"""Project one multi-task CLI job into ordinary task runs plus analyses."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import replace
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import (
+    CLI_TASK_RUN,
+    CLI_TRIAL_ANALYSIS,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CliJobImport,
+    Dataset,
+    Job,
+    JobSubmission,
+    Task,
+    Trial,
+    TrialAnalysis,
+)
+from ge_api.services.cli_run_artifacts import (
+    CliAnalysisArtifact,
+    CliTrialArtifact,
+    DatasetRunInventory,
+)
+from ge_api.services.cli_run_import import (
+    CliRunImportConflict,
+    apply_cli_run_import,
+    plan_cli_run_import,
+)
+from ge_api.services.results import _TrialCandidate, _TrialEvidence
+from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
+from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
+from ge_api.testing import as_user
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+
+def _digest(seed: str) -> str:
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+def _commit(seed: str) -> str:
+    return hashlib.sha256(seed.encode()).hexdigest()[:40]
+
+
+async def _publication(session) -> tuple[UUID, list[Task]]:
+    dataset = Dataset(
+        name="example/benchmark",
+        org="example",
+        version="1.0.0",
+        content_hash=_digest("dataset"),
+        task_count=3,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="git_commit",
+            source_revision_value=_commit("source"),
+            manifest_digest=_digest("manifest"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="1",
+            converter_source_commit=_commit("converter"),
+            converter_mapping_digest=_digest("mapping"),
+            harbor_version="1",
+            source_upstream="https://example.invalid/benchmark",
+            source_digest=_digest("source"),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[],
+            created_by=ADMIN.user_id,
+        )
+    )
+    await session.flush()
+    tasks: list[Task] = []
+    for ordinal, marker in enumerate(("a", "b", "c")):
+        task = Task(
+            org="example",
+            name=f"task-{marker}",
+            version=1,
+            digest=_digest(f"canonical-{marker}"),
+            archive_digest=_digest(f"archive-{marker}"),
+            contributor_id=ADMIN.user_id,
+            title=f"Task {marker}",
+            domain="science",
+            state=ReviewState.DRAFT,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+        session.add(task)
+        await session.flush()
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset.dataset_id,
+                ordinal=ordinal,
+                source_task_id=f"task-{marker}",
+                harbor_name=f"example/task-{marker}",
+                bundle_path=f"tasks/task-{marker}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"bundle-{marker}"),
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=1,
+                dimensions=["reward"],
+                app_identities=[],
+            )
+        )
+        tasks.append(task)
+    await session.flush()
+    return dataset.dataset_id, tasks
+
+
+def _candidate(payload: dict[str, object]) -> _TrialCandidate:
+    return _TrialCandidate(result=payload, evidence=_TrialEvidence())
+
+
+def _inventory() -> DatasetRunInventory:
+    source_job_id = uuid4()
+    source_job = {
+        "id": str(source_job_id),
+        "started_at": "2026-08-25T22:02:16Z",
+        "finished_at": "2026-08-25T22:05:54Z",
+        "n_total_trials": 3,
+        "stats": {"n_completed_trials": 3, "n_errored_trials": 0},
+    }
+    trials: list[CliTrialArtifact] = []
+    for marker in ("a", "b", "c"):
+        source_trial_id = uuid4()
+        source_trial_name = f"task-{marker}__trial"
+        historical_digest = _digest(f"historical-{marker}")
+        source_payload: dict[str, object] = {
+            "id": str(source_trial_id),
+            "trial_name": source_trial_name,
+            "task_name": f"example/task-{marker}",
+            "_lock_task_digest": historical_digest,
+            "agent_info": {
+                "name": "codex",
+                "version": "1",
+                "model_info": {"name": "gpt-5.5", "provider": "openai"},
+            },
+            "verifier_result": {"rewards": {"reward": 1.0}},
+            "started_at": "2026-08-25T22:02:16Z",
+            "finished_at": "2026-08-25T22:03:16Z",
+            "exception_info": None,
+        }
+        analysis_job_id = uuid4()
+        analysis_trial_id = uuid4()
+        analysis_payload: dict[str, object] = {
+            "id": str(analysis_trial_id),
+            "trial_name": f"analysis-{marker}",
+            "task_name": f"analyze-{source_trial_name}",
+            "_lock_task_digest": _digest(f"analysis-lock-{marker}"),
+            "agent_info": {
+                "name": "codex",
+                "version": "1",
+                "model_info": {"name": "gpt-5.5", "provider": "openai"},
+            },
+            "verifier_result": {"rewards": {"reward": 1.0}},
+            "finished_at": "2026-08-25T22:06:16Z",
+            "exception_info": None,
+        }
+        report = {
+            "summary": f"legitimate analysis {marker}",
+            "checks": {
+                "reward_hacking": {
+                    "outcome": "pass",
+                    "explanation": "no manipulation",
+                },
+                "task_specification": {
+                    "outcome": "pass",
+                    "explanation": "well specified",
+                },
+            },
+        }
+        analysis = CliAnalysisArtifact(
+            source_harbor_job_id=analysis_job_id,
+            source_analysis_trial_id=analysis_trial_id,
+            target_trial_name=source_trial_name,
+            job_ref=f"jobs/example/analyze/{marker}",
+            trial_ref=f"jobs/example/analyze/{marker}/analysis-{marker}",
+            job_digest=_digest(f"analysis-job-{marker}"),
+            trial_digest=_digest(f"analysis-trial-{marker}"),
+            report_digest=_digest(f"analysis-report-{marker}"),
+            report=report,
+            agent="codex",
+            model="openai/gpt-5.5",
+            job_payload={
+                "id": str(analysis_job_id),
+                "n_total_trials": 1,
+                "stats": {"n_completed_trials": 1, "n_errored_trials": 0},
+            },
+            trial_candidate=_candidate(analysis_payload),
+        )
+        trials.append(
+            CliTrialArtifact(
+                catalog_dataset_id="example/benchmark",
+                verification_run_id="accepted-run",
+                source_harbor_job_id=source_job_id,
+                source_trial_id=source_trial_id,
+                trial_name=source_trial_name,
+                task_name=f"example/task-{marker}",
+                source_task_id_hint=f"task-{marker}",
+                executed_task_digest=historical_digest,
+                job_ref="jobs/example/source/run",
+                trial_ref=f"jobs/example/source/run/{source_trial_name}",
+                job_digest=_digest("source-job"),
+                trial_digest=_digest(f"source-trial-{marker}"),
+                job_payload=source_job,
+                trial_candidate=_candidate(source_payload),
+                analysis=analysis,
+            )
+        )
+    return DatasetRunInventory("example/benchmark", "accepted-run", tuple(trials))
+
+
+async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
+    session, users
+) -> None:
+    dataset_id, tasks = await _publication(session)
+    inventory = _inventory()
+
+    report = await apply_cli_run_import(session, inventory, ADMIN)
+
+    assert report.created_runs == 3
+    assert report.created_analyses == 3
+    assert report.conflicts == 0
+    runs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(JobSubmission.kind == HARBOR_RUN_KIND)
+            .order_by(JobSubmission.task_id)
+        )
+    )
+    assert len(runs) == 3
+    assert {run.task_id for run in runs} == {task.task_id for task in tasks}
+    analysis_jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission).where(JobSubmission.kind == TRIAL_ANALYZE_KIND)
+        )
+    )
+    assert len(analysis_jobs) == 3
+    assert {job.task_id for job in analysis_jobs} == {task.task_id for task in tasks}
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 3
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(CliJobImport)) == 6
+    )
+
+    for artifact, task in zip(inventory.trials, tasks, strict=True):
+        trial = await session.get(Trial, artifact.source_trial_id)
+        assert trial is not None
+        assert trial.task_id == task.task_id
+        assert trial.task_digest == artifact.executed_task_digest
+        analysis = await session.scalar(
+            sa.select(TrialAnalysis).where(
+                TrialAnalysis.source_trial_id == artifact.source_trial_id
+            )
+        )
+        assert analysis is not None
+        assert analysis.report == artifact.analysis.report
+        analyzer_trial = await session.get(
+            Trial, artifact.analysis.source_analysis_trial_id
+        )
+        assert analyzer_trial is not None
+        assert analyzer_trial.task_id is None
+        analysis_provenance = await session.get(CliJobImport, analysis.job_id)
+        assert analysis_provenance is not None
+        assert analysis_provenance.canonical_task_id == task.task_id
+        assert analysis_provenance.canonical_task_digest == task.digest
+        assert analysis_provenance.dataset_id == dataset_id
+
+    assert all(
+        row.harbor_job_id is None
+        for row in await session.scalars(sa.select(Job).order_by(Job.job_id))
+    )
+    assert {
+        row.projection_kind for row in await session.scalars(sa.select(CliJobImport))
+    } == {CLI_TASK_RUN, CLI_TRIAL_ANALYSIS}
+    assert report.observed_task_run_count == 3
+    assert report.catalog_dataset_id == "example/benchmark"
+
+    visible, total = await list_runs(
+        session, ADMIN, dataset_id=dataset_id, limit=50, offset=0
+    )
+    assert total == 3
+    assert {row.job.task_id for row in visible} == {task.task_id for task in tasks}
+    assert all(len(row.trial_ids) == 1 for row in visible)
+    for task in tasks:
+        task_rows, task_total = await list_runs(
+            session, ADMIN, task_id=task.task_id, limit=50, offset=0
+        )
+        assert task_total == 1
+        assert task_rows[0].job.task_id == task.task_id
+
+
+async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
+    client, session, users
+) -> None:
+    await _publication(session)
+    inventory = _inventory()
+    await apply_cli_run_import(session, inventory, ADMIN)
+
+    for artifact in inventory.trials:
+        imported_analysis = await session.scalar(
+            sa.select(TrialAnalysis).where(
+                TrialAnalysis.source_trial_id == artifact.source_trial_id
+            )
+        )
+        assert imported_analysis is not None
+        response = await client.get(
+            f"/trials/{artifact.source_trial_id}/analysis",
+            headers=as_user("dev-reviewer"),
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body == {
+            "job_id": str(imported_analysis.job_id),
+            "source_trial_id": str(artifact.source_trial_id),
+            "status": "succeeded",
+            "agent": artifact.analysis.agent,
+            "model": artifact.analysis.model,
+            "report": artifact.analysis.report,
+            "error": None,
+        }
+        serialized = json.dumps(body)
+        assert artifact.job_ref not in serialized
+        assert artifact.trial_ref not in serialized
+        assert artifact.analysis.job_ref not in serialized
+        assert artifact.analysis.trial_ref not in serialized
+        assert "trial_uri" not in serialized
+        assert "harbor_job_config" not in serialized
+
+
+async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> None:
+    await _publication(session)
+    inventory = _inventory()
+
+    planned = await plan_cli_run_import(session, inventory, ADMIN)
+    assert planned.dry_run is True
+    assert planned.would_create_runs == 3
+    assert planned.would_create_analyses == 3
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+    first = await apply_cli_run_import(session, inventory, ADMIN)
+    replay = await apply_cli_run_import(session, inventory, ADMIN)
+
+    assert first.created_runs == 3
+    assert replay.created_runs == 0
+    assert replay.created_analyses == 0
+    assert replay.already_present == 6
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
+    )
+
+
+async def test_changed_bytes_under_same_source_identity_are_a_conflict(
+    session, users
+) -> None:
+    await _publication(session)
+    inventory = _inventory()
+    await apply_cli_run_import(session, inventory, ADMIN)
+    changed = replace(
+        inventory,
+        trials=(
+            replace(inventory.trials[0], trial_digest=_digest("changed")),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="source trial changed"):
+        await apply_cli_run_import(session, changed, ADMIN)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
+    )
+
+
+async def test_changed_analysis_report_under_same_identity_is_a_conflict(
+    session, users
+) -> None:
+    await _publication(session)
+    inventory = _inventory()
+    await apply_cli_run_import(session, inventory, ADMIN)
+    first = inventory.trials[0]
+    changed = replace(
+        inventory,
+        trials=(
+            replace(
+                first,
+                analysis=replace(
+                    first.analysis, report_digest=_digest("changed-report")
+                ),
+            ),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="source analysis changed"):
+        await apply_cli_run_import(session, changed, ADMIN)
+
+
+async def test_invalid_third_attribution_writes_nothing(session, users) -> None:
+    await _publication(session)
+    inventory = _inventory()
+    broken = replace(
+        inventory,
+        trials=(
+            *inventory.trials[:2],
+            replace(inventory.trials[2], task_name="example/missing"),
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+        await apply_cli_run_import(session, broken, ADMIN)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(CliJobImport)) == 0
+    )

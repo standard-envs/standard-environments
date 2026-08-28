@@ -38,6 +38,11 @@ from ge_api.db.tables.catalog import (
     RegistryComponent,
     TaskEnvironmentImage,
 )
+from ge_api.db.tables.cli_job_imports import (
+    CLI_TASK_RUN,
+    CLI_TRIAL_ANALYSIS,
+    CliJobImport,
+)
 from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
@@ -132,10 +137,13 @@ __all__ = [
     "Base",
     "CalibrationPoint",
     "CalibrationSummary",
+    "CLI_TASK_RUN",
+    "CLI_TRIAL_ANALYSIS",
     "CanonicalDatasetComponent",
     "CanonicalDatasetPrivateComponent",
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
+    "CliJobImport",
     "CatalogApp",
     "CatalogAppCredential",
     "CatalogAppDomain",

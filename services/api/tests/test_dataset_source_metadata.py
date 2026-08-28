@@ -82,6 +82,104 @@ async def test_hugging_face_repo_creation_is_fallback_for_pinned_revision() -> N
     assert result.published_at == datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
 
 
+async def test_hugging_face_missing_revision_uses_changelog_for_matching_repo_sha() -> (
+    None
+):
+    source_id = "Apexintelligence-AI/ASI-Bench-seed31415"
+    revision = "6192234d4b9fdd8657a8054ac12b4cbaa827ea26"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/revision/{revision}"):
+            return httpx.Response(404)
+        if request.url.path.endswith(
+            "/api/datasets/Apexintelligence-AI/ASI-Bench-seed31415"
+        ):
+            return httpx.Response(
+                200,
+                json={
+                    "id": source_id,
+                    "sha": revision,
+                    "createdAt": "2026-07-28T09:59:52.000Z",
+                },
+            )
+        if request.url.path.endswith("/CHANGELOG.md"):
+            return httpx.Response(
+                200,
+                text="# Changelog\n\n## v1 (2026-07-25)\nInitial public release.\n",
+            )
+        raise AssertionError(f"unexpected metadata request: {request.url}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(source_id, revision, client=client)
+
+    assert result.published_at == datetime(2026, 7, 25, tzinfo=UTC)
+
+
+async def test_hugging_face_missing_revision_rejects_mismatched_repo_sha() -> None:
+    source_id = "example/dataset"
+    revision = "a" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/revision/{revision}"):
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            json={
+                "id": source_id,
+                "sha": "b" * 40,
+                "createdAt": "2026-07-28T09:59:52.000Z",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(source_id, revision, client=client)
+
+    assert result.published_at is None
+
+
+async def test_hugging_face_missing_revision_rejects_repo_without_sha() -> None:
+    source_id = "example/dataset"
+    revision = "a" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/revision/{revision}"):
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            json={
+                "id": source_id,
+                "createdAt": "2026-07-28T09:59:52.000Z",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(source_id, revision, client=client)
+
+    assert result.published_at is None
+
+
+async def test_hugging_face_unpinned_fallback_requires_matching_dataset_id() -> None:
+    revision = "a" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/revision/{revision}"):
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            json={
+                "id": "someone-else/dataset",
+                "createdAt": "2026-07-28T09:59:52.000Z",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "example/dataset", revision, client=client
+        )
+
+    assert result.published_at is None
+
+
 async def test_source_metadata_mismatch_does_not_claim_a_date() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/CHANGELOG.md"):
