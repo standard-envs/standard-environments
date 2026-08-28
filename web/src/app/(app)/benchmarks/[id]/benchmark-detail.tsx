@@ -418,7 +418,7 @@ export function BenchmarkDetail({
                 </tr>
                 {expandedRuns === `${task.org}/${task.name}` ? (
                   <tr className="border-b border-border-soft bg-elev/50">
-                    <td colSpan={7} className="px-3.5 py-2">
+                    <td colSpan={8} className="px-3.5 py-2">
                       {(() => {
                         const group = groupsByTask.get(expandedRuns);
                         if (!group) return null;

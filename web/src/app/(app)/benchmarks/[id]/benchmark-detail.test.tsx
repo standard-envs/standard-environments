@@ -209,6 +209,29 @@ describe("BenchmarkDetail", () => {
     );
   });
 
+  it("spans every task-table column when runs are expanded", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...task(1), name: "world131-ib-05" }],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      names: new Set(["apex-agents/world131-ib-05"]),
+      truncated: false,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: /runs ·/i }));
+
+    const expandedRun = await screen.findByRole("link", {
+      name: /gpt-5\.4-mini/i,
+    });
+    expect(expandedRun.closest("td")).toHaveAttribute("colspan", "8");
+  });
+
   it("pages through the corpus and keeps the window honest", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
