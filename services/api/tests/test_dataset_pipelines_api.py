@@ -64,9 +64,7 @@ def _snapshot(*entries: CatalogPipelineEntry) -> ParsedCatalogSnapshot:
 async def test_catalog_sync_exposes_digest_authority_only(
     client, monkeypatch, users
 ) -> None:
-    snapshot = _snapshot(
-        _entry("example/sync", manifest="example/tasks/dataset.toml")
-    )
+    snapshot = _snapshot(_entry("example/sync", manifest="example/tasks/dataset.toml"))
 
     def load(catalog_root):
         del catalog_root

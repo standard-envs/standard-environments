@@ -95,9 +95,11 @@ Expected: FAIL because both ORM columns are non-nullable.
 revision = "150a1b2c3d4e"
 down_revision = "149a1b2c3d4e"
 
+
 def upgrade() -> None:
     op.alter_column("dataset_pipeline_definitions", "catalog_commit", nullable=True)
     op.alter_column("dataset_pipeline_definitions", "plugin_commit", nullable=True)
+
 
 def downgrade() -> None:
     op.execute(
@@ -182,6 +184,7 @@ Use these exact identities and digest the entire validated row projection:
 CATALOG_ADAPTER_NAME = "catalog-adoption"
 CATALOG_ADAPTER_VERSION = "1"
 
+
 def _mapping_digest(dataset: _CatalogDataset) -> str:
     return _digest(
         json.dumps(
@@ -191,6 +194,7 @@ def _mapping_digest(dataset: _CatalogDataset) -> str:
             separators=(",", ":"),
         ).encode()
     )
+
 
 def parse_catalog_snapshot(raw: bytes) -> ParsedCatalogSnapshot:
     try:
@@ -202,6 +206,7 @@ def parse_catalog_snapshot(raw: bytes) -> ParsedCatalogSnapshot:
     if len(logical_keys) != len(set(logical_keys)):
         raise CatalogCheckoutRefused("catalog_duplicate")
     return ParsedCatalogSnapshot(catalog_digest=_digest(raw), entries=entries)
+
 
 def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
     try:

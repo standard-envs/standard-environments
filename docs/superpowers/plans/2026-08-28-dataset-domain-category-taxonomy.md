@@ -109,13 +109,13 @@ down_revision = "150a1b2c3d4e"
 
 KIND_CHECK = "kind IN ('domain','category')"
 
+
 def upgrade() -> None:
     op.alter_column("tasks", "domain", nullable=True)
     op.add_column("tasks", sa.Column("category", sa.Text()))
     op.create_index("ix_tasks_category_state", "tasks", ["category", "state"])
     op.execute(
-        "UPDATE tasks SET domain = NULL "
-        "WHERE lower(trim(domain)) = 'uncategorized'"
+        "UPDATE tasks SET domain = NULL WHERE lower(trim(domain)) = 'uncategorized'"
     )
     op.create_table(
         "task_taxonomy_terms",
@@ -123,7 +123,9 @@ def upgrade() -> None:
         sa.Column("normalized_key", sa.Text(), nullable=False),
         sa.Column("canonical_label", sa.Text(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False,
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
             server_default=sa.func.now(),
         ),
         sa.PrimaryKeyConstraint("kind", "normalized_key"),
@@ -140,11 +142,15 @@ def upgrade() -> None:
         sa.Column("normalized_alias", sa.Text(), nullable=False),
         sa.Column("canonical_key", sa.Text(), nullable=False),
         sa.Column(
-            "created_by", sa.Text(),
-            sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False,
+            "created_by",
+            sa.Text(),
+            sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
+            nullable=False,
         ),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False,
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
             server_default=sa.func.now(),
         ),
         sa.PrimaryKeyConstraint("kind", "normalized_alias"),
@@ -158,7 +164,9 @@ def upgrade() -> None:
     op.create_table(
         "task_taxonomy_suggestions",
         sa.Column(
-            "suggestion_id", sa.Uuid(), primary_key=True,
+            "suggestion_id",
+            sa.Uuid(),
+            primary_key=True,
             server_default=sa.func.gen_random_uuid(),
         ),
         sa.Column("kind", sa.Text(), nullable=False),
@@ -169,7 +177,9 @@ def upgrade() -> None:
         sa.Column("proposed_key", sa.Text(), nullable=False),
         sa.Column("reason", sa.Text(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False,
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
             server_default=sa.func.now(),
         ),
         sa.ForeignKeyConstraint(
@@ -178,8 +188,12 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.UniqueConstraint(
-            "kind", "catalog_dataset_id", "source_task_id",
-            "normalized_value", "proposed_key", name="uq_taxonomy_suggestion",
+            "kind",
+            "catalog_dataset_id",
+            "source_task_id",
+            "normalized_value",
+            "proposed_key",
+            name="uq_taxonomy_suggestion",
         ),
         sa.CheckConstraint(KIND_CHECK, name="kind_closed"),
     )
@@ -239,13 +253,13 @@ def test_domain_and_category_are_not_synonyms() -> None:
         dataset_id="gair/agencybench",
     )
     assert extracted.domain == TaxonomyCandidate("Sports", "task.metadata.domain")
-    assert extracted.category == TaxonomyCandidate(
-        "Research", "task.metadata.category"
-    )
+    assert extracted.category == TaxonomyCandidate("Research", "task.metadata.category")
+
 
 def test_cosmetic_variants_share_one_key() -> None:
     assert normalize_taxonomy_key(" Private-Equity ") == "private equity"
     assert normalize_taxonomy_key("private_equity") == "private equity"
+
 
 def test_agencybench_legacy_upstream_domain_means_category() -> None:
     extracted = extract_taxonomy(
@@ -258,6 +272,7 @@ def test_agencybench_legacy_upstream_domain_means_category() -> None:
     assert extracted.category == TaxonomyCandidate(
         "Research", "task.metadata.upstream_domain:agencybench-category"
     )
+
 
 def test_unmarked_prose_and_generic_tags_do_not_guess() -> None:
     extracted = extract_taxonomy(
@@ -281,6 +296,7 @@ Expected: FAIL because the shared extractor and nullable category projection are
 
 ```python
 _SEPARATORS = re.compile(r"[-_\s]+")
+
 
 def normalize_taxonomy_key(value: str) -> str:
     normalized = unicodedata.normalize("NFKC", value).casefold().strip()
@@ -354,9 +370,7 @@ async def test_index_projects_separate_dataset_fallbacks(
     session, bundle_storage, users, bundle_dir
 ) -> None:
     task_toml = bundle_dir / "task.toml"
-    task_toml.write_text(
-        task_toml.read_text().replace('category = "accounting"\n', "")
-    )
+    task_toml.write_text(task_toml.read_text().replace('category = "accounting"\n', ""))
     prepared = await prepare_bundle(
         bundle_storage,
         bundle_dir,
@@ -371,13 +385,12 @@ async def test_index_projects_separate_dataset_fallbacks(
     )
     assert (result.task.domain, result.task.category) == ("Healthcare", "Analysis")
 
+
 async def test_standalone_ingest_keeps_missing_taxonomy_null(
     session, bundle_storage, users, bundle_dir
 ) -> None:
     task_toml = bundle_dir / "task.toml"
-    task_toml.write_text(
-        task_toml.read_text().replace('category = "accounting"\n', "")
-    )
+    task_toml.write_text(task_toml.read_text().replace('category = "accounting"\n', ""))
     result = await ingest_bundle(
         session,
         bundle_storage,
@@ -585,6 +598,7 @@ async def test_domain_and_category_filters_compose_with_and(client, corpus) -> N
         ("Sports", "Research")
     }
 
+
 async def test_category_facets_are_dataset_scoped_and_omit_nulls(
     client, agency_publication
 ) -> None:
@@ -629,13 +643,15 @@ Use a windowed subquery with deterministic ordering:
 ```python
 ranked = sa.select(
     CanonicalDatasetPublication.dataset_id,
-    sa.func.row_number().over(
+    sa.func.row_number()
+    .over(
         partition_by=CanonicalDatasetPublication.name,
         order_by=(
             CanonicalDatasetPublication.created_at.desc(),
             CanonicalDatasetPublication.dataset_id.desc(),
         ),
-    ).label("position"),
+    )
+    .label("position"),
 ).subquery()
 ```
 
