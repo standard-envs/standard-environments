@@ -217,6 +217,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         revoked=False,
         expires_at=None,
         revoked_at=None,
+        is_default=False,
     )
     definition = SimpleNamespace(
         name="aider",
@@ -339,6 +340,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         revoked=False,
         expires_at=None,
         revoked_at=None,
+        is_default=False,
     )
     definition = SimpleNamespace(
         name="aider",
@@ -1060,6 +1062,40 @@ async def test_multiple_satisfying_credentials_disable_without_silent_selection(
     assert claude["state"] == "unavailable"
     assert claude["satisfying_credential_id"] is None
     assert "choose one explicitly" in claude["reason"]
+
+
+async def test_designated_default_makes_an_ambiguous_roster_path_available(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="api_key",
+        label="first",
+        secret="sk-ant-api03-" + "A1b2C3d" * 8,
+    )
+    chosen_id = await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="api_key",
+        label="chosen",
+        secret="sk-ant-api03-" + "Z9y8X7w" * 8,
+    )
+    designated = await client.put(
+        f"/settings/credentials/{chosen_id}/default",
+        headers=as_user(users["contributor"]),
+    )
+    assert designated.status_code == 200, designated.text
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    claude = next(
+        entry for entry in response.json()["items"] if entry["name"] == "claude-code"
+    )
+
+    assert claude["state"] == "available"
+    assert claude["satisfying_credential_id"] == chosen_id
 
 
 async def test_dynamic_selection_refuses_explicit_cross_agent_credential(

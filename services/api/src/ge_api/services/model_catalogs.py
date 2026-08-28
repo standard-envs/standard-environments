@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
-from ge_api.services.credentials import credential_health
+from ge_api.services.credentials import credential_health, preferred_credential
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.models.model_providers import (
@@ -78,8 +78,9 @@ def credential_scope(
             and credential.kind in provider.credential_kinds
             and credential_health(credential) in RUNNABLE_HEALTH
         ]
-        if len(runnable) == 1:
-            held[provider.id] = runnable[0]
+        selected = preferred_credential(runnable)
+        if selected is not None:
+            held[provider.id] = selected
     return CredentialScope(
         held=held,
         refs={key: _ref(value) for key, value in held.items()},

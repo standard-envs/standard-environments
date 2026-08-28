@@ -275,6 +275,7 @@ const credentialWireSchema = z.object({
     .enum(["valid", "expiring_soon", "expired", "revoked", "unsupported", "unknown"])
     .catch("unknown"),
   usable: z.boolean(),
+  is_default: z.boolean(),
   unusable_reason: z.string().min(1).nullable(),
   created_at: z.string().datetime({ offset: true }),
   last_used_at: z.string().datetime({ offset: true }).nullable(),
@@ -946,6 +947,7 @@ function credentialFromWire(
     credentialSource: wire.credential_source,
     health: wire.health,
     usable: wire.usable,
+    isDefault: wire.is_default,
     ...(wire.unusable_reason ? { unusableReason: wire.unusable_reason } : {}),
     createdAt: wire.created_at,
     ...(wire.last_used_at ? { lastUsedAt: wire.last_used_at } : {}),
@@ -1016,6 +1018,21 @@ export async function revokeCredential(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
       {
         method: "DELETE",
+        headers: { "X-Dev-User": devUserId },
+      },
+    ),
+  );
+}
+
+export async function setDefaultCredential(
+  credentialId: string,
+  devUserId: string,
+): Promise<Credential> {
+  return credentialResponse(
+    await fetch(
+      `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}/default`,
+      {
+        method: "PUT",
         headers: { "X-Dev-User": devUserId },
       },
     ),

@@ -59,6 +59,7 @@ function credential(overrides: Partial<Credential> = {}): Credential {
     fingerprint: "metadata",
     hint: "sk-or-v1…safe",
     credentialSource: "byo_api_key",
+    isDefault: false,
     health: "valid",
     usable: true,
     createdAt: "2026-08-24T12:00:00Z",
@@ -81,19 +82,41 @@ function renderVault(
 ) {
   const add = actions["credentials.add"] ?? vi.fn(async () => {});
   const revoke = actions["credentials.revoke"] ?? vi.fn(async () => {});
+  const setDefault = actions["credentials.setDefault"] ?? vi.fn(async () => {});
   const result = render(
     <CredentialVault
       instanceId="cv"
       config={config(overrides)}
       data={{ credentials, agentRoster }}
-      actions={{ "credentials.add": add, "credentials.revoke": revoke }}
+      actions={{
+        "credentials.add": add,
+        "credentials.revoke": revoke,
+        "credentials.setDefault": setDefault,
+      }}
       capabilities={CAPS}
     />,
   );
-  return { ...result, add, revoke };
+  return { ...result, add, revoke, setDefault };
 }
 
 describe("what the vault shows", () => {
+  it("lets the owner explicitly make a runnable credential the path default", async () => {
+    const user = userEvent.setup();
+    const setDefault = vi.fn(async () => {});
+    renderVault([credential()], {}, { "credentials.setDefault": setDefault });
+
+    await user.click(screen.getByRole("button", { name: "Make default" }));
+
+    expect(setDefault).toHaveBeenCalledWith("cred");
+  });
+
+  it("labels a designated default without offering to designate it again", () => {
+    renderVault([credential({ isDefault: true })]);
+
+    expect(screen.getByText("default")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make default" })).toBeNull();
+  });
+
   it("renders the hint and never anything that could be a secret", () => {
     renderVault();
 
@@ -606,6 +629,7 @@ describe("a roster that arrives after the form is open", () => {
       actions: {
         "credentials.add": vi.fn(async () => {}),
         "credentials.revoke": vi.fn(async () => {}),
+        "credentials.setDefault": vi.fn(async () => {}),
       },
       capabilities: CAPS,
     };
@@ -654,7 +678,11 @@ describe("a roster that arrives after the form is open", () => {
     const props = {
       instanceId: "cv",
       config: config(),
-      actions: { "credentials.add": add, "credentials.revoke": vi.fn(async () => {}) },
+      actions: {
+        "credentials.add": add,
+        "credentials.revoke": vi.fn(async () => {}),
+        "credentials.setDefault": vi.fn(async () => {}),
+      },
       capabilities: CAPS,
     };
     const view = render(

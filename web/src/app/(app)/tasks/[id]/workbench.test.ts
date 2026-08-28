@@ -1,13 +1,43 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 
 import {
   resolveRunTargetRefusal,
   resolveRunTargets,
   runTargetRefusal,
+  selectPreferredCredential,
   selectAvailableTargets,
 } from "./workbench";
+
+function credential(id: string, isDefault: boolean): Credential {
+  return {
+    id,
+    provider: "openai",
+    kind: "oauth_subscription",
+    label: id,
+    fingerprint: id,
+    hint: "auth.json",
+    credentialSource: "byo_oauth",
+    health: "valid",
+    usable: true,
+    isDefault,
+    createdAt: "2026-08-27T12:00:00Z",
+  };
+}
+
+describe("credential defaults", () => {
+  it("uses a designated default before the sole-match fallback", () => {
+    const first = credential("first", false);
+    const chosen = credential("chosen", true);
+
+    expect(selectPreferredCredential([first, chosen])).toBe(chosen);
+    expect(selectPreferredCredential([first])).toBe(first);
+    expect(selectPreferredCredential([first, credential("second", false)])).toBe(
+      undefined,
+    );
+  });
+});
 
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 

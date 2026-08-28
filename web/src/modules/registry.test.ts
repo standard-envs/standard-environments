@@ -137,7 +137,11 @@ describe("action capabilities", () => {
    * null" would make the assertion vacuous, which is how a genuinely
    * unprotected write ships.
    */
-  const SELF_SCOPED: readonly ActionKey[] = ["credentials.add", "credentials.revoke"];
+  const SELF_SCOPED: readonly ActionKey[] = [
+    "credentials.add",
+    "credentials.revoke",
+    "credentials.setDefault",
+  ];
 
   it("leaves navigation intents ungated and gates every mutation the host can gate", () => {
     for (const [action, capability] of Object.entries(ACTION_CAPABILITY)) {

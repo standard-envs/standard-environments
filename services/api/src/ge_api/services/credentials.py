@@ -75,9 +75,11 @@ __all__ = [
     "CredentialUnusable",
     "list_credentials",
     "live_secrets",
+    "preferred_credential",
     "read_credential",
     "register_credential",
     "rename_credential",
+    "set_default_credential",
     "resolve_for_run",
     "revoke_credential",
 ]
@@ -152,6 +154,18 @@ class CredentialUnusable(Exception):
     types, because every caller does the same thing with it -- refuse the run
     and show the reason -- and the reason is what differs.
     """
+
+
+def preferred_credential(
+    candidates: Sequence[UserCredential],
+) -> UserCredential | None:
+    """Choose one designated default, then the sole candidate, or refuse."""
+    defaults = [credential for credential in candidates if credential.is_default]
+    if len(defaults) == 1:
+        return defaults[0]
+    if not defaults and len(candidates) == 1:
+        return candidates[0]
+    return None
 
 
 def _credential_requirements_for_agents(
@@ -356,13 +370,14 @@ async def select_credentials_for_job(
 
     if not candidates:
         return selected
-    if len(candidates) > 1:
+    preferred = preferred_credential(candidates)
+    if preferred is None:
         raise CredentialSelectionAmbiguous(
             "more than one stored credential could run this job ("
             + ", ".join(sorted(repr(c.label) for c in candidates))
             + "); name one explicitly with credential_id"
         )
-    selected[CredentialRole.AGENT] = candidates[0]
+    selected[CredentialRole.AGENT] = preferred
     return selected
 
 
@@ -547,6 +562,34 @@ async def rename_credential(
     return credential
 
 
+async def set_default_credential(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """Designate one runnable default for this credential's exact path."""
+    credential = await assert_usable_for_run(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    path_rows = list(
+        await session.scalars(
+            sa.select(UserCredential)
+            .where(
+                UserCredential.user_id == user_id,
+                UserCredential.provider == credential.provider,
+                UserCredential.kind == credential.kind,
+                UserCredential.revoked_at.is_(None),
+            )
+            .order_by(UserCredential.credential_id)
+            .with_for_update()
+        )
+    )
+    for row in path_rows:
+        row.is_default = False
+    await session.flush()
+    credential.is_default = True
+    await session.flush()
+    return credential
+
+
 async def revoke_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -567,6 +610,7 @@ async def revoke_credential(
         return credential
 
     await store.delete(credential.secret_ref)
+    credential.is_default = False
     credential.revoked_at = datetime.now(UTC)
     await session.flush()
     return credential
