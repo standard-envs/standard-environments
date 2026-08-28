@@ -72,7 +72,11 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
-from ge_core.harbor.batch_evidence import batch_job_dir, inspect_batch_runs
+from ge_core.harbor.batch_evidence import (
+    agent_phase_window,
+    batch_job_dir,
+    inspect_batch_runs,
+)
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
@@ -304,6 +308,14 @@ def _read_trial_results(
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
     if batch_job_dir(root) is not None:
         # A GCP Batch tree (121): its own conjunction, never the local one.
+        # The regrade trial's window is the grading; report the agent run's.
+        for result_path, payload, _ in parsed:
+            window = agent_phase_window(result_path.parent)
+            if window:
+                payload["_ge_grader_window"] = {
+                    k: payload.get(k) for k in ("started_at", "finished_at")
+                }
+                payload.update(window)
         evidence_by_trial_id = inspect_batch_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,

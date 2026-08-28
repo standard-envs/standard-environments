@@ -16,6 +16,7 @@ from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.batch_evidence import (
     BATCH_INVALID_REASONS,
     UNCARRIED_PREDICATES,
+    agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
     tree_digest,
@@ -273,3 +274,24 @@ def test_uncarried_predicates_are_named_with_reasons() -> None:
     }
     # Uncarried reasons are documentation, never a classification outcome.
     assert not set(UNCARRIED_PREDICATES.values()) & set(BATCH_INVALID_REASONS)
+
+
+def test_agent_phase_window_comes_from_the_source_trial(tmp_path: Path) -> None:
+    tree = Tree(tmp_path)
+    agent_dir = tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}"
+    result = json.loads((agent_dir / "result.json").read_text())
+    result.update(
+        started_at="2026-08-28T22:24:07Z",
+        finished_at="2026-08-28T22:38:21Z",
+        agent_execution={"started_at": "2026-08-28T22:25:43Z"},
+    )
+    (agent_dir / "result.json").write_text(json.dumps(result))
+    grader_dir = tree.grader_out / f"trial-{tree.grader_trial_id.hex[:8]}"
+
+    assert agent_phase_window(grader_dir) == {
+        "started_at": "2026-08-28T22:24:07Z",
+        "finished_at": "2026-08-28T22:38:21Z",
+        "agent_execution": {"started_at": "2026-08-28T22:25:43Z"},
+    }
+    # A local tree (no handle.json two levels up) is left alone.
+    assert agent_phase_window(agent_dir) is None

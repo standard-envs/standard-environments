@@ -147,6 +147,36 @@ def _trial_dirs(job_output: Path) -> dict[UUID, Path]:
     return found
 
 
+_AGENT_WINDOW_FIELDS = ("started_at", "finished_at", "agent_setup", "agent_execution")
+
+
+def agent_phase_window(grader_trial: Path) -> dict[str, Any] | None:
+    """The agent-phase trial's timing fields for a regrade trial, or None.
+
+    A regrade trial's own window is just the grading; the run people mean by
+    "the trial" happened in the source trial on the agent VM.
+    """
+    job_dir = batch_job_dir(grader_trial.parent)
+    lock = _read_json(grader_trial / "lock.json")
+    if job_dir is None or lock is None:
+        return None
+    source = lock.get("source_trial")
+    if not isinstance(source, dict):
+        return None
+    try:
+        source_id = UUID(str(source.get("trial_id")))
+    except ValueError:
+        return None
+    agent_out = job_dir / BatchPhase.AGENT.value / LOCAL_JOBS_SUBDIR / job_dir.name
+    agent_trial = _trial_dirs(agent_out).get(source_id)
+    if agent_trial is None:
+        return None
+    result = _read_json(agent_trial / "result.json")
+    if result is None:
+        return None
+    return {k: result.get(k) for k in _AGENT_WINDOW_FIELDS if k in result}
+
+
 def _job_reason(handle: GcpBatchHandle, job_dir: Path) -> _Reason | None:
     grader = handle.grader
     if (
