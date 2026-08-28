@@ -222,3 +222,52 @@ async def test_near_match_stays_separate_and_creates_a_suggestion(session) -> No
         )
         == 1
     )
+
+
+async def test_re_resolving_an_existing_near_match_suggestion_is_idempotent(
+    session,
+) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="category",
+            normalized_key="customer support",
+            canonical_label="Customer Support",
+        )
+    )
+    await session.flush()
+    extracted = ExtractedTaxonomy(
+        domain=None,
+        category=TaxonomyCandidate("Customer Supports", "task.metadata.category"),
+    )
+
+    await resolve_taxonomy(
+        session,
+        extracted,
+        catalog_dataset_id="example/benchmark",
+        source_task_id="task-1",
+        persist=True,
+    )
+    candidate_term = await session.get(
+        TaskTaxonomyTerm,
+        ("category", "customer supports"),
+    )
+    assert candidate_term is not None
+    await session.delete(candidate_term)
+    await session.flush()
+
+    resolved_again = await resolve_taxonomy(
+        session,
+        extracted,
+        catalog_dataset_id="example/benchmark",
+        source_task_id="task-1",
+        persist=True,
+    )
+
+    assert resolved_again.category == "Customer Supports"
+    assert len(resolved_again.suggestions) == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskTaxonomySuggestion)
+        )
+        == 1
+    )

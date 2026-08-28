@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 from typing import Any, Literal, cast
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -214,8 +215,9 @@ async def resolve_taxonomy(
                 and catalog_dataset_id is not None
                 and source_task_id is not None
             ):
-                session.add(
-                    TaskTaxonomySuggestion(
+                await session.execute(
+                    pg_insert(TaskTaxonomySuggestion)
+                    .values(
                         kind=kind,
                         catalog_dataset_id=catalog_dataset_id,
                         source_task_id=source_task_id,
@@ -224,6 +226,7 @@ async def resolve_taxonomy(
                         proposed_key=term.normalized_key,
                         reason=decision.reason,
                     )
+                    .on_conflict_do_nothing(constraint="uq_taxonomy_suggestion")
                 )
 
     if persist:

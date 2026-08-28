@@ -99,6 +99,32 @@ async def backfill_task_taxonomy(
     apply: bool,
 ) -> TaxonomyBackfillReport:
     """Map finished canonical memberships back to explicit local evidence."""
+    if apply:
+        return await _backfill_task_taxonomy(
+            session,
+            catalog_root=catalog_root,
+            apply=True,
+        )
+
+    preview = await session.begin_nested()
+    try:
+        return await _backfill_task_taxonomy(
+            session,
+            catalog_root=catalog_root,
+            apply=False,
+        )
+    finally:
+        if preview.is_active:
+            await preview.rollback()
+
+
+async def _backfill_task_taxonomy(
+    session: AsyncSession,
+    *,
+    catalog_root: Path,
+    apply: bool,
+) -> TaxonomyBackfillReport:
+    """Run one deterministic pass, with preview writes isolated by the caller."""
     snapshot = load_catalog_snapshot(catalog_root)
     datasets: list[TaxonomyDatasetAudit] = []
     decisions: list[TaxonomyBackfillDecision] = []
@@ -221,7 +247,7 @@ async def backfill_task_taxonomy(
                 unresolved,
                 catalog_dataset_id=definition.catalog_dataset_id,
                 source_task_id=membership.source_task_id,
-                persist=apply,
+                persist=True,
             )
             row_changed = False
             for kind in _KINDS:
