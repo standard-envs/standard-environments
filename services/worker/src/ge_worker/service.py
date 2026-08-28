@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -341,9 +341,18 @@ class JobService:
 
     def _served_environments(self) -> list[str]:
         """Lanes this worker claims: its default plus every registered runner."""
-        served = [self._services.settings.runner.environment.value]
-        served.extend(name for name in self._services.runners if name not in served)
+        served = [self._local_environment()]
+        served.extend(
+            name for name in self._remote_environments() if name not in served
+        )
         return served
+
+    def _local_environment(self) -> str:
+        return self._services.settings.runner.environment.value
+
+    def _remote_environments(self) -> list[str]:
+        local = self._local_environment()
+        return [name for name in self._services.runners if name != local]
 
     async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
         """Sweep every registered remote lane on its interval (121)."""
@@ -448,12 +457,15 @@ class JobService:
         *,
         running_count: int,
         capacity: int,
+        environments: Sequence[str] | None = None,
     ) -> None:
         """Make a fail-closed queue stall visible without logging every poll."""
         if capacity > 0:
             self._last_capacity_exhausted_warning_at = None
             return
-        pending_count = await store.pending_count(session, kinds=self._settings.kinds)
+        pending_count = await store.pending_count(
+            session, kinds=self._settings.kinds, environments=environments
+        )
         if pending_count == 0:
             self._last_capacity_exhausted_warning_at = None
             return
@@ -1969,9 +1981,11 @@ class JobService:
                 kind for kind in self._settings.kinds if kind != IMAGE_BUILD_KIND
             ]
             runner_ready = not harbor_kinds or await self._runner_ready()
+            local = self._local_environment()
+            remote = self._remote_environments()
             claim_kinds = (
                 self._settings.kinds
-                if runner_ready
+                if runner_ready or remote
                 else [kind for kind in self._settings.kinds if kind == IMAGE_BUILD_KIND]
             )
             if claim_kinds:
@@ -1986,21 +2000,51 @@ class JobService:
                     ),
                     {"lock_key": 0x474521},
                 )
-                running_count = await store.running_count(
-                    session, kinds=self._settings.kinds
+                # Local and remote lanes have separate caps (121): a Batch job
+                # holds its slot for the VM's lifetime and never uses docker.
+                running_local = await store.running_count(
+                    session, kinds=self._settings.kinds, environments=[local]
                 )
-                capacity = max(0, self._settings.max_running_jobs - running_count)
-                await self._warn_if_capacity_exhausted(
-                    session, running_count=running_count, capacity=capacity
+                cap_local = max(0, self._settings.max_running_jobs - running_local)
+                local_kinds = (
+                    claim_kinds
+                    if runner_ready
+                    else [k for k in claim_kinds if k == IMAGE_BUILD_KIND]
                 )
-                launch_count = min(self._settings.max_launches_per_tick, capacity)
-                for _ in range(launch_count):
-                    claimed = await store.claim(
-                        session,
-                        kinds=claim_kinds,
-                        environments=self._served_environments(),
-                        lease_seconds=self._settings.lease_seconds,
+                cap_remote = 0
+                if remote:
+                    running_remote = await store.running_count(
+                        session, kinds=self._settings.kinds, environments=remote
                     )
+                    cap_remote = max(
+                        0, self._settings.max_running_remote_jobs - running_remote
+                    )
+                await self._warn_if_capacity_exhausted(
+                    session,
+                    running_count=running_local,
+                    capacity=cap_local,
+                    environments=[local],
+                )
+                for _ in range(self._settings.max_launches_per_tick):
+                    claimed = None
+                    if cap_local > 0 and local_kinds:
+                        claimed = await store.claim(
+                            session,
+                            kinds=local_kinds,
+                            environments=[local],
+                            lease_seconds=self._settings.lease_seconds,
+                        )
+                        if claimed is not None:
+                            cap_local -= 1
+                    if claimed is None and cap_remote > 0:
+                        claimed = await store.claim(
+                            session,
+                            kinds=claim_kinds,
+                            environments=remote,
+                            lease_seconds=self._settings.lease_seconds,
+                        )
+                        if claimed is not None:
+                            cap_remote -= 1
                     if claimed is None:
                         break
                     reservations.append(claimed)

@@ -547,7 +547,10 @@ async def adopt_running(
 
 
 async def running_count(
-    session: AsyncSession, *, kinds: list[str] | None = None
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
 ) -> int:
     """Count launched and capacity-reserved RUNNING rows.
 
@@ -562,6 +565,8 @@ async def running_count(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     return int(
         await session.scalar(
             sa.select(sa.func.count())
@@ -578,7 +583,10 @@ async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
 
 
 async def pending_count(
-    session: AsyncSession, *, kinds: list[str] | None = None
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
 ) -> int:
     conditions = [
         JobSubmission.status == RunStatus.PENDING,
@@ -586,6 +594,8 @@ async def pending_count(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     return (
         await session.scalar(
             sa.select(sa.func.count())

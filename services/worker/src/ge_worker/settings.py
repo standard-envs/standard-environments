@@ -58,6 +58,9 @@ class WorkerSettings(BaseSettings):
     #: Workers serialize count-and-claim through a database advisory lock;
     #: without it, the per-tick bound merely ramps toward an unbounded total.
     max_running_jobs: int = Field(default=4, gt=0)
+    #: Separate cap for remote lanes (`gcpbatch`): a Batch job holds a slot for
+    #: its whole VM lifetime and must not starve local docker launches (121).
+    max_running_remote_jobs: int = Field(default=16, gt=0)
     #: Attempts at the *job* level -- launching Harbor, collecting its output.
     #: Retries of individual trials are Harbor's (`max_retries`), and adding a
     #: second retry policy here would multiply with theirs.

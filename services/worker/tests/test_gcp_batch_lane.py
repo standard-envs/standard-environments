@@ -122,3 +122,30 @@ async def test_unserved_lanes_are_not_adopted_cancelled_or_terminalized(
     assert await store.claim_terminalization(session, environments=["docker"]) is None
     claimed = await store.claim_cancellation(session, environments=["gcpbatch"])
     assert claimed is not None and claimed.job_id == batch.job_id
+
+
+async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) -> None:
+    """Batch jobs hold slots for a VM lifetime; they get their own cap (121)."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    runner = FakeRunner()
+    remote_runner = FakeRunner()
+    settings = WorkerSettings(
+        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
+    )
+    service = make_service(session, runner, settings)
+    service._services = replace(service._services, runners={"gcpbatch": remote_runner})
+
+    local_running = await _enqueue(session, "docker")
+    local_running.status = RunStatus.RUNNING
+    await _enqueue(session, "docker")
+    batch = await _enqueue(session, "gcpbatch")
+    await session.flush()
+
+    await service.tick()
+    assert [spec.job_id for spec in remote_runner.submissions] == [batch.job_id]
+    assert runner.submissions == []
