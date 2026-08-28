@@ -254,7 +254,7 @@ class LiveTrialPublisher:
     def _tail(
         self, trial: Path, *, agent_name: str, last_step_id: int
     ) -> NativeTailResult:
-        """Prefer Codex sessions by durable shape, with a raw-text floor."""
+        """Pin Codex to its first durable shape, with a raw-text floor."""
         if agent_name == "codex":
             published = read_latest_step_batch(trial)
             if published is not None and published.cursor.source.startswith(
@@ -262,6 +262,11 @@ class LiveTrialPublisher:
             ):
                 self._raw_tailer.evict(trial)
                 return self._tailer.tail(trial, last_step_id=last_step_id)
+            if published is not None and published.cursor.source == "agent/codex.txt":
+                self._tailer.evict(trial)
+                return self._raw_tailer.tail(
+                    trial, last_step_id=last_step_id, agent_name=agent_name
+                )
             structured = self._tailer.tail(trial, last_step_id=last_step_id)
             if structured.cursor is not None:
                 self._raw_tailer.evict(trial)

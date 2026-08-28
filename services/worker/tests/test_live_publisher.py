@@ -513,11 +513,11 @@ def test_codex_without_a_structured_session_streams_its_raw_transcript(
     assert batch.cursor.source == "agent/codex.txt"
 
 
-def test_codex_upgrades_from_raw_to_structured_without_falling_back_again(
+def test_codex_raw_selection_stays_raw_when_a_session_appears(
     tmp_path: Path,
 ) -> None:
     trial, transcript = _raw_trial(tmp_path, agent="codex")
-    transcript.write_text("raw beginning")
+    transcript.write_text("shared output")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
     publisher.publish(trial, job_id=job_id, agent_name="codex")
@@ -525,24 +525,19 @@ def test_codex_upgrades_from_raw_to_structured_without_falling_back_again(
     sessions = trial / "agent" / "sessions" / "2026" / "08" / "27"
     sessions.mkdir(parents=True)
     native = sessions / "rollout.jsonl"
-    native.write_text(_message("user", "structured continuation") + "\n")
-    upgraded = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
-
-    assert upgraded.last_step_id == 2
-    batch = read_latest_step_batch(trial)
-    assert batch is not None
-    assert batch.cursor.source == "agent/sessions/2026/08/27/rollout.jsonl"
-
-    native.unlink()
+    native.write_text(_message("user", "shared output") + "\n")
     with transcript.open("a") as stream:
-        stream.write(" raw replay must stay hidden")
+        stream.write(" continued")
     stable = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
 
     assert stable.last_step_id == 2
     assert [step["message"] for step in read_steps(trial)] == [
-        "raw beginning",
-        "structured continuation",
+        "shared output",
+        " continued",
     ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/codex.txt"
 
 
 def test_malformed_complete_native_record_degrades_categorically(
