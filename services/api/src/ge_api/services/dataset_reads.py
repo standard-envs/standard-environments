@@ -38,12 +38,10 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
 )
-from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-
-HARBOR_RUN_KIND = "harbor_run"
 
 
 @dataclass(frozen=True, slots=True)

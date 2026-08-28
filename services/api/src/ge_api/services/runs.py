@@ -52,19 +52,13 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
-from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-
-#: The one job kind this surface lists. `job_submissions` is a single queue for
-#: every kind of work the worker does -- validity gates (`validity_gate`) and
-#: image builds share the table -- so a runs list that does not filter on kind
-#: shows a contributor the platform's own bookkeeping as if it were their runs.
-HARBOR_RUN_KIND = "harbor_run"
 
 #: rewardkit's name for the single reward of a one-dimension task, and the one
 #: a caller means by "the score" when a task has several. Preferred rather than

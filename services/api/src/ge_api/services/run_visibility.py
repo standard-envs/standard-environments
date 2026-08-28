@@ -13,6 +13,8 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 
+HARBOR_RUN_KIND = "harbor_run"
+
 
 def job_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Jobs submitted by the caller, or jobs attached to a public task."""

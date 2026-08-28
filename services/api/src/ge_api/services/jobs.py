@@ -61,6 +61,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.models.credential import (
@@ -85,11 +86,6 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
-#: Routing key for an ordinary Harbor run. The same string `ge_worker.store`
-#: uses as its default kind and as the value the column defaults to; named here
-#: so `ge_api` does not import the worker (`ge-worker` depends on `ge-api`, so
-#: the other direction is a cycle).
-HARBOR_RUN_KIND = "harbor_run"
 DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL = 100_000
 DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
 #: ``oracle`` needs no agent credential, but it still invokes a paid verifier.
