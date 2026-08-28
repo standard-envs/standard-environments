@@ -149,7 +149,9 @@ class CliJobImport(Base):
         primary_key=True,
     )
     projection_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    source_harbor_job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    source_harbor_job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, nullable=False, index=True
+    )
     source_trial_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     source_job_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_trial_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -320,9 +322,7 @@ def inventory_cli_runs(
             catalog_root,
             jobs_root,
             entry,
-            selected_run_id=(run_ids or {}).get(
-                entry.definition.catalog_dataset_id
-            ),
+            selected_run_id=(run_ids or {}).get(entry.definition.catalog_dataset_id),
         )
         issues.extend(dataset_issues)
         if dataset is not None:
@@ -353,6 +353,7 @@ Add:
 ```python
 def forbidden(*args: object, **kwargs: object) -> NoReturn:
     raise AssertionError("inventory must not execute subprocesses")
+
 
 monkeypatch.setattr(subprocess, "run", forbidden)
 inventory_cli_runs(catalog_root, jobs_root)
@@ -403,16 +404,22 @@ report = await apply_cli_run_import(session, inventory.datasets[0], principal)
 assert report.created_runs == 3
 assert report.created_analyses == 3
 assert report.conflicts == 0
-assert await session.scalar(
-    sa.select(sa.func.count())
-    .select_from(JobSubmission)
-    .where(JobSubmission.kind == HARBOR_RUN_KIND)
-) == 3
-assert await session.scalar(
-    sa.select(sa.func.count())
-    .select_from(JobSubmission)
-    .where(JobSubmission.kind == TRIAL_ANALYZE_KIND)
-) == 3
+assert (
+    await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+    )
+    == 3
+)
+assert (
+    await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(JobSubmission.kind == TRIAL_ANALYZE_KIND)
+    )
+    == 3
+)
 assert await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 3
 ```
 
@@ -536,9 +543,7 @@ Within that publication, require one `CanonicalDatasetTask` whose `harbor_name` 
 Use stable IDs:
 
 ```python
-CLI_IMPORT_NAMESPACE = uuid5(
-    NAMESPACE_URL, "general-environments/ge.cli-run-import/v1"
-)
+CLI_IMPORT_NAMESPACE = uuid5(NAMESPACE_URL, "general-environments/ge.cli-run-import/v1")
 
 
 def projected_job_id(kind: str, source_job_id: UUID, source_trial_id: UUID) -> UUID:
@@ -570,7 +575,9 @@ For each paired analyzer artifact:
 If historical layouts put `analysis.json` only at the analyzer job root, extract the existing report reader in `trial_analysis.py` into:
 
 ```python
-def read_trial_analysis_report(paths: Sequence[Path]) -> tuple[dict[str, Any] | None, str | None]:
+def read_trial_analysis_report(
+    paths: Sequence[Path],
+) -> tuple[dict[str, Any] | None, str | None]:
     result_path = next((path for path in paths if path.is_file()), None)
     if result_path is None:
         return None, "analysis result invalid: result artifact is missing"
