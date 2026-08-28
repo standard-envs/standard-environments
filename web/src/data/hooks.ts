@@ -1468,6 +1468,10 @@ export function useVault(devUserId: string): Vault {
         await api.revokeCredential(credentialId, devUserId);
         await invalidatePrivateMetadata();
       },
+      "credentials.setDefault": async (credentialId: string) => {
+        await api.setDefaultCredential(credentialId, devUserId);
+        await invalidatePrivateMetadata();
+      },
     }),
     [devUserId, invalidatePrivateMetadata],
   );

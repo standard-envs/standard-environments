@@ -42,6 +42,10 @@ export const credentialVaultManifest = defineModule({
   version: "1.0.0",
   configSchema: credentialVaultConfigSchema,
   requires: ["credentials", "agentRoster"],
-  writes: ["credentials.add", "credentials.revoke"],
+  writes: [
+    "credentials.add",
+    "credentials.revoke",
+    "credentials.setDefault",
+  ],
   load: () => import("./module"),
 });

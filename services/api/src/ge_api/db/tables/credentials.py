@@ -67,6 +67,14 @@ class UserCredential(Base):
             "provider",
             postgresql_where=sa.text("revoked_at IS NULL"),
         ),
+        sa.Index(
+            "uq_user_credentials_live_default_path",
+            "user_id",
+            "provider",
+            "kind",
+            unique=True,
+            postgresql_where=sa.text("is_default IS TRUE AND revoked_at IS NULL"),
+        ),
         sa.CheckConstraint("length(label) > 0", name="label_not_empty"),
         sa.CheckConstraint("length(secret_ref) > 0", name="secret_ref_not_empty"),
     )
@@ -101,6 +109,9 @@ class UserCredential(Base):
     #: blob with no meaningful prefix. Stored rather than derived because
     #: deriving it would require reading the secret to render a list.
     hint: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    is_default: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false(), default=False
+    )
     created_at: Mapped[datetime] = created_at()
     #: Touched when a run resolves this credential. The read side of "is this
     #: still in use?", which is what makes revoking an old key safe to do.

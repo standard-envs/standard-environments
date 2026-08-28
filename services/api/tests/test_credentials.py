@@ -130,6 +130,68 @@ async def test_secret_is_never_returned(
     assert payload["usable"] is True
 
 
+async def test_a_user_can_designate_and_replace_one_default_per_provider_path(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    first = await client.post(
+        "/settings/credentials",
+        json=_body(label="first"),
+        headers=headers,
+    )
+    second = await client.post(
+        "/settings/credentials",
+        json=_body(label="second", secret=FAKE_ANTHROPIC_KEY, kind="api_key"),
+        headers=headers,
+    )
+    same_path = await client.post(
+        "/settings/credentials",
+        json=_body(label="same path", secret=FAKE_ANTHROPIC_OAUTH + "-second"),
+        headers=headers,
+    )
+
+    assert first.json()["is_default"] is False
+    assert second.json()["is_default"] is False
+    designated = await client.put(
+        f"/settings/credentials/{first.json()['credential_id']}/default",
+        headers=headers,
+    )
+    other_path = await client.put(
+        f"/settings/credentials/{second.json()['credential_id']}/default",
+        headers=headers,
+    )
+    replaced = await client.put(
+        f"/settings/credentials/{same_path.json()['credential_id']}/default",
+        headers=headers,
+    )
+
+    assert designated.status_code == 200, designated.text
+    assert other_path.status_code == 200, other_path.text
+    assert replaced.status_code == 200, replaced.text
+    listed = await client.get("/settings/credentials", headers=headers)
+    by_id = {row["credential_id"]: row for row in listed.json()}
+    assert by_id[first.json()["credential_id"]]["is_default"] is False
+    assert by_id[same_path.json()["credential_id"]]["is_default"] is True
+    assert by_id[second.json()["credential_id"]]["is_default"] is True
+
+
+async def test_revoking_a_default_clears_it_and_it_cannot_be_redesignated(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post("/settings/credentials", json=_body(), headers=headers)
+    path = f"/settings/credentials/{created.json()['credential_id']}"
+    designated = await client.put(f"{path}/default", headers=headers)
+    assert designated.json()["is_default"] is True
+
+    revoked = await client.delete(path, headers=headers)
+    redesignated = await client.put(f"{path}/default", headers=headers)
+
+    assert revoked.json()["is_default"] is False
+    assert redesignated.status_code == 409, redesignated.text
+    assert "revoked" in redesignated.json()["detail"]
+
+
 async def test_short_credential_is_refused(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -1814,6 +1876,42 @@ async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     assert (
         str(job.credential_for(CredentialRole.AGENT)) == first.json()["credential_id"]
     )
+
+
+async def test_a_designated_default_resolves_an_ambiguous_job(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    first = await client.post(
+        "/settings/credentials", json=_body(label="first"), headers=headers
+    )
+    chosen = await client.post(
+        "/settings/credentials",
+        json=_body(label="chosen", secret=FAKE_ANTHROPIC_OAUTH + "-chosen"),
+        headers=headers,
+    )
+    designated = await client.put(
+        f"/settings/credentials/{chosen.json()['credential_id']}/default",
+        headers=headers,
+    )
+    assert designated.status_code == 200, designated.text
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert (
+        str(job.credential_for(CredentialRole.AGENT)) == chosen.json()["credential_id"]
+    )
+    assert chosen.json()["credential_id"] != first.json()["credential_id"]
 
 
 async def test_a_same_provider_judge_does_not_make_the_agent_ambiguous(

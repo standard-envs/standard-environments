@@ -1446,6 +1446,7 @@ const credentialSchema = z.object({
   fingerprint: z.string().min(1),
   hint: z.string().min(1),
   credentialSource: z.enum(["platform", "byo_oauth", "byo_api_key", "unknown"]),
+  isDefault: z.boolean(),
   usable: z.boolean(),
   unusableReason: z.string().optional(),
   createdAt: iso,
@@ -1463,6 +1464,7 @@ function credentialWire(overrides: Record<string, unknown> = {}) {
     fingerprint: "sha256:metadata-only",
     hint: "sk-or-v1…cdef",
     credential_source: "byo_api_key",
+    is_default: false,
     health: "active",
     usable: true,
     unusable_reason: null,
@@ -1565,6 +1567,26 @@ describe("credentials", () => {
     );
   });
 
+  it("designates a path default through the owner-private endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(credentialWire({ is_default: true })), {
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const credential = await client.setDefaultCredential(
+      "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      "dev-contributor",
+    );
+
+    expect(credential.isDefault).toBe(true);
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510/default",
+      { method: "PUT", headers: { "X-Dev-User": "dev-contributor" } },
+    );
+  });
+
   it("exposes no function that could return a secret", async () => {
     const names = Object.keys(await freshClient()).filter((name) =>
       /credential/i.test(name),
@@ -1573,6 +1595,7 @@ describe("credentials", () => {
       "addCredential",
       "fetchCredentials",
       "revokeCredential",
+      "setDefaultCredential",
     ]);
   });
 });

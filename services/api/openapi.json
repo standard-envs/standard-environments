@@ -8497,6 +8497,10 @@
             "title": "Hint",
             "type": "string"
           },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/CredentialKind"
           },
@@ -8558,6 +8562,7 @@
           "health",
           "usable",
           "unusable_reason",
+          "is_default",
           "created_at",
           "last_used_at",
           "expires_at",
@@ -13300,6 +13305,65 @@
           }
         },
         "summary": "Rename one of your own credentials",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/{credential_id}/default": {
+      "put": {
+        "operationId": "defaultUserCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make a credential the default for its provider path",
         "tags": [
           "settings"
         ]

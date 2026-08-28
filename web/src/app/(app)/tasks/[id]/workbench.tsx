@@ -108,7 +108,8 @@ export function Workbench({ taskId }: { taskId: string }) {
           !credential.revokedAt &&
           credential.provider === judgeProviderById.get(backend),
       );
-      setJudgeCredentialId(matches.length === 1 ? matches[0].id : "");
+      const selected = selectPreferredCredential(matches);
+      setJudgeCredentialId(selected?.id ?? "");
     },
     [judgeProviderById, vault.resources.credentials],
   );
@@ -388,6 +389,15 @@ export function Workbench({ taskId }: { taskId: string }) {
       />
     </div>
   );
+}
+
+export function selectPreferredCredential(
+  candidates: readonly Credential[],
+): Credential | undefined {
+  const defaults = candidates.filter((credential) => credential.isDefault);
+  if (defaults.length === 1) return defaults[0];
+  if (defaults.length === 0 && candidates.length === 1) return candidates[0];
+  return undefined;
 }
 
 /* Gate probes, not user harnesses: nop and oracle run through the gate

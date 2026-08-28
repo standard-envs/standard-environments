@@ -811,6 +811,7 @@ describe("useVault", () => {
           fingerprint: "metadata",
           hint: "sk-or-v1…safe",
           credentialSource: "byo_api_key",
+          isDefault: false,
           usable: true,
           createdAt: "2026-08-24T12:00:00Z",
         },
@@ -853,6 +854,7 @@ describe("useVault", () => {
       fingerprint: "metadata",
       hint: "sk-or-v1…safe",
       credentialSource: "byo_api_key",
+      isDefault: false,
       usable: true,
       createdAt: "2026-08-24T12:00:00Z",
     });

@@ -20,6 +20,7 @@ from ge_api.schemas import (
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
+    preferred_credential,
     unusable_reason,
 )
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
@@ -135,6 +136,7 @@ async def list_agent_roster(
         for credential in openrouter_candidates
         if credential_health(credential) in RUNNABLE_HEALTH
     ]
+    openrouter_selected = preferred_credential(openrouter_runnable)
     # A catalog only exists once exactly one runnable credential names it; the
     # branches below distinguish that from "fetched and unavailable".
     openrouter_catalog: ModelCatalog | None = (
@@ -157,6 +159,7 @@ async def list_agent_roster(
             for credential in candidates
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
+        runnable_selected = preferred_credential(runnable)
 
         state = AgentAvailability.UNAVAILABLE
         reason: str | None
@@ -203,7 +206,8 @@ async def list_agent_roster(
         elif compatible_models and not openrouter_catalog_revoked:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
-            selected = openrouter_runnable[0]
+            assert openrouter_selected is not None
+            selected = openrouter_selected
             model_catalog = _live_catalog(openrouter_catalog, compatible_models)
             if openrouter_catalog.freshness is CatalogFreshness.FRESH:
                 state = AgentAvailability.AVAILABLE
@@ -231,7 +235,7 @@ async def list_agent_roster(
                         else openrouter_catalog.freshness.value
                     )
                     reason = f"OpenRouter catalog unavailable ({reason_value})."
-            elif len(openrouter_runnable) > 1:
+            elif openrouter_runnable:
                 reason = (
                     "More than one usable openrouter credential can fetch this "
                     "catalog; revoke extras before discovery."
@@ -247,8 +251,8 @@ async def list_agent_roster(
                 declared_but_refused=openrouter_declared_but_refused,
                 key_path_unreachable=openrouter_key_path_unreachable,
             )
-        elif len(runnable) == 1:
-            selected = runnable[0]
+        elif runnable_selected is not None:
+            selected = runnable_selected
             state = AgentAvailability.AVAILABLE
             reason = None
             satisfying_id = selected.credential_id
@@ -268,7 +272,7 @@ async def list_agent_roster(
                     state=model_catalog_state,
                     choices=model_choices,
                 )
-        elif len(runnable) > 1:
+        elif runnable:
             reason = (
                 f"More than one usable {provider.value} credential can run this "
                 "agent; choose one explicitly when submitting."

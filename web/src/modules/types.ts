@@ -129,6 +129,7 @@ export interface ActionMap {
   "grade.setGroundTruth": (criterionId: string, score: number) => Promise<void>;
   "credentials.add": (draft: CredentialDraft) => Promise<void>;
   "credentials.revoke": (credentialId: string) => Promise<void>;
+  "credentials.setDefault": (credentialId: string) => Promise<void>;
   "draft.runGate": () => Promise<void>;
   "task.runGate": () => Promise<void>;
   "ui.openDraft": (draftId: string) => void;
@@ -180,6 +181,7 @@ export const ACTION_CAPABILITY: Readonly<
    */
   "credentials.add": null,
   "credentials.revoke": null,
+  "credentials.setDefault": null,
   "draft.runGate": "canWrite",
   "task.runGate": "canWrite",
   "ui.openDraft": null,

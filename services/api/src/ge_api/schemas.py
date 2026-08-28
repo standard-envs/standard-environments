@@ -1252,6 +1252,8 @@ class UserCredentialRead(ORMModel):
     #: I not run Codex?" has to be answerable.
     usable: bool
     unusable_reason: str | None
+    #: Explicitly designated by the owner for this provider and kind.
+    is_default: bool
     created_at: datetime
     last_used_at: datetime | None
     expires_at: datetime | None

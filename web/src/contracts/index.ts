@@ -128,6 +128,8 @@ export interface Credential {
    *  mapping. Rendered disabled-with-a-reason rather than hidden: "why can I
    *  not run this?" has to be answerable (SPEC §8.4a). */
   readonly usable: boolean;
+  /** Owner-designated selection for this exact provider and kind. */
+  readonly isDefault: boolean;
   readonly unusableReason?: string;
   readonly createdAt: string;
   readonly lastUsedAt?: string;

@@ -59,7 +59,7 @@ import type { CredentialVaultConfig } from "./manifest";
 type Props = ModuleProps<
   CredentialVaultConfig,
   "credentials" | "agentRoster",
-  "credentials.add" | "credentials.revoke"
+  "credentials.add" | "credentials.revoke" | "credentials.setDefault"
 >;
 
 export default function CredentialVault({
@@ -133,6 +133,9 @@ export default function CredentialVault({
           key={credential.id}
           credential={credential}
           allowRevoke={config.allowRevoke}
+          onSetDefault={() =>
+            void actions["credentials.setDefault"](credential.id)
+          }
           onRevoke={() => void actions["credentials.revoke"](credential.id)}
         />
       ))}
@@ -155,10 +158,12 @@ function CredentialRow({
   credential,
   allowRevoke,
   onRevoke,
+  onSetDefault,
 }: {
   credential: Credential;
   allowRevoke: boolean;
   onRevoke: () => void;
+  onSetDefault: () => void;
 }) {
   const revoked = Boolean(credential.revokedAt);
   /* An OAuth bundle's embedded expiry is the ACCESS token's (about an hour);
@@ -200,6 +205,7 @@ function CredentialRow({
           {/* The server's own six-state read. Separate from `usable`, because
               `expiring soon` is runnable and still worth saying out loud. */}
           <Chip tone={health.tone}>{health.label}</Chip>
+          {credential.isDefault ? <Chip tone="ok">default</Chip> : null}
           <span className="font-mono text-[10.5px] text-faint">
             added {new Date(credential.createdAt).toLocaleDateString()}
             {credential.lastUsedAt
@@ -215,6 +221,11 @@ function CredentialRow({
         ) : null}
       </div>
 
+      {credential.usable && !credential.isDefault && !revoked ? (
+        <Button variant="ghost" size="sm" onClick={onSetDefault}>
+          Make default
+        </Button>
+      ) : null}
       {allowRevoke && !revoked ? (
         <Button variant="danger" size="sm" onClick={onRevoke}>
           Revoke

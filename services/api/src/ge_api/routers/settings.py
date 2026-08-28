@@ -38,12 +38,14 @@ from ge_api.services.credentials import (
     CredentialConflict,
     CredentialForbidden,
     CredentialNotFound,
+    CredentialUnusable,
     credential_health,
     list_credentials,
     read_credential,
     register_credential,
     rename_credential,
     revoke_credential,
+    set_default_credential,
     unusable_reason,
 )
 from ge_core.models.credential import (
@@ -89,6 +91,7 @@ def _read(credential: UserCredential) -> UserCredentialRead:
         health=health,
         usable=reason is None,
         unusable_reason=reason,
+        is_default=credential.is_default,
         created_at=credential.created_at,
         last_used_at=credential.last_used_at,
         expires_at=credential.expires_at,
@@ -170,6 +173,29 @@ async def create_user_credential(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     except CredentialConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    return _read(credential)
+
+
+@router.put(
+    "/credentials/{credential_id}/default",
+    response_model=UserCredentialRead,
+    summary="Make a credential the default for its provider path",
+)
+async def default_user_credential(
+    principal: CurrentUser, session: DbSession, credential_id: UUID
+) -> UserCredentialRead:
+    try:
+        credential = await set_default_credential(
+            session, credential_id=credential_id, user_id=principal.user_id
+        )
+    except CredentialNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN) from exc
+    except CredentialUnusable as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
