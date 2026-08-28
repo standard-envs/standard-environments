@@ -517,6 +517,7 @@ async def index_prepared_bundle(
     *,
     forked_from_digest: str | None = None,
     provenance: TaskProvenance | None = None,
+    persist_taxonomy: bool = False,
 ) -> IngestResult:
     """Index one already-stored bundle, one row per version.
 
@@ -531,6 +532,11 @@ async def index_prepared_bundle(
     the window R25 exists to close. `provenance` defaults to the column's own
     default; a fork passes the parent's so forking a benchmark task can never
     quietly upgrade it into something listable (SPEC 8.6).
+
+    `persist_taxonomy` is deliberately independent of provenance. Only a
+    canonical dataset publication may extend the shared benchmark vocabulary;
+    standalone, private, fork, and authoring paths keep their extracted values
+    on the task without registering terms or suggestions.
     """
     metadata = prepared.metadata
     digest = prepared.digest
@@ -596,7 +602,7 @@ async def index_prepared_bundle(
         ExtractedTaxonomy(domain=metadata.domain, category=metadata.category),
         catalog_dataset_id=prepared.catalog_dataset_id,
         source_task_id=metadata.qualified_name,
-        persist=True,
+        persist=persist_taxonomy,
     )
     task = Task(
         org=metadata.org,

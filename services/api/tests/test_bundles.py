@@ -24,7 +24,12 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.db.tables import (
+    Task,
+    TaskTaxonomySuggestion,
+    TaskTaxonomyTerm,
+    ValidityGateResult,
+)
 from ge_api.services.bundles import (
     BundleError,
     archive_dir,
@@ -176,6 +181,46 @@ async def test_index_projects_separate_dataset_fallbacks(
 
     assert prepared.catalog_dataset_id == "example/healthcare"
     assert (result.task.domain, result.task.category) == ("Healthcare", "Analysis")
+
+
+async def test_prepared_index_keeps_taxonomy_local_by_default(
+    session, bundle_storage, users, bundle_dir
+) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="category",
+            normalized_key="analysis",
+            canonical_label="Analysis",
+        )
+    )
+    await session.flush()
+    task_toml = bundle_dir / "task.toml"
+    task_toml.write_text(task_toml.read_text().replace('category = "accounting"\n', ""))
+    prepared = await prepare_bundle(
+        bundle_storage,
+        bundle_dir,
+        dataset={"category": "Analysys"},
+        dataset_id="example/private-authoring",
+    )
+
+    result = await index_prepared_bundle(
+        session,
+        Principal(user_id=users["admin"], role=Role.ADMIN),
+        prepared,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+
+    assert result.task.category == "Analysys"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TaskTaxonomyTerm))
+        == 1
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskTaxonomySuggestion)
+        )
+        == 0
+    )
 
 
 async def test_standalone_ingest_keeps_missing_taxonomy_null(

@@ -267,17 +267,20 @@ async def list_task_facets(
     narrows, this narrows with it instead of becoming the one read path that
     forgot.
 
-    Superseded versions are excluded, matching `GET /tasks`'s default. A chip
-    reading "42" that filters to 37 rows is a bug report waiting to happen.
+    Superseded versions are excluded by default, matching `GET /tasks`. When a
+    dataset is named, both routes instead keep the exact versions its
+    membership pins. A chip reading "42" that filters to 37 rows is a bug
+    report waiting to happen.
     """
     column = getattr(Task, field.value)
     conditions = [
         Task.visibility == TaskVisibility.BENCHMARK,
         visible_to(principal),
-        Task.superseded_by_task_id.is_(None),
     ]
     if dataset_id is not None:
         conditions.append(dataset_membership_filter(dataset_id))
+    else:
+        conditions.append(Task.superseded_by_task_id.is_(None))
     where = sa.and_(*conditions)
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Task).where(where)

@@ -50,6 +50,7 @@ from harbor_dataset_test_support import (
     snapshot_private_rows,
     snapshot_publication_rows,
     valid_storage,
+    write_base_fixture,
     write_redescribed_fixture,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
@@ -100,6 +101,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     ImportAttempt,
+    TaskTaxonomyTerm,
     ValidityGateResult,
 )
 from ge_api.db.tables import Task as TaskRow
@@ -1224,6 +1226,49 @@ async def test_pipeline_keeps_taxonomy_null_when_bundle_and_dataset_have_none(
     assert task is not None
     assert task.domain is None
     assert task.category is None
+
+
+async def test_canonical_publication_registers_dataset_taxonomy(
+    tmp_path: Path,
+    publisher_factory: PublisherFactory,
+    session: AsyncSession,
+) -> None:
+    fixture = write_base_fixture(tmp_path / "canonical-taxonomy")
+    manifest_path = fixture.root / MANIFEST_NAME
+    document = json.loads(manifest_path.read_bytes())
+    document["dataset"]["domain"] = "Healthcare"
+    document["dataset"]["category"] = "Analysis"
+    manifest_digest = write_manifest(fixture.root, document)
+    publisher = publisher_factory(valid_storage())
+    importer = HarborDatasetImporter(
+        principal=_admin(),
+        reader=LocalManifestReader(),
+        publisher=publisher,
+        limits=ImportLimits(),
+    )
+
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(fixture.root), manifest_digest
+    )
+
+    assert report.status == "accepted"
+    task = await session.scalar(sa.select(TaskRow))
+    assert task is not None
+    assert (task.domain, task.category) == ("Healthcare", "Analysis")
+    terms = list(
+        await session.scalars(
+            sa.select(TaskTaxonomyTerm).order_by(
+                TaskTaxonomyTerm.kind, TaskTaxonomyTerm.normalized_key
+            )
+        )
+    )
+    taxonomy = [
+        (term.kind, term.normalized_key, term.canonical_label) for term in terms
+    ]
+    assert taxonomy == [
+        ("category", "analysis", "Analysis"),
+        ("domain", "healthcare", "Healthcare"),
+    ]
 
 
 async def test_invalid_member_aborts_dataset_publication(

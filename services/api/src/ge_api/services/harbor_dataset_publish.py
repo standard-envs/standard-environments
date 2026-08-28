@@ -998,6 +998,7 @@ class PostgresDatasetPublisher:
                         self._principal,
                         prepared,
                         provenance=TaskProvenance.BENCHMARK_REFERENCE,
+                        persist_taxonomy=True,
                     )
                 )
             except TaskIdentityInAuthoring as exc:
