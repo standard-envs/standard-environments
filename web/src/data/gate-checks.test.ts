@@ -162,6 +162,31 @@ describe("gateChecks", () => {
     ]);
   });
 
+  it("never offers the worker-chained check rung as independently runnable", () => {
+    const checks = byId(
+      wire({
+        rungs: [
+          { rung: "nop", status: "pass", job_id: crypto.randomUUID(), trial_id: null },
+          {
+            rung: "oracle",
+            status: "pass",
+            job_id: crypto.randomUUID(),
+            trial_id: null,
+          },
+          {
+            rung: "check",
+            status: "not_run",
+            job_id: null,
+            trial_id: null,
+          },
+        ],
+      }),
+    );
+
+    expect(checks.check.status).toBe("not_run");
+    expect(checks.check.offerable).toBe(false);
+  });
+
   it("renders an unknown server error code verbatim rather than dropping it", () => {
     // A stale enum mirror crashed the whole task page once; the rule since is
     // that a code nobody has labelled is still shown.

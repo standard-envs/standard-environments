@@ -930,7 +930,10 @@ function recordedRungCheck(
     label,
     kind: "check",
     status: recorded.status === "pending" ? "running" : recorded.status,
-    offerable: recorded.status === "not_run",
+    // The check rung is chained by the worker after oracle; it has no
+    // independent launch endpoint. Offering it here made "Run check" restart
+    // the whole ladder while implying a narrower action.
+    offerable: id !== "check" && recorded.status === "not_run",
     ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
   };
 }
