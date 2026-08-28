@@ -175,7 +175,7 @@ async def prepare_trial_analysis(session: AsyncSession, job: JobSubmission) -> P
     snapshot.mkdir(parents=True, exist_ok=True)
     (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
     (snapshot / "result.json").write_text(
-        json.dumps(trial.harbor_payload, ensure_ascii=False, indent=2)
+        scrub(json.dumps(trial.harbor_payload, ensure_ascii=False, indent=2))
     )
     for name in ("agent/trajectory.json", "verifier/reward-details.json"):
         artifact = read_artifact(resolved, name)
@@ -230,7 +230,12 @@ async def record_trial_analysis(
         return
     trials = list(await session.scalars(sa.select(Trial).where(Trial.job_id == job_id)))
     if len(trials) != 1:
-        raise TrialAnalysisRefused("analysis job must produce exactly one trial")
+        analysis.error = (
+            f"analysis result invalid: expected exactly one trial, got {len(trials)}"
+        )
+        analysis.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return
     result_trial = trials[0]
     result_job = await session.get(JobSubmission, job_id)
     if result_job is None:
@@ -242,10 +247,22 @@ async def record_trial_analysis(
     )
     result_path = next((path for path in candidates if path.is_file()), None)
     if result_path is None:
-        raise TrialAnalysisRefused("analysis result artifact is missing")
-    report = json.loads(scrub(result_path.read_text()))
+        analysis.error = "analysis result invalid: result artifact is missing"
+        analysis.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return
+    try:
+        report = json.loads(scrub(result_path.read_text()))
+    except json.JSONDecodeError as exc:
+        analysis.error = f"analysis result invalid: malformed JSON: {exc.msg}"
+        analysis.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return
     if not isinstance(report, dict):
-        raise TrialAnalysisRefused("analysis result is not an object")
+        analysis.error = "analysis result invalid: result is not an object"
+        analysis.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return
     analysis.analysis_trial_id = result_trial.trial_id
     analysis.report = report
     analysis.result_recorded_at = datetime.now(UTC)
