@@ -51,14 +51,21 @@ import json
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 
 result = {}
+
+
+def write_result():
+    Path(os.environ["GE_WHEEL_PROBE_RESULT"]).write_text(json.dumps(result))
+
+
 try:
     from rewardkit.agents import get_agent, known_agents
     from rewardkit.models import AgentJudge
 except Exception as exc:
     result["rewardkit_import"] = [False, f"{type(exc).__name__}: {exc}"]
-    print(json.dumps(result))
+    write_result()
     raise SystemExit(0)
 
 result["rewardkit_import"] = [True, "rewardkit imports"]
@@ -172,7 +179,7 @@ if live_model:
         if backend is not None:
             backend.cleanup()
 
-print(json.dumps(result))
+write_result()
 """
 
 
@@ -246,6 +253,8 @@ def _offline_probe(
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(installed)
         environment["PYTHONNOUSERSITE"] = "1"
+        result_path = installed / "probe-result.json"
+        environment["GE_WHEEL_PROBE_RESULT"] = str(result_path)
         if live_agy_model:
             environment["GE_WHEEL_LIVE_AGY_MODEL"] = live_agy_model
             environment["GE_WHEEL_LIVE_AGY_TIMEOUT"] = str(live_agy_timeout)
@@ -269,6 +278,10 @@ def _offline_probe(
                     f"wheel capability probe timed out after {probe_timeout:g}s",
                 )
             }
+        try:
+            result_text = result_path.read_text()
+        except OSError:
+            result_text = None
     if completed.returncode != 0:
         return {
             "rewardkit_import": (
@@ -277,9 +290,13 @@ def _offline_probe(
             )
         }
     try:
-        raw = json.loads(completed.stdout)
-    except json.JSONDecodeError as exc:
-        return {"rewardkit_import": (False, f"probe returned invalid JSON: {exc}")}
+        raw = json.loads(result_text) if result_text is not None else None
+        if not isinstance(raw, dict):
+            raise ValueError("probe did not write a JSON object")
+    except ValueError as exc:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        suffix = f"; output: {detail[:1000]}" if detail else ""
+        return {"rewardkit_import": (False, f"probe result unavailable: {exc}{suffix}")}
     return {
         name: (bool(outcome[0]), str(outcome[1]))
         for name, outcome in raw.items()

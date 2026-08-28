@@ -15,6 +15,7 @@ def _compatible_wheel(
     tmp_path: Path,
     *,
     registered_agents: tuple[str, ...] = ("agy", "claude-code", "codex"),
+    import_stdout: str | None = None,
 ) -> Path:
     wheel = tmp_path / "harbor_rewardkit-9.9.9-py3-none-any.whl"
     agents = """
@@ -22,6 +23,8 @@ import json
 import os
 import tempfile
 from pathlib import Path
+
+__IMPORT_STDOUT__
 
 class AntigravityCLI:
     cli_name = "agy"
@@ -58,7 +61,10 @@ def get_agent(name):
     if name != "agy":
         raise ValueError(name)
     return AntigravityCLI()
-""".replace("__REGISTERED_AGENTS__", repr(registered_agents))
+""".replace("__REGISTERED_AGENTS__", repr(registered_agents)).replace(
+        "__IMPORT_STDOUT__",
+        f"print({import_stdout!r})" if import_stdout is not None else "",
+    )
     models = """
 class AgentJudge:
     model_fields = {"reference": object()}
@@ -247,3 +253,20 @@ def test_a_wheel_missing_a_required_judge_is_rejected_with_a_partial_score(
     checks = {check["name"]: check for check in report["checks"]}
     assert checks["judge_registry"]["state"] == "failed"
     assert "claude-code,codex" in checks["judge_registry"]["detail"]
+
+
+def test_import_time_stdout_does_not_corrupt_the_probe_result(tmp_path: Path) -> None:
+    wheel = _compatible_wheel(tmp_path, import_stdout="rewardkit import notice")
+
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(wheel), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    report = json.loads(completed.stdout)
+    assert report["status"] == "compatible"
+    assert report["capability_score"] == 100.0
+    assert report["validation_coverage"] == 80.0
