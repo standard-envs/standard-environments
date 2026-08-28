@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import ge_api.routers.dataset_pipelines as dataset_pipelines_router
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_catalog import CatalogPipelineEntry, ParsedCatalogSnapshot
 from ge_api.services.dataset_pipelines import (
@@ -58,6 +59,32 @@ def _snapshot(*entries: CatalogPipelineEntry) -> ParsedCatalogSnapshot:
         catalog_digest="sha256:" + "f" * 64,
         entries=entries,
     )
+
+
+async def test_catalog_sync_exposes_digest_authority_only(
+    client, monkeypatch, users
+) -> None:
+    snapshot = _snapshot(
+        _entry("example/sync", manifest="example/tasks/dataset.toml")
+    )
+
+    def load(catalog_root):
+        del catalog_root
+        return snapshot
+
+    monkeypatch.setattr(dataset_pipelines_router, "load_catalog_snapshot", load)
+
+    synced = await client.post(
+        "/dataset-pipelines/sync",
+        headers={"X-Dev-User": users["admin"]},
+    )
+
+    assert synced.status_code == 200, synced.text
+    assert synced.json() == {
+        "active": 1,
+        "blocked": 0,
+        "catalog_digest": "sha256:" + "f" * 64,
+    }
 
 
 async def test_catalog_sync_preserves_logical_variants_and_deactivates_absent_rows(
@@ -360,6 +387,8 @@ async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch
     item = listed.json()["items"][0]
     assert item["catalog_dataset_id"] == "example/ready"
     assert item["blocked_reasons"] == []
+    assert "catalog_commit" not in item
+    assert "plugin_commit" not in item
 
     started = await client.post(
         f"/dataset-pipelines/{item['definition_id']}/runs",

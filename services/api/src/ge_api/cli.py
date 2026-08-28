@@ -370,10 +370,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     pipeline_sync = sub.add_parser(
         "dataset-pipeline-sync",
-        help="Replace the pipeline registry from two clean pinned checkouts.",
+        help="Replace the pipeline registry from the local catalog bytes.",
     )
     pipeline_sync.add_argument("--catalog", type=Path, default=None)
-    pipeline_sync.add_argument("--converter", type=Path, default=None)
     pipeline_sync.add_argument("--as-user", default=DEFAULT_OWNER)
 
     sub.add_parser(
@@ -1143,9 +1142,8 @@ async def _run_dataset_pipeline_sync(args: argparse.Namespace) -> int:
         return 2
     settings = get_api_settings()
     catalog = args.catalog or settings.dataset_catalog_root
-    converter = args.converter or settings.dataset_converter_root
     try:
-        snapshot = await asyncio.to_thread(load_catalog_snapshot, catalog, converter)
+        snapshot = await asyncio.to_thread(load_catalog_snapshot, catalog)
     except CatalogCheckoutRefused as exc:
         print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
         return 4
@@ -1153,9 +1151,7 @@ async def _run_dataset_pipeline_sync(args: argparse.Namespace) -> int:
         report = await replace_catalog_snapshot(session, snapshot)
     print(f"active={report.active}")
     print(f"blocked={report.blocked}")
-    print(f"catalog_commit={snapshot.catalog_commit}")
     print(f"catalog_digest={snapshot.catalog_digest}")
-    print(f"plugin_commit={snapshot.plugin_commit}")
     return 0
 
 

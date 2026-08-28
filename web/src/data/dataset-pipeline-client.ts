@@ -38,9 +38,7 @@ const definitionWireSchema = z.object({
   adapter_name: z.string().min(1),
   adapter_version: z.string().min(1),
   mapping_digest: z.string().min(1),
-  catalog_commit: z.string().min(1),
   catalog_digest: z.string().min(1),
-  plugin_commit: z.string().min(1),
   blocked_reasons: z.array(z.string()),
   active: z.boolean(),
   observed_at: z.string().datetime({ offset: true }),
@@ -73,9 +71,7 @@ const runWireSchema = z.object({
 const syncWireSchema = z.object({
   active: z.number().int().nonnegative(),
   blocked: z.number().int().nonnegative(),
-  catalog_commit: z.string().min(1),
   catalog_digest: z.string().min(1),
-  plugin_commit: z.string().min(1),
 });
 
 const pageWireSchema = <T extends z.ZodType>(item: T) =>
@@ -120,9 +116,7 @@ export interface DatasetPipelineDefinition {
   readonly adapterName: string;
   readonly adapterVersion: string;
   readonly mappingDigest: string;
-  readonly catalogCommit: string;
   readonly catalogDigest: string;
-  readonly pluginCommit: string;
   readonly blockedReasons: readonly string[];
   readonly active: boolean;
   readonly observedAt: string;
@@ -158,9 +152,7 @@ export interface DatasetPipelineRun {
 export interface DatasetCatalogSync {
   readonly active: number;
   readonly blocked: number;
-  readonly catalogCommit: string;
   readonly catalogDigest: string;
-  readonly pluginCommit: string;
 }
 
 export class DatasetPipelineRequestError extends Error {
@@ -224,9 +216,7 @@ function definitionFromWire(
     adapterName: wire.adapter_name,
     adapterVersion: wire.adapter_version,
     mappingDigest: wire.mapping_digest,
-    catalogCommit: wire.catalog_commit,
     catalogDigest: wire.catalog_digest,
-    pluginCommit: wire.plugin_commit,
     blockedReasons: wire.blocked_reasons,
     active: wire.active,
     observedAt: wire.observed_at,
@@ -303,9 +293,7 @@ export async function syncDatasetPipelineCatalog(
   return {
     active: wire.active,
     blocked: wire.blocked,
-    catalogCommit: wire.catalog_commit,
     catalogDigest: wire.catalog_digest,
-    pluginCommit: wire.plugin_commit,
   };
 }
 

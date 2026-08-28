@@ -795,9 +795,7 @@ class DatasetPipelineDefinitionRead(ORMModel):
     adapter_name: str
     adapter_version: str
     mapping_digest: str
-    catalog_commit: str | None
     catalog_digest: str
-    plugin_commit: str | None
     blocked_reasons: list[str]
     active: bool
     observed_at: datetime
@@ -830,9 +828,7 @@ class DatasetPipelineRunRead(ORMModel):
 class DatasetCatalogSyncRead(BaseModel):
     active: int
     blocked: int
-    catalog_commit: str
     catalog_digest: str
-    plugin_commit: str
 
 
 # --------------------------------------------------------------------------

@@ -148,7 +148,7 @@ export function DatasetImports() {
           <div className="min-w-0 flex-1">
             <h2 className="text-[12.5px] font-medium">Catalog snapshot</h2>
             <p className="mt-0.5 text-[11.5px] text-faint">
-              Sync is explicit and reads the configured clean catalog checkout.
+              Sync is explicit and reads the configured local catalog file.
             </p>
           </div>
           <Button
@@ -161,8 +161,8 @@ export function DatasetImports() {
         </div>
         {sync.data ? (
           <p role="status" className="mt-2 font-mono text-[11px] text-ok">
-            {sync.data.active} active · {sync.data.blocked} blocked · catalog{" "}
-            {short(sync.data.catalogCommit)} · converter {short(sync.data.pluginCommit)}
+            {sync.data.active} active · {sync.data.blocked} blocked · catalog digest{" "}
+            {short(sync.data.catalogDigest)}
           </p>
         ) : null}
         {sync.error ? (

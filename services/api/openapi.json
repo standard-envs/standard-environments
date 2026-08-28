@@ -1992,25 +1992,15 @@
             "title": "Blocked",
             "type": "integer"
           },
-          "catalog_commit": {
-            "title": "Catalog Commit",
-            "type": "string"
-          },
           "catalog_digest": {
             "title": "Catalog Digest",
-            "type": "string"
-          },
-          "plugin_commit": {
-            "title": "Plugin Commit",
             "type": "string"
           }
         },
         "required": [
           "active",
           "blocked",
-          "catalog_commit",
-          "catalog_digest",
-          "plugin_commit"
+          "catalog_digest"
         ],
         "title": "DatasetCatalogSyncRead",
         "type": "object"
@@ -2262,10 +2252,6 @@
             "title": "Blocked Reasons",
             "type": "array"
           },
-          "catalog_commit": {
-            "title": "Catalog Commit",
-            "type": "string"
-          },
           "catalog_dataset_id": {
             "title": "Catalog Dataset Id",
             "type": "string"
@@ -2294,10 +2280,6 @@
           "observed_at": {
             "format": "date-time",
             "title": "Observed At",
-            "type": "string"
-          },
-          "plugin_commit": {
-            "title": "Plugin Commit",
             "type": "string"
           },
           "readiness": {
@@ -2329,9 +2311,7 @@
           "adapter_name",
           "adapter_version",
           "mapping_digest",
-          "catalog_commit",
           "catalog_digest",
-          "plugin_commit",
           "blocked_reasons",
           "active",
           "observed_at"

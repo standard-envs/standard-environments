@@ -47,12 +47,10 @@ function definition(
     family: "agencybench",
     readiness: "runnable",
     taskCount: 14,
-    adapterName: "archipelago-to-harbor",
-    adapterVersion: "plugin@1234567890abcdef",
+    adapterName: "catalog-adoption",
+    adapterVersion: "1",
     mappingDigest: `sha256:${"b".repeat(64)}`,
-    catalogCommit: "c".repeat(40),
     catalogDigest: `sha256:${"d".repeat(64)}`,
-    pluginCommit: "e".repeat(40),
     blockedReasons: [],
     active: true,
     observedAt: "2026-08-26T12:00:00Z",
@@ -154,9 +152,7 @@ describe("DatasetImports", () => {
       data: {
         active: 76,
         blocked: 8,
-        catalogCommit: "a".repeat(40),
         catalogDigest: `sha256:${"b".repeat(64)}`,
-        pluginCommit: "c".repeat(40),
       },
     });
     mocks.sync.mockReturnValue(sync);
@@ -167,6 +163,8 @@ describe("DatasetImports", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sync catalog" }));
     expect(sync.mutate).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/76 active · 8 blocked/)).toBeInTheDocument();
+    expect(screen.getByText(/catalog digest sha256:b/)).toBeInTheDocument();
+    expect(screen.queryByText(/converter/i)).not.toBeInTheDocument();
   });
 
   it("renders zero metrics, replay evidence, failures, and publication links", () => {

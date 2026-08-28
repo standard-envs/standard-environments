@@ -15,8 +15,6 @@ def test_dataset_pipeline_operator_commands_have_explicit_inputs() -> None:
             "dataset-pipeline-sync",
             "--catalog",
             "/data/catalog",
-            "--converter",
-            "/src/converter",
         ]
     )
     start = parser.parse_args(
@@ -24,7 +22,7 @@ def test_dataset_pipeline_operator_commands_have_explicit_inputs() -> None:
     )
 
     assert sync.catalog == Path("/data/catalog")
-    assert sync.converter == Path("/src/converter")
+    assert not hasattr(sync, "converter")
     assert start.as_user == "dev-admin"
 
 
