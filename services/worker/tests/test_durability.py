@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import signal
 import subprocess
 import sys
@@ -54,6 +55,8 @@ from ge_core.models.credential import (
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_worker import store
+from ge_worker.ingest import ingest_job_result as real_ingest_job_result
+from ge_worker.schema_gate import WorkerRestartRequired
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.trial_watcher import TrialWatcher
@@ -2066,6 +2069,74 @@ async def test_live_terminal_retry_lease_preserves_attempt_budget_across_workers
             await connection.execute(
                 sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
             )
+
+
+async def test_schema_ingest_error_parks_completed_job_and_stops_worker(
+    session, users, runner, worker_settings, monkeypatch, caplog
+) -> None:
+    async def stale_ingest(*_args, **_kwargs):
+        raise sa.exc.ProgrammingError(
+            "SELECT missing_column FROM trials",
+            {},
+            RuntimeError("column does not exist"),
+        )
+
+    monkeypatch.setattr("ge_worker.service.ingest_job_result", stale_ingest)
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    runner.status_value = RunStatus.SUCCEEDED
+
+    with (
+        caplog.at_level(logging.ERROR, logger="ge_worker.service"),
+        pytest.raises(WorkerRestartRequired, match="ProgrammingError"),
+    ):
+        await service.poll(session, job)
+    await session.refresh(job)
+
+    assert job.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert job.terminalization_attempts == 1
+    assert job.lease_token is None
+    assert "column does not exist" in (job.last_error or "")
+    assert len(runner.submissions) == 1
+    assert [r for r in caplog.records if r.name == "ge_worker.service"] == []
+
+    monkeypatch.setattr("ge_worker.service.ingest_job_result", real_ingest_job_result)
+    assert await service.tick() == 1
+    await session.refresh(job)
+
+    assert job.status is RunStatus.SUCCEEDED
+    assert len(runner.submissions) == 1
+
+
+async def test_worker_loop_never_retries_a_fail_fast_schema_fault(
+    session, runner, worker_settings, monkeypatch
+) -> None:
+    service = make_service(session, runner, worker_settings)
+    stop = asyncio.Event()
+    calls = 0
+
+    async def no_resume() -> list[UUID]:
+        return []
+
+    async def fail_once() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise WorkerRestartRequired("cached schema state is stale")
+        stop.set()
+        return 0
+
+    monkeypatch.setattr(service, "resume", no_resume)
+    monkeypatch.setattr(service, "tick", fail_once)
+
+    with pytest.raises(WorkerRestartRequired):
+        await service.run_forever(stop)
+
+    assert calls == 1
 
 
 async def test_missing_success_result_is_bounded_without_relaunch(
