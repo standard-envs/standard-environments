@@ -89,11 +89,31 @@ async def list_publications(
     pagination drop and repeat rows -- the same reason `list_tasks` orders by
     `(created_at, task_id)`.
     """
-    total = await session.scalar(
-        sa.select(sa.func.count()).select_from(CanonicalDatasetPublication)
+    ranked = sa.select(
+        CanonicalDatasetPublication.dataset_id,
+        sa.func.row_number()
+        .over(
+            partition_by=CanonicalDatasetPublication.name,
+            order_by=(
+                CanonicalDatasetPublication.created_at.desc(),
+                CanonicalDatasetPublication.dataset_id.desc(),
+            ),
+        )
+        .label("position"),
+    ).subquery()
+    current = sa.join(
+        CanonicalDatasetPublication,
+        ranked,
+        sa.and_(
+            ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id,
+            ranked.c.position == 1,
+        ),
     )
+    total = await session.scalar(sa.select(sa.func.count()).select_from(current))
     rows = await session.execute(
         _publication_join()
+        .join(ranked, ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id)
+        .where(ranked.c.position == 1)
         .order_by(
             CanonicalDatasetPublication.created_at.desc(),
             CanonicalDatasetPublication.dataset_id.desc(),

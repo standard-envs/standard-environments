@@ -90,6 +90,7 @@ async def list_tasks(
     settings: ApiConfig,
     q: Annotated[str | None, Query(description="Substring of title or name")] = None,
     domain: Annotated[str | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
     difficulty: Annotated[str | None, Query()] = None,
     state: Annotated[ReviewState | None, Query()] = None,
     provenance: Annotated[TaskProvenance | None, Query()] = None,
@@ -147,6 +148,8 @@ async def list_tasks(
         conditions.append(sa.or_(Task.title.ilike(pattern), Task.name.ilike(pattern)))
     if domain:
         conditions.append(Task.domain == domain)
+    if category:
+        conditions.append(Task.category == category)
     if difficulty:
         conditions.append(Task.difficulty == difficulty)
     if state is not None:
@@ -232,6 +235,7 @@ async def list_task_facets(
     field: Annotated[
         TaskFacetField, Query(description="Which column to tally")
     ] = TaskFacetField.DOMAIN,
+    dataset_id: Annotated[UUID | None, Query()] = None,
 ) -> TaskFacetRead:
     """Tally one column across the curated corpus.
 
@@ -267,11 +271,14 @@ async def list_task_facets(
     reading "42" that filters to 37 rows is a bug report waiting to happen.
     """
     column = getattr(Task, field.value)
-    where = sa.and_(
+    conditions = [
         Task.visibility == TaskVisibility.BENCHMARK,
         visible_to(principal),
         Task.superseded_by_task_id.is_(None),
-    )
+    ]
+    if dataset_id is not None:
+        conditions.append(dataset_membership_filter(dataset_id))
+    where = sa.and_(*conditions)
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Task).where(where)
     )

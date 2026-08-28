@@ -6729,6 +6729,17 @@
             ],
             "title": "Bundle Url"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "contributor_id": {
             "title": "Contributor Id",
             "type": "string"
@@ -6757,8 +6768,15 @@
             "type": "string"
           },
           "domain": {
-            "title": "Domain",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -6887,6 +6905,7 @@
           "title",
           "summary",
           "domain",
+          "category",
           "difficulty",
           "tags",
           "profile_version",
@@ -7024,6 +7043,7 @@
         "description": "Which task columns may be tallied by `GET /tasks/facets`.\n\nA closed enum rather than a free-text column name. The value reaches a\n`GROUP BY`, so accepting an arbitrary string would be both an injection\nsurface and an enumeration one -- a caller could tally `contributor_id` and\nread off the shape of everyone's estate from the counts alone.\n\nBoth members are already `?`-filterable on `GET /tasks` and both are\nlow-cardinality, which is what makes a facet chip useful: the tally is the\nindex, and clicking a value hands it straight back as a filter.",
         "enum": [
           "domain",
+          "category",
           "difficulty"
         ],
         "title": "TaskFacetField",
@@ -7138,6 +7158,17 @@
             ],
             "title": "Archive Digest"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "contributor_id": {
             "title": "Contributor Id",
             "type": "string"
@@ -7163,8 +7194,15 @@
             "type": "string"
           },
           "domain": {
-            "title": "Domain",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -7283,6 +7321,7 @@
           "title",
           "summary",
           "domain",
+          "category",
           "difficulty",
           "tags",
           "profile_version",
@@ -13473,6 +13512,22 @@
           },
           {
             "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
             "name": "difficulty",
             "required": false,
             "schema": {
@@ -13735,6 +13790,23 @@
               "$ref": "#/components/schemas/TaskFacetField",
               "default": "domain",
               "description": "Which column to tally"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
             }
           },
           {

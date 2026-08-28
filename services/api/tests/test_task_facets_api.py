@@ -37,6 +37,7 @@ async def _task(
     *,
     name: str,
     domain: str,
+    category: str | None = None,
     difficulty: str | None = "medium",
     visibility: TaskVisibility = TaskVisibility.BENCHMARK,
     provenance: TaskProvenance = TaskProvenance.BENCHMARK_REFERENCE,
@@ -51,6 +52,7 @@ async def _task(
         contributor_id=contributor_id,
         title=name.title(),
         domain=domain,
+        category=category,
         difficulty=difficulty,
         state=ReviewState.DRAFT,
         provenance=provenance,
@@ -72,10 +74,20 @@ async def corpus(session: AsyncSession, users) -> None:
     Uneven because the chips are *ranked* by count: equal counts everywhere
     would let a wrong `ORDER BY` pass.
     """
-    await _task(session, name="bank-a", domain="Investment Banking")
-    await _task(session, name="bank-b", domain="Investment Banking")
+    await _task(
+        session, name="bank-a", domain="Investment Banking", category="Research"
+    )
+    await _task(
+        session, name="bank-b", domain="Investment Banking", category="Analysis"
+    )
     await _task(session, name="bank-c", domain="Investment Banking")
-    await _task(session, name="law-a", domain="Legal", difficulty="hard")
+    await _task(
+        session,
+        name="law-a",
+        domain="Legal",
+        category="Research",
+        difficulty="hard",
+    )
     await _task(session, name="law-b", domain="Legal", difficulty="hard")
     await _task(session, name="med-a", domain="Medicine", difficulty=None)
 
@@ -97,6 +109,33 @@ async def test_domain_facet_tallies_the_corpus(client, corpus) -> None:
         ("Medicine", 1),
     ]
     assert body["total"] == 6
+
+
+async def test_domain_and_category_filters_compose_with_and(client, corpus) -> None:
+    response = await client.get(
+        "/tasks",
+        params={
+            "domain": "Investment Banking",
+            "category": "Research",
+            "visibility": "benchmark",
+        },
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert {(row["domain"], row["category"]) for row in response.json()["items"]} == {
+        ("Investment Banking", "Research")
+    }
+
+
+async def test_category_facet_omits_nulls(client, corpus) -> None:
+    response = await client.get(
+        "/tasks/facets", params={"field": "category"}, headers=as_user(READER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert _values(response.json()) == [("Research", 2), ("Analysis", 1)]
+    assert response.json()["total"] == 6
 
 
 async def test_facets_route_is_not_swallowed_by_the_task_id_route(

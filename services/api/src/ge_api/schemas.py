@@ -616,6 +616,7 @@ class TaskFacetField(StrEnum):
     """
 
     DOMAIN = "domain"
+    CATEGORY = "category"
     DIFFICULTY = "difficulty"
 
 
