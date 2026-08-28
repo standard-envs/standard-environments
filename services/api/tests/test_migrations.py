@@ -81,6 +81,96 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_pipeline_git_evidence_nullability_round_trips(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    definition_id = uuid4()
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO dataset_pipeline_definitions "
+                    "(definition_id, catalog_dataset_id, dataset_root, tasks_path, "
+                    "manifest_path, source_id, source_revision, family, readiness, "
+                    "task_count, adapter_name, adapter_version, mapping_digest, "
+                    "catalog_commit, catalog_digest, plugin_commit, blocked_reasons) "
+                    "VALUES (:definition_id, :catalog_dataset_id, 'example', "
+                    "'example/tasks', :manifest_path, 'example/source', "
+                    "'release-1', 'example', 'runnable', 1, 'catalog-adoption', '1', "
+                    ":mapping_digest, NULL, :catalog_digest, NULL, '{}')"
+                ),
+                {
+                    "definition_id": definition_id,
+                    "catalog_dataset_id": f"example/{definition_id}",
+                    "manifest_path": f"example/{definition_id}/dataset.toml",
+                    "mapping_digest": "sha256:" + "a" * 64,
+                    "catalog_digest": "sha256:" + "b" * 64,
+                },
+            )
+
+        command.downgrade(config, "149a1b2c3d4e")
+
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text(
+                    "SELECT catalog_commit, plugin_commit "
+                    "FROM dataset_pipeline_definitions "
+                    "WHERE definition_id = :definition_id"
+                ),
+                {"definition_id": definition_id},
+            ).one()
+            nullability = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT column_name, is_nullable "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' "
+                        "AND table_name = 'dataset_pipeline_definitions' "
+                        "AND column_name IN ('catalog_commit', 'plugin_commit')"
+                    )
+                ).all()
+            )
+
+        assert row == ("legacy-unavailable", "legacy-unavailable")
+        assert nullability == {
+            "catalog_commit": "NO",
+            "plugin_commit": "NO",
+        }
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            upgraded_nullability = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT column_name, is_nullable "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' "
+                        "AND table_name = 'dataset_pipeline_definitions' "
+                        "AND column_name IN ('catalog_commit', 'plugin_commit')"
+                    )
+                ).all()
+            )
+        assert upgraded_nullability == {
+            "catalog_commit": "YES",
+            "plugin_commit": "YES",
+        }
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "DELETE FROM dataset_pipeline_definitions "
+                    "WHERE definition_id = :definition_id"
+                ),
+                {"definition_id": definition_id},
+            )
+        engine.dispose()
+
+
 def test_cost_source_migration_backfills_populated_trials_with_deferred_triggers(
     migrated_database: str,
 ) -> None:

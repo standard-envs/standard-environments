@@ -53,9 +53,9 @@ class DatasetPipelineDefinition(Base):
     adapter_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     adapter_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
     mapping_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    catalog_commit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    catalog_commit: Mapped[str | None] = mapped_column(sa.Text)
     catalog_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    plugin_commit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    plugin_commit: Mapped[str | None] = mapped_column(sa.Text)
     blocked_reasons: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)
     active: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()

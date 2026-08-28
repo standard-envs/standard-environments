@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     CatalogApp,
     Contributor,
     CostAttribution,
+    DatasetPipelineDefinition,
     GtGrade,
     Identity,
     LedgerEntry,
@@ -114,6 +115,35 @@ async def test_task_requires_a_real_contributor(session, users) -> None:
                 domain="office",
             )
         )
+
+
+async def test_pipeline_definition_accepts_digest_only_authority(session) -> None:
+    definition_id = uuid4()
+    definition = DatasetPipelineDefinition(
+        definition_id=definition_id,
+        catalog_dataset_id=f"example/{definition_id}",
+        dataset_root="example",
+        tasks_path="example/tasks",
+        manifest_path="example/tasks/dataset.toml",
+        source_id="example/source",
+        source_revision="release-1",
+        family="example",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest="sha256:" + "a" * 64,
+        catalog_commit=None,
+        catalog_digest="sha256:" + "b" * 64,
+        plugin_commit=None,
+        blocked_reasons=[],
+    )
+    session.add(definition)
+
+    await session.flush()
+
+    assert definition.catalog_commit is None
+    assert definition.plugin_commit is None
 
 
 async def test_gt_grade_requires_a_real_trial(session, users) -> None:
