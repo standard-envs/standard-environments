@@ -1012,6 +1012,9 @@ interface LiveTranscriptSnapshot extends LiveTranscriptResult {
   readonly key: string;
 }
 
+const LIVE_STEP_PREVIEW_BYTES = 16 * 1024;
+const livePreviewEncoder = new TextEncoder();
+
 /** Keep streaming mechanics in the host; modules still receive Transcript. */
 export function useLiveTranscript(
   trialId: string | undefined,
@@ -1044,14 +1047,7 @@ export function useLiveTranscript(
     const publishPreview = () => {
       previewTimer = undefined;
       if (!active || terminal) return;
-      publish(
-        transcriptFromAtif(
-          trialId,
-          previewTrajectory(state, steps),
-          "running",
-          state?.estimated_cost_usd,
-        ),
-      );
+      publish(transcriptFromPreview(trialId, state, steps, "running"));
     };
     const schedulePreview = () => {
       if (previewTimer === undefined) previewTimer = setTimeout(publishPreview, 50);
@@ -1060,14 +1056,7 @@ export function useLiveTranscript(
       if (!active) return;
       if (event.type === "state") {
         state = event.data;
-        publish(
-          transcriptFromAtif(
-            trialId,
-            previewTrajectory(state, steps),
-            "running",
-            state.estimated_cost_usd,
-          ),
-        );
+        publish(transcriptFromPreview(trialId, state, steps, "running"));
         return;
       }
       if (event.type === "step") {
@@ -1083,12 +1072,7 @@ export function useLiveTranscript(
           clearTimeout(previewTimer);
           previewTimer = undefined;
         }
-        const preview = transcriptFromAtif(
-          trialId,
-          previewTrajectory(state, steps),
-          "running",
-          state.estimated_cost_usd,
-        );
+        const preview = transcriptFromPreview(trialId, state, steps, "running");
         publish(
           withNotice(
             preview,
@@ -1120,9 +1104,10 @@ export function useLiveTranscript(
       }
       if (event.type === "complete") return;
       const eventState = event.type === "unsupported" ? event.data : state;
-      const preview = transcriptFromAtif(
+      const preview = transcriptFromPreview(
         trialId,
-        previewTrajectory(eventState, steps),
+        eventState,
+        steps,
         // The status comes from the *job*, never from the gap in our view of
         // it. `unsupported` says the worker could not project this agent's
         // log — it says nothing about the trial, which is still running, so
@@ -1130,7 +1115,6 @@ export function useLiveTranscript(
         // broken. `failed`/`cancelled` are the job's own terminal states and
         // are reported as such.
         event.type === "unsupported" ? "running" : "error",
-        eventState?.estimated_cost_usd,
       );
       publish(
         withNotice(
@@ -1255,18 +1239,306 @@ function withNotice(
   };
 }
 
+interface LiveTrajectoryProjection {
+  readonly trajectory: AtifTrajectory;
+  readonly structured: boolean;
+}
+
+type LiveFrameProjector = (steps: readonly AtifStep[]) => readonly AtifStep[];
+
+const LIVE_FRAME_PROJECTORS: Readonly<Record<string, LiveFrameProjector>> = {
+  codex: projectCodexExecFrames,
+  "grok-build": projectGrokBuildFrames,
+};
+
 function previewTrajectory(
   state: LiveTrialState | undefined,
   steps: readonly AtifStep[],
-): AtifTrajectory {
+): LiveTrajectoryProjection {
+  const projector = state ? LIVE_FRAME_PROJECTORS[state.agent_name] : undefined;
+  const projected = projector ? projector(steps) : steps;
   return {
-    schema_version: "ATIF-v1.7-preview",
-    agent: {
-      name: state?.agent_name ?? "unknown",
-      model_name: state?.model_name ?? null,
+    structured: projected !== steps,
+    trajectory: {
+      schema_version: "ATIF-v1.7-preview",
+      agent: {
+        name: state?.agent_name ?? "unknown",
+        model_name: state?.model_name ?? null,
+      },
+      steps: projected,
     },
-    steps,
   };
+}
+
+function transcriptFromPreview(
+  trialId: string,
+  state: LiveTrialState | undefined,
+  steps: readonly AtifStep[],
+  status: "running" | "complete" | "error",
+): Transcript {
+  const preview = previewTrajectory(state, steps);
+  return transcriptFromAtif(
+    trialId,
+    preview.trajectory,
+    status,
+    state?.estimated_cost_usd,
+    preview.structured,
+  );
+}
+
+type CompleteJsonlFrame =
+  | { readonly kind: "record"; readonly record: Record<string, unknown> }
+  | { readonly kind: "non-json"; readonly line: string };
+
+function completeJsonlFrames(
+  steps: readonly AtifStep[],
+): readonly CompleteJsonlFrame[] {
+  const text = steps
+    .filter((step) => step.source === "agent" && typeof step.message === "string")
+    .map((step) => step.message)
+    .join("");
+  const lines = text.split("\n");
+  lines.pop();
+  const frames: CompleteJsonlFrame[] = [];
+  for (const line of lines) {
+    if (!line) continue;
+    try {
+      const event: unknown = JSON.parse(line);
+      if (!event || typeof event !== "object" || Array.isArray(event)) {
+        frames.push({ kind: "non-json", line });
+      } else {
+        frames.push({ kind: "record", record: event as Record<string, unknown> });
+      }
+    } catch {
+      frames.push({ kind: "non-json", line });
+    }
+  }
+  return frames;
+}
+
+function projectCodexExecFrames(steps: readonly AtifStep[]): readonly AtifStep[] {
+  const frames = completeJsonlFrames(steps);
+  if (frames.some((frame) => frame.kind === "non-json")) return steps;
+  const events = frames.flatMap((frame) =>
+    frame.kind === "record" ? [frame.record] : [],
+  );
+  if (!events.some((event) => typeof event.type === "string")) return steps;
+
+  const projected: AtifStep[] = [];
+  const pushMessage = (message: string) => {
+    if (!message) return;
+    projected.push({
+      step_id: projected.length + 1,
+      source: "agent",
+      message,
+    });
+  };
+  const pushTool = (
+    id: string,
+    name: string,
+    argumentsValue: Record<string, unknown>,
+    result: string,
+    message = "",
+  ) => {
+    projected.push({
+      step_id: projected.length + 1,
+      source: "agent",
+      message,
+      tool_calls: [
+        {
+          tool_call_id: id,
+          function_name: name,
+          arguments: argumentsValue,
+        },
+      ],
+      observation: {
+        results: [{ source_call_id: id, content: result }],
+      },
+    });
+  };
+
+  for (const event of events) {
+    if (event.type === "error" && typeof event.message === "string") {
+      pushMessage(`Error: ${event.message}`);
+      continue;
+    }
+    if (event.type !== "item.completed") continue;
+    const item = event.item;
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id : `item-${projected.length + 1}`;
+    if (
+      (record.type === "agent_message" || record.type === "reasoning") &&
+      typeof record.text === "string"
+    ) {
+      pushMessage(record.text);
+      continue;
+    }
+    if (record.type === "command_execution" && typeof record.command === "string") {
+      pushTool(
+        id,
+        "command_execution",
+        { command: record.command },
+        typeof record.aggregated_output === "string"
+          ? record.aggregated_output
+          : "[no output recorded]",
+      );
+      continue;
+    }
+    if (
+      record.type === "mcp_tool_call" &&
+      typeof record.server === "string" &&
+      typeof record.tool === "string"
+    ) {
+      const argumentsValue =
+        record.arguments &&
+        typeof record.arguments === "object" &&
+        !Array.isArray(record.arguments)
+          ? (record.arguments as Record<string, unknown>)
+          : {};
+      pushTool(
+        id,
+        `${record.server}.${record.tool}`,
+        argumentsValue,
+        codexMcpResultText(record),
+      );
+    }
+  }
+  return projected.length > 0 ? projected : steps;
+}
+
+function codexMcpResultText(item: Record<string, unknown>): string {
+  if (item.error && typeof item.error === "object") {
+    const message = (item.error as Record<string, unknown>).message;
+    if (typeof message === "string") return message;
+  }
+  const result = item.result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    return result === undefined ? "[no result recorded]" : String(result);
+  }
+  const content = (result as Record<string, unknown>).content;
+  if (!Array.isArray(content)) return JSON.stringify(result);
+  return content
+    .map((block) => {
+      if (!block || typeof block !== "object" || Array.isArray(block)) {
+        return String(block);
+      }
+      const text = (block as Record<string, unknown>).text;
+      return typeof text === "string" ? text : JSON.stringify(block);
+    })
+    .join("\n");
+}
+
+function projectGrokBuildFrames(steps: readonly AtifStep[]): readonly AtifStep[] {
+  const frames = completeJsonlFrames(steps);
+  const projected: AtifStep[] = [];
+  const toolSteps = new Map<string, number>();
+  let message = "";
+
+  const flushMessage = () => {
+    if (!message) return;
+    projected.push({
+      step_id: projected.length + 1,
+      source: "agent",
+      message,
+    });
+    message = "";
+  };
+
+  for (const frame of frames) {
+    if (frame.kind === "non-json") {
+      flushMessage();
+      const warning = capturedGrokWarning(frame.line);
+      if (warning === null) return steps;
+      projected.push({
+        step_id: projected.length + 1,
+        source: "agent",
+        message: `Status: ${warning}`,
+      });
+      continue;
+    }
+    const event = frame.record;
+    if (
+      event &&
+      typeof event === "object" &&
+      (event as Record<string, unknown>).type === "text" &&
+      typeof (event as Record<string, unknown>).data === "string"
+    ) {
+      message += (event as { data: string }).data;
+      continue;
+    }
+    flushMessage();
+    if (!event || typeof event !== "object") continue;
+    const record = event as Record<string, unknown>;
+    if (
+      record.type === "tool_call" &&
+      typeof record.toolCallId === "string" &&
+      typeof record.toolName === "string"
+    ) {
+      const rawInput = record.rawInput;
+      const argumentsValue =
+        rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
+          ? (rawInput as Record<string, unknown>)
+          : typeof rawInput === "string"
+            ? { raw_arguments: rawInput }
+            : {};
+      toolSteps.set(record.toolCallId, projected.length);
+      projected.push({
+        step_id: projected.length + 1,
+        source: "agent",
+        message: typeof record.title === "string" ? record.title : "",
+        tool_calls: [
+          {
+            tool_call_id: record.toolCallId,
+            function_name: record.toolName,
+            arguments: argumentsValue,
+          },
+        ],
+        observation: { results: [] },
+      });
+      continue;
+    }
+    if (
+      record.type === "tool_call_update" &&
+      typeof record.toolCallId === "string"
+    ) {
+      const index = toolSteps.get(record.toolCallId);
+      const existing = index === undefined ? undefined : projected[index];
+      if (index !== undefined && existing) {
+        const content =
+          typeof record.rawOutput === "string"
+            ? record.rawOutput
+            : record.rawOutput === undefined
+              ? JSON.stringify(record.content ?? null)
+              : JSON.stringify(record.rawOutput);
+        projected[index] = {
+          ...existing,
+          observation: {
+            results: [
+              { source_call_id: record.toolCallId, content },
+            ],
+          },
+        };
+        continue;
+      }
+    }
+    projected.push({
+      step_id: projected.length + 1,
+      source: "agent",
+      message: `Status: Unrecognized grok event: ${JSON.stringify(record)}`,
+    });
+  }
+  flushMessage();
+  return projected.length > 0 ? projected : steps;
+}
+
+function capturedGrokWarning(line: string): string | null {
+  const ansiColor = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+  const plain = line.replace(ansiColor, "");
+  const captured = plain.match(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z (WARN .+)$/,
+  );
+  return captured?.[1] ?? null;
 }
 
 function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -1287,6 +1559,7 @@ export function transcriptFromAtif(
   trajectory: AtifTrajectory,
   status: "running" | "complete" | "error",
   estimatedCost?: number | null,
+  liveProjectionStructured = false,
 ): Transcript {
   const model = trajectory.agent.model_name ?? "unknown";
   const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
@@ -1320,9 +1593,11 @@ export function transcriptFromAtif(
    * text. A structured agent keeps its step rows (principal ruling, round 2
    * item 8) from its first tool call onward.
    */
-  const raw = !trajectory.steps.some(
-    (step) => step.tool_calls?.length || parseObservation(step.observation).length,
-  );
+  const raw =
+    !liveProjectionStructured &&
+    !trajectory.steps.some(
+      (step) => step.tool_calls?.length || parseObservation(step.observation).length,
+    );
   const converted: TranscriptStep[] = trajectory.steps.map((step) => {
     if (step.source === "system" || step.source === "user") {
       return {
@@ -1331,7 +1606,9 @@ export function transcriptFromAtif(
         name: step.source === "system" ? "System context" : "User request",
         detail: "Context collapsed",
         durationMs: 0,
-        ...(step.message ? { payload: redactSecrets(step.message) } : {}),
+        ...(step.message
+          ? { payload: boundedLivePreview(redactSecrets(step.message), "Context") }
+          : {}),
       };
     }
     const observations = parseObservation(step.observation);
@@ -1342,37 +1619,50 @@ export function transcriptFromAtif(
       // prints, `payload` is what a step-row renderer expands. Redaction is
       // applied here as it is everywhere else on this path.
       const text = step.message ? redactSecrets(step.message) : "";
+      const preview = boundedLivePreview(text, "Raw output");
       return {
         id: String(step.step_id),
         kind: "output",
         name: trajectory.agent.name,
-        detail: text,
+        detail: preview,
         durationMs: 0,
-        ...(text ? { payload: text } : {}),
+        ...(preview ? { payload: preview } : {}),
       };
     }
-    const payload = [
+    const payload = boundedLivePreview(
+      [
       step.tool_calls?.length
-        ? JSON.stringify(redactArtifact(step.tool_calls))
+        ? boundedLivePreview(
+            JSON.stringify(redactArtifact(step.tool_calls)),
+            "Tool input",
+          )
         : "",
       observations
         .map((result) =>
-          result.source_call_id
-            ? `[${result.source_call_id}] ${redactSecrets(result.content)}`
-            : redactSecrets(result.content),
+          boundedLivePreview(
+            redactSecrets(result.content),
+            "Tool result",
+            result.source_call_id,
+          ),
         )
         .join("\n"),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      "Tool payload",
+    );
     return {
       id: String(step.step_id),
       kind: tool ? "tool" : final ? "final" : "think",
-      name:
+      name: boundedLivePreview(
         step.tool_calls?.[0]?.function_name ??
-        (observations.length > 0 ? "Tool result" : final ? "Final answer" : "Agent"),
+          (observations.length > 0 ? "Tool result" : final ? "Final answer" : "Agent"),
+        "Tool name",
+      ),
       detail:
-        (step.message ? redactSecrets(step.message) : null) ??
+        (step.message
+          ? boundedLivePreview(redactSecrets(step.message), "Assistant narration")
+          : null) ??
         (observations.length > 0
           ? `${observations.length} tool result${observations.length === 1 ? "" : "s"}`
           : ""),
@@ -1408,9 +1698,25 @@ export function transcriptFromAtif(
     // its latest word, not its final one, and the raw floor has no answer to
     // promote — the terminal pane already is the whole output.
     ...(status === "complete" && !raw && lastMessage
-      ? { finalAnswer: redactSecrets(lastMessage) }
+      ? {
+          finalAnswer: boundedLivePreview(
+            redactSecrets(lastMessage),
+            "Final answer",
+          ),
+        }
       : {}),
   };
+}
+
+function boundedLivePreview(
+  value: string,
+  label: string,
+  sourceCallId?: string,
+): string {
+  const bytes = livePreviewEncoder.encode(value).byteLength;
+  const prefix = sourceCallId ? `[${sourceCallId}] ` : "";
+  if (bytes <= LIVE_STEP_PREVIEW_BYTES) return `${prefix}${value}`;
+  return `${prefix}[${label} omitted from preview: ${bytes} bytes; download raw agent output for full retained evidence.]`;
 }
 
 

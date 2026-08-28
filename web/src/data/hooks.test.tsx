@@ -1266,6 +1266,9 @@ describe("useWorkspace with a live trial", () => {
       }),
     );
     expect(stream).toHaveBeenCalledTimes(2);
+    expect(
+      JSON.stringify(mounted.result.current.resources.transcript),
+    ).not.toContain("working");
     expect(fetchTranscript).not.toHaveBeenCalled();
     expect(fetchGrade).not.toHaveBeenCalled();
     expect(mounted.result.current.resources.grade).toBeUndefined();
@@ -1585,6 +1588,369 @@ describe("useWorkspace with a live trial", () => {
       detail: "reading files\n",
       payload: "reading files\n",
     });
+  });
+
+  it("coalesces grok-build text deltas across polling steps", async () => {
+    let calls = 0;
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, _user, onEvent, _signal, cursor) => {
+        calls += 1;
+        if (calls === 1) {
+          expect(cursor).toBeUndefined();
+          await onEvent({
+            type: "state",
+            data: {
+              stream_ref: liveRef,
+              trial_name: "grok-build-0",
+              agent_name: "grok-build",
+              state: "running",
+              last_step_id: 0,
+            },
+          });
+          await onEvent({
+            type: "step",
+            id: 1,
+            data: {
+              step_id: 1,
+              source: "agent",
+              message: '{"type":"text","data":"A leap"}\n{"type":"text","data":" year"}\n',
+            },
+          });
+          throw new streamApi.TrialStreamError("poll ended", null, true);
+        }
+        expect(cursor).toBe(1);
+        await onEvent({
+          type: "step",
+          id: 2,
+          data: {
+            step_id: 2,
+            source: "agent",
+            message: '{"type":"text","data":" has\\n366 days."}\n',
+          },
+        });
+        await new Promise(() => {});
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toEqual([
+        expect.objectContaining({
+          kind: "think",
+          detail: "A leap year has\n366 days.",
+        }),
+      ]),
+    );
+    expect(JSON.stringify(mounted.result.current.transcript)).not.toContain(
+      '\\"type\\":\\"text\\"',
+    );
+    mounted.unmount();
+  });
+
+  it("projects captured grok WARN and opaque JSON boundaries across polling", async () => {
+    const warningLine =
+      '\u001b[33m2026-08-28T02:40:55.574169Z WARN Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")\u001b[0m';
+    const refreshWarning =
+      "\u001b[33m2026-08-28T02:40:55.574269Z WARN model refresh failed, leaving existing models unchanged\u001b[0m";
+    let calls = 0;
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, _user, onEvent, _signal, cursor) => {
+        calls += 1;
+        if (calls === 1) {
+          expect(cursor).toBeUndefined();
+          await onEvent({
+            type: "state",
+            data: {
+              stream_ref: liveRef,
+              trial_name: "grok-build-0",
+              agent_name: "grok-build",
+              state: "running",
+              last_step_id: 0,
+            },
+          });
+          await onEvent({
+            type: "step",
+            id: 1,
+            data: {
+              step_id: 1,
+              source: "agent",
+              message: `${JSON.stringify({ type: "text", data: "Before" })}\n${warningLine}\n`,
+            },
+          });
+          throw new streamApi.TrialStreamError("poll ended", null, true);
+        }
+        expect(cursor).toBe(1);
+        await onEvent({
+          type: "step",
+          id: 2,
+          data: {
+            step_id: 2,
+            source: "agent",
+            message: `${JSON.stringify({ type: "text", data: " after" })}\n${JSON.stringify({ type: "future_event", opaque: true })}\n${JSON.stringify({ type: "text", data: "Finally" })}\n${refreshWarning}\n`,
+          },
+        });
+        await new Promise(() => {});
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps.map((step) => step.detail)).toEqual([
+        "Before",
+        'Status: WARN Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")',
+        " after",
+        'Status: Unrecognized grok event: {"type":"future_event","opaque":true}',
+        "Finally",
+        "Status: WARN model refresh failed, leaving existing models unchanged",
+      ]),
+    );
+    mounted.unmount();
+  });
+
+  it("labels grok-build shell activity and omits an oversized result preview", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "grok-build" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            message: "Checking the workspace.",
+            tool_calls: [
+              {
+                tool_call_id: "shell-1",
+                function_name: "run_terminal_command",
+                arguments: { command: "pwd" },
+              },
+            ],
+            observation: {
+              results: [
+                {
+                  source_call_id: "shell-1",
+                  content: "x".repeat(40_000),
+                },
+              ],
+            },
+          },
+        ],
+      },
+      "running",
+    );
+
+    expect(transcript.steps).toEqual([
+      expect.objectContaining({
+        kind: "tool",
+        name: "run_terminal_command",
+        detail: "Checking the workspace.",
+      }),
+    ]);
+    expect(transcript.steps[0]?.payload).toContain(
+      "Tool result omitted from preview: 40000 bytes",
+    );
+    expect(transcript.steps[0]?.payload).toContain(
+      "full retained evidence",
+    );
+    expect(transcript.steps[0]?.payload).not.toContain("x".repeat(1_000));
+    expect(new TextEncoder().encode(transcript.steps[0]?.payload).byteLength).toBeLessThan(
+      20_000,
+    );
+  });
+
+  it("bounds every caller-visible structured step field with retained-evidence wording", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "grok-build" },
+        steps: [
+          { step_id: 1, source: "system", message: "c".repeat(40_000) },
+          {
+            step_id: 2,
+            source: "agent",
+            message: "n".repeat(40_000),
+            tool_calls: [
+              {
+                tool_call_id: "tool-1",
+                function_name: "t".repeat(40_000),
+                arguments: {},
+              },
+            ],
+          },
+        ],
+      },
+      "running",
+    );
+
+    for (const step of transcript.steps) {
+      for (const value of [step.name, step.detail, step.payload]) {
+        if (value !== undefined) {
+          expect(new TextEncoder().encode(value).byteLength).toBeLessThan(20_000);
+        }
+      }
+    }
+    expect(transcript.steps[0]?.payload).toContain("Context omitted from preview");
+    expect(transcript.steps[1]?.name).toContain("Tool name omitted from preview");
+    expect(transcript.steps[1]?.detail).toContain(
+      "Assistant narration omitted from preview",
+    );
+    expect(JSON.stringify(transcript.steps)).toContain("full retained evidence");
+    expect(JSON.stringify(transcript.steps)).not.toContain("n".repeat(1_000));
+    expect(JSON.stringify(transcript.steps)).not.toContain("t".repeat(1_000));
+  });
+
+  it("projects captured grok-build shell frames through shared tool steps", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, _user, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "grok-build-0",
+            agent_name: "grok-build",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        const frames = [
+          { type: "text", data: "Checking the workspace." },
+          {
+            type: "tool_call",
+            toolCallId: "shell-1",
+            title: "Run pwd",
+            kind: "execute",
+            status: "in_progress",
+            toolName: "run_terminal_command",
+            rawInput: { command: "pwd" },
+            content: [],
+            locations: [],
+          },
+          {
+            type: "tool_call_update",
+            toolCallId: "shell-1",
+            status: "completed",
+            content: [],
+            rawOutput: { exit_code: 0, output: "/app\n" },
+            locations: [],
+          },
+          { type: "text", data: " Done." },
+        ];
+        await onEvent({
+          type: "step",
+          id: 1,
+          data: {
+            step_id: 1,
+            source: "agent",
+            message: `${frames.map((frame) => JSON.stringify(frame)).join("\n")}\n`,
+          },
+        });
+        await new Promise(() => {});
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toEqual([
+        expect.objectContaining({ kind: "think", detail: "Checking the workspace." }),
+        expect.objectContaining({
+          kind: "tool",
+          name: "run_terminal_command",
+          payload: expect.stringContaining('"command":"pwd"'),
+        }),
+        expect.objectContaining({ kind: "think", detail: " Done." }),
+      ]),
+    );
+    expect(mounted.result.current.transcript?.steps[1]?.payload).toContain(
+      '"output":"/app\\n"',
+    );
+    mounted.unmount();
+  });
+
+  it("continues Codex projection after an oversized completed MCP record", async () => {
+    const oversized = JSON.stringify({
+      type: "item.completed",
+      item: {
+        id: "mcp-1",
+        type: "mcp_tool_call",
+        server: "files",
+        tool: "read_document",
+        arguments: { path: "report.xml" },
+        result: {
+          content: [{ type: "text", text: "z".repeat(345_483) }],
+        },
+        status: "completed",
+      },
+    });
+    const later = JSON.stringify({
+      type: "item.completed",
+      item: { id: "item-2", type: "agent_message", text: "The report is valid." },
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, _user, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "codex-0",
+            agent_name: "codex",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "step",
+          id: 1,
+          data: {
+            step_id: 1,
+            source: "agent",
+            message: oversized.slice(0, 200_000),
+          },
+        });
+        await onEvent({
+          type: "step",
+          id: 2,
+          data: {
+            step_id: 2,
+            source: "agent",
+            message: `${oversized.slice(200_000)}\n${later}\n`,
+          },
+        });
+        await new Promise(() => {});
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toEqual([
+        expect.objectContaining({
+          kind: "tool",
+          name: "files.read_document",
+          payload: expect.stringContaining("Tool result omitted from preview"),
+        }),
+        expect.objectContaining({ kind: "think", detail: "The report is valid." }),
+      ]),
+    );
+    expect(JSON.stringify(mounted.result.current.transcript)).not.toContain(
+      "z".repeat(1_000),
+    );
+    mounted.unmount();
   });
 
   /**
