@@ -107,6 +107,7 @@ describe("fetchDatasets", () => {
               name: "apex-agents",
               version: "1.0.0",
               task_count: 480,
+              completed_run_count: 12,
               license_expression: "CC-BY-4.0",
               source_revision_value: "abc1234",
               description: "A benchmark of long-horizon agent tasks.",
@@ -125,6 +126,7 @@ describe("fetchDatasets", () => {
         name: "apex-agents",
         version: "1.0.0",
         taskCount: 480,
+        completedRunCount: 12,
         licenseExpression: "CC-BY-4.0",
         sourceRevision: "abc1234",
         description: "A benchmark of long-horizon agent tasks.",
@@ -150,6 +152,7 @@ describe("fetchDatasets", () => {
         name: "benchmark corpus",
         version: null,
         taskCount: 480,
+        completedRunCount: 0,
         licenseExpression: null,
         sourceRevision: null,
         description: null,
@@ -455,12 +458,18 @@ describe("fetchTaxonomyFacets", () => {
     const fetch = vi.fn().mockResolvedValue(
       json({
         items: [
-          taskWire({ org: "agencybench", name: "world131-ib-05" }),
-          taskWire({
-            task_id: "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
-            org: "agencybench",
-            name: "world226-ta-01",
-          }),
+          {
+            run_count: 3,
+            task: taskWire({ org: "agencybench", name: "world131-ib-05" }),
+          },
+          {
+            run_count: 0,
+            task: taskWire({
+              task_id: "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
+              org: "agencybench",
+              name: "world226-ta-01",
+            }),
+          },
         ],
         total: 2,
         limit: 200,
@@ -480,10 +489,14 @@ describe("fetchTaxonomyFacets", () => {
       "agencybench/world131-ib-05",
       "agencybench/world226-ta-01",
     ]);
+    expect([...result.runCounts.entries()].sort()).toEqual([
+      ["agencybench/world131-ib-05", 3],
+      ["agencybench/world226-ta-01", 0],
+    ]);
     expect(result.truncated).toBe(false);
     expect(fetch.mock.calls[0]?.[0]).toContain("limit=200&offset=0");
     expect(fetch.mock.calls[0]?.[0]).toContain(
-      "dataset_id=7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22",
+      "/datasets/7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22/tasks?",
     );
   });
 

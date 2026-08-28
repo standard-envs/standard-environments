@@ -132,6 +132,7 @@ function datasetDetail(
     name,
     version: "1.0.0",
     taskCount: 14,
+    completedRunCount: 0,
     licenseExpression: "UNKNOWN",
     sourceRevision: "a45098c",
     description: `${name} benchmark.`,
@@ -166,6 +167,7 @@ beforeEach(() => {
   // the blocks that care about its content override this.
   vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
     names: new Set<string>(),
+    runCounts: new Map<string, number>(),
     truncated: false,
   });
   // The Runs tab reads the live runs API (ruling 6, 2026-08-27). Default to
@@ -209,7 +211,7 @@ describe("BenchmarkDetail", () => {
     );
   });
 
-  it("spans every task-table column when runs are expanded", async () => {
+  it("expands a live task run into recent activity and a scored leaderboard", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [{ ...task(1), name: "world131-ib-05" }],
@@ -219,17 +221,49 @@ describe("BenchmarkDetail", () => {
     });
     vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
       names: new Set(["apex-agents/world131-ib-05"]),
+      runCounts: new Map([["apex-agents/world131-ib-05", 2]]),
       truncated: false,
     });
+    vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (_user, query) =>
+      query?.taskId
+        ? {
+            items: [
+              run({ taskName: "world131-ib-05" }),
+              run({
+                jobId: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
+                taskName: "world131-ib-05",
+                status: "failed",
+                reward: null,
+                trialIds: [],
+              }),
+            ],
+            total: 2,
+            limit: 50,
+            offset: 0,
+          }
+        : EMPTY_RUN_PAGE,
+    );
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("button", { name: /runs ·/i }));
+    await user.click(await screen.findByRole("button", { name: "2 runs" }));
 
-    const expandedRun = await screen.findByRole("link", {
-      name: /gpt-5\.4-mini/i,
-    });
+    const expandedRun = (await screen.findByText("succeeded")).closest("a");
+    if (!expandedRun) throw new Error("completed run did not render as a link");
     expect(expandedRun.closest("td")).toHaveAttribute("colspan", "8");
+    expect(expandedRun).toHaveAttribute(
+      "href",
+      "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    );
+    expect(screen.getByText("1.00")).toBeInTheDocument();
+    expect(screen.getByText("2 attempts")).toBeInTheDocument();
+    expect(runsApi.fetchRuns).toHaveBeenCalledWith(
+      "dev-contributor",
+      expect.objectContaining({
+        taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
+      }),
+      expect.anything(),
+    );
   });
 
   it("pages through the corpus and keeps the window honest", async () => {
@@ -250,6 +284,25 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByText("Task 2")).toBeInTheDocument();
     expect(screen.getByText("51–51 of 480")).toBeInTheDocument();
     expect(screen.queryByText("Task 1")).not.toBeInTheDocument();
+  });
+
+  it("lets the reader expand a benchmark task page up to 500 rows", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockImplementation(async (_devUserId, query) => ({
+        ...corpusPage(query?.offset ?? 0, 1),
+        limit: query?.limit ?? 50,
+      }));
+    const user = userEvent.setup();
+
+    renderDetail();
+    await screen.findByText("Task 1");
+    await user.selectOptions(screen.getByLabelText("per page"), "500");
+
+    await waitFor(() => {
+      expect(load.mock.calls.at(-1)?.[1]).toMatchObject({ limit: 500, offset: 0 });
+    });
   });
 
   it("sends search to the server and returns to the first page", async () => {
@@ -294,6 +347,7 @@ describe("BenchmarkDetail", () => {
       name: "apex-agents",
       version: "1.0.0",
       taskCount: 480,
+      completedRunCount: 0,
       licenseExpression: "CC-BY-4.0",
       sourceRevision: "abc1234",
       description: "Long-horizon workplace-agent tasks.",
@@ -558,6 +612,7 @@ describe("BenchmarkDetail slug", () => {
       name: "gair/agencybench",
       version: "1.0.0",
       taskCount: 14,
+      completedRunCount: 0,
       licenseExpression: "UNKNOWN",
       sourceRevision: "a45098c",
       description: "Agency benchmark.",

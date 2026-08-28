@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo, useState } from "react";
 
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
@@ -27,6 +28,24 @@ export function BenchmarksIndex() {
   const benchmarks = useDatasets(identity.userId);
   const derived = benchmarks.data?.some((row) => row.derived) ?? false;
   const rows = benchmarks.data;
+  const [sort, setSort] = useState<"published" | "completed">("published");
+  const sortedRows = useMemo(() => {
+    if (!rows || sort === "published") return rows;
+    return [...rows].sort((left, right) => {
+      const completedOrder = right.completedRunCount - left.completedRunCount;
+      if (completedOrder !== 0) return completedOrder;
+      if (left.completedRunCount === 0) {
+        const leftPublished = left.sourcePublishedAt;
+        const rightPublished = right.sourcePublishedAt;
+        if (leftPublished !== rightPublished) {
+          if (leftPublished === null) return 1;
+          if (rightPublished === null) return -1;
+          return rightPublished.localeCompare(leftPublished);
+        }
+      }
+      return left.name.localeCompare(right.name);
+    });
+  }, [rows, sort]);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -60,14 +79,33 @@ export function BenchmarksIndex() {
             No published benchmarks are visible.
           </p>
         ) : (
-          /* A vertical list, not a card grid — benchmarks read as a catalog
-             (principal, 2026-08-26), and one column stays scannable as the
-             count grows. */
-          <div className="mt-5 flex flex-col gap-3">
-            {rows.map((benchmark) => (
-              <BenchmarkCard key={benchmark.id} benchmark={benchmark} />
-            ))}
-          </div>
+          <>
+            <div className="mt-5 flex justify-end">
+              <label className="flex items-center gap-2 font-mono text-[11px] text-faint">
+                <span>sort</span>
+                <select
+                  aria-label="Sort benchmarks"
+                  className="rounded-md border border-border bg-elev px-2 py-1 text-[11px] text-muted outline-none focus:border-accent"
+                  value={sort}
+                  onChange={(event) =>
+                    setSort(event.target.value as "published" | "completed")
+                  }
+                >
+                  <option value="published">Recently published</option>
+                  <option value="completed">Most completed runs</option>
+                </select>
+              </label>
+            </div>
+
+            {/* A vertical list, not a card grid — benchmarks read as a catalog
+                (principal, 2026-08-26), and one column stays scannable as the
+                count grows. */}
+            <div className="mt-3 flex flex-col gap-3">
+              {sortedRows?.map((benchmark) => (
+                <BenchmarkCard key={benchmark.id} benchmark={benchmark} />
+              ))}
+            </div>
+          </>
         )}
 
         {derived ? (
@@ -146,6 +184,10 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
 
       <span className="font-mono text-[11px] font-medium text-muted">
         {benchmark.taskCount} tasks
+      </span>
+
+      <span className="font-mono text-[11px] font-medium text-accent">
+        {benchmark.completedRunCount} completed runs
       </span>
 
       {benchmark.sourcePublishedAt ? (

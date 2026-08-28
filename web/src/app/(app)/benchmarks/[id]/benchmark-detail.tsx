@@ -8,18 +8,24 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
+import {
+  DERIVED_CORPUS_ID,
+  qualifiedTaskName,
+  type DatasetSummary,
+} from "@/data/dataset-client";
 import {
   useBenchmarkTaxonomyFacets,
   useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
 } from "@/data/hooks";
-import { listTaskGroups } from "@/data/real";
+import { useRuns } from "@/data/runs-hooks";
+import type { Run } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
+import { runHref } from "../../runs/run-link";
 
 /* Selectable page size (principal, 2026-08-26): up to 500, matching the
    server's max_page_size — offering more than the API serves would clamp
@@ -37,8 +43,7 @@ function qualifiedSlug(dataset: DatasetSummary): string {
 
 type View = "tasks" | "runs";
 
-/** Stable identity, so it never re-triggers a render as a changed prop. */
-const EMPTY_MEMBERSHIP: ReadonlySet<string> = new Set();
+const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
 
 /**
  * One benchmark, its own domain/category breakdown, and every task in it.
@@ -121,23 +126,9 @@ export function BenchmarkDetail({
   const scoped = datasetId !== DERIVED_CORPUS_ID;
   const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped);
 
-  /**
-   * `null` — the whole corpus — only for the derived row, which already is
-   * the whole corpus and is left unscoped by the task list above for the
-   * same reason. Every other benchmark scopes to its own task names, and an
-   * unresolved walk scopes to the empty set, which matches nothing.
-   */
-  const snapshotScope = scoped
-    ? (membership.data?.names ?? EMPTY_MEMBERSHIP)
-    : null;
-
   const page = tasks.data;
 
-  /* Aggregated runs per qualified task name, from the same membership-scoped
-     groups the Results view renders — one source, two projections. */
-  const groupsByTask = new Map(
-    listTaskGroups(snapshotScope).map((group) => [group.taskName, group]),
-  );
+  const runCounts = membership.data?.runCounts ?? EMPTY_RUN_COUNTS;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
 
@@ -369,24 +360,26 @@ export function BenchmarkDetail({
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
                     {(() => {
-                      const qualified = `${task.org}/${task.name}`;
-                      const group = groupsByTask.get(qualified);
-                      if (!group) return <span className="text-faint">—</span>;
-                      const models = new Set(
-                        group.trials.map((trial) => trial.model),
-                      ).size;
+                      const qualified = qualifiedTaskName(task);
+                      const count = runCounts.get(qualified);
+                      if (count === undefined) {
+                        return <span className="text-faint">—</span>;
+                      }
+                      if (count === 0) {
+                        return <span className="text-faint">0 runs</span>;
+                      }
                       return (
                         <button
                           type="button"
                           className="text-left underline decoration-dotted"
-                          aria-expanded={expandedRuns === qualified}
+                          aria-expanded={expandedRuns === task.id}
                           onClick={() =>
                             setExpandedRuns(
-                              expandedRuns === qualified ? null : qualified,
+                              expandedRuns === task.id ? null : task.id,
                             )
                           }
                         >
-                          {group.trials.length} runs · {models} models
+                          {count} runs
                         </button>
                       );
                     })()}
@@ -422,52 +415,13 @@ export function BenchmarkDetail({
                     </span>
                   </td>
                 </tr>
-                {expandedRuns === `${task.org}/${task.name}` ? (
+                {expandedRuns === task.id ? (
                   <tr className="border-b border-border-soft bg-elev/50">
                     <td colSpan={8} className="px-3.5 py-2">
-                      {(() => {
-                        const group = groupsByTask.get(expandedRuns);
-                        if (!group) return null;
-                        const recent = [...group.trials]
-                          .sort((a, b) =>
-                            (b.startedAt ?? "").localeCompare(a.startedAt ?? ""),
-                          )
-                          .slice(0, 10);
-                        return (
-                          <div className="grid gap-1 font-mono text-[11.5px]">
-                            {recent.map((trial) => (
-                              <Link
-                                key={trial.id}
-                                href={`/bench/${trial.id}`}
-                                className="flex items-center gap-3 hover:underline"
-                              >
-                                <span className="text-muted">{trial.model}</span>
-                                <span className="text-faint">{trial.agent}</span>
-                                <span
-                                  className={
-                                    (trial.reward ?? 0) >= 0.8
-                                      ? "text-ok"
-                                      : "text-warn"
-                                  }
-                                >
-                                  {trial.reward === null
-                                    ? "—"
-                                    : trial.reward.toFixed(2)}
-                                </span>
-                                <span className="text-faint">
-                                  {trial.startedAt?.slice(0, 10) ?? ""}
-                                </span>
-                              </Link>
-                            ))}
-                            {/* The rolling leaderboard used to hang off this
-                                list. It ranked models from the bundled
-                                snapshot only, so it could not see a run from
-                                tonight; it retires with the Results tab
-                                (principal ruling 6, 2026-08-27) and the Runs
-                                tab is where a benchmark's runs are read. */}
-                          </div>
-                        );
-                      })()}
+                      <TaskRunExpansion
+                        taskId={task.id}
+                        devUserId={identity.userId}
+                      />
                     </td>
                   </tr>
                 ) : null}
@@ -532,6 +486,124 @@ export function BenchmarkDetail({
           the corpus by provenance rather than by dataset id.
         </UnavailablePanel>
       )}
+    </div>
+  );
+}
+
+interface LeaderboardRow {
+  readonly key: string;
+  readonly agent: string;
+  readonly model: string;
+  readonly reward: number;
+  readonly attempts: number;
+  readonly latest: string;
+}
+
+function liveLeaderboard(runs: readonly Run[]): readonly LeaderboardRow[] {
+  const groups = new Map<
+    string,
+    { agent: string; model: string; rewards: number[]; attempts: number; latest: string }
+  >();
+  for (const run of runs) {
+    const agent = run.agent ?? "—";
+    const model = run.model ?? "runtime default";
+    const key = `${agent}\u0000${model}`;
+    const current = groups.get(key) ?? {
+      agent,
+      model,
+      rewards: [],
+      attempts: 0,
+      latest: "",
+    };
+    current.attempts += 1;
+    if (run.reward !== null) current.rewards.push(run.reward);
+    if (run.submittedAt > current.latest) current.latest = run.submittedAt;
+    groups.set(key, current);
+  }
+  return [...groups.entries()]
+    .filter(([, group]) => group.rewards.length > 0)
+    .map(([key, group]) => ({
+      key,
+      agent: group.agent,
+      model: group.model,
+      reward: Math.max(...group.rewards),
+      attempts: group.attempts,
+      latest: group.latest,
+    }))
+    .sort((left, right) =>
+      right.reward - left.reward || left.key.localeCompare(right.key),
+    );
+}
+
+function TaskRunExpansion({
+  taskId,
+  devUserId,
+}: {
+  taskId: string;
+  devUserId: string;
+}) {
+  const runs = useRuns(devUserId, {
+    taskId,
+    sort: "submitted_at",
+    order: "desc",
+    limit: 200,
+  });
+  if (runs.error) {
+    return <p role="alert" className="text-err">{runs.error.message}</p>;
+  }
+  if (runs.data === undefined) return <p className="text-faint">loading…</p>;
+  if (runs.data === null) return <p className="text-faint">Live runs unavailable.</p>;
+
+  const recent = runs.data.items.slice(0, 10);
+  const leaderboard = liveLeaderboard(runs.data.items);
+  return (
+    <div className="grid gap-3 font-mono text-[11.5px]">
+      <section>
+        <h3 className="section-label mb-1">recent activity</h3>
+        <div className="grid gap-1">
+          {recent.map((run) => {
+            const href = runHref(run, devUserId);
+            const content = (
+              <>
+                <span className="text-muted">{run.model ?? "runtime default"}</span>
+                <span className="text-faint">{run.agent ?? "—"}</span>
+                <span className="text-faint">{run.status}</span>
+                <span className="text-faint">{run.submittedAt.slice(0, 10)}</span>
+              </>
+            );
+            return href ? (
+              <Link
+                key={run.jobId}
+                href={href}
+                className="flex items-center gap-3 hover:underline"
+              >
+                {content}
+              </Link>
+            ) : (
+              <div key={run.jobId} className="flex items-center gap-3">
+                {content}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {leaderboard.length > 0 ? (
+        <section>
+          <h3 className="section-label mb-1">leaderboard</h3>
+          <div className="grid gap-1">
+            {leaderboard.map((row) => (
+              <div key={row.key} className="flex items-center gap-3">
+                <span className="text-muted">{row.model}</span>
+                <span className="text-faint">{row.agent}</span>
+                <span className="text-ok">{row.reward.toFixed(2)}</span>
+                <span className="text-faint">{row.attempts} attempts</span>
+                <span className="text-faint">latest {row.latest.slice(0, 10)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

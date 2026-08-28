@@ -2385,6 +2385,10 @@
       "DatasetDetail": {
         "description": "One publication with the whole provenance record.\n\nEvery field is a column on `canonical_dataset_publications`. Nothing is\nderived and nothing is inferred -- a provenance panel that showed a\ncomputed value would be claiming something the import never recorded.",
         "properties": {
+          "completed_run_count": {
+            "title": "Completed Run Count",
+            "type": "integer"
+          },
           "components": {
             "items": {
               "$ref": "#/components/schemas/DatasetComponentRead"
@@ -2543,6 +2547,7 @@
           "name",
           "version",
           "task_count",
+          "completed_run_count",
           "description",
           "license_expression",
           "source_revision_kind",
@@ -2876,6 +2881,10 @@
       "DatasetRead": {
         "description": "One canonical publication, as a list row.\n\n`org` comes from the legacy `datasets` row this publication projects;\neverything else is the publication's own. The two are joined rather than\ndenormalised because the FK is on `(dataset_id, name, version)` -- the\npublication already cannot disagree with the row it names.",
         "properties": {
+          "completed_run_count": {
+            "title": "Completed Run Count",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2944,6 +2953,7 @@
           "name",
           "version",
           "task_count",
+          "completed_run_count",
           "description",
           "license_expression",
           "source_revision_kind",
@@ -2995,6 +3005,10 @@
             "title": "Ordinal",
             "type": "integer"
           },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
           "source_task_id": {
             "title": "Source Task Id",
             "type": "string"
@@ -3023,6 +3037,7 @@
           "app_identities",
           "environment_type",
           "verifier_environment_mode",
+          "run_count",
           "task"
         ],
         "title": "DatasetTaskRead",

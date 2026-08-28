@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +26,7 @@ const APEX_AGENTS: DatasetSummary = {
   name: "apex-agents",
   version: "1.0.0",
   taskCount: 480,
+  completedRunCount: 3,
   licenseExpression: "CC-BY-4.0",
   sourceRevision: "abc1234",
   description: "Long-horizon tasks for autonomous workplace agents.",
@@ -38,6 +40,7 @@ const AGENCY_BENCH: DatasetSummary = {
   name: "agency-bench",
   version: "0.2.0",
   taskCount: 14,
+  completedRunCount: 3,
   licenseExpression: "CC-BY-4.0",
   sourceRevision: "def5678",
   description: "Backend, code, MCP, and research agency tasks.",
@@ -51,6 +54,7 @@ const DERIVED: DatasetSummary = {
   name: "benchmark corpus",
   version: null,
   taskCount: 480,
+  completedRunCount: 0,
   licenseExpression: null,
   sourceRevision: null,
   description: null,
@@ -115,6 +119,101 @@ describe("BenchmarksPage", () => {
     expect(apexCard).not.toHaveTextContent("14 tasks");
   });
 
+  it("shows each benchmark's completed platform-run count", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      { ...APEX_AGENTS, completedRunCount: 7 },
+      { ...AGENCY_BENCH, completedRunCount: 0 },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText("7 completed runs")).toBeInTheDocument();
+    expect(screen.getByText("0 completed runs")).toBeInTheDocument();
+  });
+
+  it("sorts by completed activity descending with a stable name tie", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      APEX_AGENTS,
+      {
+        ...AGENCY_BENCH,
+        id: "8d3b6c4e-6c3f-6c1f-ab4d-4b2b2d8fbc33",
+        name: "zebra-suite",
+        completedRunCount: 8,
+      },
+      AGENCY_BENCH,
+    ]);
+
+    renderPage();
+    await screen.findByText("Zebra Suite");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort benchmarks" }), "completed");
+
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    expect(headings.map((heading) => heading.textContent)).toEqual([
+      "Zebra Suite",
+      "Agency Bench",
+      "Apex Agents",
+    ]);
+  });
+
+  it("uses newest publication first when benchmarks have no completed runs", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      {
+        ...AGENCY_BENCH,
+        name: "alpha-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: "2026-01-19T10:43:31Z",
+      },
+      {
+        ...APEX_AGENTS,
+        name: "zebra-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: "2026-06-18T21:09:53Z",
+      },
+    ]);
+
+    renderPage();
+    await screen.findByText("Zebra Suite");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Sort benchmarks" }),
+      "completed",
+    );
+
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(["Zebra Suite", "Alpha Suite"]);
+  });
+
+  it("orders undated zero-run benchmarks by name", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      {
+        ...APEX_AGENTS,
+        name: "zebra-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: null,
+      },
+      {
+        ...AGENCY_BENCH,
+        name: "alpha-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: null,
+      },
+    ]);
+
+    renderPage();
+    await screen.findByText("Zebra Suite");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Sort benchmarks" }),
+      "completed",
+    );
+
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(["Alpha Suite", "Zebra Suite"]);
+  });
+
   it("links each card straight to its own detail page, no sector query", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
 
@@ -137,6 +236,7 @@ describe("BenchmarksPage", () => {
         name: "gair/agencybench",
         version: "1.0.0",
         taskCount: 14,
+        completedRunCount: 0,
         licenseExpression: "UNKNOWN",
         sourceRevision: "a45098c",
         description: "Agency benchmark.",
