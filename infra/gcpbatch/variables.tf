@@ -32,3 +32,15 @@ variable "environment_name" {
   type    = string
   default = "poc"
 }
+
+# Boot image for Batch VMs, one baked family per dataset (`ge-batch-<dataset>`,
+# see README). Default is Google's stock Batch image with an empty Docker cache.
+variable "boot_image_family" {
+  type    = string
+  default = "batch-debian-12-official"
+}
+
+variable "boot_image_project" {
+  type    = string
+  default = "batch-custom-image"
+}

@@ -35,3 +35,20 @@ the runner image parse share `ge_core.gcp_batch.manifest` with
 `extra="forbid"`; a worker newer than the runner image fails the agent phase
 at manifest load (`extra_forbidden`). Rebuild and re-pin the runner image
 (`make build-batch-runner`) whenever `ge_core` changes.
+
+## Boot image with pre-pulled platform images
+
+Every Batch phase boots a fresh VM, so a stock image re-pulls every task image
+from Artifact Registry (apex env is 5.57 GB: ~5.5 min per phase). Bake once:
+
+    make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
+      GE_BATCH_RUNNER_SA=ge-batch-runner@<project>.iam.gserviceaccount.com \
+      IMAGES="<runner@sha256:…> <env@sha256:…> <grader@sha256:…>"
+
+**One boot image family per dataset** (principal, 2026-08-28): platform images differ
+per dataset and a single family would grow without bound, so bake `--family
+ge-batch-<dataset>` (e.g. `ge-batch-apex-agents`) holding the runner plus that
+dataset's env/grader images, and give each dataset its own tfvars file with
+`boot_image_family`, `boot_image_project = "<project>"`, `machine_type` and
+`boot_disk_gb`. `make tf-apply` then rolls that dataset's instance template. The runner still pulls by digest; with the layers
+resident that is a manifest check. Rebake after every `scripts/push_task_image.py`.

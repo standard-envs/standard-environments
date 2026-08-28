@@ -99,6 +99,13 @@ tf-apply:
 build-batch-runner:
 	uv run python scripts/build_batch_runner_image.py --registry $(GE_BATCH_REGISTRY)
 
+# Rebake after every image push; then `make tf-apply` rolls the template.
+# IMAGES = digest-pinned registry refs (runner + every platform image).
+bake-batch-boot-image:
+	uv run python scripts/bake_batch_boot_image.py --project $(GE_BATCH_PROJECT) \
+	  --zone $(GE_BATCH_ZONE) --subnetwork ge-batch-subnet \
+	  --service-account $(GE_BATCH_RUNNER_SA) $(IMAGES)
+
 test-gcs:
 	uv run pytest services/api/tests/test_z_gcs_pool_acceptance.py -q -m gcs
 

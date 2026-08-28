@@ -193,9 +193,9 @@ resource "google_storage_bucket_iam_member" "runner_cas_reader" {
 
 # ---------------------------------------------------- instance template --
 
-data "google_compute_image" "batch_debian" {
-  family  = "batch-debian-12-official"
-  project = "batch-custom-image"
+data "google_compute_image" "boot" {
+  family  = var.boot_image_family
+  project = var.boot_image_project
 }
 
 resource "google_compute_instance_template" "runner" {
@@ -205,7 +205,7 @@ resource "google_compute_instance_template" "runner" {
   labels       = local.labels
 
   disk {
-    source_image = data.google_compute_image.batch_debian.self_link
+    source_image = data.google_compute_image.boot.self_link
     disk_size_gb = var.boot_disk_gb
     disk_type    = "pd-balanced"
     auto_delete  = true
