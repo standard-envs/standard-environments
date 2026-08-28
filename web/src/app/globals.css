@@ -30,6 +30,7 @@
    that a palette change is one edit in one file.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
+  color-scheme: dark;
   --bg: oklch(0.105 0.012 242);
   --panel: oklch(0.145 0.015 242);
   --elev: oklch(0.18 0.018 242);
@@ -37,8 +38,8 @@
   --border: oklch(0.29 0.032 238);
   --border-soft: oklch(0.22 0.024 240);
   --text: oklch(0.965 0.012 232);
-  --muted: oklch(0.72 0.025 234);
-  --faint: oklch(0.62 0.03 235);
+  --muted: oklch(0.8 0.02 234);
+  --faint: oklch(0.7 0.025 235);
   --accent: oklch(0.79 0.125 230);
   --accent-dim: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-fg: oklch(0.16 0.025 235);
@@ -90,6 +91,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   /* Light mode is a white working canvas. Baby blue signals navigation,
      focus, borders, and selected controls instead of tinting every pane. */
   --bg: oklch(1 0 0);
