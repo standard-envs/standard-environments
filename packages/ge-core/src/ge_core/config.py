@@ -210,6 +210,9 @@ class GcpBatchSettings(BaseModel):
     #: Staging + output bucket (`jobs/<id>/<phase>/…` and a CAS of outputs).
     bucket: str | None = None
     instance_template: str | None = None
+    #: Dataset org -> instance template baked with that dataset's images
+    #: (`infra/gcpbatch` `datasets`). Unlisted datasets use `instance_template`.
+    dataset_instance_templates: dict[str, str] = {}
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None
@@ -238,6 +241,11 @@ class GcpBatchSettings(BaseModel):
         "runner_image",
         "worker_credential_ref",
     )
+
+    def instance_template_for(self, dataset: str | None) -> str | None:
+        if dataset and dataset in self.dataset_instance_templates:
+            return self.dataset_instance_templates[dataset]
+        return self.instance_template
 
     def missing(self) -> list[str]:
         """Setting names still unset, spelled as their environment variables."""

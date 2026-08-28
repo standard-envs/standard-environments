@@ -574,3 +574,26 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
     interface = job.allocation_policy.network.network_interfaces[0]
     assert interface.no_external_ip_address is True
     assert job.allocation_policy.service_account.email == request.service_account
+
+
+async def test_dataset_selects_its_baked_instance_template_for_both_phases(
+    tmp_path: Path,
+) -> None:
+    baked = "projects/proj/global/instanceTemplates/ge-batch-runner-apex-agents"
+    h = Harness(
+        tmp_path,
+        settings=_settings(dataset_instance_templates={"apex-agents": baked}),
+    )
+    spec = h.spec(dataset="apex-agents")
+    handle = await h.runner.submit(spec)
+    assert h.batch.requests[0].instance_template == baked
+    assert _typed(handle).instance_template == baked
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+    assert h.batch.requests[1].instance_template == baked
+
+    other = await h.runner.submit(h.spec(dataset="unbaked"))
+    assert h.batch.requests[2].instance_template == h.settings.instance_template
+    assert _typed(other).instance_template == h.settings.instance_template

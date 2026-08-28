@@ -43,6 +43,7 @@ class GcpBatchHandle(BaseModel):
     region: str
     bucket: str
     machine_type: str | None = None
+    instance_template: str | None = None
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
     secret_deleted: bool = False

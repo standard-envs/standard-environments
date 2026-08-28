@@ -275,11 +275,17 @@ class GcpBatchRunner:
         return config
 
     def _job_request(
-        self, job_id: UUID, phase: BatchPhase, *, secret_version: str, machine_type: str
+        self,
+        job_id: UUID,
+        phase: BatchPhase,
+        *,
+        secret_version: str,
+        machine_type: str,
+        instance_template: str,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
-        assert s.instance_template and s.runner_service_account
+        assert s.runner_service_account
         args = [
             "--phase",
             phase.value,
@@ -298,7 +304,7 @@ class GcpBatchRunner:
             args=args,
             secret_env={SECRET_ENV_NAME: secret_version},
             plain_env={"GE_RUNNER_IMAGE": s.runner_image},
-            instance_template=s.instance_template,
+            instance_template=instance_template,
             service_account=s.runner_service_account,
             machine_type=machine_type,
             max_run_seconds=s.max_run_seconds,
@@ -318,10 +324,15 @@ class GcpBatchRunner:
         *,
         secret_version: str,
         machine_type: str,
+        instance_template: str,
     ) -> PhaseRecord:
         clients = await self._c()
         request = self._job_request(
-            job_id, phase, secret_version=secret_version, machine_type=machine_type
+            job_id,
+            phase,
+            secret_version=secret_version,
+            machine_type=machine_type,
+            instance_template=instance_template,
         )
         try:
             view = await clients.batch.create_job(request)
@@ -395,11 +406,15 @@ class GcpBatchRunner:
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
         machine_type = str(kwargs.get("machine_type") or s.machine_type)
+        dataset = kwargs.get("dataset")
+        instance_template = s.instance_template_for(str(dataset) if dataset else None)
+        assert instance_template
         agent = await self._create_phase(
             spec.job_id,
             BatchPhase.AGENT,
             secret_version=version,
             machine_type=machine_type,
+            instance_template=instance_template,
         )
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -407,6 +422,7 @@ class GcpBatchRunner:
             region=s.region,
             bucket=s.bucket,
             machine_type=machine_type,
+            instance_template=instance_template,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=agent,
@@ -458,6 +474,7 @@ class GcpBatchRunner:
             BatchPhase.GRADER,
             secret_version=secret_version,
             machine_type=self._machine_type_of(typed),
+            instance_template=self._template_of(typed),
         )
         return typed.model_copy(update={"phase": BatchPhase.GRADER, "grader": grader})
 
@@ -469,6 +486,11 @@ class GcpBatchRunner:
 
     def _machine_type_of(self, typed: GcpBatchHandle) -> str:
         return typed.machine_type or self._settings.machine_type
+
+    def _template_of(self, typed: GcpBatchHandle) -> str:
+        template = typed.instance_template or self._settings.instance_template
+        assert template
+        return template
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         clients = await self._c()
@@ -499,6 +521,7 @@ class GcpBatchRunner:
         payload = {
             "job_id": str(typed.job_id),
             "machine_type": typed.machine_type or self._settings.machine_type,
+            "instance_template": self._template_of(typed),
             "phases": {
                 phase: record.model_dump(mode="json")
                 for phase, record in (("agent", typed.agent), ("grader", typed.grader))

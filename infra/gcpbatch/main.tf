@@ -231,3 +231,43 @@ resource "google_compute_instance_template" "runner" {
 
   lifecycle { create_before_destroy = true }
 }
+
+data "google_compute_image" "dataset" {
+  for_each = var.datasets
+  family   = each.value.boot_image_family
+  project  = coalesce(each.value.boot_image_project, var.project_id)
+}
+
+resource "google_compute_instance_template" "dataset" {
+  for_each     = var.datasets
+  name_prefix  = "${local.name}-runner-${each.key}-"
+  region       = var.region
+  machine_type = coalesce(each.value.machine_type, var.machine_type)
+  labels       = merge(local.labels, { ge-dataset = each.key })
+
+  disk {
+    source_image = data.google_compute_image.dataset[each.key].self_link
+    disk_size_gb = coalesce(each.value.boot_disk_gb, var.boot_disk_gb)
+    disk_type    = "pd-balanced"
+    auto_delete  = true
+    boot         = true
+  }
+
+  network_interface {
+    network    = google_compute_network.vpc.id
+    subnetwork = google_compute_subnetwork.subnet.id
+  }
+
+  service_account {
+    email  = google_service_account.runner.email
+    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+
+  shielded_instance_config {
+    enable_secure_boot          = true
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+
+  lifecycle { create_before_destroy = true }
+}

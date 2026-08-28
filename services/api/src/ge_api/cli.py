@@ -140,9 +140,9 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
-from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import get_api_settings
 from ge_core.adapters.dev_identity import DevHeaderIdentity

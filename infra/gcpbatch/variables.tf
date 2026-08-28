@@ -44,3 +44,15 @@ variable "boot_image_project" {
   type    = string
   default = "batch-custom-image"
 }
+
+# One baked boot image (and so one instance template) per dataset. Key = the
+# task org; value = the `scripts/bake_batch_boot_image.py --family` name.
+variable "datasets" {
+  type = map(object({
+    boot_image_family  = string
+    boot_image_project = optional(string)
+    machine_type       = optional(string)
+    boot_disk_gb       = optional(number)
+  }))
+  default = {}
+}
