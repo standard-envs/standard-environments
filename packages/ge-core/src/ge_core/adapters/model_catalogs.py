@@ -171,7 +171,13 @@ class CodexCliCatalog:
                     ),
                     default_effort=(
                         str(item["default_reasoning_level"])
-                        if item.get("default_reasoning_level") is not None
+                        if item.get("default_reasoning_level") in provider.effort_values
+                        and any(
+                            isinstance(level, dict)
+                            and level.get("effort")
+                            == item.get("default_reasoning_level")
+                            for level in item.get("supported_reasoning_levels", [])
+                        )
                         else None
                     ),
                 )

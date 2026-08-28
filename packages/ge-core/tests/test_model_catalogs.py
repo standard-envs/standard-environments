@@ -6,7 +6,6 @@ from ge_core.adapters.model_catalogs import CodexCliCatalog
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
-    CatalogUnavailableReason,
     FreshnessRequirement,
 )
 
@@ -48,7 +47,7 @@ async def test_codex_catalog_reports_the_models_default_effort(monkeypatch) -> N
     assert catalog.models[0].efforts == ("low", "ultra")
 
 
-async def test_codex_catalog_rejects_a_default_outside_supported_efforts(
+async def test_one_unknown_codex_default_does_not_hide_the_other_models(
     monkeypatch,
 ) -> None:
     payload = {
@@ -56,9 +55,21 @@ async def test_codex_catalog_rejects_a_default_outside_supported_efforts(
             {
                 "slug": "gpt-5.6-sol",
                 "visibility": "list",
+                "default_reasoning_level": "unbounded",
+                "supported_reasoning_levels": [
+                    {"effort": "low"},
+                    {"effort": "unbounded"},
+                ],
+            },
+            {
+                "slug": "gpt-5.4",
+                "visibility": "list",
                 "default_reasoning_level": "medium",
-                "supported_reasoning_levels": [{"effort": "low"}],
-            }
+                "supported_reasoning_levels": [
+                    {"effort": "low"},
+                    {"effort": "medium"},
+                ],
+            },
         ]
     }
 
@@ -78,6 +89,11 @@ async def test_codex_catalog_rejects_a_default_outside_supported_efforts(
         None, FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
-    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
-    assert catalog.reason is CatalogUnavailableReason.INVALID_RESPONSE
-    assert catalog.models == ()
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "gpt-5.6-sol",
+        "gpt-5.4",
+    ]
+    assert catalog.models[0].efforts == ("low",)
+    assert catalog.models[0].default_effort is None
+    assert catalog.models[1].default_effort == "medium"
