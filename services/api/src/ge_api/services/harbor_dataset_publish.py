@@ -423,8 +423,8 @@ async def _classify_locked(
             )
         )
         if any(
-            row.digest != task.record.bundle_digest
-            or row.archive_digest != task.record.bundle_manifest_digest
+            row.digest == task.record.bundle_digest
+            and row.archive_digest != task.record.bundle_manifest_digest
             for row in task_rows
         ):
             raise PublicationRefused("task_identity_conflict", kind="task")

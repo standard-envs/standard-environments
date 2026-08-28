@@ -2140,7 +2140,9 @@ def terminal_case(
             return TerminalCase(publisher, validated, validated.manifest_digest)
         if case == "task_conflict":
             validated = await import_of("base", write_base_fixture)
-            await seed_conflicting_task(session, admin, validated, "bundle_digest")
+            await seed_conflicting_task(
+                session, admin, validated, "bundle_manifest_digest"
+            )
             return TerminalCase(
                 publisher_for_session(session, admin),
                 validated,

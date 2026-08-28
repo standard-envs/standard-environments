@@ -59,6 +59,7 @@ from harbor_dataset_test_support import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CatalogApp, DatasetPrivateAppCredential
+from ge_api.db.tables import Task as TaskRow
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import PublicationRefused
 from ge_core.models.catalog import SecurityReviewState
@@ -118,15 +119,13 @@ async def test_component_resolution_refuses_before_upload(
     assert await canonical_publication_count(session) == 0
 
 
-@pytest.mark.parametrize("conflict_field", ["bundle_digest", "bundle_manifest_digest"])
-async def test_existing_task_identity_or_archive_conflict_refuses_before_upload(
+async def test_existing_task_archive_conflict_refuses_before_upload(
     session: AsyncSession,
     users: dict[str, str],
     canonical_import: ValidatedDatasetImport,
-    conflict_field: str,
 ) -> None:
     await seed_conflicting_task(
-        session, users["admin"], canonical_import, conflict_field
+        session, users["admin"], canonical_import, "bundle_manifest_digest"
     )
     storage = RecordingStorage(valid_storage())
     publisher = publisher_for_session(session, users["admin"], storage=storage)
@@ -136,6 +135,34 @@ async def test_existing_task_identity_or_archive_conflict_refuses_before_upload(
 
     assert caught.value.code == "task_identity_conflict"
     assert storage.calls == []
+
+
+async def test_existing_task_name_with_new_digest_creates_a_new_version(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_import: ValidatedDatasetImport,
+) -> None:
+    """A corrected benchmark release preserves the old task and adds version 2."""
+    await seed_conflicting_task(
+        session, users["admin"], canonical_import, "bundle_digest"
+    )
+    publisher = publisher_for_session(session, users["admin"], storage=valid_storage())
+
+    report = await publisher.publish(canonical_import)
+
+    assert report.status == "accepted"
+    task = canonical_import.tasks[0].record
+    org, _, name = task.harbor_name.partition("/")
+    rows = list(
+        await session.scalars(
+            sa.select(TaskRow)
+            .where(TaskRow.org == org, TaskRow.name == name)
+            .order_by(TaskRow.version)
+        )
+    )
+    assert [row.version for row in rows] == [1, 2]
+    assert rows[1].digest == task.bundle_digest
+    assert rows[1].archive_digest == task.bundle_manifest_digest
 
 
 async def test_publication_binds_every_app_to_its_reviewed_component(
