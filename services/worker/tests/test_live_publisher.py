@@ -487,6 +487,64 @@ def test_codex_keeps_its_structured_projector_beside_a_raw_transcript(
     ]
 
 
+def test_codex_without_a_structured_session_streams_its_raw_transcript(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="codex")
+    transcript.write_text("raw codex output")
+
+    meta = LiveTrialPublisher().publish(
+        trial,
+        job_id=uuid4(),
+        agent_name="codex",
+    )
+
+    assert meta.state is LiveStreamState.RUNNING
+    assert read_steps(trial) == [
+        {
+            "step_id": 1,
+            "timestamp": None,
+            "source": "agent",
+            "message": "raw codex output",
+        }
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/codex.txt"
+
+
+def test_codex_upgrades_from_raw_to_structured_without_falling_back_again(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="codex")
+    transcript.write_text("raw beginning")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    sessions = trial / "agent" / "sessions" / "2026" / "08" / "27"
+    sessions.mkdir(parents=True)
+    native = sessions / "rollout.jsonl"
+    native.write_text(_message("user", "structured continuation") + "\n")
+    upgraded = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
+
+    assert upgraded.last_step_id == 2
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/sessions/2026/08/27/rollout.jsonl"
+
+    native.unlink()
+    with transcript.open("a") as stream:
+        stream.write(" raw replay must stay hidden")
+    stable = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
+
+    assert stable.last_step_id == 2
+    assert [step["message"] for step in read_steps(trial)] == [
+        "raw beginning",
+        "structured continuation",
+    ]
+
+
 def test_malformed_complete_native_record_degrades_categorically(
     tmp_path: Path,
 ) -> None:
