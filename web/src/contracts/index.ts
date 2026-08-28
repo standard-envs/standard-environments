@@ -282,8 +282,22 @@ export type TaskProvenance = "contributed" | "benchmark_reference";
  * ours — so it renders as neutral information and is excluded from "is this
  * gate satisfied".
  */
-export interface GateCheck {
+export interface QualityCheckCriterion {
   readonly id: string;
+  readonly outcome: "pass" | "fail" | "not_applicable";
+  readonly explanation: string | null;
+}
+
+export interface QualityCheckReport {
+  readonly agent: string;
+  readonly model: string;
+  readonly criteria: readonly QualityCheckCriterion[];
+}
+
+export type GateCheckId = "schema" | "canary" | "nop" | "oracle" | "check";
+
+export interface GateCheck {
+  readonly id: GateCheckId;
   readonly label: string;
   /**
    * `not_run` is not `fail`: a rung that has never been asked has told us
@@ -300,6 +314,10 @@ export interface GateCheck {
    * (principal, 2026-08-26), so the button gives way to the result.
    */
   readonly offerable?: boolean;
+  /** The retained trial backing a completed task quality report. */
+  readonly trialId?: string;
+  /** Normalized criterion evidence; raw/private trial payloads stay elsewhere. */
+  readonly report?: QualityCheckReport;
 }
 
 /** A catalog app installed into the agent container (SPEC §5.3). */
@@ -547,6 +565,8 @@ export interface Transcript {
   readonly model: string;
   readonly modelProvider: string | null;
   readonly status: TrialStatus;
+  /** False for a redacted public benchmark trial that this viewer does not own. */
+  readonly canAnalyze?: boolean;
   readonly startedAt: string;
   readonly durationMs: number;
   /** Null on subscription-billed runs: there is no metered cost to report. */

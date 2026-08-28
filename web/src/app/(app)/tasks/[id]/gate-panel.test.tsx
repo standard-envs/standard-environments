@@ -116,6 +116,43 @@ describe("GatePanel", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("opens the retained analyze report from the completed check rung", async () => {
+    const user = userEvent.setup();
+    const checks: GateCheck[] = PASSED.map((check) =>
+      check.id === "check"
+        ? {
+            ...check,
+            trialId: "11111111-1111-4111-8111-111111111111",
+            report: {
+              agent: "claude-code",
+              model: "claude-sonnet-4-6",
+              criteria: [
+                { id: "taskgen_quality", outcome: "pass", explanation: "checked" },
+                { id: "security", outcome: "pass", explanation: null },
+              ],
+            },
+          }
+        : check,
+    );
+    render(
+      <GatePanel
+        checks={checks}
+        outcome="passing"
+        canRun={false}
+        runError={null}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "View task quality report" }),
+    );
+    const report = screen.getByRole("dialog", { name: "Task quality report" });
+    expect(report).toHaveTextContent("claude-code · claude-sonnet-4-6");
+    expect(report).toHaveTextContent("taskgen_quality");
+    expect(report).toHaveTextContent("checked");
+    expect(report).toHaveTextContent("No explanation retained.");
+  });
+
   it("keeps a refusal next to the control that caused it", async () => {
     const user = userEvent.setup();
     render(

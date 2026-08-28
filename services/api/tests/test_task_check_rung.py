@@ -49,7 +49,7 @@ from ge_api.services.submission_eligibility import (
     SubmissionEligibilityError,
     evaluate_submission_eligibility,
 )
-from ge_api.testing import write_bundle
+from ge_api.testing import as_user, write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.review import SubmissionTarget
@@ -133,7 +133,13 @@ def _job_result(trials: list[dict[str, Any]]) -> dict[str, Any]:
 class _LadderRunner:
     """Answers nop, oracle, and the check child, each in its own job."""
 
-    def __init__(self, digest: str, *, check_failed: str | None = None) -> None:
+    def __init__(
+        self,
+        digest: str,
+        *,
+        check_failed: str | None = None,
+        check_reasoning: str | None = "checked",
+    ) -> None:
         self.digest = digest
         self.check_failed = check_failed
         self.agents_run: list[str] = []
@@ -172,7 +178,7 @@ class _LadderRunner:
                         "name": name,
                         "value": 0 if name == check_failed else 1,
                         "raw": "fail" if name == check_failed else "pass",
-                        "reasoning": "checked",
+                        **({"reasoning": check_reasoning} if check_reasoning else {}),
                     }
                     for name in criteria
                 ],
@@ -418,6 +424,156 @@ async def test_the_check_run_is_recorded_against_the_task_it_checked(
     assert history.outcome is GateOutcome.PASSING
     assert history.quality_check_passed is True
     assert check.evidence_history_id == history.history_id
+
+
+async def test_task_detail_reports_each_completed_rung_and_the_quality_report(
+    client, session, gated_task, claude_credential, bundle_storage, tmp_path
+) -> None:
+    """The task read is the public seam for gate progress and check evidence."""
+    _, gate = await _drive(
+        session,
+        gated_task,
+        bundle_storage,
+        tmp_path / "bundles",
+        credential_id=claude_credential.credential_id,
+        quality_estimated_usd=0.10,
+    )
+    assert gate is not None and gate.passed
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}", headers=as_user(CONTRIBUTOR.user_id)
+    )
+
+    assert response.status_code == 200, response.text
+    validity_gate = response.json()["validity_gate"]
+    assert [(rung["rung"], rung["status"]) for rung in validity_gate["rungs"]] == [
+        ("nop", "pass"),
+        ("oracle", "pass"),
+        ("check", "pass"),
+    ]
+    report = validity_gate["quality_report"]
+    assert UUID(report["trial_id"])
+    assert report["agent"] == QUALITY_AGENT
+    assert report["model"] == QUALITY_MODEL
+    assert report["criteria"] == [
+        {
+            "id": name,
+            "outcome": "pass",
+            "explanation": "checked",
+        }
+        for name in load_quality_definition().criteria
+    ]
+
+
+async def test_task_workspace_reports_pending_then_running_rung_lifecycle(
+    client, session, gated_task, bundle_storage, tmp_path
+) -> None:
+    """Null rewards never make the browser guess whether a rung is active."""
+    service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
+    job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.25,
+    )
+
+    async def statuses() -> list[tuple[str, str]]:
+        response = await client.get(
+            f"/tasks/{gated_task.task_id}/workspace",
+            headers=as_user(CONTRIBUTOR.user_id),
+        )
+        assert response.status_code == 200, response.text
+        return [
+            (rung["rung"], rung["status"])
+            for rung in response.json()["validity_gate"]["rungs"]
+        ]
+
+    assert await statuses() == [
+        ("nop", "pending"),
+        ("oracle", "not_run"),
+        ("check", "not_run"),
+    ]
+    job.status = RunStatus.RUNNING
+    await session.flush()
+    assert await statuses() == [
+        ("nop", "running"),
+        ("oracle", "not_run"),
+        ("check", "not_run"),
+    ]
+
+
+async def test_task_workspace_does_not_mix_a_new_ladder_with_old_rungs(
+    client, session, gated_task, claude_credential, bundle_storage, tmp_path
+) -> None:
+    """A re-gate starts a new ladder instead of borrowing the prior verdict."""
+    _, gate = await _drive(
+        session,
+        gated_task,
+        bundle_storage,
+        tmp_path / "bundles",
+        credential_id=claude_credential.credential_id,
+        quality_estimated_usd=0.10,
+    )
+    assert gate is not None and gate.passed
+
+    service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
+    new_job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        credential_id=claude_credential.credential_id,
+    )
+    await session.execute(
+        sa.update(ValidityGateRun)
+        .where(ValidityGateRun.job_id == new_job.job_id)
+        .values(requested_at=datetime(2027, 1, 1, tzinfo=UTC))
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}/workspace",
+        headers=as_user(CONTRIBUTOR.user_id),
+    )
+    assert response.status_code == 200, response.text
+    validity_gate = response.json()["validity_gate"]
+    assert [(rung["rung"], rung["status"]) for rung in validity_gate["rungs"]] == [
+        ("nop", "pending"),
+        ("oracle", "not_run"),
+        ("check", "not_run"),
+    ]
+    assert validity_gate["quality_report"] is None
+
+
+async def test_task_detail_keeps_a_completed_report_without_explanations(
+    client, session, gated_task, claude_credential, bundle_storage, tmp_path
+) -> None:
+    """Outcome evidence remains visible when Harbor retained no prose."""
+    _, gate = await _drive(
+        session,
+        gated_task,
+        bundle_storage,
+        tmp_path / "bundles",
+        credential_id=claude_credential.credential_id,
+        quality_estimated_usd=0.10,
+        runner=_LadderRunner(gated_task.digest, check_reasoning=None),
+    )
+    assert gate is not None and gate.passed
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}", headers=as_user(CONTRIBUTOR.user_id)
+    )
+
+    assert response.status_code == 200, response.text
+    report = response.json()["validity_gate"]["quality_report"]
+    assert report is not None
+    assert report["criteria"]
+    assert all(criterion["explanation"] is None for criterion in report["criteria"])
 
 
 async def test_a_failed_check_criterion_keeps_the_gate_shut(

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fetchTrialAnalysis,
   TrialStreamError,
   fetchRecordedTrajectory,
   fetchTrialOutput,
@@ -35,6 +36,35 @@ function streamedResponse(
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("reads a completed trial analysis report from its trial-owned endpoint", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+        source_trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+        status: "succeeded",
+        agent: "antigravity-cli",
+        model: "gemini-3.7-flash-medium",
+        report: {
+          summary: "The agent completed the requested workbook update.",
+          checks: { reward_hacking: { outcome: "pass", explanation: "Legitimate." } },
+        },
+        error: null,
+      }),
+    ),
+  );
+
+  const analysis = await fetchTrialAnalysis(
+    "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    "dev-contributor",
+  );
+
+  expect(analysis?.report?.summary).toBe(
+    "The agent completed the requested workbook update.",
+  );
+});
 
 describe("parseRecordedTrajectoryText", () => {
   it("accepts complete ATIF documents and rejects raw or invalid JSON", () => {

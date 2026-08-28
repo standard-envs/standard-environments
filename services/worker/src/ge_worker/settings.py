@@ -31,7 +31,12 @@ class WorkerSettings(BaseSettings):
     #: than the string it started as. Splitting them is then a deployment decision
     #: (`GE_WORKER_KINDS='["validity_gate"]'`) rather than a code change, which
     #: is what the `kind` column on `job_submissions` was for.
-    kinds: list[str] = ["harbor_run", "validity_gate", "image_build"]
+    kinds: list[str] = [
+        "harbor_run",
+        "validity_gate",
+        "trial_analyze",
+        "image_build",
+    ]
     #: Harbor's `--env` provider for jobs submitted without one: "docker"
     #: locally, "gke" in cloud (D12).
     environment: str = "docker"

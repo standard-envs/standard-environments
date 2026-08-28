@@ -18,6 +18,73 @@ const finiteNonnegative = z.number().finite().nonnegative();
 const nullableString = z.string().nullable().optional();
 const unknownRecord = z.record(z.string(), z.unknown());
 
+const trialAnalysisSchema = z.object({
+  job_id: z.string().uuid(),
+  source_trial_id: z.string().uuid(),
+  status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  agent: z.string(),
+  model: z.string(),
+  report: unknownRecord.nullable(),
+  error: z.string().nullable(),
+});
+
+export type TrialAnalysis = {
+  jobId: string;
+  sourceTrialId: string;
+  status: "pending" | "running" | "succeeded" | "failed" | "cancelled";
+  agent: string;
+  model: string;
+  report: Record<string, unknown> | null;
+  error: string | null;
+};
+
+function mapTrialAnalysis(value: z.infer<typeof trialAnalysisSchema>): TrialAnalysis {
+  return {
+    jobId: value.job_id,
+    sourceTrialId: value.source_trial_id,
+    status: value.status,
+    agent: value.agent,
+    model: value.model,
+    report: value.report,
+    error: value.error,
+  };
+}
+
+export async function fetchTrialAnalysis(
+  trialId: string,
+  devUserId: string,
+): Promise<TrialAnalysis | null> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis`,
+    { headers: { "X-Dev-User": devUserId }, cache: "no-store" },
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Analysis read failed (${response.status}).`);
+  return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
+}
+
+export async function startTrialAnalysis(
+  trialId: string,
+  devUserId: string,
+  target: { agent: string; model: string },
+): Promise<TrialAnalysis> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyze`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Dev-User": devUserId },
+      body: JSON.stringify(target),
+    },
+  );
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null)) as
+      | { detail?: string }
+      | null;
+    throw new Error(detail?.detail ?? `Analysis launch failed (${response.status}).`);
+  }
+  return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
+}
+
 const toolCallSchema = z
   .object({
     tool_call_id: z.string(),

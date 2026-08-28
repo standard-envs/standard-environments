@@ -891,6 +891,7 @@ describe("fetchTranscript / fetchGrade", () => {
           cost_usd: 0.42,
           cost_measurement_source: "harbor_context",
           submitted_by: "dev-contributor",
+          redacted: false,
           artifacts_digest: null,
           rewards: [
             { dimension: "mean_score", value: 0.125, status: "scored", error: null, attempts: 1, kind: null },
@@ -933,6 +934,7 @@ describe("fetchTranscript / fetchGrade", () => {
       costUsd: 0.42,
       costMeasurementSource: "harbor_context",
       modelProvider: "openai",
+      canAnalyze: true,
       tokens: { input: 100, cache: 20, output: 30 },
       steps: [],
     });

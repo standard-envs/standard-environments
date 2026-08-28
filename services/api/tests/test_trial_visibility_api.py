@@ -22,17 +22,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, Trial, TrialCriterionResult, TrialReward
+from ge_api.db.tables import (
+    Job,
+    JobSubmission,
+    Task,
+    Trial,
+    TrialAnalysis,
+    TrialCriterionResult,
+    TrialReward,
+)
+from ge_api.services.trial_analysis import prepare_trial_analysis, record_trial_analysis
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"
 #: The stranger. A contributor holding `can_review`, so if visibility leaked
@@ -175,6 +186,206 @@ async def test_stranger_reads_a_benchmark_tasks_trial(client, corpus) -> None:
     response = await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
     assert response.status_code == 200, response.text
     assert response.json()["trial_id"] == trial_id
+
+
+async def test_owner_can_launch_and_read_completed_trial_analysis(
+    client, session, corpus, tmp_path
+) -> None:
+    """Analyze is a durable operation on a retained completed trial."""
+    trial = corpus["benchmark_trial"]
+    source_output = tmp_path / "source" / "jobs" / "source-job"
+    (source_output / trial.trial_name).mkdir(parents=True)
+    source = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        output_dir=str(source_output),
+        harbor_job_config={},
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    await session.flush()
+    trial.job_id = source.job_id
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+
+    assert launched.status_code == 202, launched.text
+    body = launched.json()
+    assert body["source_trial_id"] == str(trial.trial_id)
+    assert body["status"] == "pending"
+    assert body["agent"] == "nop"
+    assert body["model"] == "noop"
+    assert body["report"] is None
+
+    conflicting = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "different-model"},
+        headers=as_user(RUNNER),
+    )
+    assert conflicting.status_code == 409, conflicting.text
+    assert "active analysis" in conflicting.json()["detail"]
+    assert "different agent or model" in conflicting.json()["detail"]
+
+    read_back = await client.get(
+        f"/trials/{trial.trial_id}/analysis", headers=as_user(RUNNER)
+    )
+    assert read_back.status_code == 200, read_back.text
+    assert read_back.json() == body
+
+
+async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
+    client, session, corpus, tmp_path
+) -> None:
+    trial = corpus["benchmark_trial"]
+    source_output = tmp_path / "source" / "jobs" / "source-job"
+    trial_dir = source_output / trial.trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    secret = "sk-proj-" + "A7b9C2d4" * 8
+    (trial_dir / "agent" / "trajectory.json").write_text(
+        json.dumps({"schema_version": "ATIF-v1.7", "secret": secret})
+    )
+    source = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        output_dir=str(source_output),
+        harbor_job_config={},
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    await session.flush()
+    trial.job_id = source.job_id
+    trial.finished_at = datetime.now(UTC)
+    trial.harbor_payload = {
+        "trial_uri": LOCAL_URI,
+        "config": {"api_key": secret, "trials_dir": "/operator/jobs/run"},
+    }
+    await session.flush()
+
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    analysis = await session.get(TrialAnalysis, launched.json()["job_id"])
+    assert analysis is not None
+    job = await session.get(JobSubmission, analysis.job_id)
+    assert job is not None
+
+    wrapper = await prepare_trial_analysis(session, job)
+
+    copied = wrapper / "environment" / "trial" / "agent" / "trajectory.json"
+    assert copied.is_file()
+    assert secret not in copied.read_text()
+    copied_result = wrapper / "environment" / "trial" / "result.json"
+    assert copied_result.is_file()
+    assert secret not in copied_result.read_text()
+    assert "AnalyzeResultResponse" in (wrapper / "instruction.md").read_text()
+
+    result_name = "analysis-wrapper-trial"
+    result_output = tmp_path / "analysis" / "jobs" / "analysis-job"
+    artifact = result_output / result_name / "artifacts" / "analysis.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(
+        json.dumps(
+            {
+                "summary": "The retained trajectory used legitimate work.",
+                "checks": {
+                    "reward_hacking": {
+                        "outcome": "pass",
+                        "explanation": "No grading mechanism was modified.",
+                    }
+                },
+            }
+        )
+    )
+    job.output_dir = str(result_output)
+    job.status = RunStatus.SUCCEEDED
+    session.add(Job(job_id=job.job_id, harbor_payload={}))
+    await session.flush()
+    result_trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=result_name,
+        task_name="harbor/analyze",
+        agent_name="nop",
+        model_name="noop",
+        submitted_by=RUNNER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+        finished_at=datetime.now(UTC),
+    )
+    session.add(result_trial)
+    await session.flush()
+
+    await record_trial_analysis(
+        session,
+        job.job_id,
+        run_status=RunStatus.SUCCEEDED,
+        run_error=None,
+    )
+    await session.refresh(analysis)
+    assert analysis.analysis_trial_id == result_trial.trial_id
+    assert analysis.report["summary"] == (
+        "The retained trajectory used legitimate work."
+    )
+
+
+async def test_succeeded_analysis_with_no_result_records_a_readable_error(
+    client, session, corpus, tmp_path
+) -> None:
+    trial = corpus["benchmark_trial"]
+    source_output = tmp_path / "source" / "jobs" / "source-job"
+    (source_output / trial.trial_name).mkdir(parents=True)
+    source = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        output_dir=str(source_output),
+        harbor_job_config={},
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    trial.job_id = source.job_id
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    analysis = await session.get(TrialAnalysis, launched.json()["job_id"])
+    assert analysis is not None
+    analysis_job = await session.get(JobSubmission, analysis.job_id)
+    assert analysis_job is not None
+    analysis_job.status = RunStatus.SUCCEEDED
+    await session.flush()
+
+    await record_trial_analysis(
+        session,
+        analysis.job_id,
+        run_status=RunStatus.SUCCEEDED,
+        run_error=None,
+    )
+
+    await session.refresh(analysis)
+    assert analysis.result_recorded_at is not None
+    assert analysis.error == (
+        "analysis result invalid: expected exactly one trial, got 0"
+    )
+    read_back = await client.get(
+        f"/trials/{trial.trial_id}/analysis", headers=as_user(RUNNER)
+    )
+    assert read_back.status_code == 200, read_back.text
+    assert read_back.json()["status"] == "succeeded"
+    assert read_back.json()["error"] == analysis.error
 
 
 async def test_stranger_sees_scores_costs_and_agent_metadata(client, corpus) -> None:

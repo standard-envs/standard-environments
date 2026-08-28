@@ -60,7 +60,7 @@ from ge_api.deps import (
     DbSession,
     Storage,
 )
-from ge_api.schemas import JobEnvSelectors, TaskRead, ValidityGateRead
+from ge_api.schemas import JobEnvSelectors, TaskRead
 from ge_api.services.app_selection import (
     APP_SELECTION_BASE_MARKER,
     AppSelectionBase,
@@ -109,6 +109,7 @@ from ge_api.services.gate import (
     draft_quality_credential_id,
     enqueue_draft_gate_run_idempotent,
 )
+from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.image_compose import ComposeResult, record_composition
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
 from ge_core.harbor.authoring_schema import task_authoring_schema
@@ -270,11 +271,7 @@ async def read_task_workspace(
     )
     return TaskWorkspaceRead(
         task=TaskRead.model_validate(workspace.task),
-        validity_gate=(
-            ValidityGateRead.model_validate(workspace.validity_gate)
-            if workspace.validity_gate is not None
-            else None
-        ),
+        validity_gate=await read_task_validity_gate(session, task_id),
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),

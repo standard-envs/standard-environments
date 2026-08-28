@@ -78,6 +78,7 @@ from ge_api.db.tables.harbor import (
     Job,
     Model,
     Trial,
+    TrialAnalysis,
     TrialReward,
 )
 from ge_api.db.tables.identity import (
@@ -201,6 +202,7 @@ __all__ = [
     "TaskTaxonomySuggestion",
     "TaskTaxonomyTerm",
     "Trial",
+    "TrialAnalysis",
     "TrialCriterionResult",
     "TrialReward",
     "User",

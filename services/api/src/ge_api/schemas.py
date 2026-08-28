@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -159,6 +159,37 @@ class TaskRead(ORMModel):
         return f"{self.org}/{self.name}"
 
 
+GateRungName = Literal["nop", "oracle", "check"]
+GateRungStatus = Literal["not_run", "pending", "running", "pass", "fail", "void"]
+QualityCheckOutcome = Literal["pass", "fail", "not_applicable"]
+
+
+class ValidityGateRungRead(BaseModel):
+    """One gate rung's latest server-owned lifecycle and evidence state."""
+
+    rung: GateRungName
+    status: GateRungStatus
+    job_id: UUID | None = None
+    trial_id: UUID | None = None
+
+
+class QualityCheckCriterionRead(BaseModel):
+    """One bounded criterion from Harbor's retained analyze report."""
+
+    id: str
+    outcome: QualityCheckOutcome
+    explanation: str | None
+
+
+class QualityCheckReportRead(BaseModel):
+    """The normalized Harbor analyze report retained for a completed check."""
+
+    trial_id: UUID
+    agent: str
+    model: str
+    criteria: list[QualityCheckCriterionRead]
+
+
 class ValidityGateRead(ORMModel):
     """The public, categorical view of the recorded SPEC 3.4 gate.
 
@@ -200,6 +231,8 @@ class ValidityGateRead(ORMModel):
     checked_at: datetime | None
     passed: bool
     outcome: GateOutcome
+    rungs: list[ValidityGateRungRead] = Field(default_factory=list)
+    quality_report: QualityCheckReportRead | None = None
 
     @field_validator("schema_diagnostics", mode="before")
     @classmethod
@@ -883,6 +916,24 @@ class TrialCriterionResultRead(ORMModel):
     kind: str | None
     judge_agent: str | None
     judge_model: str | None
+
+
+class TrialAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str = Field(min_length=1, max_length=200)
+    model: str = Field(min_length=1, max_length=200)
+    credential_id: UUID | None = None
+
+
+class TrialAnalysisRead(BaseModel):
+    job_id: UUID
+    source_trial_id: UUID
+    status: str
+    agent: str
+    model: str
+    report: dict[str, Any] | None = None
+    error: str | None = None
 
 
 class TrialRead(ORMModel):

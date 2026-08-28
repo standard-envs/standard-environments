@@ -47,6 +47,31 @@ export const gateWireSchema = z.object({
     "checks_failed",
     "passing",
   ]),
+  rungs: z
+    .array(
+      z.object({
+        rung: z.enum(["nop", "oracle", "check"]),
+        status: z.enum(["not_run", "pending", "running", "pass", "fail", "void"]),
+        job_id: uuid.nullable(),
+        trial_id: uuid.nullable(),
+      }),
+    )
+    .default([]),
+  quality_report: z
+    .object({
+      trial_id: uuid,
+      agent: z.string().min(1),
+      model: z.string().min(1),
+      criteria: z.array(
+        z.object({
+          id: z.string().min(1),
+          outcome: z.enum(["pass", "fail", "not_applicable"]),
+          explanation: z.string().min(1).nullable(),
+        }),
+      ),
+    })
+    .nullable()
+    .default(null),
 });
 
 const taskWireSchema = z.object({
@@ -859,6 +884,21 @@ function rungCheck(
   target: number,
   running: boolean,
 ): GateCheck {
+  const recorded = recordedRungCheck(id, label, gate);
+  if (recorded) {
+    if (recorded.status === "void") {
+      return {
+        ...recorded,
+        detail:
+          gateErrorLabel(gate?.gate_error ?? null) ??
+          "the rung produced no trustworthy score",
+      };
+    }
+    if (recorded.status === "fail" && reward !== null && reward !== undefined) {
+      return { ...recorded, detail: `scored ${reward}` };
+    }
+    return recorded;
+  }
   if (!gate || (reward === null && exceptions === null)) {
     return {
       id,
@@ -888,6 +928,30 @@ function rungCheck(
     kind: "check",
     status: reward === target ? "pass" : "fail",
     ...(reward === target ? {} : { detail: `scored ${reward}` }),
+  };
+}
+
+function recordedRungCheck(
+  id: "nop" | "oracle" | "check",
+  label: string,
+  gate: GateWire | null,
+): GateCheck | null {
+  const recorded = gate?.rungs.find((rung) => rung.rung === id);
+  if (!recorded) return null;
+  const ladderActive = gate?.rungs.some(
+    (rung) => rung.status === "pending" || rung.status === "running",
+  );
+  return {
+    id,
+    label,
+    kind: "check",
+    status: recorded.status === "pending" ? "running" : recorded.status,
+    // The check rung is chained by the worker after oracle; it has no
+    // independent launch endpoint. Offering it here made "Run check" restart
+    // the whole ladder while implying a narrower action.
+    offerable:
+      id !== "check" && recorded.status === "not_run" && !ladderActive,
+    ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
   };
 }
 
@@ -968,6 +1032,22 @@ function checkRung(
   climbing: boolean,
 ): GateCheck {
   const label = "check · harbor analyze";
+  const recorded = recordedRungCheck("check", label, gate);
+  if (recorded) {
+    const report = gate?.quality_report;
+    return {
+      ...recorded,
+      ...(report && report.trial_id === recorded.trialId
+        ? {
+            report: {
+              agent: report.agent,
+              model: report.model,
+              criteria: report.criteria,
+            },
+          }
+        : {}),
+    };
+  }
   if (!gate) return { id: "check", label, kind: "check", status: "not_run" };
   if (gate.quality_check_passed) {
     return { id: "check", label, kind: "check", status: "pass" };

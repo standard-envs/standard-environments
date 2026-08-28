@@ -45,7 +45,6 @@ from ge_api.schemas import (
     TaskRead,
     TaskTreeEntryRead,
     TaskTreeRead,
-    ValidityGateRead,
     VisibilityUpdate,
 )
 from ge_api.services.credentials import (
@@ -61,6 +60,7 @@ from ge_api.services.gate import (
     enqueue_gate_run,
     quality_check_credential_id,
 )
+from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_tree import (
     TaskTreeNotFound,
@@ -326,9 +326,7 @@ async def get_task(
 
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
-    detail.validity_gate = (
-        ValidityGateRead.model_validate(gate) if gate is not None else None
-    )
+    detail.validity_gate = await read_task_validity_gate(session, task_id)
     detail.credential_provenance = await read_credential_provenance(
         session,
         task,

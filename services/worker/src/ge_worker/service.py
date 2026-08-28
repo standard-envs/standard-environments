@@ -64,6 +64,11 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.jobs import prepare_task_job
+from ge_api.services.trial_analysis import (
+    TRIAL_ANALYZE_KIND,
+    prepare_trial_analysis,
+    record_trial_analysis,
+)
 from ge_core.adapters.factory import Services
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
 from ge_core.harbor.evidence import EvidenceCleanupResult
@@ -444,6 +449,8 @@ class JobService:
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
                 await prepare_gate_run(session, job, storage=self._services.storage)
+            elif job.kind == TRIAL_ANALYZE_KIND:
+                await prepare_trial_analysis(session, job)
             else:
                 await prepare_task_job(
                     job,
@@ -1182,6 +1189,8 @@ class JobService:
                     quality_run is not None
                     or (gate_run is not None and gate_run.draft_revision_id is not None)
                 )
+            elif job.kind == TRIAL_ANALYZE_KIND:
+                resolve_task_by_digest = False
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -1222,6 +1231,26 @@ class JobService:
                     session,
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
+                    cause=exc,
+                )
+
+        if job.kind == TRIAL_ANALYZE_KIND and current.status is not RunStatus.CANCELLED:
+            try:
+                await record_trial_analysis(
+                    session,
+                    job.job_id,
+                    run_status=current.status,
+                    run_error=current.error,
+                )
+            except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
+                if not is_schema_programming_error(exc):
+                    logger.exception(
+                        "trial analysis bookkeeping failed for %s", job.job_id
+                    )
+                return await self._retry_after_terminal_error(
+                    session,
+                    job,
+                    f"trial analysis bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                 )
 

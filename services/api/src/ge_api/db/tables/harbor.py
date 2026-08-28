@@ -248,6 +248,34 @@ class Trial(Base):
     ingested_at: Mapped[datetime] = created_at()
 
 
+class TrialAnalysis(Base):
+    """One durable Harbor trajectory analysis of one retained trial."""
+
+    __tablename__ = "trial_analyses"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    source_trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    analysis_trial_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trials.trial_id", ondelete="SET NULL")
+    )
+    agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    wrapper_digest: Mapped[str | None] = mapped_column(sa.Text)
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()
+    result_recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
 class TrialReward(Base):
     """One entry of `VerifierResult.rewards`, flattened into a row.
 
