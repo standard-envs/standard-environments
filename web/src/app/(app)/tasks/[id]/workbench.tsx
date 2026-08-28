@@ -692,7 +692,7 @@ export function GatePanel({
   const setQueued = (value: boolean) => setQueuedFor(value ? offered : null);
   const [gateError, setGateError] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
-  const analyze = checks.find(
+  const qualityCheck = checks.find(
     (check) => check.id === "check" && check.trialId && check.report,
   );
 
@@ -720,27 +720,27 @@ export function GatePanel({
           {queued ? "Gate queued…" : `Run ${offered}`}
         </Button>
       ) : null}
-      {analyze?.report ? (
+      {qualityCheck?.report ? (
         <Button
           variant="ghost"
           onClick={() => setReportOpen((open) => !open)}
-          title={`${analyze.report?.criteria.length ?? 0} criteria · ${analyze.report?.agent ?? "analyze"} · ${analyze.report?.model ?? "unknown model"}`}
+          title={`${qualityCheck.report?.criteria.length ?? 0} criteria · ${qualityCheck.report?.agent ?? "quality check"} · ${qualityCheck.report?.model ?? "unknown model"}`}
         >
-          View analyze report
+          View task quality report
         </Button>
       ) : null}
-      {reportOpen && analyze?.report ? (
+      {reportOpen && qualityCheck?.report ? (
         <section
           role="dialog"
-          aria-label="Analyze report"
+          aria-label="Task quality report"
           className="absolute bottom-full right-3 z-20 mb-2 max-h-[60vh] w-[min(620px,calc(100vw-24px))] overflow-auto rounded border border-border bg-panel p-3 text-text shadow-xl"
         >
           <div className="mb-2 flex items-center justify-between gap-3">
-            <strong>Analyze report</strong>
-            <span>{analyze.report.agent} · {analyze.report.model}</span>
+            <strong>Task quality report</strong>
+            <span>{qualityCheck.report.agent} · {qualityCheck.report.model}</span>
           </div>
           <div className="space-y-2">
-            {analyze.report.criteria.map((criterion) => (
+            {qualityCheck.report.criteria.map((criterion) => (
               <article key={criterion.id} className="rounded border border-border p-2">
                 <div className="flex justify-between gap-3 text-text">
                   <span>{criterion.id}</span>

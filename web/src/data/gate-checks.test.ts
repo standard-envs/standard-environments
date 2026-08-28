@@ -31,7 +31,7 @@ function wire(overrides: Partial<NonNullable<GateWire>> = {}): GateWire {
     passed: false,
     outcome: "not_run",
     rungs: [],
-    analyze_report: null,
+    quality_report: null,
     ...overrides,
   };
 }
@@ -144,7 +144,7 @@ describe("gateChecks", () => {
             trial_id: "11111111-1111-4111-8111-111111111111",
           },
         ],
-        analyze_report: {
+        quality_report: {
           trial_id: "11111111-1111-4111-8111-111111111111",
           agent: "claude-code",
           model: "claude-sonnet-4-6",

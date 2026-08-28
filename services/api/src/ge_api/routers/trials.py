@@ -21,16 +21,28 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
-from ge_api.deps import ApiConfig, CurrentUser, DbSession
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialAnalysis,
+    TrialCriterionResult,
+    TrialReward,
+)
+from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.schemas import (
     Page,
+    TrialAnalysisRead,
+    TrialAnalyzeRequest,
     TrialCriterionResultRead,
     TrialDetail,
     TrialRead,
     TrialRewardRead,
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
+from ge_api.services.trial_analysis import (
+    TrialAnalysisRefused,
+    enqueue_trial_analysis,
+)
 from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     TrialArtifactRead,
@@ -51,6 +63,23 @@ from ge_api.services.visibility import trial_visible_to
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 
 router = APIRouter(prefix="/trials", tags=["trials"])
+
+
+async def _analysis_read(
+    session: DbSession, analysis: TrialAnalysis
+) -> TrialAnalysisRead:
+    job = await session.get(JobSubmission, analysis.job_id)
+    if job is None:
+        raise HTTPException(status_code=409, detail="analysis lost its durable job")
+    return TrialAnalysisRead(
+        job_id=analysis.job_id,
+        source_trial_id=analysis.source_trial_id,
+        status=str(job.status),
+        agent=analysis.agent,
+        model=analysis.model,
+        report=analysis.report,
+        error=analysis.error or job.last_error,
+    )
 
 
 class EventStreamResponse(StreamingResponse):
@@ -312,6 +341,60 @@ async def get_trial(
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail
+
+
+@router.post(
+    "/{trial_id}/analyze",
+    response_model=TrialAnalysisRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Analyze a completed retained trial trajectory",
+)
+async def analyze_trial(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    trial_id: UUID,
+    body: TrialAnalyzeRequest,
+) -> TrialAnalysisRead:
+    trial = await _get_visible_trial(session, principal, trial_id)
+    if not (principal.is_admin or trial.submitted_by == principal.user_id):
+        raise HTTPException(
+            status_code=403, detail="only the trial owner can analyze it"
+        )
+    try:
+        analysis = await enqueue_trial_analysis(
+            session,
+            trial,
+            agent=body.agent,
+            model=body.model,
+            credential_id=body.credential_id,
+            submitted_by=principal.user_id,
+            bundle_root=services.settings.bundle_root,
+            environment=services.settings.runner.environment.value,
+        )
+    except TrialAnalysisRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _analysis_read(session, analysis)
+
+
+@router.get(
+    "/{trial_id}/analysis",
+    response_model=TrialAnalysisRead,
+    summary="Latest analysis of a retained trial trajectory",
+)
+async def get_trial_analysis(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> TrialAnalysisRead:
+    trial = await _get_visible_trial(session, principal, trial_id)
+    analysis = await session.scalar(
+        sa.select(TrialAnalysis)
+        .where(TrialAnalysis.source_trial_id == trial.trial_id)
+        .order_by(TrialAnalysis.created_at.desc(), TrialAnalysis.job_id.desc())
+        .limit(1)
+    )
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"no analysis for trial {trial_id}")
+    return await _analysis_read(session, analysis)
 
 
 @router.get(

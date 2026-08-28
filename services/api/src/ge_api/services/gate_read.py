@@ -1,4 +1,4 @@
-"""Read one validity gate as lifecycle facts plus retained analyze evidence."""
+"""Read one validity gate as lifecycle facts plus retained quality evidence."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import (
-    AnalyzeCriterionRead,
-    AnalyzeOutcome,
-    AnalyzeReportRead,
     GateRungStatus,
+    QualityCheckCriterionRead,
+    QualityCheckOutcome,
+    QualityCheckReportRead,
     ValidityGateRead,
     ValidityGateRungRead,
 )
@@ -59,7 +59,7 @@ async def read_task_validity_gate(
 
     The projection row owns aggregate gate facts. Durable gate/check run rows
     own lifecycle and trial identity, so callers never infer "running" from
-    nullable rewards or reconstruct an Analyze report from private artifacts.
+    nullable rewards or reconstruct a task quality report from private artifacts.
     """
     gate = await session.get(ValidityGateResult, task_id)
     if gate is None:
@@ -153,14 +153,14 @@ async def read_task_validity_gate(
         if criteria and all(
             row.raw in ("pass", "fail", "not_applicable") for row in criteria
         ):
-            read.analyze_report = AnalyzeReportRead(
+            read.quality_report = QualityCheckReportRead(
                 trial_id=quality.trial_id,
                 agent=quality.agent,
                 model=quality.model,
                 criteria=[
-                    AnalyzeCriterionRead(
+                    QualityCheckCriterionRead(
                         id=row.criterion_id,
-                        outcome=cast(AnalyzeOutcome, row.raw),
+                        outcome=cast(QualityCheckOutcome, row.raw),
                         explanation=row.reasoning,
                     )
                     for row in criteria

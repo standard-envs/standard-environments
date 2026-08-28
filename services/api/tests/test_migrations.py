@@ -394,8 +394,16 @@ def test_cost_source_migration_backfills_populated_trials_with_deferred_triggers
                 == "harbor_context"
             )
     finally:
-        engine.dispose()
         command.upgrade(config, "head")
+        # This test performs committed, out-of-band migration work rather than
+        # using the per-test transaction fixture. Remove its canary so later
+        # suites that assert exact trial counts still begin from an empty DB.
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM trials WHERE trial_id = :trial"),
+                {"trial": trial_id},
+            )
+        engine.dispose()
 
 
 def test_job_env_surface_derives_from_the_provider_table(
@@ -1847,7 +1855,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     test is the thing that makes "no jsonb in category B" a rule rather than an
     intention.
 
-    Two documented exceptions, both the same shape -- a validated document we
+    Three documented exceptions, all the same shape -- a validated document we
     store whole and never query into:
 
     * `job_submissions.harbor_job_config` is a Harbor `JobConfig` passed
@@ -1857,13 +1865,16 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       actually told. Normalizing it would invent a schema for free-form
       report text and still not be queried into; the `diagnostics_array`
       CHECK is what keeps it an array rather than a god-object.
+    * `trial_analyses.report` is Harbor's validated `AnalyzeResult`, retained
+      whole just like the source `TrialResult` rather than reinterpreted here.
     """
     offenders = list(
         await session.execute(
             sa.text(
                 "SELECT table_name, column_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND data_type IN ('jsonb', 'json') "
-                "AND table_name NOT IN ('trials', 'jobs', 'datasets')"
+                "AND table_name NOT IN "
+                "('trials', 'jobs', 'datasets', 'trial_analyses')"
             )
         )
     )

@@ -57,7 +57,7 @@ export const gateWireSchema = z.object({
       }),
     )
     .default([]),
-  analyze_report: z
+  quality_report: z
     .object({
       trial_id: uuid,
       agent: z.string().min(1),
@@ -1014,7 +1014,7 @@ function checkRung(
   const label = "check · harbor analyze";
   const recorded = recordedRungCheck("check", label, gate);
   if (recorded) {
-    const report = gate?.analyze_report;
+    const report = gate?.quality_report;
     return {
       ...recorded,
       ...(report && report.trial_id === recorded.trialId

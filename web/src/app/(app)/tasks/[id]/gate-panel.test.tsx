@@ -143,8 +143,10 @@ describe("GatePanel", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "View analyze report" }));
-    const report = screen.getByRole("dialog", { name: "Analyze report" });
+    await user.click(
+      screen.getByRole("button", { name: "View task quality report" }),
+    );
+    const report = screen.getByRole("dialog", { name: "Task quality report" });
     expect(report).toHaveTextContent("claude-code · claude-sonnet-4-6");
     expect(report).toHaveTextContent("taskgen_quality");
     expect(report).toHaveTextContent("checked");

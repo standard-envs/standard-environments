@@ -426,7 +426,7 @@ async def test_the_check_run_is_recorded_against_the_task_it_checked(
     assert check.evidence_history_id == history.history_id
 
 
-async def test_task_detail_reports_each_completed_rung_and_the_analyze_report(
+async def test_task_detail_reports_each_completed_rung_and_the_quality_report(
     client, session, gated_task, claude_credential, bundle_storage, tmp_path
 ) -> None:
     """The task read is the public seam for gate progress and check evidence."""
@@ -451,7 +451,7 @@ async def test_task_detail_reports_each_completed_rung_and_the_analyze_report(
         ("oracle", "pass"),
         ("check", "pass"),
     ]
-    report = validity_gate["analyze_report"]
+    report = validity_gate["quality_report"]
     assert UUID(report["trial_id"])
     assert report["agent"] == QUALITY_AGENT
     assert report["model"] == QUALITY_MODEL
@@ -524,7 +524,7 @@ async def test_task_detail_keeps_a_completed_report_without_explanations(
     )
 
     assert response.status_code == 200, response.text
-    report = response.json()["validity_gate"]["analyze_report"]
+    report = response.json()["validity_gate"]["quality_report"]
     assert report is not None
     assert report["criteria"]
     assert all(criterion["explanation"] is None for criterion in report["criteria"])
