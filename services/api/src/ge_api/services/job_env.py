@@ -52,7 +52,7 @@ class JobEnvRefused(ValueError):
 
 
 def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
-    """Validate *env* and return rows for the two reviewed selectors.
+    """Validate *env* and return rows for the reviewed selectors.
 
     Returns rows rather than adding them, so a caller can hand them to
     `JobSubmission(env=...)` before the insert. That matters more than it
@@ -71,7 +71,8 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
         raise JobEnvRefused(
             "job environment contains an unsupported selector combination: "
             f"{names}; REWARDKIT_MODEL must be a value reviewed for the named "
-            "REWARDKIT_JUDGE backend, and AGY_MODEL_EFFORT pairs only with "
+            "REWARDKIT_JUDGE backend; CODEX_MODEL_EFFORT requires a selected "
+            "Codex model, and AGY_MODEL_EFFORT pairs only with "
             "REWARDKIT_JUDGE=agy and that slug's measured effort (required "
             "for effort-tiered agy slugs)"
         )

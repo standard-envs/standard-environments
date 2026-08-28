@@ -235,6 +235,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("fetchJudgeCatalog", () => {
+  it("preserves the catalog default and supported Codex efforts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            sources: [
+              {
+                id: "codex",
+                state: "live",
+                models: [
+                  {
+                    slug: "gpt-5.6-sol",
+                    efforts: ["low", "ultra"],
+                    default_effort: "low",
+                  },
+                ],
+                label: "codex — Codex CLI",
+                credential_provider: "openai",
+                judge_selector: "cli_name",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const sources = await client.fetchJudgeCatalog("dev-contributor");
+
+    expect(sources[0]?.models[0]).toEqual({
+      slug: "gpt-5.6-sol",
+      efforts: ["low", "ultra"],
+      defaultEffort: "low",
+    });
+  });
+});
+
 describe("fetchTaskList", () => {
   it("returns rows that satisfy the TaskSummary contract", async () => {
     vi.stubGlobal(

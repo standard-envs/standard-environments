@@ -198,6 +198,7 @@ export interface AgentCatalogModel {
   readonly supportedParameters: readonly string[];
   readonly price: AgentModelPrice | null;
   readonly efforts: readonly string[];
+  readonly defaultEffort?: string;
   readonly isFree: boolean;
   readonly available: boolean;
   readonly availabilityReason?: CatalogUnavailableReason;

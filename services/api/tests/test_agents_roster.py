@@ -35,7 +35,9 @@ from ge_core.models.credential import (
 )
 
 
-def _service_with_fake_codex(slugs: list[str]):
+def _service_with_fake_codex(
+    slugs: list[str], default_efforts: dict[str, str] | None = None
+):
     """The catalog service with codex served by a hermetic fake, not the CLI."""
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import (
@@ -46,6 +48,7 @@ def _service_with_fake_codex(slugs: list[str]):
 
     observed = datetime.now(UTC)
     row = MODEL_PROVIDERS["codex"]
+    default_efforts = default_efforts or {}
 
     class _FakeCodex:
         def __init__(self, provider) -> None:
@@ -63,6 +66,8 @@ def _service_with_fake_codex(slugs: list[str]):
                         provider_model_id=slug,
                         harbor_model_name=row.harbor_model_name(slug),
                         display_name=slug,
+                        efforts=("low", "ultra") if slug in default_efforts else (),
+                        default_effort=default_efforts.get(slug),
                     )
                     for slug in slugs
                 ),

@@ -266,10 +266,14 @@ def _build_script():
 
 
 def test_the_build_reads_the_commit_ge_core_declares() -> None:
-    from ge_core.harbor.pin import harbor_pin
+    from ge_core.harbor.pin import HarborPin
 
-    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
-    assert inputs.rewardkit_commit == harbor_pin().commit
+    build_script = _build_script()
+    declared = HarborPin.parse(
+        build_script.declared_rewardkit_spec(), distribution="harbor-rewardkit"
+    )
+    inputs = build_script.resolve("0.4.0", "ge-verifier", stage=False)
+    assert inputs.rewardkit_commit == declared.commit
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
 
 

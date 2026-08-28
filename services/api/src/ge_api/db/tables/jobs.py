@@ -57,8 +57,9 @@ class JobEnv(Base):
     The database CHECK admits only the shared registry's exact selector
     name/value pairs.  A deferred database trigger separately validates the
     complete mapping (each ``REWARDKIT_MODEL`` value pairs only with the judge
-    backend it was reviewed for; ``AGY_MODEL_EFFORT`` pairs per measured agy
-    slug), while the application and runner repeat both rules before process
+    backend it was reviewed for; effort selectors pair only with their named
+    CLI backend, and AGY remains required per measured slug), while the
+    application and runner repeat both rules before process
     launch.  The CHECK expression is derived from the registry so this table
     cannot drift from the application surface; the migration keeps its own
     frozen snapshot, and widening the registry without a matching migration

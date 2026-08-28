@@ -2995,6 +2995,18 @@ def test_every_judge_backend_takes_its_reviewed_models(tmp_path: Path) -> None:
     env = runner._child_env(
         _spec(
             extra_env={
+                "REWARDKIT_JUDGE": "codex",
+                "REWARDKIT_MODEL": "gpt-5.6-sol",
+                "CODEX_MODEL_EFFORT": "ultra",
+            }
+        )
+    )
+    assert env["REWARDKIT_MODEL"] == "gpt-5.6-sol"
+    assert env["CODEX_MODEL_EFFORT"] == "ultra"
+
+    env = runner._child_env(
+        _spec(
+            extra_env={
                 "REWARDKIT_JUDGE": "agy",
                 "REWARDKIT_MODEL": "gemini-3.7-flash-high",
                 "AGY_MODEL_EFFORT": "high",
@@ -3059,6 +3071,18 @@ def test_an_openrouter_route_is_a_reviewed_provider_llm_judge(
         },
         # Effort selector without the agy backend at all.
         {"REWARDKIT_JUDGE": "codex", "AGY_MODEL_EFFORT": "high"},
+        # Codex effort needs both the Codex backend and a selected model.
+        {"REWARDKIT_JUDGE": "codex", "CODEX_MODEL_EFFORT": "high"},
+        {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-opus-4-6",
+            "CODEX_MODEL_EFFORT": "high",
+        },
+        {
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.6-sol",
+            "CODEX_MODEL_EFFORT": "unbounded",
+        },
     ],
 )
 def test_judge_model_pairings_outside_the_measured_catalog_are_refused(
@@ -3067,7 +3091,8 @@ def test_judge_model_pairings_outside_the_measured_catalog_are_refused(
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     with pytest.raises(
-        ValueError, match="REWARDKIT_MODEL|AGY_MODEL_EFFORT|REWARDKIT_JUDGE"
+        ValueError,
+        match=("REWARDKIT_MODEL|AGY_MODEL_EFFORT|CODEX_MODEL_EFFORT|REWARDKIT_JUDGE"),
     ):
         runner._child_env(_spec(extra_env=extra_env))
 

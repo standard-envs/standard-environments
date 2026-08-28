@@ -82,6 +82,7 @@ export function Workbench({ taskId }: { taskId: string }) {
      (job_env.py refuses cross-backend pairs), so changing backend drops the
      pinned judge model rather than shipping a refused selector. */
   const [judgeModel, setJudgeModel] = useState<string>("");
+  const [codexEffort, setCodexEffort] = useState<string>("");
   const vault = useVault(identity.userId);
   const judgeChoices = vault.resources.credentials ?? [];
   const judgeCatalog = useJudgeCatalog(identity.userId);
@@ -101,6 +102,7 @@ export function Workbench({ taskId }: { taskId: string }) {
     (backend: string) => {
       setJudgeBackend(backend);
       setJudgeModel("");
+      setCodexEffort("");
       /* Self-satisfy like the agent roster: one matching credential IS the
          credential; a select appears only for a real choice. */
       const matches = (vault.resources.credentials ?? []).filter(
@@ -113,6 +115,10 @@ export function Workbench({ taskId }: { taskId: string }) {
     },
     [judgeProviderById, vault.resources.credentials],
   );
+  const pickJudgeModel = useCallback((model: string) => {
+    setJudgeModel(model);
+    setCodexEffort("");
+  }, []);
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
@@ -157,20 +163,12 @@ export function Workbench({ taskId }: { taskId: string }) {
        rewardkit's LLMJudge, so the route IS the model and REWARDKIT_MODEL
        never accompanies it. Without a model picked there is no judge to
        name -- the run goes out unjudged rather than half-specified. */
-    const judgeEnv =
-      judgeBackend === "openrouter"
-        ? judgeModel
-          ? { REWARDKIT_JUDGE: `openrouter/${judgeModel}` }
-          : undefined
-        : judgeBackend
-          ? {
-              REWARDKIT_JUDGE: judgeBackend,
-              ...(judgeModel ? { REWARDKIT_MODEL: judgeModel } : {}),
-              ...(judgeModel && agyEffort
-                ? { AGY_MODEL_EFFORT: agyEffort }
-                : {}),
-            }
-          : undefined;
+    const judgeEnv = judgeEnvironment(
+      judgeBackend,
+      judgeModel,
+      agyEffort,
+      codexEffort,
+    );
     const request = routed
       ? startPlatformRun(
           selectedTargets,
@@ -190,6 +188,7 @@ export function Workbench({ taskId }: { taskId: string }) {
     void request.catch(() => undefined);
   }, [
     judgeBackend,
+    codexEffort,
     judgeCredentialId,
     judgeModel,
     judgeSources,
@@ -361,7 +360,9 @@ export function Workbench({ taskId }: { taskId: string }) {
               judgeBackend={judgeBackend}
               onPickJudgeBackend={pickJudgeBackend}
               judgeModel={judgeModel}
-              onPickJudgeModel={setJudgeModel}
+              onPickJudgeModel={pickJudgeModel}
+              judgeEffort={codexEffort}
+              onPickJudgeEffort={setCodexEffort}
               judgeChoices={judgeChoices}
               judgeSources={judgeSources}
               onRun={startRun}
@@ -398,6 +399,26 @@ export function selectPreferredCredential(
   if (defaults.length === 1) return defaults[0];
   if (defaults.length === 0 && candidates.length === 1) return candidates[0];
   return undefined;
+}
+
+export function judgeEnvironment(
+  backend: string,
+  model: string,
+  agyEffort?: string,
+  codexEffort?: string,
+): Record<string, string> | undefined {
+  if (!backend) return undefined;
+  if (backend === "openrouter") {
+    return model ? { REWARDKIT_JUDGE: `openrouter/${model}` } : undefined;
+  }
+  return {
+    REWARDKIT_JUDGE: backend,
+    ...(model ? { REWARDKIT_MODEL: model } : {}),
+    ...(model && agyEffort ? { AGY_MODEL_EFFORT: agyEffort } : {}),
+    ...(backend === "codex" && model && codexEffort
+      ? { CODEX_MODEL_EFFORT: codexEffort }
+      : {}),
+  };
 }
 
 /* Gate probes, not user harnesses: nop and oracle run through the gate
@@ -713,7 +734,7 @@ export function GatePanel({
    credential. Sources, labels, models, and disable reasons are ALL served
    from the provider table via GET /judges/models (138.A) — zero client data. */
 
-function EmptyRun({
+export function EmptyRun({
   agents,
   target,
   onPickAgent,
@@ -724,6 +745,8 @@ function EmptyRun({
   onPickJudgeBackend,
   judgeModel,
   onPickJudgeModel,
+  judgeEffort,
+  onPickJudgeEffort,
   judgeChoices,
   judgeSources,
   onRun,
@@ -742,6 +765,8 @@ function EmptyRun({
   onPickJudgeBackend: (backend: string) => void;
   judgeModel: string;
   onPickJudgeModel: (model: string) => void;
+  judgeEffort: string;
+  onPickJudgeEffort: (effort: string) => void;
   judgeChoices: readonly Credential[];
   judgeSources: readonly JudgeSourceCatalog[];
   onRun: () => void;
@@ -769,6 +794,9 @@ function EmptyRun({
      (credential-scoped server-side) — the roster detour is gone (138.A). */
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
+  const selectedJudgeModel = judgeModelChoices.find(
+    (model) => model.slug === judgeModel,
+  );
   const judgeCredentialChoices = judgeChoices.filter(
     (credential) =>
       !credential.revokedAt &&
@@ -904,6 +932,27 @@ function EmptyRun({
                   {judgeSource.reason ? ` — ${judgeSource.reason}` : ""}
                 </span>
               ) : null}
+            </label>
+          ) : null}
+          {judgeBackend === "codex" &&
+          judgeModel &&
+          selectedJudgeModel?.efforts.length ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              judge effort
+              <select
+                className="input"
+                value={judgeEffort}
+                onChange={(event) => onPickJudgeEffort(event.target.value)}
+              >
+                <option value="">
+                  model default: {selectedJudgeModel.defaultEffort ?? "provider default"}
+                </option>
+                {selectedJudgeModel.efforts.map((effort) => (
+                  <option key={effort} value={effort}>
+                    {effort}
+                  </option>
+                ))}
+              </select>
             </label>
           ) : null}
           {/* Credential self-satisfies like the agent's (one match = it IS

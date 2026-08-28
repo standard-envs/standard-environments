@@ -55,7 +55,8 @@ environment_mode = "separate"
 #
 # Swap judges without editing the rubric:
 #   harbor run ... --ve REWARDKIT_JUDGE=codex \
-#     --ve REWARDKIT_MODEL=gpt-5.2
+#     --ve REWARDKIT_MODEL=gpt-5.6-sol \
+#     --ve CODEX_MODEL_EFFORT=ultra
 [verifier.env]
 ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY:-}"
 OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
@@ -64,6 +65,8 @@ CODEX_AUTH_JSON = "${CODEX_AUTH_JSON:-}"
 CODEX_AUTH_JSON_B64 = "${CODEX_AUTH_JSON_B64:-}"
 REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"
 REWARDKIT_MODEL = "${REWARDKIT_MODEL:-}"
+CODEX_MODEL_EFFORT = "${CODEX_MODEL_EFFORT:-}"
+AGY_MODEL_EFFORT = "${AGY_MODEL_EFFORT:-}"
 
 [verifier.environment]
 build_timeout_sec = 900.0

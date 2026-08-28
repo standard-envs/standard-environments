@@ -1370,6 +1370,43 @@ async def test_explicit_non_secret_environment_is_preserved(
     assert row.value == "codex"
 
 
+async def test_explicit_codex_judge_effort_is_preserved(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A selected Codex model may override its catalog default effort."""
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    env = {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.6-sol",
+        "CODEX_MODEL_EFFORT": "ultra",
+    }
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "env": env,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["env"] == env
+    rows = {
+        row.name: row.value
+        for row in (
+            await session.scalars(
+                sa.select(JobEnv).where(JobEnv.job_id == response.json()["job_id"])
+            )
+        )
+    }
+    assert rows == env
+
+
 async def test_claude_selector_is_accepted_and_returned(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -1456,7 +1493,8 @@ async def test_api_persistence_reaches_the_worker_jobspec(
             "estimated_usd": 0.0,
             "env": {
                 "REWARDKIT_JUDGE": "codex",
-                "REWARDKIT_MODEL": "gpt-5.2",
+                "REWARDKIT_MODEL": "gpt-5.6-sol",
+                "CODEX_MODEL_EFFORT": "ultra",
             },
         },
         headers=as_user("dev-contributor"),
@@ -1474,7 +1512,8 @@ async def test_api_persistence_reaches_the_worker_jobspec(
 
     assert runner.specs[0].extra_env == {
         "REWARDKIT_JUDGE": "codex",
-        "REWARDKIT_MODEL": "gpt-5.2",
+        "REWARDKIT_MODEL": "gpt-5.6-sol",
+        "CODEX_MODEL_EFFORT": "ultra",
     }
 
 

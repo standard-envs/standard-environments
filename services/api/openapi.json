@@ -45,6 +45,17 @@
             ],
             "title": "Context Length"
           },
+          "default_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Effort"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -1563,6 +1574,17 @@
         "additionalProperties": false,
         "description": "codex with a pinned judge model from the account catalog.\n\nThe catalog is queryable (`codex debug models`), not freezable -- the\nfrozen `gpt-5.2` literal this replaced rotted into an account-side 400.\nShape-validated here; catalog membership is the judge-catalog endpoint's\nbusiness.",
         "properties": {
+          "CODEX_MODEL_EFFORT": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codex Model Effort"
+          },
           "REWARDKIT_JUDGE": {
             "const": "codex",
             "title": "Rewardkit Judge",
@@ -4776,6 +4798,17 @@
       },
       "JudgeModelRead": {
         "properties": {
+          "default_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Effort"
+          },
           "efforts": {
             "default": [],
             "items": {

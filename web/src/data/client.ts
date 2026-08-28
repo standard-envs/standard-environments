@@ -206,6 +206,7 @@ const agentCatalogModelWireSchema = z.object({
   supported_parameters: z.array(z.string()).default([]),
   price: agentModelPriceWireSchema.nullable().optional(),
   efforts: z.array(z.string()).default([]),
+  default_effort: z.string().nullable().optional(),
   is_free: z.boolean(),
   available: z.boolean(),
   availability_reason: catalogReasonWireSchema.nullable().optional(),
@@ -610,7 +611,11 @@ const judgeSourceWireSchema = z.object({
   reason: z.string().nullable().optional(),
   models: z
     .array(
-      z.object({ slug: z.string(), efforts: z.array(z.string()).default([]) }),
+      z.object({
+        slug: z.string(),
+        efforts: z.array(z.string()).default([]),
+        default_effort: z.string().nullable().optional(),
+      }),
     )
     .default([]),
   label: z.string().default(""),
@@ -627,7 +632,11 @@ export interface JudgeSourceCatalog {
   readonly id: string;
   readonly state: "live" | "static" | "unavailable";
   readonly reason?: string;
-  readonly models: readonly { slug: string; efforts: readonly string[] }[];
+  readonly models: readonly {
+    slug: string;
+    efforts: readonly string[];
+    defaultEffort?: string;
+  }[];
   readonly label: string;
   readonly credentialProvider: string;
   readonly judgeSelector: "cli_name" | "provider_route";
@@ -652,7 +661,11 @@ export async function fetchJudgeCatalog(
     id: source.id,
     state: source.state,
     ...(source.reason ? { reason: source.reason } : {}),
-    models: source.models,
+    models: source.models.map((model) => ({
+      slug: model.slug,
+      efforts: model.efforts,
+      ...(model.default_effort ? { defaultEffort: model.default_effort } : {}),
+    })),
     label: source.label || source.id,
     credentialProvider: source.credential_provider,
     judgeSelector: source.judge_selector,
@@ -725,6 +738,9 @@ export async function fetchAgentRoster(
                     }
                   : null,
                 efforts: model.efforts,
+                ...(model.default_effort
+                  ? { defaultEffort: model.default_effort }
+                  : {}),
                 isFree: model.is_free,
                 available: model.available,
                 ...(model.availability_reason

@@ -81,11 +81,12 @@ def _pairing_branches() -> str:
 
 
 def _effort_values() -> str:
-    effort_judges = [p.id for p in _cli_judges() if p.effort_env is not None]
-    if effort_judges != ["agy"]:
-        # The trigger's effort branch renders agy alone; a second effort-tiered
-        # provider needs a trigger redesign first (Devin, PR 103).
-        raise ValueError(f"trigger renders agy only, table has {effort_judges}")
+    required_effort_judges = [p.id for p in _cli_judges() if p.effort_required]
+    if required_effort_judges != ["agy"]:
+        raise ValueError(
+            "trigger renders agy's required per-model effort table only, "
+            f"provider table has {required_effort_judges}"
+        )
     agy = MODEL_PROVIDERS["agy"]
     rows = []
     for model in agy.frozen_models:
@@ -110,6 +111,7 @@ DECLARE
     judge_value text;
     model_value text;
     effort_value text;
+    codex_effort_value text;
     required_effort text;
     pair_ok boolean;
 BEGIN
@@ -128,6 +130,8 @@ BEGIN
             WHERE job_id = candidate_job_id AND name = 'REWARDKIT_MODEL';
         SELECT value INTO effort_value FROM job_env
             WHERE job_id = candidate_job_id AND name = 'AGY_MODEL_EFFORT';
+        SELECT value INTO codex_effort_value FROM job_env
+            WHERE job_id = candidate_job_id AND name = 'CODEX_MODEL_EFFORT';
 
         IF model_value IS NOT NULL THEN
             pair_ok := {_pairing_branches()};
@@ -159,6 +163,14 @@ BEGIN
             RAISE EXCEPTION
                 'job environment mapping refused; selector name(s): '
                 'AGY_MODEL_EFFORT'
+                USING ERRCODE = '23514';
+        END IF;
+
+        IF codex_effort_value IS NOT NULL
+           AND NOT (judge_value = 'codex' AND model_value IS NOT NULL) THEN
+            RAISE EXCEPTION
+                'job environment mapping refused; selector name(s): '
+                'CODEX_MODEL_EFFORT'
                 USING ERRCODE = '23514';
         END IF;
     END LOOP;
