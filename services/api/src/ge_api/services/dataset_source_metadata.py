@@ -44,10 +44,13 @@ def _timestamp(value: Any) -> datetime | None:
 
 
 def _initial_release(changelog: str) -> datetime | None:
-    match = _INITIAL_RELEASE.search(changelog)
-    if match is None:
+    releases = [
+        datetime.fromisoformat(match.group(1)).replace(tzinfo=UTC)
+        for match in _INITIAL_RELEASE.finditer(changelog)
+    ]
+    if not releases:
         return None
-    return datetime.fromisoformat(match.group(1)).replace(tzinfo=UTC)
+    return min(releases)
 
 
 async def _hugging_face_metadata(
@@ -109,7 +112,7 @@ async def resolve_source_metadata(
             if source_id.startswith("github:"):
                 return await _github_metadata(source_id, revision, active)
             return await _hugging_face_metadata(source_id, revision, active)
-        except (httpx.HTTPError, TypeError, ValueError):
+        except (httpx.HTTPError, httpx.InvalidURL, TypeError, ValueError):
             return ResolvedSourceMetadata(upstream, None)
 
     if client is not None:

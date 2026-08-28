@@ -37,6 +37,30 @@ async def test_hugging_face_initial_release_in_changelog_beats_repo_creation() -
     assert result.published_at == datetime(2026, 4, 28, tzinfo=UTC)
 
 
+async def test_hugging_face_uses_oldest_matching_initial_release_section() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/CHANGELOG.md"):
+            return httpx.Response(
+                200,
+                text=(
+                    "# Changelog\n\n"
+                    "## v12 (2026-07-10)\nNotes since the initial public release.\n\n"
+                    "## v8 (2026-04-28)\nInitial public release.\n"
+                ),
+            )
+        return httpx.Response(
+            200,
+            json={"sha": "a" * 40, "createdAt": "2026-04-29T02:55:57Z"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "example/dataset", "a" * 40, client=client
+        )
+
+    assert result.published_at == datetime(2026, 4, 28, tzinfo=UTC)
+
+
 async def test_hugging_face_repo_creation_is_fallback_for_pinned_revision() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/CHANGELOG.md"):
@@ -76,6 +100,20 @@ async def test_source_metadata_mismatch_does_not_claim_a_date() -> None:
             "example/dataset", "d" * 40, client=client
         )
 
+    assert result.published_at is None
+
+
+async def test_invalid_source_url_does_not_block_metadata_resolution() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        del request
+        raise httpx.InvalidURL("invalid source URL")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "example/dataset", "a" * 40, client=client
+        )
+
+    assert result.upstream == "https://huggingface.co/datasets/example/dataset"
     assert result.published_at is None
 
 
