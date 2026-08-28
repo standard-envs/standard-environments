@@ -27,9 +27,10 @@ class CliJobImport(Base):
     caller changes dataset scope or selects the same source directory twice.
     Task-run projections pin both the bytes that actually executed and the
     exact canonical task/publication to which the historical result is
-    attributed. Analyzer projections intentionally carry none of that task
-    attribution: their output belongs to ``TrialAnalysis`` and never counts as
-    another benchmark run.
+    attributed. Analyzer projections pin that same canonical target so their
+    durable job is grouped under the task it analyzed. Their output still
+    belongs to ``TrialAnalysis`` and their job kind keeps them out of benchmark
+    run counts.
     """
 
     __tablename__ = "cli_job_imports"
@@ -48,9 +49,9 @@ class CliJobImport(Base):
             "OR (projection_kind = 'trial_analysis' "
             "AND source_report_digest IS NOT NULL "
             "AND executed_task_digest IS NULL "
-            "AND canonical_task_id IS NULL "
-            "AND canonical_task_digest IS NULL "
-            "AND dataset_id IS NULL)",
+            "AND canonical_task_id IS NOT NULL "
+            "AND canonical_task_digest IS NOT NULL "
+            "AND dataset_id IS NOT NULL)",
             name="projection_shape",
         ),
         sa.CheckConstraint(

@@ -254,6 +254,7 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
         )
     )
     assert len(analysis_jobs) == 3
+    assert {job.task_id for job in analysis_jobs} == {task.task_id for task in tasks}
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 3
     )
@@ -278,6 +279,11 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
         )
         assert analyzer_trial is not None
         assert analyzer_trial.task_id is None
+        analysis_provenance = await session.get(CliJobImport, analysis.job_id)
+        assert analysis_provenance is not None
+        assert analysis_provenance.canonical_task_id == task.task_id
+        assert analysis_provenance.canonical_task_digest == task.digest
+        assert analysis_provenance.dataset_id == dataset_id
 
     assert all(
         row.harbor_job_id is None

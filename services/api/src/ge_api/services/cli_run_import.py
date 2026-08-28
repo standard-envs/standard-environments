@@ -230,6 +230,7 @@ def _expected_run_record(
 
 def _expected_analysis_record(
     artifact: CliAnalysisArtifact,
+    target: CanonicalTarget,
 ) -> dict[str, object]:
     return {
         "projection_kind": CLI_TRIAL_ANALYSIS,
@@ -239,9 +240,9 @@ def _expected_analysis_record(
         "source_trial_digest": artifact.trial_digest,
         "source_report_digest": artifact.report_digest,
         "executed_task_digest": None,
-        "canonical_task_id": None,
-        "canonical_task_digest": None,
-        "dataset_id": None,
+        "canonical_task_id": target.task.task_id,
+        "canonical_task_digest": target.task.digest,
+        "dataset_id": target.publication.dataset_id,
         "artifact_ref": artifact.trial_ref,
         "importer_version": IMPORTER_VERSION,
     }
@@ -337,7 +338,7 @@ async def _plan(
             session,
             source_trial_id=artifact.analysis.source_analysis_trial_id,
             projected_id=analysis_job_id,
-            expected=_expected_analysis_record(artifact.analysis),
+            expected=_expected_analysis_record(artifact.analysis, target),
             changed_message="source analysis changed",
         )
         already_present += int(run_exists) + int(analysis_exists)
@@ -527,7 +528,7 @@ async def _create_analysis(
         _submission(
             job_id=item.analysis_job_id,
             kind=TRIAL_ANALYZE_KIND,
-            task_id=None,
+            task_id=item.target.task.task_id,
             payload=payload,
             principal=principal,
             status=status,
@@ -566,7 +567,10 @@ async def _create_analysis(
         payload.get("finished_at")
     ) or datetime.now(UTC)
     session.add(
-        CliJobImport(job_id=item.analysis_job_id, **_expected_analysis_record(artifact))
+        CliJobImport(
+            job_id=item.analysis_job_id,
+            **_expected_analysis_record(artifact, item.target),
+        )
     )
     await session.flush()
 

@@ -928,7 +928,7 @@ Run `git status --short`, confirm `.notes` remains excluded from staging, and do
 - [ ] `uv run pytest services/api/tests -q` passes under the standard repository markers.
 - [ ] `uv run ruff check services/api/src services/api/tests` passes.
 - [ ] `uv run mypy services/api/src/ge_api` passes.
-- [ ] Alembic head is `154a1b2c3d4e` and `alembic check` reports no drift.
+- [ ] Alembic head is `155a1b2c3d4e` and `alembic check` reports no drift.
 - [ ] One source job with three task trials appears as exactly three ordinary runs.
 - [ ] Each run and trial carries its canonical task ID while retaining the historical executed digest.
 - [ ] Three analyzer outputs appear through the existing analysis endpoint/UI and create zero runs.

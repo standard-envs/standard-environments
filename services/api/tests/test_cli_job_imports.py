@@ -133,10 +133,11 @@ async def test_task_run_projection_pins_exact_canonical_attribution(
     assert record.canonical_task_digest == task.digest
 
 
-async def test_analysis_projection_has_no_canonical_task_attribution(
+async def test_analysis_projection_pins_exact_canonical_task_attribution(
     session, users
 ) -> None:
-    job = await _job(session, task_id=None, kind="trial_analyze")
+    task, dataset_id = await _canonical_target(session, seed="analysis")
+    job = await _job(session, task_id=task.task_id, kind="trial_analyze")
     record = CliJobImport(
         job_id=job.job_id,
         projection_kind=CLI_TRIAL_ANALYSIS,
@@ -145,14 +146,18 @@ async def test_analysis_projection_has_no_canonical_task_attribution(
         source_job_digest=_digest("analysis-job"),
         source_trial_digest=_digest("analysis-trial"),
         source_report_digest=_digest("analysis-report"),
+        canonical_task_id=task.task_id,
+        canonical_task_digest=task.digest,
+        dataset_id=dataset_id,
         artifact_ref="genebench-pro/analyze/2026-08-25__22-49-56/trial-a",
         importer_version="cli-history/v1",
     )
     session.add(record)
     await session.flush()
 
-    assert record.canonical_task_id is None
-    assert record.dataset_id is None
+    assert record.canonical_task_id == task.task_id
+    assert record.canonical_task_digest == task.digest
+    assert record.dataset_id == dataset_id
 
 
 @pytest.mark.parametrize(
@@ -194,9 +199,20 @@ async def test_task_run_projection_requires_complete_attribution(
         )
 
 
-async def test_analysis_projection_rejects_task_attribution(session, users) -> None:
+@pytest.mark.parametrize(
+    "missing_field", ["canonical_task_id", "canonical_task_digest", "dataset_id"]
+)
+async def test_analysis_projection_requires_complete_task_attribution(
+    session, users, missing_field: str
+) -> None:
     task, dataset_id = await _canonical_target(session, seed="analysis-shape")
-    job = await _job(session, task_id=None, kind="trial_analyze")
+    job = await _job(session, task_id=task.task_id, kind="trial_analyze")
+    values = {
+        "canonical_task_id": task.task_id,
+        "canonical_task_digest": task.digest,
+        "dataset_id": dataset_id,
+    }
+    values[missing_field] = None
 
     async with _rejects(session, match="projection_shape"):
         session.add(
@@ -208,18 +224,16 @@ async def test_analysis_projection_rejects_task_attribution(session, users) -> N
                 source_job_digest=_digest("analysis-shape-job"),
                 source_trial_digest=_digest("analysis-shape-trial"),
                 source_report_digest=_digest("analysis-shape-report"),
-                executed_task_digest=_digest("analysis-shape-executed"),
-                canonical_task_id=task.task_id,
-                canonical_task_digest=task.digest,
-                dataset_id=dataset_id,
                 artifact_ref="dataset/analyze/job/trial",
                 importer_version="cli-history/v1",
+                **values,
             )
         )
 
 
 async def test_analysis_projection_requires_report_digest(session, users) -> None:
-    job = await _job(session, task_id=None, kind="trial_analyze")
+    task, dataset_id = await _canonical_target(session, seed="analysis-report")
+    job = await _job(session, task_id=task.task_id, kind="trial_analyze")
 
     async with _rejects(session, match="projection_shape"):
         session.add(
@@ -231,6 +245,9 @@ async def test_analysis_projection_requires_report_digest(session, users) -> Non
                 source_job_digest=_digest("missing-report-job"),
                 source_trial_digest=_digest("missing-report-trial"),
                 source_report_digest=None,
+                canonical_task_id=task.task_id,
+                canonical_task_digest=task.digest,
+                dataset_id=dataset_id,
                 artifact_ref="dataset/analyze/missing-report/trial",
                 importer_version="cli-history/v1",
             )
