@@ -32,12 +32,12 @@ SUPPORTED_HARBOR_VERSION = "0.21.0"
 #: gate below unnoticed. Move this line in the same commit that moves the pin,
 #: having actually re-read the scaffold -- that is the whole point of the gate.
 #:
-#: Moved to `5197e85b` for ticket 138.D. Reviewed, not waved through: the whole
-#: delta from `a0d8bd28` is `git diff --stat` = five files, every one of them
-#: under `packages/rewardkit` (the `[judge].reference` fix and its tests).
+#: Moved to `501431bc` for ticket 145. Reviewed, not waved through: the delta
+#: from ticket 138.D's `5197e85b` is two files, both under
+#: `packages/rewardkit` (the Codex effort flag and its unit tests).
 #: Nothing this scaffold renders -- `task.toml`, the canary, the verifier
 #: Dockerfile, `test.sh` -- reads anything that changed.
-SUPPORTED_HARBOR_PIN = "git+5197e85b4885"
+SUPPORTED_HARBOR_PIN = "git+501431bc5abc"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"

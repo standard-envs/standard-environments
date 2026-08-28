@@ -1013,7 +1013,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "google-cloud-storage", specifier = "==3.13.1" },
-    { name = "harbor", git = "https://github.com/davidbzyk/harbor-patches?rev=5197e85b4885fd67971554398579b4d6bdf06686" },
+    { name = "harbor", git = "https://github.com/davidbzyk/harbor-patches?rev=501431bc5abc186beb7e9a18438712fb9b5c489b" },
     { name = "harbor-rewardkit", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=501431bc5abc186beb7e9a18438712fb9b5c489b" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "pydantic", specifier = "==2.13.4" },
@@ -1421,7 +1421,7 @@ wheels = [
 [[package]]
 name = "harbor"
 version = "0.21.0"
-source = { git = "https://github.com/davidbzyk/harbor-patches?rev=5197e85b4885fd67971554398579b4d6bdf06686#5197e85b4885fd67971554398579b4d6bdf06686" }
+source = { git = "https://github.com/davidbzyk/harbor-patches?rev=501431bc5abc186beb7e9a18438712fb9b5c489b#501431bc5abc186beb7e9a18438712fb9b5c489b" }
 dependencies = [
     { name = "dirhash" },
     { name = "fastapi" },
