@@ -40,11 +40,13 @@ class CliJobImport(Base):
         ),
         sa.CheckConstraint(
             "(projection_kind = 'task_run' "
+            "AND source_report_digest IS NULL "
             "AND executed_task_digest IS NOT NULL "
             "AND canonical_task_id IS NOT NULL "
             "AND canonical_task_digest IS NOT NULL "
             "AND dataset_id IS NOT NULL) "
             "OR (projection_kind = 'trial_analysis' "
+            "AND source_report_digest IS NOT NULL "
             "AND executed_task_digest IS NULL "
             "AND canonical_task_id IS NULL "
             "AND canonical_task_digest IS NULL "
@@ -57,6 +59,7 @@ class CliJobImport(Base):
         ),
         digest_check("source_job_digest"),
         digest_check("source_trial_digest"),
+        digest_check("source_report_digest"),
         digest_check("executed_task_digest"),
         digest_check("canonical_task_digest"),
         sa.ForeignKeyConstraint(
@@ -77,6 +80,7 @@ class CliJobImport(Base):
     source_trial_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, unique=True)
     source_job_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_trial_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_report_digest: Mapped[str | None] = mapped_column(sa.Text)
 
     executed_task_digest: Mapped[str | None] = mapped_column(sa.Text)
     canonical_task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)

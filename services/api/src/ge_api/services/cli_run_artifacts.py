@@ -31,6 +31,7 @@ class CliAnalysisArtifact:
     job_digest: str
     trial_digest: str
     report_digest: str
+    report: dict[str, Any]
     agent: str
     model: str
     job_payload: dict[str, Any]
@@ -352,6 +353,7 @@ def _analysis_for_trial(
         job_digest=index.job_digest,
         trial_digest=_artifact_digest(result_path, lock_path),
         report_digest=_digest(report_raw),
+        report=report,
         agent=agent,
         model=model,
         job_payload=index.job_payload,

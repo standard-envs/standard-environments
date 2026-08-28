@@ -580,6 +580,8 @@ async def ingest_job_result(
     output_dir: Path | str | None = None,
     resolve_task_by_digest: bool = True,
     _trial_candidates: list[_TrialCandidate] | None = None,
+    _record_harbor_job_id: bool = True,
+    _task_id_overrides: Mapping[UUID, UUID] | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -670,7 +672,7 @@ async def ingest_job_result(
 
     values: dict[str, Any] = {
         "job_id": job_id,
-        "harbor_job_id": _uuid(result.get("id")),
+        "harbor_job_id": _uuid(result.get("id")) if _record_harbor_job_id else None,
         "n_total_trials": result.get("n_total_trials") or 0,
         "started_at": _timestamp(result.get("started_at")),
         "updated_at": _timestamp(result.get("updated_at")),
@@ -713,6 +715,11 @@ async def ingest_job_result(
                     credential_source=effective_source,
                     scrub=scrub,
                     resolve_task_by_digest=resolve_task_by_digest,
+                    _task_id_override=(
+                        _task_id_overrides.get(trial_id)
+                        if _task_id_overrides is not None and trial_id is not None
+                        else None
+                    ),
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
                 )
@@ -782,6 +789,7 @@ async def ingest_trial_result(
     credential_source: CredentialSource | None = None,
     scrub: Callable[[str], str] = shape_scrub,
     resolve_task_by_digest: bool = True,
+    _task_id_override: UUID | None = None,
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
 ) -> tuple[int, bool]:
@@ -879,8 +887,8 @@ async def ingest_trial_result(
     if not isinstance(task_checksum, str):
         task_checksum = None
 
-    task_id = None
-    if task_digest and resolve_task_by_digest:
+    task_id = _task_id_override
+    if task_id is None and task_digest and resolve_task_by_digest:
         task_id = await session.scalar(
             sa.text("SELECT task_id FROM tasks WHERE digest = :digest").bindparams(
                 digest=task_digest

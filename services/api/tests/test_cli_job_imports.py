@@ -118,6 +118,7 @@ async def test_task_run_projection_pins_exact_canonical_attribution(
         source_trial_id=uuid4(),
         source_job_digest=_digest("source-job"),
         source_trial_digest=_digest("source-trial"),
+        source_report_digest=None,
         executed_task_digest=_digest("historical-task"),
         canonical_task_id=task.task_id,
         canonical_task_digest=task.digest,
@@ -143,6 +144,7 @@ async def test_analysis_projection_has_no_canonical_task_attribution(
         source_trial_id=uuid4(),
         source_job_digest=_digest("analysis-job"),
         source_trial_digest=_digest("analysis-trial"),
+        source_report_digest=_digest("analysis-report"),
         artifact_ref="genebench-pro/analyze/2026-08-25__22-49-56/trial-a",
         importer_version="cli-history/v1",
     )
@@ -184,6 +186,7 @@ async def test_task_run_projection_requires_complete_attribution(
                 source_trial_id=uuid4(),
                 source_job_digest=_digest("source-job-" + missing_field),
                 source_trial_digest=_digest("source-trial-" + missing_field),
+                source_report_digest=None,
                 artifact_ref=f"dataset/job/{missing_field}",
                 importer_version="cli-history/v1",
                 **values,
@@ -204,11 +207,31 @@ async def test_analysis_projection_rejects_task_attribution(session, users) -> N
                 source_trial_id=uuid4(),
                 source_job_digest=_digest("analysis-shape-job"),
                 source_trial_digest=_digest("analysis-shape-trial"),
+                source_report_digest=_digest("analysis-shape-report"),
                 executed_task_digest=_digest("analysis-shape-executed"),
                 canonical_task_id=task.task_id,
                 canonical_task_digest=task.digest,
                 dataset_id=dataset_id,
                 artifact_ref="dataset/analyze/job/trial",
+                importer_version="cli-history/v1",
+            )
+        )
+
+
+async def test_analysis_projection_requires_report_digest(session, users) -> None:
+    job = await _job(session, task_id=None, kind="trial_analyze")
+
+    async with _rejects(session, match="projection_shape"):
+        session.add(
+            CliJobImport(
+                job_id=job.job_id,
+                projection_kind=CLI_TRIAL_ANALYSIS,
+                source_harbor_job_id=uuid4(),
+                source_trial_id=uuid4(),
+                source_job_digest=_digest("missing-report-job"),
+                source_trial_digest=_digest("missing-report-trial"),
+                source_report_digest=None,
+                artifact_ref="dataset/analyze/missing-report/trial",
                 importer_version="cli-history/v1",
             )
         )
@@ -227,6 +250,7 @@ async def test_source_trial_can_only_be_projected_once(session, users) -> None:
             source_trial_id=source_trial_id,
             source_job_digest=_digest(f"duplicate-job-{ordinal}"),
             source_trial_digest=_digest("duplicate-trial"),
+            source_report_digest=None,
             executed_task_digest=_digest("duplicate-executed"),
             canonical_task_id=task.task_id,
             canonical_task_digest=task.digest,

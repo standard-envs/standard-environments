@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("source_trial_id", sa.Uuid(), nullable=False),
         sa.Column("source_job_digest", sa.Text(), nullable=False),
         sa.Column("source_trial_digest", sa.Text(), nullable=False),
+        sa.Column("source_report_digest", sa.Text(), nullable=True),
         sa.Column("executed_task_digest", sa.Text(), nullable=True),
         sa.Column("canonical_task_id", sa.Uuid(), nullable=True),
         sa.Column("canonical_task_digest", sa.Text(), nullable=True),
@@ -44,11 +45,13 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "(projection_kind = 'task_run' "
+            "AND source_report_digest IS NULL "
             "AND executed_task_digest IS NOT NULL "
             "AND canonical_task_id IS NOT NULL "
             "AND canonical_task_digest IS NOT NULL "
             "AND dataset_id IS NOT NULL) "
             "OR (projection_kind = 'trial_analysis' "
+            "AND source_report_digest IS NOT NULL "
             "AND executed_task_digest IS NULL "
             "AND canonical_task_id IS NULL "
             "AND canonical_task_digest IS NULL "
@@ -66,6 +69,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             f"source_trial_digest IS NULL OR source_trial_digest ~ '{_DIGEST}'",
             name=op.f("ck_cli_job_imports_source_trial_digest_format"),
+        ),
+        sa.CheckConstraint(
+            f"source_report_digest IS NULL OR source_report_digest ~ '{_DIGEST}'",
+            name=op.f("ck_cli_job_imports_source_report_digest_format"),
         ),
         sa.CheckConstraint(
             f"executed_task_digest IS NULL OR executed_task_digest ~ '{_DIGEST}'",
