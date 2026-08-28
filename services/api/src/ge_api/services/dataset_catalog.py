@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -123,31 +122,6 @@ def parse_catalog_snapshot(raw: bytes) -> ParsedCatalogSnapshot:
     )
 
 
-def clean_git_revision(checkout: Path) -> str:
-    """Return HEAD only when tracked and untracked files match that commit."""
-
-    try:
-        status = subprocess.run(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-            cwd=checkout,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-        revision = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=checkout,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise CatalogCheckoutRefused("checkout_unreadable") from exc
-    if status:
-        raise CatalogCheckoutRefused("checkout_dirty")
-    return revision
-
-
 def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
     try:
         raw = (catalog_root / "catalog.json").read_bytes()
@@ -160,7 +134,6 @@ __all__ = [
     "CatalogCheckoutRefused",
     "CatalogPipelineEntry",
     "ParsedCatalogSnapshot",
-    "clean_git_revision",
     "load_catalog_snapshot",
     "parse_catalog_snapshot",
 ]

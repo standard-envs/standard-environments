@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -18,6 +19,18 @@ from ge_orchestrator.dataset_workflow import (
     DatasetCancellationInput,
     DatasetWorkflowInput,
 )
+
+
+@pytest.fixture(autouse=True)
+def forbid_git_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_run = subprocess.run
+
+    def guarded_run(command: object, *args: object, **kwargs: object):
+        if isinstance(command, (list, tuple)) and command and command[0] == "git":
+            raise AssertionError(f"dataset activity invoked Git: {command}")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", guarded_run)
 
 
 def test_worker_path_is_derived_below_configured_root(tmp_path) -> None:
@@ -107,7 +120,6 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
         updates.append((preserve_cancel_requested, values))
 
     monkeypatch.setattr(activities, "_context", load_context)
-    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
     monkeypatch.setattr(activities, "_update", record_update)
 
     published_at = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
@@ -133,36 +145,65 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     assert updates[0][1]["source_published_at"] == published_at
 
 
-async def test_curate_rechecks_checkout_before_reusing_a_complete_envelope(
+async def test_curate_reuses_a_complete_envelope_without_reading_source(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     envelope = tmp_path / "envelope"
     envelope.mkdir()
-    (envelope / "harbor-dataset-manifest.v1.json").write_text(
-        json.dumps({"tasks": [], "conversion_failures": []})
+    raw = json.dumps({"tasks": [], "conversion_failures": []}).encode()
+    (envelope / "harbor-dataset-manifest.v1.json").write_bytes(raw)
+    unavailable_source = tmp_path / "source"
+    context = SimpleNamespace(
+        envelope_root=envelope,
+        source_root=unavailable_source,
     )
-    context = SimpleNamespace(envelope_root=envelope)
     activities = DatasetActivities()
+    updates: list[dict[str, object]] = []
 
     async def load_context(request: DatasetWorkflowInput):
         return context
 
-    def refuse_drift(value: object) -> None:
-        raise ApplicationError(
-            "checkout_revision_drift",
-            type="checkout_revision_drift",
-            non_retryable=True,
-        )
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
 
     monkeypatch.setattr(activities, "_context", load_context)
-    monkeypatch.setattr(activities, "_assert_revisions", refuse_drift)
+    monkeypatch.setattr(activities, "_update", record_update)
 
-    with pytest.raises(ApplicationError) as caught:
-        await activities.curate(
-            DatasetWorkflowInput(run_id="run", definition_id="definition")
-        )
+    result = await activities.curate(
+        DatasetWorkflowInput(run_id="run", definition_id="definition")
+    )
 
-    assert caught.value.type == "checkout_revision_drift"
+    assert not unavailable_source.exists()
+    assert result.manifest_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    assert updates[-1]["stage"] == "curate"
+
+
+async def test_convert_uses_the_validated_definition_inventory(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = SimpleNamespace(
+        definition=SimpleNamespace(task_count=14),
+        source_root=tmp_path / "missing-source",
+        source_tasks_path=PurePosixPath("tasks"),
+    )
+    activities = DatasetActivities()
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+
+    total = await activities.convert(
+        DatasetWorkflowInput(run_id="run", definition_id="definition")
+    )
+
+    assert total == 14
+    assert updates == [{"stage": "convert"}]
 
 
 async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
@@ -186,7 +227,6 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
         updates.append(values)
 
     monkeypatch.setattr(activities, "_context", load_context)
-    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
     monkeypatch.setattr(activities, "_update", record_update)
 
     result = await activities.curate(
@@ -256,7 +296,6 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         )
 
     monkeypatch.setattr(activities, "_context", load_context)
-    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
     monkeypatch.setattr(activities, "_update", record_update)
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.curate_dataset", fail_then_succeed
