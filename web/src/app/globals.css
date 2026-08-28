@@ -26,8 +26,8 @@
   --border: #26262b;
   --border-soft: #1c1c21;
   --text: #ededf0;
-  --muted: #8b8b96;
-  --faint: #5a5a64;
+  --muted: #b0b0ba;
+  --faint: #8d8d98;
   --accent: #7c8cff;
   --accent-dim: #7c8cff22;
   --accent-fg: #ffffff;
@@ -37,6 +37,10 @@
   --err-dim: #f4645c1a;
   --warn: #d6a53a;
   --warn-dim: #d6a53a1a;
+  --model: #b197fc;
+  --model-dim: #b197fc1a;
+  --cost: #56cfe1;
+  --cost-dim: #56cfe11a;
   --scrim: #000000a6;
 
   --radius: 7px;
@@ -53,8 +57,8 @@
   --border: #e3e3e8;
   --border-soft: #ededf0;
   --text: #18181b;
-  --muted: #6b6b76;
-  --faint: #9a9aa4;
+  --muted: #5b5b66;
+  --faint: #74747e;
   --accent: #5b5bd6;
   --accent-dim: #5b5bd612;
   --accent-fg: #ffffff;
@@ -64,6 +68,10 @@
   --err-dim: #cf222e12;
   --warn: #9a6700;
   --warn-dim: #9a670012;
+  --model: #7048b8;
+  --model-dim: #7048b812;
+  --cost: #087990;
+  --cost-dim: #08799012;
   --scrim: #1c1c2166;
 }
 
@@ -89,6 +97,10 @@
   --color-err-dim: var(--err-dim);
   --color-warn: var(--warn);
   --color-warn-dim: var(--warn-dim);
+  --color-model: var(--model);
+  --color-model-dim: var(--model-dim);
+  --color-cost: var(--cost);
+  --color-cost-dim: var(--cost-dim);
   --color-scrim: var(--scrim);
 
   --radius-token: var(--radius);
