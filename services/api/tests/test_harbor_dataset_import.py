@@ -1210,6 +1210,21 @@ async def test_already_converted_dataset_imports_without_source_adapter(
     ]
 
 
+async def test_pipeline_uses_dataset_family_when_bundle_has_no_domain(
+    canonical_import: ValidatedDatasetImport,
+    publisher_factory: PublisherFactory,
+    session: AsyncSession,
+) -> None:
+    publisher = publisher_factory(valid_storage())
+
+    report = await publisher.publish(canonical_import)
+
+    assert report.status == "accepted"
+    task = await session.scalar(sa.select(TaskRow))
+    assert task is not None
+    assert task.domain == "fixture"
+
+
 async def test_invalid_member_aborts_dataset_publication(
     canonical_two_task_fixture: CanonicalFixture,
     publisher_factory: PublisherFactory,

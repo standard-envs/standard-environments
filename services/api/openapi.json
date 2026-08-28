@@ -2102,6 +2102,17 @@
             "title": "Dataset Id",
             "type": "string"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "harbor_source_commit": {
             "anyOf": [
               {
@@ -2166,6 +2177,18 @@
             ],
             "title": "Source Digest"
           },
+          "source_published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Published At"
+          },
           "source_revision_kind": {
             "title": "Source Revision Kind",
             "type": "string"
@@ -2193,9 +2216,11 @@
           "name",
           "version",
           "task_count",
+          "description",
           "license_expression",
           "source_revision_kind",
           "source_revision_value",
+          "source_published_at",
           "created_at",
           "manifest_digest",
           "manifest_format",
@@ -2544,6 +2569,17 @@
             "title": "Dataset Id",
             "type": "string"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "license_expression": {
             "title": "License Expression",
             "type": "string"
@@ -2555,6 +2591,18 @@
           "org": {
             "title": "Org",
             "type": "string"
+          },
+          "source_published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Published At"
           },
           "source_revision_kind": {
             "title": "Source Revision Kind",
@@ -2579,9 +2627,11 @@
           "name",
           "version",
           "task_count",
+          "description",
           "license_expression",
           "source_revision_kind",
           "source_revision_value",
+          "source_published_at",
           "created_at"
         ],
         "title": "DatasetRead",

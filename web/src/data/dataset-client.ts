@@ -130,6 +130,8 @@ export interface DatasetSummary {
   readonly taskCount: number;
   readonly licenseExpression: string | null;
   readonly sourceRevision: string | null;
+  readonly description: string | null;
+  readonly sourcePublishedAt: string | null;
   /** True when this row was synthesised from the task index, not published. */
   readonly derived: boolean;
 }
@@ -160,6 +162,8 @@ const datasetWireSchema = z.object({
   task_count: z.number().int().nonnegative(),
   license_expression: z.string().nullable(),
   source_revision_value: z.string().nullable(),
+  description: z.string().nullable(),
+  source_published_at: z.string().datetime({ offset: true }).nullable(),
 });
 
 const datasetPageWireSchema = z.object({
@@ -190,6 +194,8 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
     taskCount: wire.task_count,
     licenseExpression: wire.license_expression,
     sourceRevision: wire.source_revision_value,
+    description: wire.description,
+    sourcePublishedAt: wire.source_published_at,
     derived: false,
   };
 }
@@ -221,6 +227,8 @@ export async function fetchDatasets(
       taskCount: corpus.total,
       licenseExpression: null,
       sourceRevision: null,
+      description: null,
+      sourcePublishedAt: null,
       derived: true,
     },
   ];

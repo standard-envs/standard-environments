@@ -108,6 +108,8 @@ describe("fetchDatasets", () => {
               task_count: 480,
               license_expression: "CC-BY-4.0",
               source_revision_value: "abc1234",
+              description: "A benchmark of long-horizon agent tasks.",
+              source_published_at: "2026-06-18T21:09:53Z",
             },
           ],
           total: 1,
@@ -124,6 +126,8 @@ describe("fetchDatasets", () => {
         taskCount: 480,
         licenseExpression: "CC-BY-4.0",
         sourceRevision: "abc1234",
+        description: "A benchmark of long-horizon agent tasks.",
+        sourcePublishedAt: "2026-06-18T21:09:53Z",
         derived: false,
       },
     ]);
@@ -147,6 +151,8 @@ describe("fetchDatasets", () => {
         taskCount: 480,
         licenseExpression: null,
         sourceRevision: null,
+        description: null,
+        sourcePublishedAt: null,
         derived: true,
       },
     ]);

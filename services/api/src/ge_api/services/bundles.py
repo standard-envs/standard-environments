@@ -48,6 +48,7 @@ has to tell them apart. `passed` stays false until all five actually hold.
 from __future__ import annotations
 
 import hashlib
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -161,6 +162,11 @@ def collect_hashed_files(root: Path) -> list[Path]:
 #: this is purely a memory bound.
 _HASH_CHUNK_BYTES = 1024 * 1024
 
+_SEMANTIC_DOMAINS: tuple[tuple[str, str], ...] = (
+    ("private equity", "Private Equity"),
+    ("bioinformatics", "Bioinformatics"),
+)
+
 
 def _file_sha256(path: Path) -> str:
     hasher = hashlib.sha256()
@@ -265,7 +271,9 @@ class BundleMetadata:
         return f"{self.org}/{self.name}"
 
 
-def parse_bundle(root: Path) -> BundleMetadata:
+def parse_bundle(
+    root: Path, *, fallback_domain: str = "uncategorized"
+) -> BundleMetadata:
     """Read a bundle directory into promoted metadata.
 
     Tolerant by design past the point of `[task] name`: Harbor's own examples
@@ -310,11 +318,18 @@ def parse_bundle(root: Path) -> BundleMetadata:
         title=_first_str(task_table.get("title"), metadata.get("title")) or name,
         summary=_first_str(task_table.get("description"), metadata.get("description")),
         domain=_first_str(
-            metadata.get("domain"), metadata.get("category"), profile.get("domain")
+            metadata.get("domain"),
+            metadata.get("category"),
+            metadata.get("upstream_domain"),
+            profile.get("domain"),
         )
+        or _domain_from_description(task_table.get("description"))
+        or _first_str(fallback_domain)
         or "uncategorized",
         difficulty=_first_str(metadata.get("difficulty")),
-        tags=_string_list(metadata.get("tags"), task_table.get("keywords")),
+        tags=_semantic_tags(
+            _string_list(metadata.get("tags"), task_table.get("keywords"))
+        ),
         profile_version=_first_str(profile.get("profile_version")),
         # Harbor's examples use both spellings; read whichever is present rather
         # than picking a winner they have not picked themselves.
@@ -340,6 +355,17 @@ def _first_str(*candidates: Any) -> str | None:
     return None
 
 
+def _domain_from_description(value: Any) -> str | None:
+    """Read a converter's ``Domain / task-id: prompt`` description prefix."""
+    description = _first_str(value)
+    if description is None:
+        return None
+    domain, separator, remainder = description.partition(" / ")
+    if not separator or ":" not in remainder:
+        return None
+    return _first_str(domain)
+
+
 def _string_list(*candidates: Any) -> list[str]:
     """Union of the string lists given, order-preserving and deduplicated.
 
@@ -353,6 +379,95 @@ def _string_list(*candidates: Any) -> list[str]:
                 if isinstance(item, str) and item.strip():
                     seen.setdefault(item.strip(), None)
     return list(seen)
+
+
+def _semantic_tags(values: list[str]) -> list[str]:
+    tags = list(values)
+    if any("private-equity-commercial-due-diligence" in tag.casefold() for tag in tags):
+        tags.append("commercial-due-diligence")
+    return list(dict.fromkeys(tags))
+
+
+def _words(value: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[a-z0-9]+", value.casefold()))
+
+
+def _task_keywords(root: Path) -> set[str]:
+    try:
+        document = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return set()
+    task = document.get("task")
+    metadata = document.get("metadata")
+    task_table = task if isinstance(task, dict) else {}
+    metadata_table = metadata if isinstance(metadata, dict) else {}
+    return {
+        value.casefold()
+        for value in _string_list(
+            task_table.get("keywords"), metadata_table.get("tags")
+        )
+    }
+
+
+def infer_dataset_domain(
+    description: str | None,
+    task_roots: list[Path],
+    *,
+    fallback: str,
+) -> str:
+    """Choose a conservative semantic fallback for domain-less bundles."""
+    prose = " ".join(_words(description or ""))
+    for phrase, domain in _SEMANTIC_DOMAINS:
+        if " ".join(_words(phrase)) in prose:
+            return domain
+
+    keyword_sets = [_task_keywords(root) for root in task_roots]
+    if not keyword_sets or any(not values for values in keyword_sets):
+        return fallback
+    common = set.intersection(*keyword_sets)
+    keyword_domains = {
+        domain
+        for keyword in common
+        for phrase, domain in _SEMANTIC_DOMAINS
+        if set(_words(phrase)).issubset(_words(keyword))
+    }
+    if len(keyword_domains) == 1:
+        return keyword_domains.pop()
+    if len(keyword_domains) > 1:
+        return fallback
+    fallback_words = set(_words(fallback))
+    prose_words = set(_words(description or ""))
+    scored: list[tuple[int, str]] = []
+    for keyword in common:
+        words = tuple(word for word in _words(keyword) if word not in fallback_words)
+        if len(words) < 2 or not set(words).issubset(prose_words):
+            continue
+        scored.append((len(words), keyword))
+    if not scored:
+        return fallback
+    scored.sort(reverse=True)
+    if len(scored) > 1 and scored[0][0] == scored[1][0]:
+        return fallback
+    return " ".join(word.capitalize() for word in _words(scored[0][1]))
+
+
+def infer_dataset_summary(
+    name: str,
+    description: str | None,
+    task_roots: list[Path],
+    *,
+    fallback_domain: str,
+) -> str:
+    """Keep source prose or synthesize one bounded deterministic summary."""
+    if description is not None and description.strip():
+        return description.strip()
+    basename = name.rsplit("/", 1)[-1]
+    title = " ".join(word.capitalize() for word in _words(basename)) or name
+    domain = infer_dataset_domain(None, task_roots, fallback=fallback_domain)
+    domain_title = " ".join(word.capitalize() for word in _words(domain))
+    count = len(task_roots)
+    noun = "task" if count == 1 else "tasks"
+    return f"{title} is a {domain_title} benchmark containing {count} {noun}."
 
 
 def _app_slugs(environment: dict[str, Any], profile: dict[str, Any]) -> list[str]:
@@ -428,6 +543,7 @@ async def prepare_bundle(
     source_dir: Path,
     *,
     layered: bool = False,
+    fallback_domain: str = "uncategorized",
 ) -> PreparedBundle:
     """Parse, hash, and store a bundle -- everything before indexing.
 
@@ -443,7 +559,7 @@ async def prepare_bundle(
     can only be read by something that knows which is which -- so the choice
     belongs to the caller that also owns the store.
     """
-    metadata = parse_bundle(source_dir)
+    metadata = parse_bundle(source_dir, fallback_domain=fallback_domain)
     digest = harbor_content_digest(source_dir)
     # Deterministic re-pack, so identical content lands on one blob.
     stored = (

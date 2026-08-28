@@ -126,6 +126,8 @@ function datasetDetail(
     taskCount: 14,
     licenseExpression: "UNKNOWN",
     sourceRevision: "a45098c",
+    description: `${name} benchmark.`,
+    sourcePublishedAt: "2026-06-18T21:09:53Z",
     derived: false,
     provenance: {
       sourceUpstream: `urn:ge:harbor-dataset:${name}`,
@@ -260,6 +262,8 @@ describe("BenchmarkDetail", () => {
       taskCount: 480,
       licenseExpression: "CC-BY-4.0",
       sourceRevision: "abc1234",
+      description: "Long-horizon workplace-agent tasks.",
+      sourcePublishedAt: "2026-06-18T21:09:53Z",
       derived: false,
       provenance: {
         sourceUpstream: "https://example.invalid/apex",
@@ -485,6 +489,8 @@ describe("BenchmarkDetail slug", () => {
       taskCount: 14,
       licenseExpression: "UNKNOWN",
       sourceRevision: "a45098c",
+      description: "Agency benchmark.",
+      sourcePublishedAt: null,
       derived: false,
       provenance: {
         sourceUpstream: "urn:ge:harbor-dataset:gair/agencybench",

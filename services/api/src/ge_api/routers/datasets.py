@@ -52,9 +52,11 @@ def _summary(row: PublicationRow) -> DatasetRead:
         name=publication.name,
         version=publication.version,
         task_count=row.dataset.task_count,
+        description=row.dataset.description,
         license_expression=publication.license_expression,
         source_revision_kind=publication.source_revision_kind,
         source_revision_value=publication.source_revision_value,
+        source_published_at=publication.source_published_at,
         created_at=publication.created_at,
     )
 

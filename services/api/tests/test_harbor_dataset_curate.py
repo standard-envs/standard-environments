@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import time
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -162,6 +163,44 @@ def test_logical_dataset_can_select_a_nondefault_catalog_tasks_directory(
     ]
     assert all(
         task.bundle_path.startswith("tasks/") for task in envelope.manifest.tasks
+    )
+
+
+def test_curator_synthesizes_description_from_task_metadata_when_missing(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"world\n")
+    manifest = source / "tasks/dataset.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'description = "Strict Harbor fixture dataset."\n', ""
+        )
+    )
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.dataset.description == (
+        "Strict Harbor is a Fixture benchmark containing 2 tasks."
+    )
+
+
+def test_curator_records_resolved_source_publication_metadata(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        source_upstream="https://huggingface.co/datasets/example/strict-harbor",
+        source_published_at=datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC),
+    )
+
+    assert envelope.manifest.provenance.upstream == (
+        "https://huggingface.co/datasets/example/strict-harbor"
+    )
+    assert envelope.manifest.provenance.source_published_at == datetime(
+        2026, 6, 18, 21, 9, 53, tzinfo=UTC
     )
 
 
@@ -386,7 +425,8 @@ async def test_the_curated_envelope_passes_the_importer_s_own_preflight(
         source, tasks=("zulu", "alpha"), shared_payload=b"shared world\n"
     )
 
-    envelope = curate_dataset(source, out)
+    published_at = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+    envelope = curate_dataset(source, out, source_published_at=published_at)
 
     importer = HarborDatasetImporter(
         principal=Principal(
@@ -405,6 +445,20 @@ async def test_the_curated_envelope_passes_the_importer_s_own_preflight(
     assert report.status == "dry_run_valid"
     assert report.diagnostics == ()
     assert report.task_total == 2
+    assert envelope.manifest.provenance.source_published_at == published_at
+
+
+def test_dateless_curation_omits_source_publication_date_from_manifest(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    curate_dataset(source, out)
+
+    document = json.loads((out / "harbor-dataset-manifest.v1.json").read_bytes())
+    assert "source_published_at" not in document["provenance"]
 
 
 def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(

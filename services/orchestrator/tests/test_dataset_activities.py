@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
@@ -86,7 +86,11 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     context = SimpleNamespace(
         source_root=tmp_path,
         source_tasks_path=PurePosixPath("."),
-        definition=SimpleNamespace(task_count=0),
+        definition=SimpleNamespace(
+            task_count=0,
+            source_id="ArtificialAnalysis/AA-Briefcase-Lite",
+            source_revision="a" * 40,
+        ),
     )
     activities = DatasetActivities()
     updates: list[tuple[bool, dict[str, object]]] = []
@@ -106,6 +110,18 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
     monkeypatch.setattr(activities, "_update", record_update)
 
+    published_at = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+
+    async def resolve_metadata(source_id: str, revision: str):
+        assert source_id == "ArtificialAnalysis/AA-Briefcase-Lite"
+        assert revision == "a" * 40
+        return SimpleNamespace(published_at=published_at)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_metadata,
+    )
+
     assert (
         await activities.prepare(
             DatasetWorkflowInput(run_id="run", definition_id="definition")
@@ -114,6 +130,7 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     )
     assert updates[0][0] is True
     assert updates[0][1]["status"] == "running"
+    assert updates[0][1]["source_published_at"] == published_at
 
 
 async def test_curate_rechecks_checkout_before_reusing_a_complete_envelope(
@@ -196,6 +213,8 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         source_root=tmp_path / "catalog",
         source_tasks_path=PurePosixPath("tasks"),
         envelope_root=final_root,
+        definition=SimpleNamespace(source_id="example/dataset"),
+        run=SimpleNamespace(source_published_at=None),
     )
     activities = DatasetActivities()
     output_roots: list[Path] = []
@@ -207,8 +226,16 @@ async def test_curate_retries_after_a_transient_partial_attempt(
     async def record_update(run_id: str, **values: object) -> None:
         updates.append(values)
 
-    def fail_then_succeed(source_root, out_root, *, source_tasks_path):
-        del source_root, source_tasks_path
+    def fail_then_succeed(
+        source_root,
+        out_root,
+        *,
+        source_tasks_path,
+        source_upstream,
+        source_published_at,
+    ):
+        del source_root, source_tasks_path, source_published_at
+        assert source_upstream == "https://huggingface.co/datasets/example/dataset"
         output = Path(out_root)
         output_roots.append(output)
         output.mkdir(parents=True)

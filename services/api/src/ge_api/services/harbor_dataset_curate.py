@@ -50,13 +50,19 @@ import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import rfc8785
 from pydantic import ValidationError
 
-from ge_api.services.bundles import BundleError, harbor_content_digest, parse_bundle
+from ge_api.services.bundles import (
+    BundleError,
+    harbor_content_digest,
+    infer_dataset_summary,
+    parse_bundle,
+)
 
 # The private names below are imported rather than reimplemented on purpose.
 # Every one of them is an algorithm the importer re-derives and compares against
@@ -943,6 +949,8 @@ def curate_dataset(
     limits: ImportLimits | None = None,
     limit: int | None = None,
     source_tasks_path: PurePosixPath = DEFAULT_SOURCE_TASKS_PATH,
+    source_upstream: str | None = None,
+    source_published_at: datetime | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a V1 canonical envelope.
 
@@ -1037,6 +1045,17 @@ def curate_dataset(
         raise
     store.close(strict=True)
     failures.sort(key=lambda failure: failure.source_task_id)
+    if dataset.description is None or not dataset.description.strip():
+        dataset = dataset.model_copy(
+            update={
+                "description": infer_dataset_summary(
+                    dataset.name,
+                    dataset.description,
+                    [root / task.bundle_path for task in tasks],
+                    fallback_domain=dataset.name.partition("/")[0],
+                )
+            }
+        )
     # Exactly the digests the emitted manifest names, computed the way the
     # importer computes its own coverage set. Anything outside it belongs to a
     # member that did not convert.
@@ -1076,10 +1095,11 @@ def curate_dataset(
             harbor=HarborRecord(version=SUPPORTED_HARBOR_VERSION, source_commit=None),
             objects=sorted(store.records.values(), key=lambda item: item.digest),
             provenance=ProvenanceRecord(
-                upstream=f"urn:ge:harbor-dataset:{dataset.name}",
+                upstream=(source_upstream or f"urn:ge:harbor-dataset:{dataset.name}"),
                 license_expression="UNKNOWN",
                 license_source=None,
                 source_digest=f"sha256:{dataset.source_revision.value}",
+                source_published_at=source_published_at,
                 notices=[],
             ),
             tasks=tasks,
@@ -1088,7 +1108,12 @@ def curate_dataset(
         raise CurationRefused("manifest_schema_invalid", str(exc)) from exc
     with _refusals(MANIFEST_NAME):
         _validate_manifest(manifest, limits)
-    manifest_digest = write_manifest(root, manifest.model_dump(mode="json"))
+    manifest_document = manifest.model_dump(mode="json")
+    if manifest.provenance.source_published_at is None:
+        # Dateless V1 manifests stay byte-compatible with pre-field envelopes;
+        # a real date remains part of the canonical document and its digest.
+        manifest_document["provenance"].pop("source_published_at")
+    manifest_digest = write_manifest(root, manifest_document)
 
     unique_bytes = sum(store.blobs.values())
     return CuratedEnvelope(

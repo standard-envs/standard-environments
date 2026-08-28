@@ -27,6 +27,8 @@ const APEX_AGENTS: DatasetSummary = {
   taskCount: 480,
   licenseExpression: "CC-BY-4.0",
   sourceRevision: "abc1234",
+  description: "Long-horizon tasks for autonomous workplace agents.",
+  sourcePublishedAt: "2026-06-18T21:09:53Z",
   derived: false,
 };
 
@@ -38,6 +40,8 @@ const AGENCY_BENCH: DatasetSummary = {
   taskCount: 14,
   licenseExpression: "CC-BY-4.0",
   sourceRevision: "def5678",
+  description: "Backend, code, MCP, and research agency tasks.",
+  sourcePublishedAt: null,
   derived: false,
 };
 
@@ -49,6 +53,8 @@ const DERIVED: DatasetSummary = {
   taskCount: 480,
   licenseExpression: null,
   sourceRevision: null,
+  description: null,
+  sourcePublishedAt: null,
   derived: true,
 };
 
@@ -133,6 +139,8 @@ describe("BenchmarksPage", () => {
         taskCount: 14,
         licenseExpression: "UNKNOWN",
         sourceRevision: "a45098c",
+        description: "Agency benchmark.",
+        sourcePublishedAt: null,
         derived: false,
       },
     ]);
@@ -144,12 +152,19 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByText("gair/gair/agencybench")).not.toBeInTheDocument();
   });
 
-  it("shows a muted placeholder when the wire schema has no description", async () => {
+  it("shows the publication date immediately above the description", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
 
     renderPage();
 
-    expect(await screen.findByText("No description yet.")).toBeInTheDocument();
+    const description = await screen.findByText(
+      "Long-horizon tasks for autonomous workplace agents.",
+    );
+    expect(screen.getByText("Published Jun 18, 2026")).toBeInTheDocument();
+    expect(
+      screen.getByText("Published Jun 18, 2026").compareDocumentPosition(description) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("names the gap when the benchmark row is derived from the task index", async () => {
