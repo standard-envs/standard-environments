@@ -25,11 +25,6 @@ from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetTask,
     ImportAttempt,
 )
-from ge_api.db.tables.cli_job_imports import (
-    CLI_TASK_RUN,
-    CLI_TRIAL_ANALYSIS,
-    CliJobImport,
-)
 from ge_api.db.tables.catalog import (
     CatalogApp,
     CatalogAppCredential,
@@ -42,6 +37,11 @@ from ge_api.db.tables.catalog import (
     McpIntake,
     RegistryComponent,
     TaskEnvironmentImage,
+)
+from ge_api.db.tables.cli_job_imports import (
+    CLI_TASK_RUN,
+    CLI_TRIAL_ANALYSIS,
+    CliJobImport,
 )
 from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.dataset_pipelines import (
