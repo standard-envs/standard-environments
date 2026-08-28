@@ -10,7 +10,10 @@
 @import "@heroui/styles/utilities";
 @import "@heroui/styles/variants";
 @import "@heroui/styles/components/button.css";
+@import "@heroui/styles/components/accordion.css";
 @import "@heroui/styles/components/card.css";
 @import "@heroui/styles/components/chip.css";
+@import "@heroui/styles/components/empty-state.css";
 @import "@heroui/styles/components/separator.css";
 @import "@heroui/styles/components/surface.css";
+@import "@heroui/styles/components/tabs.css";

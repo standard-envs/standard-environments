@@ -1,93 +1,236 @@
 "use client";
 
-import { Button, Card, Chip, Separator, Surface } from "@heroui/react";
+import { Accordion, Button, Card, Chip, EmptyState, Surface, Tabs } from "@heroui/react";
+import {
+  Activity,
+  Archive,
+  ArrowUpRight,
+  Box,
+  CheckCircle2,
+  ChevronDown,
+  CircleDollarSign,
+  Clock3,
+  Download,
+  FileCode2,
+  Files,
+  FolderTree,
+  Gauge,
+  Layers3,
+  Play,
+  Search,
+  ServerCog,
+  ShieldCheck,
+  Sparkles,
+  TerminalSquare,
+  XCircle,
+} from "lucide-react";
 import Link from "next/link";
-import { useMemo } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
 
 import type { TaskInspectorViewProps } from "@/app/(app)/tasks/[id]/inspect/task-inspector";
 import { FileTree } from "@/components/file-tree";
 import { UnavailablePanel } from "@/components/unavailable-panel";
-import type { TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
+import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { readTaskToml } from "@/lib/task-toml";
-import { formatDuration, formatUsd } from "@/lib/utils";
+import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
 
 import styles from "./hero-task-inspector-view.module.css";
 
 export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: TaskInspectorViewProps) {
+  const router = useRouter();
+  const taskToml = useMemo(() => readTaskToml(task.taskToml), [task.taskToml]);
+  const fileCount = manifest.data?.filter((entry) => !entry.directory).length;
+
   return (
-    <div className={styles.root} data-ui-lab="heroui">
-      <Surface className={styles.toolbar} variant="secondary">
-        <span className={styles.muted}>{task.org}</span><span className={styles.muted}>/</span>
-        <code className={styles.name}>{task.name}</code><span className={styles.muted}>v{task.version}</span>
-        <Chip color={task.state === "accepted" ? "success" : "warning"} size="sm"><Chip.Label>{task.state}</Chip.Label></Chip>
-        <Chip size="sm" variant="soft"><Chip.Label>{task.domain}</Chip.Label></Chip>
-        <Chip size="sm" variant="tertiary" title={task.digest}><Chip.Label>{task.digest.slice(0, 13)}…</Chip.Label></Chip>
-        <span className={styles.grow} />
-        <Link href={`/tasks/${task.id}`}><Button variant="ghost" size="sm">Open in workbench</Button></Link>
-        {capabilities.canWrite ? (
-          <Link href={`/tasks/${task.id}`} title="Launch this task from the workbench"><Button variant="primary" size="sm">▶ Run</Button></Link>
-        ) : (
-          <span title="Read-only identity — launching a run needs an authoring identity"><Button isDisabled variant="primary" size="sm">▶ Run</Button></span>
-        )}
-      </Surface>
-      <div className={styles.split}>
-        <div className={styles.pane}><Instruction task={task} /><Environment task={task} /></div>
-        <Separator orientation="vertical" className={styles.divider} />
-        <div className={styles.pane}>
-          <Section title="Files" meta="from the manifest">
-            {manifest.isPending ? <Muted>loading…</Muted> : manifest.data ? <FileTree entries={manifest.data} /> : (
-              <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>
-                Every file in the bundle with its size, mode, and digest would appear here, read from the layer manifest without downloading anything.
-              </UnavailablePanel>
-            )}
-          </Section>
-          <Bundle task={task} /><Criteria task={task} /><Gate task={task} />
-          <Section title="Runs" meta={runs.data ? `${runs.data.items.length} recorded` : "…"}>
-            {runs.error ? <p role="alert" className={`${styles.pad} ${styles.danger}`}>{runs.error.message}</p> : runs.data ? <Runs runs={runs.data} /> : <Muted>loading…</Muted>}
-          </Section>
+    <main className={styles.root} data-ui-lab="heroui">
+      <header className={styles.hero}>
+        <div className={styles.heroGlow} aria-hidden="true" />
+        <div className={styles.heroGrid} aria-hidden="true" />
+        <div className={styles.heroTopline}>
+          <div className={styles.eyebrow}>
+            <span className={styles.liveDot} /> Published task intelligence
+            <span className={styles.eyebrowDivider} /> live bundle
+          </div>
+          <div className={styles.actions}>
+            <Button variant="secondary" size="sm" onPress={() => router.push(`/tasks/${task.id}`)}>
+              Open workbench <ArrowUpRight size={14} />
+            </Button>
+            <Button variant="primary" size="sm" isDisabled={!capabilities.canWrite} onPress={() => router.push(`/tasks/${task.id}`)} aria-label="Run task">
+              <Play size={13} fill="currentColor" /> Run task
+            </Button>
+          </div>
         </div>
-      </div>
+
+        <div className={styles.heroBody}>
+          <div className={styles.identity}>
+            <div className={styles.slugline}><span>{task.org}</span><span>/</span><strong>{task.name}</strong></div>
+            <h1>{task.title}</h1>
+            <div className={styles.heroChips}>
+              <Chip color={task.state === "accepted" ? "success" : "warning"} size="sm"><Chip.Label>{task.state}</Chip.Label></Chip>
+              <Chip color="accent" variant="soft" size="sm"><Chip.Label>{task.provenance.replaceAll("_", " ")}</Chip.Label></Chip>
+              {task.tags.slice(0, 4).map((tag) => <Chip key={tag} variant="tertiary" size="sm"><Chip.Label>{tag}</Chip.Label></Chip>)}
+              {task.tags.length > 4 ? <Chip variant="tertiary" size="sm"><Chip.Label>+{task.tags.length - 4}</Chip.Label></Chip> : null}
+            </div>
+          </div>
+          <div className={styles.signalGrid}>
+            <Signal icon={<Box size={15} />} label="Domain" value={task.domain} />
+            <Signal icon={<Layers3 size={15} />} label="Version" value={`v${task.version}`} />
+            <Signal icon={<Files size={15} />} label="Bundle" value={fileCount === undefined ? "…" : `${fileCount} files`} />
+            <Signal icon={<Activity size={15} />} label="Runs" value={runs.data ? String(runs.data.items.length) : "…"} />
+          </div>
+        </div>
+        <div className={styles.digestRail}><span>CONTENT ADDRESS</span><code>{task.digest}</code><span className={styles.digestPulse} aria-hidden="true" /></div>
+      </header>
+
+      <Tabs className={styles.tabs} defaultSelectedKey="overview" variant="secondary">
+        <Tabs.ListContainer className={styles.tabBar}>
+          <Tabs.List aria-label="Task inspector sections" className={styles.tabList}>
+            <Tabs.Tab id="overview"><Sparkles size={15} /> Overview <Tabs.Indicator /></Tabs.Tab>
+            <Tabs.Tab id="files"><FolderTree size={15} /> Files <TabCount>{fileCount}</TabCount><Tabs.Indicator /></Tabs.Tab>
+            <Tabs.Tab id="evaluation"><ShieldCheck size={15} /> Evaluation <TabCount>{task.criteria.criteria.length}</TabCount><Tabs.Indicator /></Tabs.Tab>
+            <Tabs.Tab id="runs"><Activity size={15} /> Runs <TabCount>{runs.data?.items.length}</TabCount><Tabs.Indicator /></Tabs.Tab>
+          </Tabs.List>
+        </Tabs.ListContainer>
+        <Tabs.Panel id="overview" className={styles.panel}><Overview task={task} environment={taskToml.environment} mcpServers={taskToml.mcpServers} /></Tabs.Panel>
+        <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace task={task} manifest={manifest} /></Tabs.Panel>
+        <Tabs.Panel id="evaluation" className={styles.panel}><EvaluationWorkspace task={task} /></Tabs.Panel>
+        <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} /></Tabs.Panel>
+      </Tabs>
+    </main>
+  );
+}
+
+function Signal({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+  return <div className={styles.signal}><span className={styles.signalIcon}>{icon}</span><span><small>{label}</small><strong>{value}</strong></span></div>;
+}
+
+function TabCount({ children }: { children: React.ReactNode }) {
+  return children === undefined ? null : <span className={styles.tabCount}>{children}</span>;
+}
+
+function Overview({ task, environment, mcpServers }: { task: TaskInspection; environment: ReturnType<typeof readTaskToml>["environment"]; mcpServers: ReturnType<typeof readTaskToml>["mcpServers"] }) {
+  return (
+    <div className={styles.overviewGrid}>
+      <section className={styles.instructionColumn}>
+        <SectionIntro number="01" eyebrow="Primary brief" title="What the agent must accomplish" description="The canonical instruction shipped inside this task bundle." />
+        <Card className={styles.instructionCard} variant="secondary">
+          <Card.Header className={styles.cardHeader}><div><FileCode2 size={17} /><Card.Title>instruction.md</Card.Title></div><Chip color="accent" variant="soft" size="sm"><Chip.Label>source of truth</Chip.Label></Chip></Card.Header>
+          <Card.Content className={styles.instructionContent}>{task.instruction ? <pre>{task.instruction}</pre> : <EmptyCopy icon={<FileCode2 />} title="No instruction text" body="This bundle does not carry an instruction.md body." />}</Card.Content>
+        </Card>
+      </section>
+
+      <aside className={styles.contextRail}>
+        <Card className={styles.runtimeCard} variant="secondary">
+          <Card.Header className={styles.railHeader}><div><TerminalSquare size={17} /><Card.Title>Runtime profile</Card.Title></div><span className={styles.online}>configured</span></Card.Header>
+          <Card.Content><dl className={styles.factList}>
+            <Fact label="Container image" value={environment.dockerImage ?? "—"} />
+            <Fact label="Network" value={environment.networkMode ?? "—"} />
+            <Fact label="Compute" value={`${environment.cpus ?? "—"} CPU · ${environment.memoryMb ?? "—"} MB`} />
+            <Fact label="Storage" value={environment.storageMb ? `${environment.storageMb} MB` : "—"} />
+            <Fact label="Applications" value={task.appSlugs.length ? `${task.appSlugs.length} connected` : "None"} />
+          </dl></Card.Content>
+        </Card>
+
+        <Accordion className={styles.accordion} variant="surface">
+          <Accordion.Item id="mcp">
+            <Accordion.Heading><Accordion.Trigger><span className={styles.accordionTitle}><ServerCog size={17} /> MCP servers <b>{mcpServers.length}</b></span><Accordion.Indicator><ChevronDown size={16} /></Accordion.Indicator></Accordion.Trigger></Accordion.Heading>
+            <Accordion.Panel><Accordion.Body>
+              {mcpServers.length ? <div className={styles.serverList}>{mcpServers.map((server) => (
+                <div key={server.name} className={styles.serverRow}><span className={styles.serverMark} /><span><strong>{server.name}</strong><code>{[server.command, ...server.args].filter(Boolean).join(" ")}</code></span><Chip size="sm" variant="tertiary"><Chip.Label>{server.transport ?? "—"}</Chip.Label></Chip></div>
+              ))}</div> : <p className={styles.mutedCopy}>This task declares no MCP servers.</p>}
+            </Accordion.Body></Accordion.Panel>
+          </Accordion.Item>
+          <Accordion.Item id="toml">
+            <Accordion.Heading><Accordion.Trigger><span className={styles.accordionTitle}><FileCode2 size={17} /> task.toml source</span><Accordion.Indicator><ChevronDown size={16} /></Accordion.Indicator></Accordion.Trigger></Accordion.Heading>
+            <Accordion.Panel><Accordion.Body><pre className={styles.toml}>{task.taskToml}</pre></Accordion.Body></Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
+
+        <Surface className={styles.bundleStrip} variant="tertiary"><Archive size={17} /><div><small>Archive object</small><strong>{task.archiveDigest ? "Stored and addressable" : "Index only"}</strong></div>{task.bundleUrl ? <a href={task.bundleUrl} aria-label="Download task bundle"><Download size={16} /></a> : null}</Surface>
+      </aside>
     </div>
   );
 }
 
-function Section({ title, meta, children }: { title: string; meta: string; children: React.ReactNode }) {
-  return <section><Surface className={styles.sectionHeader} variant="secondary"><h2>{title}</h2><span>{meta}</span></Surface>{children}</section>;
+function Fact({ label, value }: { label: string; value: string }) { return <div><dt>{label}</dt><dd>{value}</dd></div>; }
+
+function SectionIntro({ number, eyebrow, title, description }: { number: string; eyebrow: string; title: string; description: string }) {
+  return <div className={styles.sectionIntro}><span className={styles.sectionNumber}>{number}</span><div><small>{eyebrow}</small><h2>{title}</h2><p>{description}</p></div></div>;
 }
 
-function Muted({ children }: { children: React.ReactNode }) { return <p className={`${styles.pad} ${styles.muted}`}>{children}</p>; }
-
-function Instruction({ task }: { task: TaskInspection }) {
-  return <Section title="Instruction" meta="instruction.md"><div className={styles.pad}><p className={styles.subtitle}>{task.title}</p>{task.instruction ? <Card className={styles.instruction} variant="secondary"><Card.Content><pre>{task.instruction}</pre></Card.Content></Card> : <Muted>This task carries no instruction text.</Muted>}{task.tags.length ? <div className={styles.chips}>{task.tags.map((tag) => <Chip key={tag} size="sm" variant="soft"><Chip.Label>{tag}</Chip.Label></Chip>)}</div> : null}</div></Section>;
+function FilesWorkspace({ task, manifest }: Pick<TaskInspectorViewProps, "task" | "manifest">) {
+  const [query, setQuery] = useState("");
+  const normalized = query.trim().toLowerCase();
+  const matches = normalized && manifest.data ? manifest.data.filter((entry) => entry.path.toLowerCase().includes(normalized)) : [];
+  const files = manifest.data?.filter((entry) => !entry.directory) ?? [];
+  const bytes = files.reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0);
+  return (
+    <div className={styles.workspace}>
+      <div className={styles.workspaceHead}><SectionIntro number="02" eyebrow="Bundle anatomy" title="Explore every artifact" description="Manifest-backed browsing without downloading the archive." /><div className={styles.fileStats}><Metric label="Files" value={String(files.length)} /><Metric label="Total size" value={formatBytes(bytes)} /><Metric label="Directories" value={String((manifest.data?.length ?? 0) - files.length)} /></div></div>
+      <Card className={styles.explorer} variant="secondary">
+        <Card.Header className={styles.explorerToolbar}><div className={styles.searchBox}><Search size={16} /><input aria-label="Search bundle files" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search paths, extensions, or directories…" /></div><Chip color="accent" variant="soft" size="sm"><Chip.Label>manifest verified</Chip.Label></Chip></Card.Header>
+        <Card.Content className={styles.explorerBody}>{manifest.isPending ? <ExplorerLoading /> : manifest.data ? (normalized ? <SearchResults entries={matches} query={query} /> : <FileTree entries={manifest.data} />) : <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>The bundle manifest endpoint is unavailable. File paths, sizes, modes, and digests would appear here without downloading the archive.</UnavailablePanel>}</Card.Content>
+      </Card>
+    </div>
+  );
 }
 
-function Environment({ task }: { task: TaskInspection }) {
-  const { environment, mcpServers } = useMemo(() => readTaskToml(task.taskToml), [task.taskToml]);
-  return <Section title="Environment" meta="task.toml"><Facts rows={[["image", environment.dockerImage ?? "—"], ["network", environment.networkMode ?? "—"], ["resources", `${environment.cpus ?? "—"} cpu · ${environment.memoryMb ?? "—"} MB${environment.storageMb ? ` · ${environment.storageMb} MB disk` : ""}`], ["apps", task.appSlugs.length ? task.appSlugs.join(", ") : "—"]]} /><div className={styles.pad}><h3 className={styles.kicker}>MCP servers</h3>{mcpServers.length ? <table className={styles.table}><tbody>{mcpServers.map((server) => <tr key={server.name}><th>{server.name}</th><td>{server.transport ?? "—"}</td><td>{[server.command, ...server.args].filter(Boolean).join(" ")}</td></tr>)}</tbody></table> : <Muted>This task declares none.</Muted>}<details className={styles.source}><summary>task.toml source</summary><pre>{task.taskToml}</pre></details></div></Section>;
+function SearchResults({ entries, query }: { entries: readonly ManifestEntry[]; query: string }) {
+  if (!entries.length) return <EmptyCopy icon={<Search />} title={`No files match “${query}”`} body="Try a shorter filename, extension, or directory name." />;
+  return <table className={styles.nativeTable}><thead><tr><th>Path</th><th>Mode</th><th>Size</th><th>Digest</th></tr></thead><tbody>{entries.map((entry) => <tr key={entry.path}><td><span className={entry.directory ? styles.folderGlyph : styles.fileGlyph}>{entry.directory ? "◆" : "◇"}</span><code>{entry.path}{entry.directory ? "/" : ""}</code></td><td>{entry.mode ?? "—"}</td><td>{entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</td><td title={entry.digest ?? undefined}>{entry.digest ? `${entry.digest.slice(0, 16)}…` : "—"}</td></tr>)}</tbody></table>;
 }
 
-function Facts({ rows }: { rows: readonly (readonly [string, React.ReactNode])[] }) { return <dl className={styles.facts}>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>; }
+function ExplorerLoading() { return <div className={styles.loadingRows}>{[0, 1, 2, 3, 4].map((row) => <span key={row} style={{ width: `${88 - row * 7}%` }} />)}</div>; }
 
-function Bundle({ task }: { task: TaskInspection }) {
-  return <Section title="Bundle" meta="object storage"><Facts rows={[["content digest", task.digest], ["storage address", task.archiveDigest ?? "—"], ["archive", task.bundleUrl ? <a key="download" href={task.bundleUrl} className={styles.link}>download bundle</a> : "not stored — the row is indexed with no archive"]]} /></Section>;
+function EvaluationWorkspace({ task }: { task: TaskInspection }) {
+  const gate = task.gate;
+  return (
+    <div className={styles.workspace}>
+      <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and weighted success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{task.criteria.aggregation.replaceAll("_", " ")}</Chip.Label></Chip></div>
+      <div className={styles.evaluationGrid}>
+        <Card className={styles.gateCard} variant="secondary"><Card.Content><div className={styles.gateHero}><span className={gate?.passed ? styles.gateIconOk : gate ? styles.gateIconWarn : styles.gateIconIdle}>{gate?.passed ? <CheckCircle2 /> : gate ? <XCircle /> : <Gauge />}</span><div><small>VALIDITY GATE</small><h2>{gate?.outcome.replaceAll("_", " ") ?? "Awaiting first check"}</h2><p>{gate ? "The bundle has recorded verifier output." : "No verifier run is attached to this task version yet."}</p></div></div><div className={styles.gateMetrics}><Metric label="No-op reward" value={gate?.nopReward === null || gate?.nopReward === undefined ? "not run" : String(gate.nopReward)} /><Metric label="Oracle reward" value={gate?.oracleReward === null || gate?.oracleReward === undefined ? "not run" : String(gate.oracleReward)} /><Metric label="Schema" value={gate ? (gate.schemaValid ? "valid" : "invalid") : "—"} /><Metric label="Canary" value={gate ? (gate.canaryPresent ? "present" : "absent") : "—"} /></div></Card.Content></Card>
+        <Surface className={styles.qualityRail} variant="tertiary"><ShieldCheck size={18} /><div><small>QUALITY CHECK</small><strong>{gate ? (gate.qualityCheckPassed ? "Passed" : "Not passed") : "Not recorded"}</strong><span>{gate?.checkedAt ?? "No check timestamp"}</span></div></Surface>
+      </div>
+      <section className={styles.criteriaSection}>
+        <div className={styles.criteriaHeading}><div><small>WEIGHTED RUBRIC</small><h3>{task.criteria.criteria.length} success criteria</h3></div><span>Weight</span></div>
+        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterion.id} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div><div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div></div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose a weighted evaluation rubric." />}
+      </section>
+    </div>
+  );
 }
 
-function Criteria({ task }: { task: TaskInspection }) {
-  return <Section title="Criteria" meta={`${task.criteria.criteria.length} · ${task.criteria.aggregation}`}>{task.criteria.criteria.length ? <div className={styles.rows}>{task.criteria.criteria.map((criterion) => <div key={criterion.id} className={styles.row}><div className={styles.chips}><Chip size="sm" color={criterion.kind === "judge" ? "accent" : "default"}><Chip.Label>{criterion.kind}</Chip.Label></Chip><span className={styles.muted}>weight {criterion.weight}{criterion.dimension ? ` · ${criterion.dimension}` : ""}</span></div><p className={styles.subtitle}>{criterion.statement}</p></div>)}</div> : <Muted>No criteria are projected for this task.</Muted>}</Section>;
+function Metric({ label, value }: { label: string; value: string }) { return <div className={styles.metric}><small>{label}</small><strong>{value}</strong></div>; }
+
+function RunsWorkspace({ runs }: Pick<TaskInspectorViewProps, "runs">) {
+  if (runs.error) return <div className={styles.workspace}><EmptyCopy icon={<XCircle />} title="Runs unavailable" body={runs.error.message} /></div>;
+  if (!runs.data) return <div className={styles.workspace}><ExplorerLoading /></div>;
+  const totalCost = runs.data.items.reduce((sum, run) => sum + (run.costUsd ?? 0), 0);
+  const durations = runs.data.items.filter((run) => run.durationMs !== null).map((run) => run.durationMs as number);
+  const meanDuration = durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
+  return <div className={styles.workspace}><div className={styles.workspaceHead}><SectionIntro number="04" eyebrow="Observed execution" title="Compare every visible run" description="Agent, model, outcome, latency, and cost aligned for rapid trace selection." /><div className={styles.fileStats}><Metric label="Visible runs" value={String(runs.data.items.length)} /><Metric label="Mean duration" value={meanDuration === null ? "—" : formatDuration(meanDuration)} /><Metric label="Recorded cost" value={formatUsd(totalCost)} /></div></div><Spread runs={runs.data.items} />{runs.data.items.length ? <RunsTable runs={runs.data} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div>;
 }
 
-function Gate({ task }: { task: TaskInspection }) {
-  return <Section title="Validity gate" meta={task.gate?.outcome ?? "not run"}>{task.gate ? <Facts rows={[["outcome", task.gate.outcome], ["nop reward", task.gate.nopReward ?? "not run"], ["oracle reward", task.gate.oracleReward ?? "not run"], ["canary", task.gate.canaryPresent ? "present" : "absent"], ["schema", task.gate.schemaValid ? "valid" : "invalid"], ["quality", task.gate.qualityCheckPassed ? "passed" : "not passed"], ["checked", task.gate.checkedAt ?? "—"]]} /> : <Muted>The validity gate has not run against this version.</Muted>}</Section>;
-}
-
-function Runs({ runs }: { runs: TaskRuns }) {
-  if (!runs.items.length) return <div className={styles.pad}><Muted>No runs are visible for this task.</Muted><p className={styles.muted}>Every run you are allowed to see would be listed here. <Link href="/runs" className={styles.link}>All runs</Link> shows them across every task.</p></div>;
-  return <div className={styles.runBox}><Spread runs={runs.items} /><table className={styles.table}><thead><tr><th>Reward</th><th>Agent / model</th><th>Trace</th><th>Cost</th></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><th><Link href={run.href} className={styles.link}>{run.reward === null ? "—" : run.reward.toFixed(2)}</Link></th><td><span className={styles.agent}>{run.agent}</span><span className={styles.runMeta}>{run.model ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} tool calls` : ""}{run.durationMs !== null ? ` · ${formatDuration(run.durationMs)}` : ""}</span></td><td><div className={styles.chips}>{run.exceptionType ? <Chip size="sm" color="warning"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}<Chip size="sm" variant="soft"><Chip.Label>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip.Label></Chip></div></td><td>{run.costUsd === null ? "—" : formatUsd(run.costUsd)}</td></tr>)}</tbody></table></div>;
+function RunsTable({ runs }: { runs: TaskRuns }) {
+  return <Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Trace state</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={rewardClass(run.reward)}>{run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{run.model ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><div className={styles.traceChips}>{run.exceptionType ? <Chip color="warning" size="sm"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}<Chip variant="tertiary" size="sm"><Chip.Label>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip.Label></Chip></div></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {run.costUsd === null ? "—" : formatUsd(run.costUsd)}</td><td><Link href={run.href} aria-label={`Open ${run.agent} run`}><ArrowUpRight size={16} /></Link></td></tr>)}</tbody></table></Card.Content></Card>;
 }
 
 function Spread({ runs }: { runs: readonly TaskRun[] }) {
-  const scored = runs.filter((run) => run.reward !== null); if (scored.length < 2) return null;
-  const passed = scored.filter((run) => (run.reward as number) >= 1).length; const partial = scored.filter((run) => (run.reward as number) > 0 && (run.reward as number) < 1).length;
-  const label = passed === scored.length ? "all agents passed" : passed === 0 && partial === 0 ? "all agents failed" : "agents split";
-  return <Chip className={styles.spread} size="sm" color={passed === scored.length ? "success" : passed === 0 && partial === 0 ? "danger" : "accent"}><Chip.Label>{label}</Chip.Label></Chip>;
+  const scored = runs.filter((run) => run.reward !== null);
+  if (scored.length < 2) return null;
+  const passed = scored.filter((run) => (run.reward as number) >= 1).length;
+  const partial = scored.filter((run) => (run.reward as number) > 0 && (run.reward as number) < 1).length;
+  const label = passed === scored.length ? "All agents passed" : passed === 0 && partial === 0 ? "All agents failed" : "Agents split";
+  return <Surface className={styles.spread} variant="tertiary"><Sparkles size={15} /><strong>{label}</strong><span>{scored.length} scored executions</span></Surface>;
+}
+
+function rewardClass(reward: number | null): string {
+  if (reward === null) return styles.rewardVoid;
+  if (reward >= 1) return styles.rewardOk;
+  if (reward > 0) return styles.rewardPartial;
+  return styles.rewardFail;
+}
+
+function EmptyCopy({ icon, title, body, action }: { icon: React.ReactNode; title: string; body: string; action?: React.ReactNode }) {
+  return <EmptyState className={styles.empty}><span>{icon}</span><h3>{title}</h3><p>{body}</p>{action ? <div className={styles.emptyAction}>{action}</div> : null}</EmptyState>;
 }
