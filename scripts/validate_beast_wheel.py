@@ -215,6 +215,7 @@ def _archive_check(wheel: Path) -> tuple[Check, str | None]:
 def _offline_probe(
     wheel: Path,
     *,
+    install_timeout: float,
     live_agy_model: str | None,
     live_agy_effort: str | None,
     live_agy_timeout: float,
@@ -236,11 +237,16 @@ def _offline_probe(
                 ],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=install_timeout,
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return {"rewardkit_import": (False, "wheel install timed out after 30s")}
+            return {
+                "rewardkit_import": (
+                    False,
+                    f"wheel install timed out after {install_timeout:g}s",
+                )
+            }
         if installation.returncode != 0:
             detail = installation.stderr.strip() or installation.stdout.strip()
             return {
@@ -306,6 +312,7 @@ def _offline_probe(
 def _report(
     wheel: Path,
     *,
+    install_timeout: float,
     live_agy_model: str | None,
     live_agy_effort: str | None,
     live_agy_timeout: float,
@@ -316,6 +323,7 @@ def _report(
     if archive.state == "passed":
         outcomes = _offline_probe(
             wheel,
+            install_timeout=install_timeout,
             live_agy_model=live_agy_model,
             live_agy_effort=live_agy_effort,
             live_agy_timeout=live_agy_timeout,
@@ -409,14 +417,23 @@ def main(argv: list[str] | None = None) -> int:
         help="explicit effort when the selected AGY model accepts one",
     )
     parser.add_argument("--live-agy-timeout", type=float, default=180.0)
+    parser.add_argument(
+        "--install-timeout",
+        type=float,
+        default=180.0,
+        help="seconds allowed for fresh wheel and dependency installation",
+    )
     args = parser.parse_args(argv)
     if args.live_agy_effort and not args.live_agy_model:
         parser.error("--live-agy-effort requires --live-agy-model")
     if args.live_agy_timeout <= 0:
         parser.error("--live-agy-timeout must be positive")
+    if args.install_timeout <= 0:
+        parser.error("--install-timeout must be positive")
 
     report, exit_code = _report(
         args.wheel.resolve(),
+        install_timeout=args.install_timeout,
         live_agy_model=args.live_agy_model,
         live_agy_effort=args.live_agy_effort,
         live_agy_timeout=args.live_agy_timeout,

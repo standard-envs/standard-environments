@@ -183,6 +183,37 @@ def test_wheel_dependencies_are_installed_into_the_fresh_probe_target(
     assert report["capability_score"] == 100.0
 
 
+def test_install_timeout_is_configurable_and_reported(tmp_path: Path) -> None:
+    wheel = _compatible_wheel(tmp_path)
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir()
+    uv = binary_dir / "uv"
+    uv.write_text("#!/bin/sh\nsleep 1\n")
+    uv.chmod(0o755)
+    environment = os.environ.copy()
+    environment["PATH"] = f"{binary_dir}{os.pathsep}{environment['PATH']}"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(wheel),
+            "--install-timeout",
+            "0.05",
+            "--json",
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 2
+    report = json.loads(completed.stdout)
+    assert report["status"] == "rejected"
+    assert report["checks"][1]["detail"] == "wheel install timed out after 0.05s"
+
+
 def test_an_authenticated_agy_call_raises_coverage_to_live_validated(
     tmp_path: Path,
 ) -> None:
