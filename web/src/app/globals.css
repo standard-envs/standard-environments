@@ -53,6 +53,12 @@
   --cost: #56cfe1;
   --cost-dim: #56cfe11a;
   --scrim: #000000a6;
+  --entity-aqua: oklch(0.8 0.12 205);
+  --entity-teal: oklch(0.78 0.14 165);
+  --entity-lime: oklch(0.81 0.15 130);
+  --entity-amber: oklch(0.84 0.15 78);
+  --entity-coral: oklch(0.75 0.17 32);
+  --entity-rose: oklch(0.76 0.15 355);
 
   --radius: 10px;
   --radius-lg: 16px;
@@ -110,6 +116,12 @@
   --cost: #087990;
   --cost-dim: #08799012;
   --scrim: #1c1c2166;
+  --entity-aqua: oklch(0.52 0.14 220);
+  --entity-teal: oklch(0.48 0.13 165);
+  --entity-lime: oklch(0.5 0.14 130);
+  --entity-amber: oklch(0.56 0.15 72);
+  --entity-coral: oklch(0.56 0.17 32);
+  --entity-rose: oklch(0.55 0.15 355);
 }
 
 /* Map tokens into Tailwind's theme so `bg-panel` / `text-faint` /
@@ -212,6 +224,51 @@
     text-transform: uppercase;
     color: var(--accent);
   }
+
+  [data-theme="light"] .section-label {
+    color: var(--text);
+  }
+
+  .markdown-heading {
+    margin-top: 12px;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 680;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+
+  .markdown-heading:first-child {
+    margin-top: 0;
+  }
+
+  .entity-chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 280px;
+    min-height: 23px;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--entity-color) 46%, var(--border));
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--entity-color) 11%, transparent);
+    padding: 2px 8px;
+    color: color-mix(in oklab, var(--entity-color) 82%, var(--text));
+    box-shadow: 0 2px 8px color-mix(in oklab, var(--entity-color) 8%, transparent);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 550;
+    letter-spacing: 0.01em;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .entity-chip[data-palette="aqua"] { --entity-color: var(--entity-aqua); }
+  .entity-chip[data-palette="teal"] { --entity-color: var(--entity-teal); }
+  .entity-chip[data-palette="lime"] { --entity-color: var(--entity-lime); }
+  .entity-chip[data-palette="amber"] { --entity-color: var(--entity-amber); }
+  .entity-chip[data-palette="coral"] { --entity-color: var(--entity-coral); }
+  .entity-chip[data-palette="rose"] { --entity-color: var(--entity-rose); }
 
   .app-atmosphere {
     position: relative;

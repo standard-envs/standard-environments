@@ -33,10 +33,10 @@ const COMPONENTS: Components = {
     <ol className="my-1.5 list-decimal pl-4 marker:text-faint">{children}</ol>
   ),
   li: ({ children }) => <li className="my-0.5">{children}</li>,
-  h1: ({ children }) => <h1 className="section-label mt-3 first:mt-0">{children}</h1>,
-  h2: ({ children }) => <h2 className="section-label mt-3 first:mt-0">{children}</h2>,
-  h3: ({ children }) => <h3 className="section-label mt-3 first:mt-0">{children}</h3>,
-  h4: ({ children }) => <h4 className="section-label mt-3 first:mt-0">{children}</h4>,
+  h1: ({ children }) => <h1 className="markdown-heading text-text">{children}</h1>,
+  h2: ({ children }) => <h2 className="markdown-heading text-text">{children}</h2>,
+  h3: ({ children }) => <h3 className="markdown-heading text-text">{children}</h3>,
+  h4: ({ children }) => <h4 className="markdown-heading text-text">{children}</h4>,
   blockquote: ({ children }) => (
     <blockquote className="my-1.5 border-l border-border pl-2.5 text-faint">
       {children}

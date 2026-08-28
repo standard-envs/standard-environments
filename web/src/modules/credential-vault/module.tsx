@@ -35,6 +35,7 @@ import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import {
   MIN_CREDENTIAL_LENGTH,
   type Credential,
@@ -198,7 +199,9 @@ function CredentialRow({
           </span>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <Chip>{providerLabel(credential.provider)}</Chip>
+          <EntityChip kind="provider" value={credential.provider}>
+            {providerLabel(credential.provider)}
+          </EntityChip>
           <Chip tone={credential.kind === "oauth_subscription" ? "ok" : "neutral"}>
             {KIND_LABEL[credential.kind]}
           </Chip>

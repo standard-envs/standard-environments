@@ -17,6 +17,7 @@
 import { useMemo, useState } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import type { AtifSource } from "@/contracts";
 import {
   deriveRun,
@@ -149,12 +150,11 @@ function RunHeader({ run, showCost }: { run: DerivedRun; showCost: boolean }) {
           )}
           aria-hidden
         />
-        <span className="text-[13px] font-medium">{summary.agent}</span>
+        <EntityChip kind="agent" value={summary.agent} />
         {summary.agentVersion ? (
           <span className="font-mono text-[11px] text-faint">{summary.agentVersion}</span>
         ) : null}
-        <span className="text-faint">·</span>
-        <span className="font-mono text-[11.5px] text-muted">{summary.model ?? "no model"}</span>
+        <EntityChip kind="model" value={summary.model ?? "no model"} />
         <div className="flex-1" />
         <Chip>{summary.schemaVersion}</Chip>
         <Chip tone={summary.complete ? "neutral" : "accent"}>

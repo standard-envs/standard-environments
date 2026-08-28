@@ -21,6 +21,7 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
 import {
@@ -140,7 +141,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
         >
           {transcript?.status ?? "queued"}
         </Chip>
-        {transcript ? <Chip tone="model">{transcript.model}</Chip> : null}
+        {transcript ? (
+          <>
+            <EntityChip kind="agent" value={transcript.agent} />
+            <EntityChip kind="model" value={transcript.model} />
+          </>
+        ) : null}
         {transcript ? <Chip tone="cost">{formatUsd(transcript.costUsd)}</Chip> : null}
         <div className="flex-1" />
         {shouldOfferTrialAnalysis(apiTrial, transcript) ? (

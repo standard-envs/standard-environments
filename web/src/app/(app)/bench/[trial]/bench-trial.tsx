@@ -14,6 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { Chip } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import type { ResourceEnvelope } from "@/modules/types";
 import {
   fetchTrialRecord,
@@ -76,8 +77,8 @@ export function BenchTrial({ trialId }: { trialId: string }) {
         </Link>
         <span className="shrink-0 text-faint">/</span>
         <b className="shrink-0 font-mono text-[12.5px] font-medium">{entry.taskName}</b>
-        <Chip>{entry.agent}</Chip>
-        {entry.model ? <Chip>{entry.model}</Chip> : null}
+        <EntityChip kind="agent" value={entry.agent} />
+        {entry.model ? <EntityChip kind="model" value={entry.model} /> : null}
         <Chip tone={entry.reward === null ? "warn" : entry.reward >= 1 ? "ok" : "err"}>
           {entry.reward === null ? "void" : entry.reward.toFixed(2)}
         </Chip>
