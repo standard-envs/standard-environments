@@ -41,9 +41,12 @@ export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: Ta
   const router = useRouter();
   const taskToml = useMemo(() => readTaskToml(task.taskToml), [task.taskToml]);
   const fileCount = manifest.data?.filter((entry) => !entry.directory).length;
+  const runDisabledReason = capabilities.canWrite
+    ? undefined
+    : "Read-only identity — launching a run needs an authoring identity";
 
   return (
-    <main className={styles.root} data-ui-lab="heroui">
+    <div className={styles.root} data-task-inspector="heroui">
       <header className={styles.hero}>
         <div className={styles.heroGlow} aria-hidden="true" />
         <div className={styles.heroGrid} aria-hidden="true" />
@@ -56,9 +59,23 @@ export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: Ta
             <Button variant="secondary" size="sm" onPress={() => router.push(`/tasks/${task.id}`)}>
               Open workbench <ArrowUpRight size={14} />
             </Button>
-            <Button variant="primary" size="sm" isDisabled={!capabilities.canWrite} onPress={() => router.push(`/tasks/${task.id}`)} aria-label="Run task">
-              <Play size={13} fill="currentColor" /> Run task
-            </Button>
+            <span title={runDisabledReason}>
+              <Button
+                variant="primary"
+                size="sm"
+                isDisabled={!capabilities.canWrite}
+                onPress={() => router.push(`/tasks/${task.id}`)}
+                aria-label="Run task"
+                aria-describedby={runDisabledReason ? "run-task-disabled-reason" : undefined}
+              >
+                <Play size={13} fill="currentColor" /> Run task
+              </Button>
+            </span>
+            {runDisabledReason ? (
+              <span id="run-task-disabled-reason" className="sr-only">
+                {runDisabledReason}
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -101,7 +118,7 @@ export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: Ta
         <Tabs.Panel id="evaluation" className={styles.panel}><EvaluationWorkspace task={task} /></Tabs.Panel>
         <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} /></Tabs.Panel>
       </Tabs>
-    </main>
+    </div>
   );
 }
 

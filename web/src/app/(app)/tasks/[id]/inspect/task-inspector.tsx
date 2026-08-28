@@ -15,6 +15,8 @@ import { readTaskToml } from "@/lib/task-toml";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
 
+import { HeroTaskInspectorView } from "./hero-task-inspector-view";
+
 export interface TaskInspectorViewProps {
   readonly task: TaskInspection;
   readonly manifest: ReturnType<typeof useTaskManifest>;
@@ -36,11 +38,11 @@ interface TaskInspectorControllerProps {
  * stays one click away for the people who can use it.
  */
 export function TaskInspector({ taskId }: { taskId: string }) {
-  return <TaskInspectorController taskId={taskId} View={TaskInspectorView} />;
+  return <TaskInspectorController taskId={taskId} View={HeroTaskInspectorView} />;
 }
 
-/** One data and permission contract for production and UI-lab renderers.
- * Experiments may change chrome, never data or viewer permissions. */
+/** One data and permission contract for task-inspector renderers.
+ * Views may change chrome, never data or viewer permissions. */
 export function TaskInspectorController({
   taskId,
   View,

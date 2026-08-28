@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { HeroTaskInspectorView } from "@/app/(app)/ui-lab/tasks/[id]/hero-task-inspector-view";
 import type { ManifestEntry, TaskInspection, TaskRuns } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
@@ -11,6 +10,7 @@ import * as identityStore from "@/lib/identity-store";
 import {
   TaskInspector,
   TaskInspectorController,
+  TaskInspectorView,
   type TaskInspectorViewProps,
 } from "./task-inspector";
 
@@ -100,7 +100,10 @@ function renderInspector() {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<TaskInspector taskId={TASK_ID} />, { wrapper: Wrapper });
+  return render(
+    <TaskInspectorController taskId={TASK_ID} View={TaskInspectorView} />,
+    { wrapper: Wrapper },
+  );
 }
 
 function renderHeroInspector() {
@@ -109,7 +112,7 @@ function renderHeroInspector() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <TaskInspectorController taskId={TASK_ID} View={HeroTaskInspectorView} />
+      <TaskInspector taskId={TASK_ID} />
     </QueryClientProvider>,
   );
 }
@@ -228,6 +231,8 @@ describe("TaskInspector", () => {
 
     await screen.findByText("Reconcile every ledger entry against the bank statement.");
     expect(screen.queryByText("draft")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-task-inspector='heroui']")).toBeInTheDocument();
+    expect(document.querySelector("main[data-task-inspector='heroui']")).toBeNull();
   });
 
   it("shows the status chip for a contributed task", async () => {
@@ -316,12 +321,15 @@ describe("TaskInspector", () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
 
-    renderInspector();
+    renderHeroInspector();
 
-    const run = await screen.findByRole("button", { name: "▸ Run" });
+    const run = await screen.findByRole("button", { name: "Run task" });
     expect(run).toBeDisabled();
-    expect(run).toHaveAttribute(
+    expect(run.parentElement).toHaveAttribute(
       "title",
+      "Read-only identity — launching a run needs an authoring identity",
+    );
+    expect(run).toHaveAccessibleDescription(
       "Read-only identity — launching a run needs an authoring identity",
     );
   });
