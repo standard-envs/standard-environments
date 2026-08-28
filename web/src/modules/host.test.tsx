@@ -192,6 +192,25 @@ describe("ModuleInstance failure cards", () => {
     expect(screen.getByText(/did not supply: grade/)).toBeInTheDocument();
     expect(screen.getByText(/Modules cannot fetch their own data/)).toBeInTheDocument();
   });
+
+  it("lets a surface name an expected lifecycle absence without weakening the contract", () => {
+    render(
+      <ModuleInstance
+        instance={{ instanceId: "i3", moduleId: "grade-panel", config: {} }}
+        resources={{ criteria: fixtures.criteria }}
+        actions={{}}
+        capabilities={CAPS.admin}
+        missingResourceFallback={(missing) => (
+          <p>Awaiting ingestion: {missing.join(", ")}</p>
+        )}
+      />,
+    );
+
+    expect(screen.getByText("Awaiting ingestion: grade")).toBeInTheDocument();
+    expect(
+      screen.queryByText('Unsatisfied data requirement in "grade-panel"'),
+    ).not.toBeInTheDocument();
+  });
 });
 
 /* ── the whole path ───────────────────────────────────────────────────── */

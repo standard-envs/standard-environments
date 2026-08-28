@@ -40,6 +40,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import LateralFromClause
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -155,13 +156,14 @@ def pick_reward(
     return max(scored, key=lambda pair: pair[1])
 
 
-def _best_reward_expression() -> sa.ColumnElement[float | None]:
-    """`pick_reward`'s value half, as SQL correlated to the job.
+def _best_reward_lateral() -> LateralFromClause:
+    """`pick_reward`'s value half, as one lateral row per job.
 
-    A scalar subquery rather than a join for the reason every other aggregate
-    here is one: a job has many trials and each trial many reward dimensions, so
-    joining would multiply the run row by their product and break both the page
-    and its `total`.
+    The aggregate stays outside the main rowset: a job has many trials and each
+    trial many reward dimensions, so joining those raw rows would multiply the
+    page and break its `total`. A lateral aggregate gives the page one nullable
+    reward row per job and lets SELECT and ORDER BY reuse that value instead of
+    evaluating the same correlated scalar subquery twice.
 
     The `COALESCE` is `pick_reward`'s preference expressed in SQL: the `reward`
     dimension when the run produced one, the best of whatever else it produced
@@ -180,13 +182,13 @@ def _best_reward_expression() -> sa.ColumnElement[float | None]:
                     )
                 ),
                 sa.func.max(TrialReward.value),
-            )
+            ).label("best_reward")
         )
         .select_from(TrialReward)
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(Trial.job_id == JobSubmission.job_id)
         .correlate(JobSubmission)
-        .scalar_subquery()
+        .lateral("run_reward")
     )
 
 
@@ -465,7 +467,8 @@ async def list_runs(
     the property the table's "1-50 of 812" is reading out loud.
     """
     membership = _membership()
-    best_reward = _best_reward_expression()
+    reward_summary = _best_reward_lateral()
+    best_reward = reward_summary.c.best_reward
 
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -533,11 +536,8 @@ async def list_runs(
     total = await session.scalar(joined(sa.select(sa.func.count())))
 
     statement = (
-        joined(
-            sa.select(
-                JobSubmission, Job, Task, Dataset, best_reward.label("best_reward")
-            )
-        )
+        joined(sa.select(JobSubmission, Job, Task, Dataset, best_reward))
+        .outerjoin(reward_summary, sa.true())
         .order_by(*_order_by(sort, order, best_reward))
         .limit(limit)
         .offset(offset)

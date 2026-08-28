@@ -31,11 +31,21 @@ export function BenchmarksIndex() {
   const [sort, setSort] = useState<"published" | "completed">("published");
   const sortedRows = useMemo(() => {
     if (!rows || sort === "published") return rows;
-    return [...rows].sort(
-      (left, right) =>
-        right.completedRunCount - left.completedRunCount ||
-        left.name.localeCompare(right.name),
-    );
+    return [...rows].sort((left, right) => {
+      const completedOrder = right.completedRunCount - left.completedRunCount;
+      if (completedOrder !== 0) return completedOrder;
+      if (left.completedRunCount === 0) {
+        const leftPublished = left.sourcePublishedAt
+          ? Date.parse(left.sourcePublishedAt)
+          : Number.NEGATIVE_INFINITY;
+        const rightPublished = right.sourcePublishedAt
+          ? Date.parse(right.sourcePublishedAt)
+          : Number.NEGATIVE_INFINITY;
+        const publishedOrder = rightPublished - leftPublished;
+        if (publishedOrder !== 0) return publishedOrder;
+      }
+      return left.name.localeCompare(right.name);
+    });
   }, [rows, sort]);
 
   return (

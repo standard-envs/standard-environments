@@ -286,6 +286,25 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByText("Task 1")).not.toBeInTheDocument();
   });
 
+  it("lets the reader expand a benchmark task page up to 500 rows", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockImplementation(async (_devUserId, query) => ({
+        ...corpusPage(query?.offset ?? 0, 1),
+        limit: query?.limit ?? 50,
+      }));
+    const user = userEvent.setup();
+
+    renderDetail();
+    await screen.findByText("Task 1");
+    await user.selectOptions(screen.getByLabelText("per page"), "500");
+
+    await waitFor(() => {
+      expect(load.mock.calls.at(-1)?.[1]).toMatchObject({ limit: 500, offset: 0 });
+    });
+  });
+
   it("sends search to the server and returns to the first page", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const load = vi

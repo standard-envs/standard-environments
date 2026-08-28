@@ -1,8 +1,16 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { EmptyRun } from "./workbench";
+import { EmptyRun, RunDataPending } from "./workbench";
 
+describe("run ingestion", () => {
+  it("names a missing grade as an expected ingestion state", () => {
+    render(<RunDataPending missing={["grade"]} />);
+
+    expect(screen.getByText("Grades awaiting ingestion")).toBeInTheDocument();
+    expect(screen.getByText(/retained data is not available yet/)).toBeInTheDocument();
+  });
+});
 
 describe("Codex judge effort", () => {
   it("offers an explicit override while naming the model default", () => {

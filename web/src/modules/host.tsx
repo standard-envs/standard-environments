@@ -137,6 +137,7 @@ interface InstanceProps {
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
   capabilities: ModuleCapabilities;
+  missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
 }
 
 export function ModuleInstance({
@@ -144,6 +145,7 @@ export function ModuleInstance({
   resources,
   actions,
   capabilities,
+  missingResourceFallback,
 }: InstanceProps) {
   const manifest = MODULE_REGISTRY[instance.moduleId];
 
@@ -177,6 +179,7 @@ export function ModuleInstance({
 
   const projected = projectData(manifest.requires, resources);
   if (!projected.ok) {
+    if (missingResourceFallback) return missingResourceFallback(projected.missing);
     return (
       <ModuleError
         title={`Unsatisfied data requirement in "${manifest.id}"`}
@@ -222,6 +225,7 @@ export interface ModuleHostProps {
   className?: string;
   /** Rendered to the right of the tab strip, e.g. a model chip. */
   toolbar?: ReactNode;
+  missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
 }
 
 export function ModuleHost({
@@ -232,6 +236,7 @@ export function ModuleHost({
   capabilities,
   className,
   toolbar,
+  missingResourceFallback,
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
   const [activeTab, setActiveTab] = useState(0);
@@ -289,6 +294,7 @@ export function ModuleHost({
             resources={resources}
             actions={actions}
             capabilities={capabilities}
+            missingResourceFallback={missingResourceFallback}
           />
         </div>
       </div>
@@ -312,6 +318,7 @@ export function ModuleHost({
             resources={resources}
             actions={actions}
             capabilities={capabilities}
+            missingResourceFallback={missingResourceFallback}
           />
         ))}
       </div>
