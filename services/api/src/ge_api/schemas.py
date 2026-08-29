@@ -605,6 +605,8 @@ class JobSubmissionRead(BaseModel):
     task_id: UUID | None = None
     kind: str
     status: str
+    #: Execution lane (121): `docker` on the worker, or `gcpbatch`.
+    environment: str = "docker"
     #: Durable accepted intent. Status remains RUNNING until the worker proves
     #: shutdown and completes credential cleanup.
     cancel_requested_at: datetime | None = None

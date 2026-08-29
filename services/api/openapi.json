@@ -4930,6 +4930,11 @@
           "env": {
             "$ref": "#/components/schemas/JobEnvSelectors"
           },
+          "environment": {
+            "default": "docker",
+            "title": "Environment",
+            "type": "string"
+          },
           "estimated_usd": {
             "anyOf": [
               {

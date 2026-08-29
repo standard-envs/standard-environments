@@ -254,6 +254,11 @@ export function Workbench({ taskId }: { taskId: string }) {
               <EntityChip kind="model" value={chosenTargets[0].providerModelId} />
             ) : null}
             <Chip>{judgeCredentialId ? "judged" : "unjudged"}</Chip>
+            <Chip title="execution lane">
+              {(run.job?.environment ?? sandboxProvider) === "gcpbatch"
+                ? "gcp batch"
+                : "local"}
+            </Chip>
           </div>
         ) : null}
         {activeTrial && !configuring ? (
