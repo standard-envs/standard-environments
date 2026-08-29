@@ -72,6 +72,8 @@ from ge_api.services.trial_stream import (
 from ge_api.services.visibility import trial_visible_to
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import grading_failure_is_retryable
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 
@@ -357,16 +359,20 @@ async def get_trial(
         )
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
-            detail.grading_retry_reason = "grading replacement already exists"
+            detail.grading_retry_job_status = str(retry_job.status)
+            detail.grading_retry_reason = (
+                "grading replacement is active"
+                if retry_job.status in {RunStatus.PENDING, RunStatus.RUNNING}
+                else f"grading replacement {retry_job.status.value}"
+            )
         elif trial.harbor_payload.get("agent_result") is None:
             detail.grading_retry_reason = "agent execution did not complete"
-        elif not (
-            trial.exception_type
-            in {"VerifierTimeoutError", "VerifierTransportError", "ApiUsageLimitError"}
-            or any(
+        elif not grading_failure_is_retryable(
+            trial.exception_type,
+            reward_error=any(
                 reward.status == "errored" and reward.kind in {"llm", "agent"}
                 for reward in detail.rewards
-            )
+            ),
         ):
             detail.grading_retry_reason = "trial has no retryable grading failure"
         else:
@@ -405,13 +411,13 @@ async def retry_trial_grading(
             session,
             trial_id,
             meter=services.meter,
-            submitted_by=principal.user_id,
+            principal=principal,
             judge_credential_id=request.judge_credential_id,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc
     except JobSubmissionRefused as exc:
-        code = 404 if str(exc) == f"no trial {trial_id}" else 409
+        code = 404 if str(exc).startswith("no ") else 409
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     except CredentialForbidden as exc:
         raise HTTPException(

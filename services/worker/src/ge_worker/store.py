@@ -54,8 +54,16 @@ class StaleLease(RuntimeError):
     """
 
 
-def _retryable_failure(job: JobSubmission, requested: bool) -> bool:
-    return requested and job.kind == DEFAULT_KIND
+def _failure_metadata(
+    job: JobSubmission,
+    *,
+    stage: str,
+    reason: str,
+    retryable: bool,
+) -> tuple[str | None, str | None, bool]:
+    if job.kind != DEFAULT_KIND:
+        return None, None, False
+    return stage, reason, retryable
 
 
 async def enqueue(
@@ -246,6 +254,17 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
             job.status = RunStatus.FAILED
             job.finished_at = now
             job.last_error = f"lease expired after {job.attempts} attempt(s); giving up"
+            stage = "grader" if job.retry_of_trial_id else "agent"
+            job.failure_stage, job.failure_reason, job.failure_retryable = (
+                _failure_metadata(
+                    job,
+                    stage=stage,
+                    reason=(
+                        "grader_transport" if stage == "grader" else "runner_transport"
+                    ),
+                    retryable=True,
+                )
+            )
         else:
             job.status = RunStatus.PENDING
             job.available_at = now
@@ -470,9 +489,12 @@ async def fail_unstarted_launch(
     job.attempts -= 1
     job.status = RunStatus.FAILED
     job.last_error = error
-    job.failure_stage = failure_stage
-    job.failure_reason = failure_reason
-    job.failure_retryable = _retryable_failure(job, failure_retryable)
+    job.failure_stage, job.failure_reason, job.failure_retryable = _failure_metadata(
+        job,
+        stage=failure_stage,
+        reason=failure_reason,
+        retryable=failure_retryable,
+    )
     job.finished_at = datetime.now(UTC)
     job.lease_token = None
     job.lease_expires_at = None
@@ -499,9 +521,14 @@ async def nack(
     job.lease_expires_at = None
     if job.is_exhausted:
         job.status = RunStatus.FAILED
-        job.failure_stage = failure_stage
-        job.failure_reason = failure_reason
-        job.failure_retryable = _retryable_failure(job, failure_retryable)
+        job.failure_stage, job.failure_reason, job.failure_retryable = (
+            _failure_metadata(
+                job,
+                stage=failure_stage,
+                reason=failure_reason,
+                retryable=failure_retryable,
+            )
+        )
         job.finished_at = now
     else:
         job.status = RunStatus.PENDING

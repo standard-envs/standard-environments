@@ -936,6 +936,40 @@ async def test_sort_by_reward_puts_scored_runs_first_and_nulls_last(
     assert ascending["items"][0]["job_id"] == str(corpus["private_succeeded"].job_id)
 
 
+async def test_successful_regrade_supersedes_source_trial_in_run_aggregates(
+    client, session, corpus
+) -> None:
+    source = corpus["private_succeeded"]
+    source_trial = corpus["succeeded_trial"]
+    task = corpus["private_task"]
+    replacement = await _run(
+        session,
+        task=task,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await _stats(session, replacement, cost_usd=0.1)
+    replacement_trial = await _trial(
+        session,
+        job=replacement,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.3},
+    )
+    await session.flush()
+
+    page = await _page(client, RUNNER)
+    source_row = _row(page, source)
+    replacement_row = _row(page, replacement)
+
+    assert source_row["best_reward"] is None
+    assert source_row["trial_ids"] == []
+    assert replacement_row["best_reward"] == 0.3
+    assert replacement_row["trial_ids"] == [str(replacement_trial.trial_id)]
+
+
 async def test_sort_by_status(client, corpus) -> None:
     """`run_status` is a Postgres enum, ordered by its declared lifecycle."""
     page = await _page(client, RUNNER, "?sort=status&order=asc")

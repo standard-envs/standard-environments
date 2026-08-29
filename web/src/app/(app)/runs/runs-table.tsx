@@ -50,6 +50,19 @@ const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
   cancelled: "warn",
 };
 
+const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
+  agent_execution: "The agent stopped before grading completed.",
+  bundle_unavailable: "The task bundle could not be prepared.",
+  credential_configuration: "The run credential configuration is invalid.",
+  credential_unusable: "A required run credential is unavailable.",
+  environment_configuration: "The selected execution environment is unavailable.",
+  grader_transport: "The grader could not complete because its connection failed.",
+  prelaunch_cleanup: "Prior run cleanup could not be completed.",
+  run_result_missing: "The run ended without a readable result.",
+  runner_transport: "The run could not be started or monitored reliably.",
+  source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
+};
+
 interface SortableColumn {
   readonly key: RunSort;
   readonly label: string;
@@ -373,8 +386,22 @@ function RunRow({
                 activity
               </Chip>
             )}
-            {run.retryOfJobId ? <Chip tone="accent">agent retry</Chip> : null}
-            {run.retryOfTrialId ? <Chip tone="accent">grading retry</Chip> : null}
+            {run.retryOfJobId ? (
+              <Link
+                href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <Chip tone="accent">agent retry</Chip>
+              </Link>
+            ) : null}
+            {run.retryOfTrialId ? (
+              <Link
+                href={`/trials/${run.retryOfTrialId}`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <Chip tone="accent">grading retry</Chip>
+              </Link>
+            ) : null}
           </span>
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
@@ -439,7 +466,13 @@ function RunRow({
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
           ) : own && run.replacedByJobId ? (
-            <span className="font-mono text-[10.5px] text-muted">replacement queued</span>
+            <Link
+              href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
+              className="font-mono text-[10.5px] text-muted underline"
+              onClick={(event) => event.stopPropagation()}
+            >
+              replacement {run.replacedByJobStatus ?? "unknown"}
+            </Link>
           ) : own &&
             run.status === "failed" &&
             run.failureStage === "agent" &&
@@ -469,7 +502,10 @@ function RunRow({
               {run.failureReason ? (
                 <RunError
                   label={`${run.failureStage ?? "run"} failed`}
-                  message={run.failureReason}
+                  message={
+                    FAILURE_REASON_LABEL[run.failureReason] ??
+                    "The run failed for an unrecognized reason."
+                  }
                 />
               ) : null}
               {cancelError ? (

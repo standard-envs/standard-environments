@@ -41,7 +41,15 @@ import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Agent, Job, JobEnv, JobSubmission, Model, Trial
+from ge_api.db.tables import (
+    Agent,
+    Job,
+    JobEnv,
+    JobSubmission,
+    Model,
+    Trial,
+    TrialReward,
+)
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import request_job_cancellation
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
@@ -57,6 +65,7 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_worker import store
+from ge_worker.image_build import IMAGE_BUILD_KIND
 from ge_worker.ingest import ingest_job_result as real_ingest_job_result
 from ge_worker.schema_gate import WorkerRestartRequired
 from ge_worker.service import JobService
@@ -3511,6 +3520,134 @@ async def test_non_run_terminal_failure_is_not_agent_retryable(
     assert job.failure_retryable is False
 
 
+async def test_zero_trial_run_failure_is_not_retryable(
+    session, users, worker_settings
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(job_id=job.job_id, status=RunStatus.FAILED),
+    )
+
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "run_result_missing"
+    assert job.failure_retryable is False
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "retryable"),
+    [
+        ("AgentTransportError", True),
+        ("AgentAuthenticationError", False),
+        ("AgentSafetyRefusalError", False),
+        ("ModelNotFoundError", False),
+    ],
+)
+async def test_agent_failure_classification(
+    session, users, worker_settings, exception_type, retryable
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name="failed-agent",
+            task_name="acme/widget",
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type=exception_type,
+            harbor_payload={"agent_result": None},
+        )
+    )
+    await session.flush()
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(job_id=job.job_id, status=RunStatus.FAILED),
+    )
+
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "agent_execution"
+    assert job.failure_retryable is retryable
+
+
+async def test_reward_transport_error_is_a_retryable_grader_failure(
+    session, users, worker_settings
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="failed-grader",
+            task_name="acme/widget",
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"agent_result": {"completed": True}},
+        )
+    )
+    session.add(
+        TrialReward(
+            trial_id=trial_id,
+            dimension="reward",
+            status="errored",
+            kind="llm",
+            error="judge connection reset",
+        )
+    )
+    await session.flush()
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(job_id=job.job_id, status=RunStatus.FAILED),
+    )
+
+    assert job.failure_stage == "grader"
+    assert job.failure_reason == "grader_transport"
+    assert job.failure_retryable is True
+
+
+async def test_non_run_nack_clears_all_retry_metadata(session, users) -> None:
+    job = await store.enqueue(
+        session,
+        kind=IMAGE_BUILD_KIND,
+        harbor_job_config={},
+        submitted_by="dev-contributor",
+        max_attempts=1,
+    )
+    claimed = await store.claim(session, kinds=[IMAGE_BUILD_KIND])
+    assert claimed is job
+
+    await store.nack(
+        session,
+        job,
+        error="build failed",
+        failure_stage="agent",
+        failure_reason="runner_transport",
+        failure_retryable=True,
+    )
+
+    assert job.failure_stage is None
+    assert job.failure_reason is None
+    assert job.failure_retryable is False
+
+
 async def test_giving_up_on_an_expired_lease_discards_the_material(
     session, users, worker_settings
 ) -> None:
@@ -4124,6 +4261,43 @@ async def test_failed_launch_zero_progress_cleanup_is_bounded(
         "launch cleanup exhausted automatic retries" in warning for warning in warnings
     )
     assert any("janitor or manual remediation" in warning for warning in warnings)
+
+
+async def test_blocked_grading_cleanup_preserves_failure_classification(
+    session, users, worker_settings, tmp_path
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    claimed = await store.claim(session, kinds=worker_settings.kinds)
+    assert claimed is job
+    wrapper, retained = await _add_grading_retry_wrapper(
+        session, service, job, tmp_path
+    )
+    job.attempts = job.max_attempts
+    job.terminalization_attempts = job.max_attempts - 1
+
+    await service._finish_exhausted_launch_cleanup(
+        session,
+        job,
+        error="retained evidence invalid",
+        failure_reason="source_evidence_invalid",
+        failure_retryable=False,
+        failure_stage="grader",
+        cleanup=EvidenceCleanupResult(
+            complete=False,
+            progressed=False,
+            provider_blocked=True,
+        ),
+    )
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_stage == "grader"
+    assert job.failure_reason == "source_evidence_invalid"
+    assert job.failure_retryable is False
+    assert not wrapper.exists()
+    assert (retained / "result.json").read_text() == "retained"
 
 
 async def test_failed_launch_blocked_cleanup_recovery_preserves_normal_failure(

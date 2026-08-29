@@ -730,12 +730,23 @@ const trialRetryStateSchema = z.object({
   grading_retryable: z.boolean().default(false),
   grading_retry_reason: z.string().nullable().default(null),
   grading_retry_job_id: z.string().uuid().nullable().default(null),
+  grading_retry_job_status: z
+    .enum(["pending", "running", "succeeded", "failed", "cancelled"])
+    .nullable()
+    .default(null),
 });
 
 export interface TrialRetryState {
   readonly retryable: boolean;
   readonly reason: string | null;
   readonly replacementJobId: string | null;
+  readonly replacementStatus:
+    | "pending"
+    | "running"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | null;
 }
 
 export async function fetchTrialRetryState(
@@ -749,6 +760,7 @@ export async function fetchTrialRetryState(
     retryable: wire.grading_retryable,
     reason: wire.grading_retry_reason,
     replacementJobId: wire.grading_retry_job_id,
+    replacementStatus: wire.grading_retry_job_status,
   };
 }
 
@@ -768,7 +780,11 @@ export async function retryTrialGrading(
         : null;
     throw new Error(typeof detail === "string" ? detail : "Grading retry failed");
   }
-  return z.object({ job_id: z.string().uuid() }).parse(payload).job_id;
+  const parsed = z.object({ job_id: z.string().uuid() }).safeParse(payload);
+  if (!parsed.success) {
+    throw new Error("Grading retry returned an invalid response");
+  }
+  return parsed.data.job_id;
 }
 
 /**

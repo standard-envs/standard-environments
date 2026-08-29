@@ -660,6 +660,7 @@ class JobSubmissionRead(BaseModel):
     retry_of_job_id: UUID | None = None
     retry_of_trial_id: UUID | None = None
     replaced_by_job_id: UUID | None = None
+    replaced_by_job_status: str | None = None
     submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -1049,6 +1050,7 @@ class TrialRead(ORMModel):
     grading_retryable: bool = False
     grading_retry_reason: str | None = None
     grading_retry_job_id: UUID | None = None
+    grading_retry_job_status: str | None = None
     #: The trial's summary score, embedded in the list projection (ticket
     #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores
     #: are rows in `trial_rewards`, so a client listing trials previously had
@@ -1562,6 +1564,7 @@ class RunRead(BaseModel):
     retry_of_job_id: UUID | None = None
     retry_of_trial_id: UUID | None = None
     replaced_by_job_id: UUID | None = None
+    replaced_by_job_status: str | None = None
 
     estimated_usd: float | None = None
     #: Harbor's `JobStats.cost_usd`, verbatim. Null until the job is ingested.

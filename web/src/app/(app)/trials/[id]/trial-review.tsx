@@ -16,6 +16,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -87,8 +88,29 @@ export function TrialGradingRetryControl({
     },
   });
 
+  if (state.isError) {
+    return (
+      <span className="font-mono text-[10.5px] text-err">
+        {state.error.message}
+      </span>
+    );
+  }
   if (state.data?.replacementJobId) {
-    return <Chip tone="accent">retrying grading</Chip>;
+    const active =
+      state.data.replacementStatus === "pending" ||
+      state.data.replacementStatus === "running";
+    return (
+      <Link
+        href={`/runs?q=${encodeURIComponent(state.data.replacementJobId)}`}
+        className="inline-flex"
+      >
+        <Chip tone={active ? "accent" : state.data.replacementStatus === "succeeded" ? "ok" : "err"}>
+          {active
+            ? "retrying grading"
+            : `grading retry ${state.data.replacementStatus ?? "unknown"}`}
+        </Chip>
+      </Link>
+    );
   }
   if (!state.data?.retryable) {
     return state.data?.reason &&

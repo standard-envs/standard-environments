@@ -44,6 +44,7 @@ function run(overrides: Partial<Run> = {}): Run {
     retryOfJobId: null,
     retryOfTrialId: null,
     replacedByJobId: null,
+    replacedByJobStatus: null,
     submittedAt: "2026-08-27T02:15:00Z",
     startedAt: "2026-08-27T02:15:04Z",
     finishedAt: "2026-08-27T02:17:41Z",

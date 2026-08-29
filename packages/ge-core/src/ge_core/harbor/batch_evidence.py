@@ -107,9 +107,13 @@ def read_batch_handle(job_dir: Path) -> GcpBatchHandle | None:
 
 def tree_digest(root: Path) -> str | None:
     try:
-        return digest_bytes(encode_layer_manifest(tree_entries(root)))
+        return strict_tree_digest(root)
     except (OSError, LayerManifestError):
         return None
+
+
+def strict_tree_digest(root: Path) -> str:
+    return digest_bytes(encode_layer_manifest(tree_entries(root)))
 
 
 def _shim_state_dir(phase_root: Path) -> Path | None:

@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSubmission,
     Trial,
+    TrialReward,
     UserCredential,
     ValidityGateRun,
 )
@@ -102,6 +103,10 @@ from ge_core.ports.runner import (
     RuntimeState,
 )
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.retry_policy import (
+    agent_failure_is_retryable,
+    grading_failure_is_retryable,
+)
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
@@ -134,9 +139,6 @@ def _reject_untrusted_artifact(_value: str) -> str:
 
 
 def _remove_grading_retry_wrapper(wrapper: Path) -> None:
-    if wrapper.is_symlink():
-        wrapper.unlink()
-        return
     shutil.rmtree(wrapper)
 
 
@@ -618,12 +620,10 @@ class JobService:
                 )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             logger.exception("failed to materialise bundle for %s", job.job_id)
-            await store.nack(
+            await self._nack(
                 session,
                 job,
                 error=f"bundle unavailable: {type(exc).__name__}: {exc}",
-                retry_in_seconds=self._settings.retry_backoff_seconds,
-                failure_stage="grader" if job.retry_of_trial_id else "agent",
                 failure_reason=(
                     "source_evidence_invalid"
                     if job.retry_of_trial_id
@@ -841,6 +841,7 @@ class JobService:
         if failure_stage == "grader" and failure_reason == "runner_transport":
             failure_reason = "grader_transport"
         if job.attempts < job.max_attempts:
+            await self._discard_grading_retry_wrapper(job)
             await store.nack(
                 session,
                 job,
@@ -918,7 +919,15 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-            await store.nack(session, job, error=launch_error)
+            await self._discard_grading_retry_wrapper(job)
+            await store.nack(
+                session,
+                job,
+                error=launch_error,
+                failure_reason=failure_reason,
+                failure_retryable=failure_retryable,
+                failure_stage=failure_stage,
+            )
             return
         await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
 
@@ -966,8 +975,8 @@ class JobService:
         *,
         status: RunStatus,
     ) -> None:
-        await self._discard_grading_retry_wrapper(job)
         await store.ack(session, job, status=status)
+        await self._discard_grading_retry_wrapper(job)
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
@@ -1552,26 +1561,38 @@ class JobService:
         trials = list(
             await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
         )
-        agent_failed = not trials or any(
+        if not trials:
+            job.failure_stage = "agent"
+            job.failure_reason = "run_result_missing"
+            job.failure_retryable = False
+            return
+        agent_failed = any(
             trial.harbor_payload.get("agent_result") is None for trial in trials
         )
         if agent_failed:
-            nonretryable = {
-                "AgentAuthenticationError",
-                "AgentSafetyRefusalError",
-                "ModelNotFoundError",
-            }
             job.failure_stage = "agent"
             job.failure_reason = "agent_execution"
-            job.failure_retryable = not any(
-                trial.exception_type in nonretryable for trial in trials
+            job.failure_retryable = agent_failure_is_retryable(
+                trial.exception_type for trial in trials
             )
             return
         job.failure_stage = "grader"
         job.failure_reason = "grader_transport"
-        job.failure_retryable = any(
-            trial.exception_type
-            in {"VerifierTimeoutError", "VerifierTransportError", "ApiUsageLimitError"}
+        reward_error = await session.scalar(
+            sa.select(TrialReward.trial_id)
+            .join(Trial, Trial.trial_id == TrialReward.trial_id)
+            .where(
+                Trial.job_id == job.job_id,
+                TrialReward.status == "errored",
+                TrialReward.kind.in_(("llm", "agent")),
+            )
+            .limit(1)
+        )
+        job.failure_retryable = reward_error is not None or any(
+            grading_failure_is_retryable(
+                trial.exception_type,
+                reward_error=False,
+            )
             for trial in trials
         )
 

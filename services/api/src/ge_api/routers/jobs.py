@@ -78,11 +78,13 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         else []
     )
     live_trial_ids = [meta.stream_ref for meta in live_streams]
-    replaced_by_job_id = await session.scalar(
-        sa.select(JobSubmission.job_id).where(
-            JobSubmission.retry_of_job_id == job.job_id
+    replacement = (
+        await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.status).where(
+                JobSubmission.retry_of_job_id == job.job_id
+            )
         )
-    )
+    ).one_or_none()
     return JobSubmissionRead(
         job_id=job.job_id,
         task_id=job.task_id,
@@ -113,7 +115,8 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         failure_retryable=job.failure_retryable,
         retry_of_job_id=job.retry_of_job_id,
         retry_of_trial_id=job.retry_of_trial_id,
-        replaced_by_job_id=replaced_by_job_id,
+        replaced_by_job_id=replacement.job_id if replacement else None,
+        replaced_by_job_status=str(replacement.status) if replacement else None,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
         finished_at=job.finished_at,
@@ -323,6 +326,8 @@ async def retry_agent(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
     job_id: UUID,
     body: AgentRetryRequest | None = None,
 ) -> JobSubmissionRead:
@@ -332,7 +337,11 @@ async def retry_agent(
             session,
             job_id,
             meter=services.meter,
-            submitted_by=principal.user_id,
+            principal=principal,
+            model_gateway=services.model_gateway,
+            model_catalogs=settings.credential_model_catalogs,
+            catalogs=catalogs,
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
             credential_id=request.credential_id,
             judge_credential_id=request.judge_credential_id,
         )
@@ -341,11 +350,7 @@ async def retry_agent(
             status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
         ) from exc
     except JobSubmissionRefused as exc:
-        code = (
-            status.HTTP_404_NOT_FOUND
-            if str(exc) == f"no job {job_id}"
-            else status.HTTP_409_CONFLICT
-        )
+        code = status.HTTP_404_NOT_FOUND if str(exc).startswith("no ") else 409
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     except CredentialForbidden as exc:
         raise HTTPException(

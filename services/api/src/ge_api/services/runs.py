@@ -112,6 +112,7 @@ class RunRow:
     best_reward: float | None
     trial_ids: tuple[UUID, ...]
     replaced_by_job_id: UUID | None
+    replaced_by_job_status: str | None
 
 
 # --------------------------------------------------------------------------
@@ -175,10 +176,29 @@ def _best_reward_lateral() -> LateralFromClause:
         )
         .select_from(TrialReward)
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .where(Trial.job_id == JobSubmission.job_id)
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            _authoritative_trial(Trial),
+        )
         .correlate(JobSubmission)
         .lateral("run_reward")
     )
+
+
+def _authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    replacement_job = sa.orm.aliased(JobSubmission)
+    replacement_trial = sa.orm.aliased(Trial)
+    superseded = sa.exists(
+        sa.select(1)
+        .select_from(replacement_job)
+        .join(replacement_trial, replacement_trial.job_id == replacement_job.job_id)
+        .where(
+            replacement_job.retry_of_trial_id == trial.trial_id,
+            replacement_job.status == RunStatus.SUCCEEDED,
+        )
+        .correlate(trial)
+    )
+    return ~superseded
 
 
 async def trial_reward_summaries(
@@ -282,6 +302,7 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
         Task.org.ilike(pattern),
         Task.name.ilike(pattern),
         Task.title.ilike(pattern),
+        sa.cast(JobSubmission.job_id, sa.String).ilike(pattern),
         JobSubmission.harbor_job_config["agents"].astext.ilike(pattern),
     )
 
@@ -343,6 +364,7 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         retry_of_job_id=job.retry_of_job_id,
         retry_of_trial_id=job.retry_of_trial_id,
         replaced_by_job_id=row.replaced_by_job_id,
+        replaced_by_job_status=row.replaced_by_job_status,
         estimated_usd=job.estimated_usd,
         cost_usd=row.stats.cost_usd if row.stats else None,
         n_total_trials=row.stats.n_total_trials if row.stats else None,
@@ -551,7 +573,12 @@ async def list_runs(
                 dataset=dataset,
                 best_reward=reward,
                 trial_ids=trials.get(job.job_id, ()),
-                replaced_by_job_id=replacements.get(job.job_id),
+                replaced_by_job_id=(
+                    replacements[job.job_id][0] if job.job_id in replacements else None
+                ),
+                replaced_by_job_status=(
+                    replacements[job.job_id][1] if job.job_id in replacements else None
+                ),
             )
             for job, stats, task, dataset, reward in fetched
         ],
@@ -574,7 +601,10 @@ async def _trial_ids_by_job(
         return {}
     rows = await session.execute(
         sa.select(Trial.job_id, Trial.trial_id)
-        .where(Trial.job_id.in_(list(job_ids)))
+        .where(
+            Trial.job_id.in_(list(job_ids)),
+            _authoritative_trial(Trial),
+        )
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )
     grouped: dict[UUID, list[UUID]] = {}
@@ -586,12 +616,18 @@ async def _trial_ids_by_job(
 
 async def _replacements_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> dict[UUID, UUID]:
+) -> dict[UUID, tuple[UUID, str]]:
     if not job_ids:
         return {}
     rows = await session.execute(
-        sa.select(JobSubmission.retry_of_job_id, JobSubmission.job_id).where(
-            JobSubmission.retry_of_job_id.in_(list(job_ids))
-        )
+        sa.select(
+            JobSubmission.retry_of_job_id,
+            JobSubmission.job_id,
+            JobSubmission.status,
+        ).where(JobSubmission.retry_of_job_id.in_(list(job_ids)))
     )
-    return {source: replacement for source, replacement in rows if source is not None}
+    return {
+        source: (replacement, str(status))
+        for source, replacement, status in rows
+        if source is not None
+    }
