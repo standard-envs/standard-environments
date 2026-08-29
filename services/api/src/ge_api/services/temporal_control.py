@@ -43,8 +43,8 @@ class TemporalDatasetWorkflowClient:
         return workflow_id
 
     async def start_images(self, dataset: str, *, force: bool = False) -> str:
-        """Plain and forced runs have distinct ids; each is reused while it runs."""
-        workflow_id = f"dataset-images-{dataset}" + ("-force" if force else "")
+        """Mode is a path segment, so no dataset name can alias the other mode."""
+        workflow_id = f"dataset-images/{'force' if force else 'plain'}/{dataset}"
         client = await asyncio.wait_for(self._client(), timeout=10)
         with contextlib.suppress(WorkflowAlreadyStartedError):
             await client.start_workflow(

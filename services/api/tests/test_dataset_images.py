@@ -479,8 +479,14 @@ async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() ->
             self.started.append(kwargs["id"])
 
     client = TemporalDatasetWorkflowClient(TemporalSettings(), client=Busy())  # type: ignore[arg-type]
-    assert await client.start_images("ds") == "dataset-images-ds"
-    assert await client.start_images("ds", force=True) == "dataset-images-ds-force"
-    assert await client.start_images("ds") == "dataset-images-ds"
-    assert await client.start_images("ds", force=True) == "dataset-images-ds-force"
-    assert Busy.started == ["dataset-images-ds", "dataset-images-ds-force"]
+    assert await client.start_images("ds") == "dataset-images/plain/ds"
+    assert await client.start_images("ds", force=True) == "dataset-images/force/ds"
+    assert await client.start_images("ds") == "dataset-images/plain/ds"
+    assert await client.start_images("ds", force=True) == "dataset-images/force/ds"
+    # A dataset literally named `ds-force` is its own run, not an alias of the above.
+    assert await client.start_images("ds-force") == "dataset-images/plain/ds-force"
+    assert Busy.started == [
+        "dataset-images/plain/ds",
+        "dataset-images/force/ds",
+        "dataset-images/plain/ds-force",
+    ]
