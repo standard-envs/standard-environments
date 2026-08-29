@@ -631,6 +631,9 @@ class GcpBatchRunner:
         if view.state in LIVE_STATES:
             if self._placement_stalled(typed):
                 typed = await self._request_fallback(typed)
+            elif typed.fallback_pending and view.state != CANCELLATION_IN_PROGRESS:
+                # Intent is durable; a cancel that never reached Batch is retried.
+                await clients.batch.cancel_job(record.job_name)
             self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         if (

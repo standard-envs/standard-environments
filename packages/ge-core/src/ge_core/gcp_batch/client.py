@@ -75,6 +75,11 @@ class BatchJobRequest:
     subnetwork: str | None = None
 
 
+#: Batch's task exit code when the Spot VM was preempted.
+PREEMPTION_EXIT_CODE = 50001
+SPOT_PREEMPTION_RETRIES = 2
+
+
 class BatchJobExists(Exception):
     def __init__(self, name: str) -> None:
         super().__init__(name)
@@ -169,11 +174,26 @@ class GoogleBatchClient:
             variables=dict(request.plain_env),
             secret_variables=dict(request.secret_env),
         )
+        spot = request.provisioning_model == "SPOT"
         task = batch_v1.TaskSpec(
             runnables=[runnable],
             environment=environment,
             max_run_duration={"seconds": request.max_run_seconds},
-            max_retry_count=0,
+            # Spot: rerun only after VM preemption (Batch exit 50001); an
+            # ordinary Harbor failure is never retried on either model.
+            max_retry_count=SPOT_PREEMPTION_RETRIES if spot else 0,
+            lifecycle_policies=(
+                [
+                    batch_v1.LifecyclePolicy(
+                        action=batch_v1.LifecyclePolicy.Action.RETRY_TASK,
+                        action_condition=batch_v1.LifecyclePolicy.ActionCondition(
+                            exit_codes=[PREEMPTION_EXIT_CODE]
+                        ),
+                    )
+                ]
+                if spot
+                else []
+            ),
         )
         group = batch_v1.TaskGroup(task_spec=task, task_count=1, parallelism=1)
         # Inline policy, not a template: machine type, spot, and boot image are

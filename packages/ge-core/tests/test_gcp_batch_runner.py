@@ -7,6 +7,7 @@ on the exact job spec the estate would receive.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -96,8 +97,13 @@ class FakeBatch:
 
     #: Real Batch cancels asynchronously; tests opt in to that shape.
     async_cancel: bool = False
+    #: Number of leading cancel_job calls that raise (transient API failure).
+    cancel_failures: int = 0
 
     async def cancel_job(self, name: str) -> None:
+        if self.cancel_failures > 0:
+            self.cancel_failures -= 1
+            raise RuntimeError("batch cancel: 503")
         self.cancelled.append(name)
         self.set_state(
             name, "CANCELLATION_IN_PROGRESS" if self.async_cancel else CANCELLED
@@ -596,6 +602,19 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
     interface = job.allocation_policy.network.network_interfaces[0]
     assert interface.no_external_ip_address is True
     assert job.allocation_policy.service_account.email == request.service_account
+    policy = job.allocation_policy.instances[0].policy
+    assert policy.machine_type == request.machine_type
+    assert policy.boot_disk.image == request.boot_image
+    assert job.task_groups[0].task_spec.max_retry_count == 0
+    assert list(job.task_groups[0].task_spec.lifecycle_policies) == []
+
+    from ge_core.gcp_batch.client import PREEMPTION_EXIT_CODE, SPOT_PREEMPTION_RETRIES
+
+    spot = client._build(replace(request, provisioning_model="SPOT"))
+    task = spot.task_groups[0].task_spec
+    assert task.max_retry_count == SPOT_PREEMPTION_RETRIES
+    [policy_rule] = task.lifecycle_policies
+    assert list(policy_rule.action_condition.exit_codes) == [PREEMPTION_EXIT_CODE]
 
 
 async def test_dataset_selects_its_baked_boot_image_for_both_phases(
@@ -710,3 +729,32 @@ def test_an_older_worker_reads_a_handle_with_newer_fields() -> None:
     newer["future_field"] = {"added": "later"}
     handle = GcpBatchHandle.model_validate(newer)
     assert handle.project == "p" and not hasattr(handle, "future_field")
+
+
+async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    h.batch.cancel_failures = 1
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=700)
+
+    with pytest.raises(RuntimeError):
+        await h.runner.status(handle)
+    # Intent was written before the cancel call failed.
+    assert _typed(h.runner.read_handle(spec.job_id)).fallback_pending is True
+    assert h.batch.cancelled == []
+
+    handle = await h.runner.status(h.runner.read_handle(spec.job_id))
+    assert h.batch.cancelled == [first]
+    assert len(h.batch.requests) == 1
+    handle = await h.runner.status(handle)
+    assert h.batch.cancelled == [first]  # in progress: not requested again
+
+    h.batch.set_state(first, CANCELLED)
+    await h.runner.status(handle)
+    assert len(h.batch.requests) == 2

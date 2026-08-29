@@ -80,6 +80,8 @@ class FakeRunner:
         #: untested while a hand-rolled test asserted the runner method works.
         self.discarded: list[UUID] = []
         self.status_value = RunStatus.RUNNING
+        #: Exceptions raised by successive `status` calls before it recovers.
+        self.status_errors: list[Exception] = []
         self.result = result
         self.collect_error: Exception | None = None
         self.submit_error: Exception | None = None
@@ -100,6 +102,8 @@ class FakeRunner:
         )
 
     async def status(self, handle: RunHandle) -> RunHandle:
+        if self.status_errors:
+            raise self.status_errors.pop(0)
         return handle.model_copy(update={"status": self.status_value})
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
@@ -4037,3 +4041,23 @@ async def test_interleaved_exhausted_launch_progress_resets_cleanup_bound(
     assert runner.submit_calls == job.max_attempts
     assert runner.submissions == []
     assert job.last_error == "RuntimeError: fixed launch failure"
+
+
+async def test_a_recovered_status_poll_clears_its_error_from_the_row(
+    session, users, runner, worker_settings
+) -> None:
+    from ge_worker.service import STATUS_CHECK_ERROR
+
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+
+    runner.status_errors = [RuntimeError("provider unreachable")]
+    outcome = await service.poll(session, job)
+    assert outcome.status is RunStatus.RUNNING
+    assert (job.last_error or "").startswith(STATUS_CHECK_ERROR)
+
+    outcome = await service.poll(session, job)
+    assert outcome.status is RunStatus.RUNNING
+    assert job.last_error is None
