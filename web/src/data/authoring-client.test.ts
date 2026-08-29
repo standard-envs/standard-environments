@@ -11,6 +11,7 @@ import {
   loadDraftTextFile,
   loadDraftAuthoringWorkspace,
   loadAuthoringWorkspace,
+  loadTaskPreviewWorkspace,
   previewDraftAuthoring,
   removeAuthoringCriterion,
   updateAuthoringCriterion,
@@ -122,6 +123,41 @@ function loadedWorkspace(): AuthoringWorkspace {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("loads a task whose taxonomy is awaiting backfill", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "gdpval",
+          name: "nurse-practitioners",
+          version: 1,
+          digest: `sha256:${"a".repeat(64)}`,
+          state: "draft",
+          provenance: "benchmark_reference",
+          contributor_id: "dev-admin",
+          title: "Nurse Practitioners",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-08-28T23:34:32Z",
+          validity_gate: null,
+        },
+        validity_gate: null,
+        instruction: "Write a SOAP note.",
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: false,
+      }),
+    ),
+  );
+
+  const workspace = await loadTaskPreviewWorkspace(TASK_ID, "dev-contributor");
+
+  expect(workspace.task.domain).toBeNull();
+});
 
 it("shares only the narrow authoring document contract", () => {
   const loader: (

@@ -84,7 +84,7 @@ const taskWireSchema = z.object({
   provenance: z.enum(["contributed", "benchmark_reference"]),
   contributor_id: z.string().min(1),
   title: z.string().min(1),
-  domain: z.string(),
+  domain: z.string().min(1).nullable(),
   task_format_version: z.string().nullable(),
   profile_version: z.string().nullable(),
   app_slugs: z.array(z.string().min(1)),
