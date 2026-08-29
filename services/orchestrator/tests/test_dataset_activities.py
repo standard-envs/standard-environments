@@ -12,11 +12,14 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from ge_api.services.dataset_admission import validate_dataset_admission
+from ge_api.services.harbor_dataset_curate import CurationRefused
 from ge_api.services.harbor_dataset_import import ImportLimits
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
+from ge_core.layer_manifest import LayerEntry
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
     _contained,
+    _curate_atomically,
     _task_total,
 )
 from ge_orchestrator.dataset_workflow import (
@@ -31,6 +34,43 @@ def _canonical_bytes(value: object) -> bytes:
 
 def _digest(value: bytes) -> str:
     return f"sha256:{hashlib.sha256(value).hexdigest()}"
+
+
+def _curated_fixture(out_root: Path) -> SimpleNamespace:
+    out_root.mkdir(parents=True, exist_ok=True)
+    (out_root / "harbor-dataset-manifest.v1.json").write_text("{}")
+    entries = (
+        LayerEntry(
+            path="instruction.md",
+            digest=_digest(b"Resolve the assigned incident."),
+        ),
+        LayerEntry(
+            path="task.toml",
+            digest=_digest(
+                b'name = "incident-1"\n\n[verifier.environment]\ntype = "local"\n'
+            ),
+        ),
+        LayerEntry(path="tests/test.sh", digest=_digest(b"#!/bin/sh\nexit 0\n")),
+    )
+    return SimpleNamespace(
+        manifest_digest="sha256:" + "a" * 64,
+        manifest=SimpleNamespace(
+            tasks=[
+                SimpleNamespace(
+                    harbor_name="enterpriseops/incident-1",
+                    bundle_path="tasks/incident-1",
+                )
+            ],
+            conversion_failures=[],
+        ),
+        entries={"tasks/incident-1": entries},
+        metrics=SimpleNamespace(
+            logical_bytes=0,
+            unique_bytes=0,
+            dedup_ratio=1.0,
+            walk_seconds=0.0,
+        ),
+    )
 
 
 def _typed_source_value(value: object) -> object:
@@ -65,7 +105,7 @@ def _write_valid_catalog(
     }
     source_bytes = _canonical_bytes(source_row)
     instruction = b"Resolve the assigned incident."
-    task_toml = b'name = "incident-1"\n'
+    task_toml = b'name = "incident-1"\n\n[verifier.environment]\ntype = "local"\n'
     test_script = b"#!/bin/sh\nexit 0\n"
     task_tree = [
         {"digest": _digest(instruction), "path": "instruction.md"},
@@ -530,26 +570,11 @@ async def test_curate_retains_exact_admission_report_before_atomic_rename(
 
     def curate(source_root, out_root, **kwargs):
         del source_root, kwargs
-        output = Path(out_root)
-        output.mkdir(parents=True)
-        (output / "harbor-dataset-manifest.v1.json").write_text("{}")
-        return SimpleNamespace(
-            manifest_digest="sha256:" + "a" * 64,
-            manifest=SimpleNamespace(tasks=[], conversion_failures=[]),
-            entries={},
-            metrics=SimpleNamespace(
-                logical_bytes=0,
-                unique_bytes=0,
-                dedup_ratio=1.0,
-                walk_seconds=0.0,
-            ),
-        )
+        return _curated_fixture(Path(out_root))
 
-    expected = (
-        '{"decision":"pass","findings":[],"receipt_digest":"'
-        + str(definition.admission_digest)
-        + '","receipt_path":"enterpriseops/admission.json"}\n'
-    ).encode()
+    expected = validate_dataset_admission(
+        tmp_path / "catalog", definition, mode="full"
+    ).report_bytes
     real_rename = os.rename
     observed_report: list[bytes] = []
 
@@ -570,6 +595,56 @@ async def test_curate_retains_exact_admission_report_before_atomic_rename(
 
     assert observed_report == [expected]
     assert final_root.joinpath("admission-report.v1.json").read_bytes() == expected
+
+
+def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root
+        assert kwargs["product_metadata"] == {
+            "title": "EnterpriseOps",
+            "summary": "Browser-based service-management tasks.",
+            "domain": None,
+            "category": "service-management",
+        }
+        assert kwargs["source_published_at"] == datetime(2025, 4, 1, tzinfo=UTC)
+        output = Path(out_root)
+        output.mkdir(parents=True)
+        return SimpleNamespace(
+            manifest=SimpleNamespace(
+                tasks=[
+                    SimpleNamespace(
+                        harbor_name="enterpriseops/incident-1",
+                        bundle_path="tasks/incident-1",
+                    )
+                ]
+            ),
+            entries={
+                "tasks/incident-1": (
+                    LayerEntry(path="instruction.md", digest="sha256:" + "0" * 64),
+                )
+            },
+        )
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    with pytest.raises(CurationRefused, match="task tree"):
+        _curate_atomically(context, report)
+
+    assert not final_root.exists()
 
 
 @pytest.mark.parametrize(
@@ -774,8 +849,9 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         source_tasks_path,
         source_upstream,
         source_published_at,
+        product_metadata,
     ):
-        del source_root, source_tasks_path, source_published_at
+        del source_root, source_tasks_path, source_published_at, product_metadata
         assert source_upstream == (
             "https://huggingface.co/datasets/ServiceNow/BrowserGym"
         )
@@ -785,18 +861,7 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         if len(output_roots) == 1:
             (output / "partial-object").write_bytes(b"partial")
             raise OSError("transient storage interruption")
-        (output / "harbor-dataset-manifest.v1.json").write_text("{}")
-        return SimpleNamespace(
-            manifest_digest="sha256:" + "a" * 64,
-            manifest=SimpleNamespace(tasks=[], conversion_failures=[]),
-            entries={},
-            metrics=SimpleNamespace(
-                logical_bytes=0,
-                unique_bytes=0,
-                dedup_ratio=1.0,
-                walk_seconds=0.0,
-            ),
-        )
+        return _curated_fixture(output)
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
@@ -812,7 +877,7 @@ async def test_curate_retries_after_a_transient_partial_attempt(
 
     result = await activities.curate(request)
 
-    assert result.task_total == 0
+    assert result.task_total == 1
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
     assert final_root.joinpath("admission-report.v1.json").is_file()
     assert len(set(output_roots)) == 1
@@ -848,20 +913,7 @@ async def test_curate_cleans_up_an_interrupted_report_write(
 
     def curate(source_root, out_root, **kwargs):
         del source_root, kwargs
-        output = Path(out_root)
-        output.mkdir(parents=True)
-        (output / "harbor-dataset-manifest.v1.json").write_text("{}")
-        return SimpleNamespace(
-            manifest_digest="sha256:" + "a" * 64,
-            manifest=SimpleNamespace(tasks=[], conversion_failures=[]),
-            entries={},
-            metrics=SimpleNamespace(
-                logical_bytes=0,
-                unique_bytes=0,
-                dedup_ratio=1.0,
-                walk_seconds=0.0,
-            ),
-        )
+        return _curated_fixture(Path(out_root))
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)

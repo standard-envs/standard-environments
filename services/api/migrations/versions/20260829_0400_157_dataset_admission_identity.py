@@ -28,7 +28,7 @@ def upgrade() -> None:
     )
     op.execute(
         "UPDATE dataset_pipeline_definitions "
-        "SET task_index_path = dataset_root || '/task-index.json'"
+        "SET task_index_path = dataset_root || '/task-index.json', active = FALSE"
     )
     op.alter_column("dataset_pipeline_definitions", "task_index_path", nullable=False)
     op.create_check_constraint(

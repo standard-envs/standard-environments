@@ -26,7 +26,10 @@ from pydantic import (
     model_validator,
 )
 
-from ge_api.services.harbor_dataset_import import ImportLimits
+from ge_api.services.harbor_dataset_import import (
+    ImportLimits,
+    verifier_environment_mode,
+)
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_core.models.common import Digest
 
@@ -287,12 +290,29 @@ class AdmissionFinding:
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedProductMetadata:
+    title: str
+    summary: str
+    source_publication_date: str | None
+    domain: str | None
+    category: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AdmissionTaskTree:
+    identity: str
+    digest: str
+
+
+@dataclass(frozen=True, slots=True)
 class AdmissionReport:
     decision: Literal["pass", "blocked"]
     receipt_path: str | None
     receipt_digest: str | None
     findings: tuple[AdmissionFinding, ...]
     report_bytes: bytes
+    product_metadata: ResolvedProductMetadata | None = None
+    task_trees: tuple[AdmissionTaskTree, ...] = ()
 
 
 @dataclass(slots=True)
@@ -313,6 +333,8 @@ def build_admission_report(
     receipt_path: PurePosixPath | None,
     receipt_digest: str | None,
     findings: tuple[AdmissionFinding, ...],
+    product_metadata: ResolvedProductMetadata | None = None,
+    task_trees: tuple[AdmissionTaskTree, ...] = (),
 ) -> AdmissionReport:
     if (decision == "pass" and findings) or (decision == "blocked" and not findings):
         raise ValueError("report decision and findings must agree")
@@ -343,12 +365,16 @@ def build_admission_report(
             ),
         )
     )
-    document = {
+    document: dict[str, object] = {
         "decision": decision,
         "findings": [asdict(finding) for finding in ordered],
         "receipt_digest": receipt_digest,
         "receipt_path": logical_path,
     }
+    if product_metadata is not None:
+        document["product_metadata"] = asdict(product_metadata)
+    if task_trees:
+        document["task_trees"] = [asdict(task_tree) for task_tree in task_trees]
     report_bytes = (
         json.dumps(
             document,
@@ -365,6 +391,8 @@ def build_admission_report(
         receipt_digest=receipt_digest,
         findings=ordered,
         report_bytes=report_bytes,
+        product_metadata=product_metadata,
+        task_trees=task_trees,
     )
 
 
@@ -478,6 +506,20 @@ def _close_regular(opened: _OpenedRegular) -> bool:
 def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
     opened = _open_regular_at(root_fd, logical)
     if opened is None:
+        return None
+    value = _read_opened(opened)
+    unchanged = _close_regular(opened)
+    return value if value is not None and unchanged else None
+
+
+def _read_regular_limited(
+    root_fd: int, logical: PurePosixPath, max_bytes: int
+) -> bytes | None:
+    opened = _open_regular_at(root_fd, logical)
+    if opened is None:
+        return None
+    if opened.initial.st_size > max_bytes:
+        _close_regular(opened)
         return None
     value = _read_opened(opened)
     unchanged = _close_regular(opened)
@@ -641,6 +683,7 @@ def _validate_source_inventory(
     context: _ValidationContext,
 ) -> list[AdmissionFinding]:
     findings: list[AdmissionFinding] = []
+    source_bytes = 0
     for artifact in context.receipt.source_inventory.artifacts:
         logical = artifact.path
         evidence_path = logical.as_posix()
@@ -654,6 +697,21 @@ def _validate_source_inventory(
                 AdmissionFinding(
                     code="source_inventory:missing",
                     detail="declared source artifact is unavailable",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        source_bytes += opened.initial.st_size
+        if (
+            artifact.size_bytes > context.limits.max_source_validation_bytes
+            or opened.initial.st_size > context.limits.max_source_validation_bytes
+            or source_bytes > context.limits.max_source_validation_bytes
+        ):
+            _close_regular(opened)
+            findings.append(
+                AdmissionFinding(
+                    code="source_inventory:shape_mismatch",
+                    detail="source inventory exceeds max_source_validation_bytes",
                     evidence_path=evidence_path,
                 )
             )
@@ -1009,18 +1067,17 @@ def _manifest_task_identities(
     return identities, True
 
 
-def _task_directory_map(
-    task_identities: set[str], expected_namespace: str
-) -> dict[str, str] | None:
+def _task_directory_map(task_identities: set[str]) -> dict[str, str] | None:
     mapping: dict[str, str] = {}
     directories: set[str] = set()
+    namespace: str | None = None
     for identity in task_identities:
         parts = PurePosixPath(identity).parts
-        if (
-            len(parts) != 2
-            or parts[0] != expected_namespace
-            or any(part in {"", ".", ".."} for part in parts)
-        ):
+        if len(parts) != 2 or any(part in {"", ".", ".."} for part in parts):
+            return None
+        if namespace is None:
+            namespace = parts[0]
+        elif parts[0] != namespace:
             return None
         directory = parts[1]
         if directory in directories:
@@ -1240,9 +1297,7 @@ def _validate_output_inventory(
                 task_index_path,
             )
         )
-    directory_map = _task_directory_map(
-        manifested_identities, context.definition.dataset_root.name
-    )
+    directory_map = _task_directory_map(manifested_identities)
     if directory_map is None:
         findings.append(
             _output_finding(
@@ -1340,6 +1395,8 @@ def _validate_output_inventory(
             )
     conversion_by_name = {row.harbor_name: row for row in context.conversion_rows}
     job_bytes = 0
+    verifier_modes: set[str] = set()
+    verifier_inventory_valid = True
     for task_identity in sorted(manifested_identities | indexed_identities):
         task_directory = (
             None if directory_map is None else directory_map.get(task_identity)
@@ -1367,6 +1424,16 @@ def _validate_output_inventory(
                         required=True,
                     )
                 )
+        task_toml = _read_regular(context.root_fd, task_logical / "task.toml")
+        if task_toml is None:
+            verifier_inventory_valid = False
+        else:
+            try:
+                task_document = tomllib.loads(task_toml.decode("utf-8"))
+            except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+                verifier_inventory_valid = False
+            else:
+                verifier_modes.add(verifier_environment_mode(task_document))
         resources = _directory_resources(context.root_fd, task_logical)
         if resources is None:
             findings.append(
@@ -1407,6 +1474,18 @@ def _validate_output_inventory(
         findings.append(
             _output_finding("output exceeds max_job_bytes", task_index_path)
         )
+    declared_modes = context.receipt.output_inventory.verifier_modes
+    if (
+        not verifier_inventory_valid
+        or verifier_modes != set(declared_modes)
+        or len(declared_modes) != len(set(declared_modes))
+    ):
+        findings.append(
+            _output_finding(
+                "task verifier mode set differs from the receipt",
+                task_index_path,
+            )
+        )
     return findings
 
 
@@ -1440,8 +1519,13 @@ def _validate_product_metadata(
             None,
         )
         evidence_bytes = (
-            _read_regular(context.root_fd, logical)
+            _read_regular_limited(
+                context.root_fd,
+                logical,
+                context.limits.max_source_validation_bytes,
+            )
             if source_artifact is not None
+            and source_artifact.size_bytes <= context.limits.max_source_validation_bytes
             and logical.is_relative_to(context.definition.dataset_root)
             else None
         )
@@ -1463,6 +1547,19 @@ def _validate_product_metadata(
                 )
             )
     return findings
+
+
+def _resolved_product_metadata(metadata: ProductMetadata) -> ResolvedProductMetadata:
+    def value(disposition: MetadataDisposition) -> str | None:
+        return disposition.value if isinstance(disposition, MetadataValue) else None
+
+    return ResolvedProductMetadata(
+        title=metadata.title,
+        summary=metadata.summary,
+        source_publication_date=value(metadata.source_publication_date),
+        domain=value(metadata.domain),
+        category=value(metadata.category),
+    )
 
 
 def _execution_finding(code: str, evidence_path: str, detail: str) -> AdmissionFinding:
@@ -1735,6 +1832,21 @@ def _validate_receipt_bytes(
         receipt_path=receipt_path,
         receipt_digest=receipt_digest,
         findings=(),
+        product_metadata=(
+            _resolved_product_metadata(receipt.product_metadata)
+            if mode == "full"
+            else None
+        ),
+        task_trees=(
+            tuple(
+                AdmissionTaskTree(identity=row.harbor_name, digest=row.task_tree_digest)
+                for row in sorted(
+                    context.conversion_rows, key=lambda row: row.harbor_name
+                )
+            )
+            if mode == "full"
+            else ()
+        ),
     )
 
 

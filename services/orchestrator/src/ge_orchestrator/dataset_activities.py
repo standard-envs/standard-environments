@@ -150,6 +150,47 @@ def _write_admission_report(path: Path, report_bytes: bytes) -> None:
         os.close(report_fd)
 
 
+def _approved_source_published_at(
+    admission_report: AdmissionReport, fallback: datetime | None
+) -> datetime | None:
+    metadata = admission_report.product_metadata
+    if metadata is None or metadata.source_publication_date is None:
+        return fallback if metadata is None else None
+    try:
+        parsed = datetime.fromisoformat(
+            metadata.source_publication_date.replace("Z", "+00:00")
+        )
+    except ValueError as exc:
+        raise CurationRefused(
+            "metadata:source_date_missing", "approved source date is invalid"
+        ) from exc
+    return (
+        parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    )
+
+
+def _curated_task_tree_digests(envelope: CuratedEnvelope) -> dict[str, str]:
+    digests: dict[str, str] = {}
+    for task in envelope.manifest.tasks:
+        files = [
+            {"digest": entry.digest, "path": entry.path}
+            for entry in envelope.entries[task.bundle_path]
+            if entry.digest is not None
+        ]
+        raw = (
+            json.dumps(
+                sorted(files, key=lambda item: item["path"]),
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+            + b"\n"
+        )
+        digests[task.harbor_name] = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    return digests
+
+
 def _curate_atomically(
     context: _Context, admission_report: AdmissionReport
 ) -> CuratedEnvelope:
@@ -161,18 +202,39 @@ def _curate_atomically(
             raise CurationRefused(
                 "incomplete_envelope_requires_operator", attempt_root.name
             )
-        # This exact sibling is private to the UUID-named run. Ticket 124 owns
-        # completed envelope reclamation; an interrupted pre-promotion attempt
-        # is transaction scratch and must not poison Temporal's next attempt.
+        # This UUID-scoped sibling is transaction scratch from an interrupted
+        # pre-promotion attempt; completed-envelope reclamation belongs elsewhere.
         shutil.rmtree(attempt_root)
     try:
+        metadata = admission_report.product_metadata
         envelope = curate_dataset(
             context.source_root,
             attempt_root,
             source_tasks_path=context.source_tasks_path,
             source_upstream=source_upstream_url(context.definition.source_id),
-            source_published_at=context.run.source_published_at,
+            source_published_at=_approved_source_published_at(
+                admission_report, context.run.source_published_at
+            ),
+            product_metadata=(
+                None
+                if metadata is None
+                else {
+                    "title": metadata.title,
+                    "summary": metadata.summary,
+                    "domain": metadata.domain,
+                    "category": metadata.category,
+                }
+            ),
         )
+        expected_trees = {
+            task_tree.identity: task_tree.digest
+            for task_tree in admission_report.task_trees
+        }
+        if _curated_task_tree_digests(envelope) != expected_trees:
+            raise CurationRefused(
+                "conversion_index:coverage_mismatch",
+                "curated task tree differs from the admission report",
+            )
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
         if final_root.exists() or final_root.is_symlink():

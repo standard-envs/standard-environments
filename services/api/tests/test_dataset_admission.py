@@ -116,6 +116,10 @@ def _harbor_task(task_id: str = "incident-1") -> dict[str, object]:
     }
 
 
+def _task_toml(task_id: str = "incident-1", *, mode: str = "separate") -> bytes:
+    return f'name = "{task_id}"\n\n[verifier]\nenvironment_mode = "{mode}"\n'.encode()
+
+
 def _conversion_index_row(task_id: str = "incident-1") -> dict[str, object]:
     task = _harbor_task(task_id)
     source_row = _source_jsonl_row(task_id)
@@ -132,7 +136,7 @@ def _conversion_index_row(task_id: str = "incident-1") -> dict[str, object]:
         "task_tree_digest": _task_tree_digest(
             {
                 "instruction.md": instruction,
-                "task.toml": f'name = "{task_id}"\n'.encode(),
+                "task.toml": _task_toml(task_id),
                 "tests/test.sh": b"#!/bin/sh\nexit 0\n",
             }
         ),
@@ -329,7 +333,7 @@ def _write_valid_catalog(
     (task_root / "instruction.md").write_text(
         str(_harbor_task()["instruction"]), encoding="utf-8"
     )
-    (task_root / "task.toml").write_text('name = "incident-1"\n', encoding="utf-8")
+    (task_root / "task.toml").write_bytes(_task_toml())
     (task_root / "tests" / "test.sh").write_text(
         "#!/bin/sh\nexit 0\n", encoding="utf-8"
     )
@@ -413,6 +417,25 @@ def _rewrite_conversion_index(
     assert isinstance(conversion_index, dict)
     conversion_index["digest"] = _digest(index_bytes)
     return _rewrite_receipt(catalog_root, definition, receipt)
+
+
+def _rewrite_task_toml(
+    catalog_root: Path,
+    definition: DatasetPipelineDefinition,
+    receipt: dict[str, object],
+    task_toml: bytes,
+) -> DatasetPipelineDefinition:
+    task_root = catalog_root / "enterpriseops" / "tasks" / "incident-1"
+    (task_root / "task.toml").write_bytes(task_toml)
+    row = _conversion_index_row()
+    row["task_tree_digest"] = _task_tree_digest(
+        {
+            "instruction.md": (task_root / "instruction.md").read_bytes(),
+            "task.toml": task_toml,
+            "tests/test.sh": (task_root / "tests" / "test.sh").read_bytes(),
+        }
+    )
+    return _rewrite_conversion_index(catalog_root, definition, receipt, [row])
 
 
 def _codes(report) -> list[str]:
@@ -757,6 +780,27 @@ def test_admission_report_sorts_findings_for_a_stable_result() -> None:
     )
 
     assert report.findings == (findings[2], findings[1], findings[0])
+
+
+def test_full_admission_report_projects_approved_metadata_and_task_trees(
+    tmp_path: Path,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.product_metadata is not None
+    assert report.product_metadata.title == "EnterpriseOps"
+    assert report.product_metadata.summary == "Browser-based service-management tasks."
+    assert report.product_metadata.domain is None
+    assert report.product_metadata.category == "service-management"
+    assert report.product_metadata.source_publication_date == "2025-04-01"
+    assert [(tree.identity, tree.digest) for tree in report.task_trees] == [
+        ("enterpriseops/incident-1", _conversion_index_row()["task_tree_digest"])
+    ]
+    document = json.loads(report.report_bytes)
+    assert document["product_metadata"]["domain"] is None
+    assert document["task_trees"][0]["identity"] == "enterpriseops/incident-1"
 
 
 def test_admission_report_rejects_host_evidence_paths() -> None:
@@ -1383,6 +1427,32 @@ def test_full_validation_uses_one_descriptor_for_parquet_bytes_and_rows(
     assert "metadata:category_missing" in _codes(report)
 
 
+def test_full_validation_refuses_oversized_source_before_materializing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    real_read_opened = admission_module._read_opened
+
+    def guarded_read(opened: admission_module._OpenedRegular) -> bytes | None:
+        if opened.name == "tasks.jsonl":
+            raise AssertionError("oversized source was materialized")
+        return real_read_opened(opened)
+
+    monkeypatch.setattr(admission_module, "_read_opened", guarded_read)
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_source_validation_bytes=32),
+    )
+
+    assert any(
+        "max_source_validation_bytes" in detail
+        for detail in _details(report, "source_inventory:shape_mismatch")
+    )
+
+
 def test_full_validation_reports_nonfinite_source_value_and_later_evidence(
     tmp_path: Path,
 ) -> None:
@@ -1939,34 +2009,127 @@ def test_full_validation_compares_full_task_identities_not_basenames(
     )
 
 
-def test_full_validation_requires_task_identity_namespace_mapping(
+def test_full_validation_accepts_identity_namespace_distinct_from_dataset_slug(
     tmp_path: Path,
 ) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
+    old_root = tmp_path / "enterpriseops"
+    new_root = tmp_path / "aa-briefcase-lite"
+    old_root.rename(new_root)
     manifest_bytes = _manifest_bytes("incident-1").replace(
-        b"enterpriseops/incident-1", b"otherorg/incident-1"
+        b"enterpriseops/incident-1", b"aa-briefcase/incident-1"
     )
-    (tmp_path / "enterpriseops" / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
-    task = {**_harbor_task(), "name": "otherorg/incident-1"}
+    (new_root / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    task = {**_harbor_task(), "name": "aa-briefcase/incident-1"}
     task_index_bytes = _canonical_bytes([task])
-    (tmp_path / "enterpriseops" / "task-index.json").write_bytes(task_index_bytes)
+    (new_root / "task-index.json").write_bytes(task_index_bytes)
+    identity = receipt["identity"]
+    assert isinstance(identity, dict)
+    identity.update(
+        {
+            "catalog_dataset_id": "aa-briefcase/aa-briefcase-lite",
+            "manifest_path": "aa-briefcase-lite/tasks/dataset.toml",
+            "task_index_path": "aa-briefcase-lite/task-index.json",
+        }
+    )
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["path"] = "aa-briefcase-lite/source/tasks.jsonl"
+    conversion = receipt["conversion_index"]
+    assert isinstance(conversion, dict)
+    conversion["path"] = "aa-briefcase-lite/conversion-index.jsonl"
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    for field_name in ("category", "source_publication_date"):
+        field = metadata[field_name]
+        assert isinstance(field, dict)
+        field["evidence_path"] = "aa-briefcase-lite/source/tasks.jsonl"
     output = receipt["output_inventory"]
     assert isinstance(output, dict)
     output["manifest_digest"] = _digest(manifest_bytes)
     output["task_index_digest"] = _digest(task_index_bytes)
-    output["task_identity_digest"] = _task_identity_digest("otherorg/incident-1")
+    output["task_identity_digest"] = _task_identity_digest("aa-briefcase/incident-1")
     conversion_row = _conversion_index_row()
-    conversion_row["harbor_name"] = "otherorg/incident-1"
-    definition = _rewrite_conversion_index(
-        tmp_path, definition, receipt, [conversion_row]
+    conversion_row.update(
+        {
+            "harbor_name": "aa-briefcase/incident-1",
+            "source_artifact": "aa-briefcase-lite/source/tasks.jsonl",
+        }
+    )
+    conversion_bytes = _canonical_bytes(conversion_row)
+    (new_root / "conversion-index.jsonl").write_bytes(conversion_bytes)
+    conversion["digest"] = _digest(conversion_bytes)
+    evidence = receipt["execution_evidence"]
+    assert isinstance(evidence, dict)
+    for kind in ("nop", "oracle"):
+        summary = {
+            "kind": kind,
+            "status": "passed",
+            "task_ids": ["aa-briefcase/incident-1"],
+        }
+        summary_bytes = _canonical_bytes(summary)
+        (new_root / "evidence" / f"{kind}.json").write_bytes(summary_bytes)
+        reference = evidence[kind]
+        assert isinstance(reference, dict)
+        reference.update(
+            {
+                "digest": _digest(summary_bytes),
+                "path": f"aa-briefcase-lite/evidence/{kind}.json",
+            }
+        )
+    real_agents = evidence["real_agents"]
+    assert isinstance(real_agents, list)
+    for reference, summary in zip(real_agents, _real_agent_summaries(), strict=True):
+        assert isinstance(reference, dict)
+        summary["task_id"] = "aa-briefcase/incident-1"
+        summary_bytes = _canonical_bytes(summary)
+        filename = f"{summary['agent']}.json"
+        (new_root / "evidence" / filename).write_bytes(summary_bytes)
+        reference.update(
+            {
+                "digest": _digest(summary_bytes),
+                "path": f"aa-briefcase-lite/evidence/{filename}",
+            }
+        )
+    receipt_bytes = _canonical_bytes(receipt)
+    (new_root / "admission.json").write_bytes(receipt_bytes)
+    definition = definition.model_copy(
+        update={
+            "catalog_dataset_id": "aa-briefcase/aa-briefcase-lite",
+            "dataset_root": PurePosixPath("aa-briefcase-lite"),
+            "tasks_path": PurePosixPath("aa-briefcase-lite/tasks"),
+            "manifest_path": PurePosixPath("aa-briefcase-lite/tasks/dataset.toml"),
+            "task_index_path": PurePosixPath("aa-briefcase-lite/task-index.json"),
+            "admission_path": PurePosixPath("aa-briefcase-lite/admission.json"),
+            "admission_digest": _digest(receipt_bytes),
+        }
     )
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
-    assert any(
+    assert report.decision == "pass"
+    assert not any(
         "one-to-one" in detail
         for detail in _details(report, "output_inventory:task_count_mismatch")
     )
+
+
+@pytest.mark.parametrize(
+    "task_identities",
+    [
+        {"aa-briefcase/incident-1", "other/incident-2"},
+        {"aa-briefcase/incident-1", "other/incident-1"},
+    ],
+    ids=["mixed-namespaces", "duplicate-directory"],
+)
+def test_task_directory_map_rejects_ambiguous_identity_sets(
+    task_identities: set[str],
+) -> None:
+    assert admission_module._task_directory_map(task_identities) is None  # noqa: SLF001
 
 
 def test_full_validation_rejects_uninventoried_task_directories(
@@ -2327,6 +2490,52 @@ def test_full_validation_rejects_task_index_subtype_outside_declared_set(
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert "output_inventory:task_count_mismatch" in _codes(report)
+
+
+@pytest.mark.parametrize(
+    ("task_toml", "declared_mode"),
+    [
+        (_task_toml(mode="shared"), "separate"),
+        (
+            b'name = "incident-1"\n\n[verifier.environment]\ntype = "local"\n',
+            "shared",
+        ),
+        (b'name = "incident-1"\n', "separate"),
+    ],
+    ids=["explicit-shared", "implicit-separate", "implicit-shared"],
+)
+def test_full_validation_rejects_verifier_mode_mismatch(
+    tmp_path: Path, task_toml: bytes, declared_mode: str
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["verifier_modes"] = [declared_mode]
+    definition = _rewrite_task_toml(tmp_path, definition, receipt, task_toml)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "verifier mode set differs" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
+    )
+
+
+def test_full_validation_rejects_duplicate_verifier_mode_declarations(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["verifier_modes"] = ["separate", "separate"]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "verifier mode set differs" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
+    )
 
 
 def test_full_validation_rejects_valid_diagnostic_subtype_outside_declared_set(

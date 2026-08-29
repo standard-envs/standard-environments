@@ -987,6 +987,7 @@ def curate_dataset(
     source_tasks_path: PurePosixPath = DEFAULT_SOURCE_TASKS_PATH,
     source_upstream: str | None = None,
     source_published_at: datetime | None = None,
+    product_metadata: Mapping[str, str | None] | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a V1 canonical envelope.
 
@@ -1039,6 +1040,15 @@ def curate_dataset(
             dataset = _dataset_readme_taxonomy(
                 reader, root_fd, limits, dataset, source_tasks_path
             )
+            if product_metadata is not None:
+                dataset = dataset.model_copy(
+                    update={
+                        "title": product_metadata.get("title"),
+                        "description": product_metadata.get("summary"),
+                        "domain": product_metadata.get("domain"),
+                        "category": product_metadata.get("category"),
+                    }
+                )
             if limit is not None:
                 if limit < 1:
                     raise CurationRefused("limit_invalid", f"--limit {limit}")

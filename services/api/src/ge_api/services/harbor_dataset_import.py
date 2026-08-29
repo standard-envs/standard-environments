@@ -72,6 +72,7 @@ class ManifestLocation:
 @dataclass(frozen=True, slots=True)
 class ImportLimits:
     max_manifest_bytes: int = 32 * 1024 * 1024
+    max_source_validation_bytes: int = 512 * 1024 * 1024
     max_tasks: int = 25_000
     max_app_definitions: int = 256
     max_app_refs_per_task: int = 64
@@ -131,6 +132,7 @@ class SourceRevision(_ClosedModel):
 class DatasetRecord(_ClosedModel):
     name: NonEmpty
     version: NonEmpty
+    title: str | None = None
     description: str | None
     domain: str | None = None
     category: str | None = None
@@ -1288,28 +1290,32 @@ def _validate_component_snapshot(
         raise _Refusal("resource_summary_mismatch", kind="app")
 
 
-def _topology(root: Path) -> TopologyRecord:
-    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
-    verifier_value = raw.get("verifier")
-    environment_value = raw.get("environment")
-    metadata_value = raw.get("metadata")
-    verifier: dict[str, Any] = (
+def verifier_environment_mode(
+    task_document: Mapping[str, Any],
+) -> Literal["separate", "shared"]:
+    verifier_value = task_document.get("verifier")
+    verifier: Mapping[str, Any] = (
         verifier_value if isinstance(verifier_value, dict) else {}
     )
+    raw_mode = verifier.get("environment_mode")
+    if raw_mode == "separate":
+        return "separate"
+    if raw_mode == "shared":
+        return "shared"
+    return "separate" if isinstance(verifier.get("environment"), dict) else "shared"
+
+
+def _topology(root: Path) -> TopologyRecord:
+    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    environment_value = raw.get("environment")
+    metadata_value = raw.get("metadata")
     environment: dict[str, Any] = (
         environment_value if isinstance(environment_value, dict) else {}
     )
     metadata: dict[str, Any] = (
         metadata_value if isinstance(metadata_value, dict) else {}
     )
-    raw_mode = verifier.get("environment_mode")
-    mode: Literal["separate", "shared"]
-    if raw_mode == "separate":
-        mode = "separate"
-    elif raw_mode == "shared":
-        mode = "shared"
-    else:
-        mode = "separate" if isinstance(verifier.get("environment"), dict) else "shared"
+    mode = verifier_environment_mode(raw)
     steps = root / "steps"
     step_count = (
         sum(1 for item in steps.iterdir() if item.is_dir()) or 1
