@@ -28,6 +28,8 @@ _README_HEADING = re.compile(
     r"^\s{0,3}(?:#{1,6}\s*)?(domain|category)\s*:\s*(.+?)\s*#*\s*$",
     re.IGNORECASE,
 )
+_MAX_TAXONOMY_LABEL_LENGTH = 100
+_MAX_DESCRIPTION_SUBJECT_LENGTH = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,14 +348,19 @@ def _description_domain(task_table: Mapping[str, Any]) -> str | None:
     if description is None:
         return None
     domain, separator, remainder = description.partition(" / ")
-    if not separator or ":" not in remainder:
+    subject, subject_separator, _detail = remainder.partition(":")
+    if (
+        not separator
+        or not subject_separator
+        or len(subject.strip()) > _MAX_DESCRIPTION_SUBJECT_LENGTH
+    ):
         return None
-    return _first_string(domain)
+    return _taxonomy_label(domain)
 
 
 def _first_candidate(*candidates: tuple[object, str]) -> TaxonomyCandidate | None:
     for value, source in candidates:
-        raw_value = _first_string(value)
+        raw_value = _taxonomy_label(value)
         if raw_value is not None:
             return TaxonomyCandidate(raw_value, source)
     return None
@@ -364,6 +371,15 @@ def _first_string(*values: object) -> str | None:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return None
+
+
+def _taxonomy_label(value: object) -> str | None:
+    label = _first_string(value)
+    if label is None or len(label) > _MAX_TAXONOMY_LABEL_LENGTH:
+        return None
+    if "\n" in label or "\r" in label:
+        return None
+    return label
 
 
 def _string_list(value: object) -> list[str]:

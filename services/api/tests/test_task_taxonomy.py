@@ -154,6 +154,49 @@ def test_converter_description_prefix_is_domain_evidence() -> None:
     assert extracted.category is None
 
 
+def test_incidental_slash_in_prompt_is_not_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={
+            "task": {
+                "description": (
+                    "Act as the analyst on a management-consulting team across two "
+                    "client matters and compare three scenarios (Retain / Transition / "
+                    "Exit) before completing Matter B: produce the final "
+                    "recommendation."
+                )
+            }
+        },
+        dataset=None,
+        readmes={},
+        dataset_id="lhtb/lhtb",
+    )
+
+    assert extracted.domain is None
+    assert extracted.category is None
+
+
+def test_description_prefix_requires_nearby_subject_separator() -> None:
+    extracted = extract_taxonomy(
+        task={"task": {"description": f"Finance / {'x' * 65}: complete the analysis"}},
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain is None
+
+
+def test_oversized_explicit_taxonomy_label_is_ignored() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"domain": "x" * 101}},
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain is None
+
+
 async def test_confirmed_alias_resolves_to_the_canonical_label(session, users) -> None:
     session.add(
         TaskTaxonomyTerm(
