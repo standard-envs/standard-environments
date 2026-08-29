@@ -104,8 +104,10 @@ class ImageActivities:
     @activity.defn(name="dataset_image_publish")
     async def publish(self, request: ImagePublishRequest) -> ImagePublished:
         publisher = self._publisher()
+        held = False
         try:
             await self._acquire_build_slot(request.reference)
+            held = True
             async with session_scope(self._settings) as session:
                 mapped: set[str] = set()
                 if not request.force:
@@ -122,7 +124,7 @@ class ImageActivities:
         except ImagePublishError as exc:
             raise _application_error(exc) from exc
         finally:
-            if self._build_lock.locked():
+            if held:
                 self._build_lock.release()
         return ImagePublished(outcome.reference, outcome.action, outcome.mapped)
 
