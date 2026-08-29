@@ -843,9 +843,9 @@ class DatasetRead(ORMModel):
 
 
 class DatasetPage(Page[DatasetRead]):
-    """A page pinned to one ordered benchmark-library revision."""
+    """A page stamped with the benchmark library's current ordering digest."""
 
-    revision: str
+    order_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class DatasetComponentRead(ORMModel):

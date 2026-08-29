@@ -75,27 +75,18 @@ async def list_datasets(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DatasetPage:
-    """Every canonical publication in benchmark-library order.
+    """Current named publications ordered by caller-visible scored runs.
 
-    Unfiltered by principal, and that is the rule rather than an omission: a
-    publication is provenance for the curated corpus, which `visible_to` makes
-    public to every authenticated principal (R25). What *is* principal-scoped
-    is membership -- see `GET /datasets/{dataset_id}/tasks`.
-
-    `principal` is therefore taken and not read. It is the dependency that
-    makes the route require authentication at all, which is the access rule
-    this endpoint actually has.
+    Publication rows are public; run counts and therefore ordering are principal-scoped.
     """
     limit = min(limit, settings.max_page_size)
-    rows, total, revision = await list_publications(
-        session, principal, limit=limit, offset=offset
-    )
+    listing = await list_publications(session, principal, limit=limit, offset=offset)
     return DatasetPage(
-        items=[_summary(row) for row in rows],
-        total=total,
+        items=[_summary(row) for row in listing.rows],
+        total=listing.total,
         limit=limit,
         offset=offset,
-        revision=revision,
+        order_digest=listing.order_digest,
     )
 
 

@@ -183,10 +183,10 @@ const datasetPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
-  revision: z.string().min(1),
+  order_digest: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
-const DATASET_PAGE_SIZE = 50;
+const DATASET_PAGE_SIZE = 500;
 const MAX_DATASET_PAGES = 10;
 const MAX_DATASET_READ_ATTEMPTS = 3;
 
@@ -237,14 +237,20 @@ export async function fetchDatasets(
       devUserId,
       signal,
     );
-    if (payload === undefined) break;
+    if (payload === undefined) {
+      if (attempt === 0) break;
+      throw new DatasetRequestError(
+        "Dataset route disappeared during a coherent read",
+        502,
+      );
+    }
     try {
       return await collectDatasetPages(payload, devUserId, signal);
     } catch (error) {
-      if (!(error instanceof DatasetRevisionChanged)) throw error;
+      if (!(error instanceof DatasetOrderChanged)) throw error;
       if (attempt === MAX_DATASET_READ_ATTEMPTS - 1) {
         throw new DatasetRequestError(
-          "Dataset library kept changing during the read; retry shortly",
+          `Dataset library kept changing during the read: ${error.expectedDigest} -> ${error.actualDigest}`,
           502,
         );
       }
@@ -273,7 +279,15 @@ export async function fetchDatasets(
   };
 }
 
-class DatasetRevisionChanged extends Error {}
+class DatasetOrderChanged extends Error {
+  constructor(
+    readonly expectedDigest: string,
+    readonly actualDigest: string,
+  ) {
+    super(`Dataset order changed: ${expectedDigest} -> ${actualDigest}`);
+    this.name = "DatasetOrderChanged";
+  }
+}
 
 async function collectDatasetPages(
   payload: unknown,
@@ -313,7 +327,9 @@ async function collectDatasetPages(
       ),
     );
     pages += 1;
-    if (next.revision !== first.revision) throw new DatasetRevisionChanged();
+    if (next.order_digest !== first.order_digest) {
+      throw new DatasetOrderChanged(first.order_digest, next.order_digest);
+    }
     if (
       next.total !== first.total ||
       next.limit !== first.limit ||

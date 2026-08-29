@@ -2621,7 +2621,7 @@
         "type": "object"
       },
       "DatasetPage": {
-        "description": "A page pinned to one ordered benchmark-library revision.",
+        "description": "A page stamped with the benchmark library's current ordering digest.",
         "properties": {
           "items": {
             "items": {
@@ -2638,8 +2638,9 @@
             "title": "Offset",
             "type": "integer"
           },
-          "revision": {
-            "title": "Revision",
+          "order_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Order Digest",
             "type": "string"
           },
           "total": {
@@ -2652,7 +2653,7 @@
           "total",
           "limit",
           "offset",
-          "revision"
+          "order_digest"
         ],
         "title": "DatasetPage",
         "type": "object"
@@ -11139,7 +11140,7 @@
     },
     "/datasets": {
       "get": {
-        "description": "Every canonical publication in benchmark-library order.\n\nUnfiltered by principal, and that is the rule rather than an omission: a\npublication is provenance for the curated corpus, which `visible_to` makes\npublic to every authenticated principal (R25). What *is* principal-scoped\nis membership -- see `GET /datasets/{dataset_id}/tasks`.\n\n`principal` is therefore taken and not read. It is the dependency that\nmakes the route require authentication at all, which is the access rule\nthis endpoint actually has.",
+        "description": "Current named publications ordered by caller-visible scored runs.\n\nPublication rows are public; run counts and therefore ordering are principal-scoped.",
         "operationId": "listDatasets",
         "parameters": [
           {

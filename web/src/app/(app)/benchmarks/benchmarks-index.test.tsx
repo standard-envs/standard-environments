@@ -162,13 +162,13 @@ describe("BenchmarksPage", () => {
 
   it("renders the server-provided activity and publication order", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
+      APEX_AGENTS,
       {
         ...AGENCY_BENCH,
         id: "8d3b6c4e-6c3f-6c1f-ab4d-4b2b2d8fbc33",
         name: "zebra-suite",
         scoredRunCount: 8,
       },
-      APEX_AGENTS,
       AGENCY_BENCH,
     ));
 
@@ -177,8 +177,8 @@ describe("BenchmarksPage", () => {
 
     const headings = screen.getAllByRole("heading", { level: 2 });
     expect(headings.map((heading) => heading.textContent)).toEqual([
-      "Zebra Suite",
       "Apex Agents",
+      "Zebra Suite",
       "Agency Bench",
     ]);
     expect(

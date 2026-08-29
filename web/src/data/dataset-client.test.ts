@@ -109,9 +109,13 @@ function datasetPage(
   total: number,
   limit: number,
   offset: number,
-  revision = "collection-a",
+  orderDigest = digest(10),
 ) {
-  return { items, total, limit, offset, revision };
+  return { items, total, limit, offset, order_digest: orderDigest };
+}
+
+function digest(seed: number): string {
+  return seed.toString(16).repeat(64);
 }
 
 afterEach(() => {
@@ -138,7 +142,7 @@ describe("fetchDatasets", () => {
       Array.from({ length: 73 }, (_, index) => `dataset-${index.toString().padStart(2, "0")}`),
     );
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8000/datasets?limit=50&offset=0",
+      "http://localhost:8000/datasets?limit=500&offset=0",
       "http://localhost:8000/datasets?limit=50&offset=50",
     ]);
   });
@@ -170,10 +174,10 @@ describe("fetchDatasets", () => {
     const last = Array.from({ length: 23 }, (_, index) => datasetWire(index + 50));
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(json(datasetPage(first, 73, 50, 0, "old")))
-      .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, "changed")))
-      .mockResolvedValueOnce(json(datasetPage(first, 73, 50, 0, "stable")))
-      .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, "stable")));
+      .mockResolvedValueOnce(json(datasetPage(first, 73, 50, 0, digest(1))))
+      .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, digest(2))))
+      .mockResolvedValueOnce(json(datasetPage(first, 73, 50, 0, digest(3))))
+      .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, digest(3))));
     vi.stubGlobal("fetch", fetch);
 
     const result = await fetchDatasets("dev-contributor");
@@ -190,9 +194,28 @@ describe("fetchDatasets", () => {
       ),
     );
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
-      "Dataset page does not match the requested window",
-    );
+    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+      message: "Dataset page does not match the requested window",
+      status: 502,
+    });
+  });
+
+  it.each([
+    {
+      name: "a first-page limit above the request",
+      page: datasetPage([datasetWire(0)], 1, 501, 0),
+    },
+    {
+      name: "more first-page rows than its limit",
+      page: datasetPage([datasetWire(0), datasetWire(1)], 2, 1, 0),
+    },
+  ])("rejects $name", async ({ page }) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(page)));
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+      message: "Dataset page does not match the requested window",
+      status: 502,
+    });
   });
 
   it("stops a fetch-all walk at the dataset page cap", async () => {
@@ -215,23 +238,43 @@ describe("fetchDatasets", () => {
     expect(fetch).toHaveBeenCalledTimes(10);
   });
 
-  it("fails clearly after three collection-revision restarts", async () => {
+  it("fails clearly after three order-digest restarts", async () => {
     const fetch = vi.fn();
     for (let attempt = 0; attempt < 3; attempt += 1) {
       fetch
         .mockResolvedValueOnce(
-          json(datasetPage([datasetWire(0)], 2, 1, 0, `start-${attempt}`)),
+          json(datasetPage([datasetWire(0)], 2, 1, 0, digest(attempt + 1))),
         )
         .mockResolvedValueOnce(
-          json(datasetPage([datasetWire(1)], 2, 1, 1, `changed-${attempt}`)),
+          json(datasetPage([datasetWire(1)], 2, 1, 1, digest(attempt + 4))),
         );
     }
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
-      "Dataset library kept changing during the read; retry shortly",
-    );
+    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+      message: `Dataset library kept changing during the read: ${digest(3)} -> ${digest(6)}`,
+      status: 502,
+    });
     expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
+  it("fails closed when a proven dataset route disappears during a restart", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(datasetPage([datasetWire(0)], 2, 1, 0, digest(1))),
+      )
+      .mockResolvedValueOnce(
+        json(datasetPage([datasetWire(1)], 2, 1, 1, digest(2))),
+      )
+      .mockResolvedValueOnce(json({ detail: "Not Found" }, 404))
+      .mockResolvedValueOnce(json(taskPageWire(1, [taskWire()], 1, 0)));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -256,6 +299,11 @@ describe("fetchDatasets", () => {
       message: "Dataset pagination changed during the read",
     },
     {
+      name: "more later-page rows than its limit",
+      next: datasetPage([datasetWire(1), datasetWire(2)], 2, 1, 1),
+      message: "Dataset pagination changed during the read",
+    },
+    {
       name: "a duplicate publication",
       next: datasetPage([datasetWire(0)], 2, 1, 1),
       message: "Dataset pagination returned a duplicate",
@@ -269,7 +317,10 @@ describe("fetchDatasets", () => {
         .mockResolvedValueOnce(json(next)),
     );
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(message);
+    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+      message,
+      status: 502,
+    });
   });
 
   it("rejects when a later page exceeds the reported total", async () => {
@@ -325,7 +376,7 @@ describe("fetchDatasets", () => {
           total: 1,
           limit: 50,
           offset: 0,
-          revision: "collection-a",
+          order_digest: digest(10),
         }),
       ),
     );

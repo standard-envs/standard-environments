@@ -431,6 +431,29 @@ async def test_scored_run_count_obeys_run_visibility(client, session, users) -> 
     assert stranger_response.json()["items"][0]["scored_run_count"] == 0
 
 
+async def test_scored_run_count_includes_visible_public_runs_from_other_users(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    job = await _run(
+        session,
+        task,
+        status=RunStatus.SUCCEEDED,
+        submitted_by=STRANGER,
+    )
+    await _score(session, job, task, seed="public-stranger")
+
+    response = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in response.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 1
+
+
 async def test_list_datasets_is_newest_first_and_paginates(
     client, two_publications
 ) -> None:
@@ -502,8 +525,8 @@ async def test_list_datasets_orders_globally_before_page_slicing(
 
     assert first.status_code == 200, first.text
     assert first.json()["total"] == 5
-    assert first.json()["revision"] == second.json()["revision"]
-    assert second.json()["revision"] == third.json()["revision"]
+    assert first.json()["order_digest"] == second.json()["order_digest"]
+    assert second.json()["order_digest"] == third.json()["order_digest"]
     assert [item["name"] for item in first.json()["items"]] == [
         "two-runs",
         "one-run",
@@ -543,7 +566,7 @@ async def test_list_datasets_reorders_after_a_run_becomes_successfully_scored(
 
     after = await client.get("/datasets", headers=as_user(READER))
     assert [item["name"] for item in after.json()["items"]] == ["older", "newer"]
-    assert after.json()["revision"] != before.json()["revision"]
+    assert after.json()["order_digest"] != before.json()["order_digest"]
 
 
 async def test_list_datasets_pages_all_73_publications_without_gaps(
