@@ -17,6 +17,8 @@ from ge_api.services.cli_run_artifact_storage import (
 from ge_api.services.cli_run_import import attach_stored_cli_artifacts
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, list_artifacts
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import digest_from_bundle_path
+from ge_core.harbor.batch_evidence import strict_tree_digest
 
 
 def _write_source(root: Path) -> tuple[Path, Path, str]:
@@ -66,8 +68,12 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
         source_trial_dir=source_trial,
     )
 
-    assert first.digest == second.digest
+    assert first.snapshot_digest == second.snapshot_digest
+    assert first.trial_digest == second.trial_digest
+    assert first.snapshot_digest != first.trial_digest
     assert first.output_dir == second.output_dir
+    assert digest_from_bundle_path(first.output_dir) == first.snapshot_digest
+    assert strict_tree_digest(first.output_dir / trial_name) == first.trial_digest
     assert (first.output_dir / trial_name / "agent/trajectory.json").is_file()
     assert (first.output_dir / trial_name / "agent/codex.txt").is_file()
     assert (first.output_dir / trial_name / "verifier/reward.json").is_file()
@@ -172,18 +178,26 @@ def test_attach_stored_artifacts_enriches_replay_without_changing_identity(
     stored = type(
         "Stored",
         (),
-        {"digest": "sha256:" + "a" * 64, "output_dir": tmp_path / "snapshot"},
+        {
+            "snapshot_digest": "sha256:" + "b" * 64,
+            "trial_digest": "sha256:" + "a" * 64,
+            "output_dir": tmp_path / "snapshot",
+        },
     )()
 
     assert attach_stored_cli_artifacts(job, trial, stored) is True
-    assert trial.artifacts_digest == stored.digest
+    assert trial.artifacts_digest == stored.trial_digest
     assert job.output_dir == str(stored.output_dir)
     assert attach_stored_cli_artifacts(job, trial, stored) is False
 
     changed = type(
         "Stored",
         (),
-        {"digest": "sha256:" + "b" * 64, "output_dir": tmp_path / "changed"},
+        {
+            "snapshot_digest": "sha256:" + "c" * 64,
+            "trial_digest": "sha256:" + "d" * 64,
+            "output_dir": tmp_path / "changed",
+        },
     )()
     with pytest.raises(RuntimeError, match="artifact snapshot changed"):
         attach_stored_cli_artifacts(job, trial, changed)
@@ -217,8 +231,28 @@ def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
 
     job = type("Job", (), {"output_dir": str(old)})()
     trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
-    stored = StoredCliTrialArtifacts("sha256:" + "b" * 64, new)
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest="sha256:" + "b" * 64,
+        trial_digest="sha256:" + "c" * 64,
+        output_dir=new,
+    )
 
     assert attach_stored_cli_artifacts(job, trial, stored) is True
-    assert trial.artifacts_digest == stored.digest
+    assert trial.artifacts_digest == stored.trial_digest
     assert job.output_dir == str(new)
+
+
+def test_attach_normalizes_the_legacy_outer_snapshot_digest(tmp_path: Path) -> None:
+    snapshot_digest = "sha256:" + "a" * 64
+    trial_digest = "sha256:" + "b" * 64
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest=snapshot_digest,
+        trial_digest=trial_digest,
+        output_dir=tmp_path / "snapshot",
+    )
+    job = type("Job", (), {"output_dir": str(tmp_path / "missing-cache")})()
+    trial = type("Trial", (), {"artifacts_digest": snapshot_digest})()
+
+    assert attach_stored_cli_artifacts(job, trial, stored) is True
+    assert trial.artifacts_digest == trial_digest
+    assert job.output_dir == str(stored.output_dir)

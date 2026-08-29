@@ -610,18 +610,23 @@ def attach_stored_cli_artifacts(
     trial: Trial,
     stored: StoredCliTrialArtifacts,
 ) -> bool:
-    """Attach one immutable snapshot, or verify an idempotent replay."""
+    """Attach an immutable snapshot while retaining the trial-tree digest.
+    The output path separately content-addresses the outer stored snapshot."""
     digest_changed = (
-        trial.artifacts_digest is not None and trial.artifacts_digest != stored.digest
+        trial.artifacts_digest is not None
+        and trial.artifacts_digest != stored.trial_digest
     )
-    if digest_changed and not _aggregate_details_only_upgrade(
-        Path(job.output_dir) if job.output_dir else None,
-        stored.output_dir,
-    ):
-        raise CliRunImportConflict("historical artifact snapshot changed")
+    if digest_changed:
+        legacy_outer_digest = trial.artifacts_digest == stored.snapshot_digest
+        aggregate_upgrade = _aggregate_details_only_upgrade(
+            Path(job.output_dir) if job.output_dir else None,
+            stored.output_dir,
+        )
+        if not legacy_outer_digest and not aggregate_upgrade:
+            raise CliRunImportConflict("historical artifact snapshot changed")
     changed = False
-    if trial.artifacts_digest != stored.digest:
-        trial.artifacts_digest = stored.digest
+    if trial.artifacts_digest != stored.trial_digest:
+        trial.artifacts_digest = stored.trial_digest
         changed = True
     output_dir = str(stored.output_dir)
     if job.output_dir != output_dir:

@@ -13,12 +13,14 @@ from pathlib import Path
 from uuid import UUID
 
 from ge_core.bundle import materialise_bundle
+from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.ports.storage import ObjectStorage
 
 
 @dataclass(frozen=True, slots=True)
 class StoredCliTrialArtifacts:
-    digest: str
+    snapshot_digest: str
+    trial_digest: str
     output_dir: Path
 
 
@@ -164,11 +166,16 @@ async def store_cli_trial_artifacts(
         _copy_regular_tree(source_trial_dir, staging / trial_name)
         _reconstruct_missing_reward_details(staging / trial_name)
         _copy_job_log(source_job_dir, staging / "harbor.log")
+        trial_digest = strict_tree_digest(staging / trial_name)
         stored = await storage.put_dir_layered(staging)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     output_dir = await materialise_bundle(storage, stored.digest, artifact_cache_root)
-    return StoredCliTrialArtifacts(digest=stored.digest, output_dir=output_dir)
+    return StoredCliTrialArtifacts(
+        snapshot_digest=stored.digest,
+        trial_digest=trial_digest,
+        output_dir=output_dir,
+    )
 
 
 __all__ = ["StoredCliTrialArtifacts", "store_cli_trial_artifacts"]

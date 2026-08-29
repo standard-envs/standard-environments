@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import json
+import shutil
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1941,6 +1942,16 @@ async def test_grading_retry_uses_worker_recorded_digest_when_api_path_is_absent
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None
     assert replacement.source_evidence_digest == trial.artifacts_digest
+
+    restored_trial_dir = Path(source.output_dir) / trial.trial_name
+    restored_trial_dir.parent.mkdir(parents=True)
+    shutil.copytree(trial_dir, restored_trial_dir)
+    await prepare_grading_retry(
+        session,
+        replacement,
+        bundle_root=api_app.state.services.settings.bundle_root,
+    )
+    assert replacement.harbor_job_config["source_jobs"][0]["path"] is not None
 
 
 async def test_failed_grading_replacement_can_be_retried_without_losing_history(
