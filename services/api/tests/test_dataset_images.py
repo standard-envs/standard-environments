@@ -154,6 +154,7 @@ async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
 async def test_build_then_push_then_record(session) -> None:
     build = FakeShell(
         ("./build.sh --agent", OK),
+        ("docker image inspect", ShellResult(0, "amd64\n", "")),
         ("docker tag", OK),
     )
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
@@ -166,7 +167,8 @@ async def test_build_then_push_then_record(session) -> None:
     await session.flush()
     assert outcome.mapped == f"{REGISTRY}/ds-env@{DIGEST}"
     assert build.commands[0] == "cd /catalog/ds && ./build.sh --agent"
-    assert build.commands[1].startswith("docker tag ds-env:1 ")
+    assert build.commands[1].startswith("docker image inspect ds-env:1 ")
+    assert build.commands[2].startswith("docker tag ds-env:1 ")
     assert beats == ["building ds-env:1", f"pushing {REGISTRY}/ds-env:1"]
     row = await session.scalar(
         sa.select(EnvironmentImage).where(EnvironmentImage.reference == "ds-env:1")
@@ -253,3 +255,174 @@ async def test_preflight_survives_an_unreachable_publisher() -> None:
         "auto-publish unavailable: ConnectionError: temporal 7233 refused"
         in reasons[-1]
     )
+
+
+# --- Devin pass 1 on #133 -----------------------------------------------------
+
+
+async def test_inventory_reads_every_stored_bundle_not_a_sample(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    for index in range(5):
+        root = write_bundle(tmp_path / f"b{index}", name=f"inv/t{index}")
+        if index == 4:
+            toml = root / "task.toml"
+            toml.write_text(
+                toml.read_text().replace(
+                    "[environment]\n",
+                    '[environment]\ndocker_image = "inv-extra-env:1"\n',
+                    1,
+                )
+            )
+        await ingest_bundle(session, bundle_storage, contributor, root)
+    await session.flush()
+    beats: list[str] = []
+    refs = await di.dataset_image_references(
+        session,
+        bundle_storage,
+        dataset="inv",
+        dataset_dir="inv",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=FakeShell(
+            ("cat /catalog/inv/portfolio.toml", ShellResult(1, "", ""))
+        ),
+        bundle_root=tmp_path / "bundles",
+        heartbeat=beats.append,
+    )
+    assert "inv-extra-env:1" in refs
+
+
+async def test_a_republished_reference_maps_to_its_newest_digest(session) -> None:
+    from ge_api.services.sandbox import registry_image_map
+
+    old, new = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", old)
+    await session.flush()
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", new)
+    await session.flush()
+    mapping, unmapped = await registry_image_map(session, ["ds-env:1"])
+    assert unmapped == []
+    assert mapping["ds-env:1"].endswith(new)
+
+
+async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
+    started, finished = asyncio.Event(), asyncio.Event()
+
+    class Hang:
+        async def run(self, command: str, *, timeout: float = 600) -> ShellResult:
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                finished.set()
+            return OK
+
+    runner = asyncio.ensure_future(
+        HeartbeatingShell(Hang(), lambda _: None, interval=0.01).run("build")
+    )
+    await started.wait()
+    runner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await runner
+    assert finished.is_set()
+
+
+async def test_cancelled_run_argv_kills_its_subprocess() -> None:
+    runner = asyncio.ensure_future(
+        di._run_argv(["sh", "-c", "echo $$ > /dev/null; sleep 30"], timeout=60)
+    )
+    await asyncio.sleep(0.2)
+    runner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await runner
+    # A killed child is reaped: no `sleep 30` from this test outlives the cancel.
+    probe = await di._run_argv(["sh", "-c", "pgrep -f 'sleep 30' | wc -l"], timeout=5)
+    assert probe.stdout.strip() == "0"
+
+
+async def test_force_pushes_even_when_mapped_and_already_in_the_registry() -> None:
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
+    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds", mapped={"ds-env:1"}, force=True
+    )
+    assert plan.action == "push"
+    assert registry.commands == []
+
+
+async def test_a_freshly_built_arm64_image_is_refused_before_push(session) -> None:
+    build = FakeShell(
+        ("./build.sh --agent", OK),
+        ("docker image inspect", ShellResult(0, "arm64\n", "")),
+    )
+    plan = di.ImagePlan("ds-env:1", "build", f"{REGISTRY}/ds-env:1", build_dir="/c/ds")
+    with pytest.raises(ImagePublishError) as exc:
+        await publisher(build, FakeShell()).apply(plan, session)
+    assert exc.value.code == "image_wrong_arch"
+    assert not build.ran("docker push")
+
+
+async def test_a_build_that_produces_nothing_is_a_build_failure(session) -> None:
+    build = FakeShell(
+        ("./build.sh --agent", OK),
+        ("docker image inspect", ShellResult(1, "", "No such image")),
+    )
+    plan = di.ImagePlan("ds-env:1", "build", f"{REGISTRY}/ds-env:1", build_dir="/c/ds")
+    with pytest.raises(ImagePublishError) as exc:
+        await publisher(build, FakeShell()).apply(plan, session)
+    assert exc.value.code == "image_build_failed"
+
+
+@pytest.mark.parametrize("bad", ["../etc", "/abs", "a/../../b", "", "."])
+def test_dataset_dir_never_escapes_the_catalog(bad: str) -> None:
+    with pytest.raises(ImagePublishError, match="catalog_path_forbidden"):
+        di.contained_dataset_dir(PurePosixPath("/catalog"), bad)
+    assert (
+        di.contained_dataset_dir(PurePosixPath("/catalog"), "ds/sub")
+        == "/catalog/ds/sub"
+    )
+
+
+async def test_registry_not_found_matching_ignores_case() -> None:
+    registry = FakeShell(
+        ("imagetools inspect", ShellResult(1, "", "MANIFEST_UNKNOWN: Not Found"))
+    )
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
+    plan = await publisher(build, registry).plan("ds-env:1", "ds")
+    assert plan.action == "push"
+
+
+async def test_two_active_definitions_for_one_org_are_refused(session) -> None:
+    from uuid import uuid4
+
+    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
+
+    for root in ("amb-a", "amb-b"):
+        session.add(
+            DatasetPipelineDefinition(
+                definition_id=uuid4(),
+                catalog_dataset_id=f"{root}/amb",
+                dataset_root=root,
+                tasks_path=f"{root}/tasks",
+                manifest_path=f"{root}/tasks/dataset.toml",
+                source_id="example/source",
+                source_revision="r1",
+                family="example",
+                readiness="runnable",
+                task_count=1,
+                adapter_name="catalog-adoption",
+                adapter_version="1",
+                mapping_digest="sha256:" + "a" * 64,
+                catalog_digest="sha256:" + "b" * 64,
+                blocked_reasons=[],
+            )
+        )
+    await session.flush()
+    with pytest.raises(ImagePublishError, match="catalog_dataset_ambiguous"):
+        await di.dataset_dir_for(session, "amb")
+    assert await di.dataset_dir_for(session, "unknown-org") == "unknown-org"

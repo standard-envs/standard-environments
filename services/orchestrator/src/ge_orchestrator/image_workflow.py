@@ -8,7 +8,7 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
-_INVENTORY_TIMEOUT = timedelta(minutes=10)
+_INVENTORY_TIMEOUT = timedelta(hours=2)
 #: A cold `build.sh` can take an hour; the heartbeat proves it is still going.
 _PUBLISH_TIMEOUT = timedelta(hours=4)
 _HEARTBEAT_TIMEOUT = timedelta(minutes=10)
@@ -62,6 +62,7 @@ class DatasetImagesWorkflow:
             "dataset_images_inventory",
             request,
             start_to_close_timeout=_INVENTORY_TIMEOUT,
+            heartbeat_timeout=_HEARTBEAT_TIMEOUT,
             retry_policy=_RETRY_POLICY,
             result_type=ImageInventory,
         )

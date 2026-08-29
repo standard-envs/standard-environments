@@ -159,7 +159,7 @@ async def create_job(
             task=task,
             bundle_root=services.settings.bundle_root,
             session=session,
-            image_publisher=image_publisher,
+            image_publisher=image_publisher if principal.is_admin else None,
         )
         job = await submit_task_job(
             session,

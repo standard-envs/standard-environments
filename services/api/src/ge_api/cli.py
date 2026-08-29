@@ -1356,8 +1356,12 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                 )
                 unmapped = set(await unmapped_references(session, references))
                 for reference in references:
-                    mapped = set() if args.force else {reference} - unmapped
-                    plan = await publisher.plan(reference, dataset_dir, mapped=mapped)
+                    plan = await publisher.plan(
+                        reference,
+                        dataset_dir,
+                        mapped={reference} - unmapped,
+                        force=args.force,
+                    )
                     print(f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}")
             except ImagePublishError as exc:
                 failures += 1

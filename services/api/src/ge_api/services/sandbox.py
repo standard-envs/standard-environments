@@ -80,13 +80,19 @@ async def registry_image_map(
     if not references:
         return {}, []
     rows = await session.scalars(
-        sa.select(EnvironmentImage).where(
+        sa.select(EnvironmentImage)
+        .where(
             EnvironmentImage.reference.in_(references),
             EnvironmentImage.registry_host.is_not(None),
             EnvironmentImage.resolved_digest.is_not(None),
             EnvironmentImage.digest_source == ImageDigestSource.REGISTRY_DIGEST,
         )
+        .order_by(
+            EnvironmentImage.resolved_at.desc().nulls_last(),
+            EnvironmentImage.image_id.desc(),
+        )
     )
+    # Ordered newest first, so a republished reference maps to its latest digest.
     mapping: dict[str, str] = {}
     for row in rows:
         mapping.setdefault(row.reference, f"{row.repository}@{row.resolved_digest}")

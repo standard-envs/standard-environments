@@ -1,16 +1,15 @@
 """Make a dataset's local-only images pullable by a Batch VM (ticket 312).
-
-Per image: mapped already -> nothing; tag in the registry -> record; built on
-the build host -> push + record; only a `build.sh` -> build + push + record.
-"""
+Per image: mapped -> skip; registry tag -> record; on host -> push; else build."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shlex
 import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
 
@@ -30,7 +29,7 @@ from ge_core.ports.storage import ObjectStorage
 
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build"]
-_NOT_FOUND_MARKS = ("not found", "MANIFEST_UNKNOWN", "NAME_UNKNOWN", "no such manifest")
+_NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
 
 
 class ImagePublishError(RuntimeError):
@@ -91,7 +90,7 @@ class SshShell:
 
 
 class HeartbeatingShell:
-    """Wraps a shell so a long command reports progress every `interval` seconds."""
+    """Reports progress every `interval` seconds; cancellation reaches the command."""
 
     def __init__(self, inner: Shell, beat: Heartbeat, *, interval: float = 30) -> None:
         self._inner = inner
@@ -100,11 +99,17 @@ class HeartbeatingShell:
 
     async def run(self, command: str, *, timeout: float = 600) -> ShellResult:
         task = asyncio.ensure_future(self._inner.run(command, timeout=timeout))
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=self._interval)
-            if done:
-                return task.result()
-            self._beat(command[:80])
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=self._interval)
+                if done:
+                    return task.result()
+                self._beat(command[:80])
+        except asyncio.CancelledError:
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+            raise
 
 
 async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
@@ -116,9 +121,12 @@ async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise ImagePublishError("command_timeout", " ".join(argv)[:200]) from None
     return ShellResult(process.returncode or 0, out.decode(), err.decode())
 
@@ -154,6 +162,18 @@ def build_flag_for(reference: str) -> str:
     return ""
 
 
+def contained_dataset_dir(catalog_root: PurePosixPath, dataset_dir: str) -> str:
+    """The catalog directory for `dataset_dir`; never above `catalog_root`."""
+    relative = PurePosixPath(dataset_dir)
+    if (
+        not relative.parts
+        or relative.is_absolute()
+        or any(part in ("..", ".") for part in relative.parts)
+    ):
+        raise ImagePublishError("catalog_path_forbidden", dataset_dir)
+    return str(catalog_root / relative)
+
+
 async def record_registry_image(
     session: AsyncSession, local_ref: str, registry_ref: str, digest: str
 ) -> str:
@@ -176,6 +196,7 @@ async def record_registry_image(
                 tag=tag or local_tag,
                 registry_host=host,
                 resolved_digest=digest,
+                resolved_at=datetime.now(UTC),
                 digest_source=ImageDigestSource.REGISTRY_DIGEST,
                 image_origin=ImageOrigin.PLATFORM,
             )
@@ -210,33 +231,45 @@ class DatasetImagePublisher:
             if not digest.startswith("sha256:"):
                 raise ImagePublishError("registry_digest_unreadable", result.stdout)
             return digest
-        if any(mark in result.stderr for mark in _NOT_FOUND_MARKS):
+        if any(mark in result.stderr.lower() for mark in _NOT_FOUND_MARKS):
             return None
         raise ImagePublishError("registry_unreachable", result.stderr.strip()[:300])
 
-    async def plan(
-        self, reference: str, dataset_dir: str, *, mapped: set[str] | None = None
-    ) -> ImagePlan:
-        registry_ref = registry_ref_for(self._registry, reference)
-        if reference in (mapped or set()):
-            return ImagePlan(reference, "mapped", registry_ref)
-        digest = await self.registry_digest(registry_ref)
-        if digest is not None:
-            return ImagePlan(reference, "record", registry_ref, digest=digest)
+    async def _host_architecture(self, reference: str) -> str | None:
         inspect = await self._build.run(
             f"docker image inspect {shlex.quote(reference)} "
             "--format '{{.Architecture}}'",
             timeout=60,
         )
-        if inspect.ok:
-            arch = inspect.stdout.strip()
-            if arch != AMD64:
-                raise ImagePublishError(
-                    "image_wrong_arch",
-                    f"{reference} is {arch}; the estate runs {AMD64}",
-                )
+        return inspect.stdout.strip() if inspect.ok else None
+
+    def _require_amd64(self, reference: str, arch: str) -> None:
+        if arch != AMD64:
+            raise ImagePublishError(
+                "image_wrong_arch", f"{reference} is {arch}; the estate runs {AMD64}"
+            )
+
+    async def plan(
+        self,
+        reference: str,
+        dataset_dir: str,
+        *,
+        mapped: set[str] | None = None,
+        force: bool = False,
+    ) -> ImagePlan:
+        """`force` skips the mapped and registry short cuts: the host's bytes win."""
+        registry_ref = registry_ref_for(self._registry, reference)
+        if not force:
+            if reference in (mapped or set()):
+                return ImagePlan(reference, "mapped", registry_ref)
+            digest = await self.registry_digest(registry_ref)
+            if digest is not None:
+                return ImagePlan(reference, "record", registry_ref, digest=digest)
+        arch = await self._host_architecture(reference)
+        if arch is not None:
+            self._require_amd64(reference, arch)
             return ImagePlan(reference, "push", registry_ref)
-        build_dir = str(self._catalog_root / dataset_dir)
+        build_dir = contained_dataset_dir(self._catalog_root, dataset_dir)
         probe = await self._build.run(
             f"test -x {shlex.quote(build_dir + '/build.sh')}", timeout=30
         )
@@ -271,6 +304,12 @@ class DatasetImagePublisher:
                 raise ImagePublishError(
                     "image_build_failed", _tail(built.stderr or built.stdout)
                 )
+            arch = await self._host_architecture(plan.reference)
+            if arch is None:
+                raise ImagePublishError(
+                    "image_build_failed", f"build.sh did not produce {plan.reference}"
+                )
+            self._require_amd64(plan.reference, arch)
         if plan.action in ("build", "push"):
             tick(f"pushing {plan.registry_ref}")
             source, target = shlex.quote(plan.reference), shlex.quote(plan.registry_ref)
@@ -311,16 +350,25 @@ def _tail(text: str, lines: int = 15) -> str:
 
 
 async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
-    """Catalog directory for a task org: the pipeline definition's, else the org."""
-    root = await session.scalar(
-        sa.select(DatasetPipelineDefinition.dataset_root).where(
-            sa.or_(
-                DatasetPipelineDefinition.catalog_dataset_id == dataset,
-                DatasetPipelineDefinition.catalog_dataset_id.like(f"%/{dataset}"),
+    """The active pipeline definition's catalog dir for a task org, else the org."""
+    roots = list(
+        await session.scalars(
+            sa.select(DatasetPipelineDefinition.dataset_root)
+            .where(
+                DatasetPipelineDefinition.active.is_(True),
+                sa.or_(
+                    DatasetPipelineDefinition.catalog_dataset_id == dataset,
+                    DatasetPipelineDefinition.catalog_dataset_id.like(f"%/{dataset}"),
+                ),
             )
+            .distinct()
         )
     )
-    return root or dataset
+    if len(roots) > 1:
+        raise ImagePublishError(
+            "catalog_dataset_ambiguous", f"{dataset}: {', '.join(sorted(roots))}"
+        )
+    return roots[0] if roots else dataset
 
 
 async def dataset_image_references(
@@ -332,31 +380,35 @@ async def dataset_image_references(
     catalog_root: PurePosixPath,
     build_shell: Shell,
     bundle_root: Path,
-    sample: int = 3,
+    heartbeat: Heartbeat | None = None,
 ) -> list[str]:
-    """`portfolio.toml` images plus what a sample of stored bundles names."""
+    """`portfolio.toml` images plus every image the dataset's stored bundles name."""
+    tick = heartbeat or (lambda _: None)
     refs: list[str] = []
-    portfolio = await build_shell.run(
-        f"cat {shlex.quote(str(catalog_root / dataset_dir / 'portfolio.toml'))}",
-        timeout=30,
+    portfolio_path = (
+        contained_dataset_dir(catalog_root, dataset_dir) + "/portfolio.toml"
     )
+    portfolio = await build_shell.run(f"cat {shlex.quote(portfolio_path)}", timeout=30)
     if portfolio.ok:
         try:
             images = tomllib.loads(portfolio.stdout).get("images") or []
         except tomllib.TOMLDecodeError:
             images = []
         refs.extend(i for i in images if isinstance(i, str))
-    digests = await session.scalars(
-        sa.select(Task.archive_digest)
-        .where(Task.org == dataset, Task.archive_digest.is_not(None))
-        .distinct()
-        .limit(sample)
+    digests = list(
+        await session.scalars(
+            sa.select(Task.archive_digest)
+            .where(Task.org == dataset, Task.archive_digest.is_not(None))
+            .distinct()
+        )
     )
-    for digest in digests:
+    for index, digest in enumerate(digests, start=1):
         if digest is None:
             continue
         root = await materialise_bundle(storage, digest, bundle_root)
         refs.extend(local_image_references(root))
+        if index % 25 == 0:
+            tick(f"{dataset}: {index}/{len(digests)} bundles inventoried")
     return list(dict.fromkeys(refs))
 
 
@@ -385,6 +437,7 @@ __all__ = [
     "SshShell",
     "batch_registry",
     "build_flag_for",
+    "contained_dataset_dir",
     "dataset_dir_for",
     "dataset_image_references",
     "record_registry_image",

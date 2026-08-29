@@ -40,6 +40,8 @@ _NON_RETRYABLE = frozenset(
         "image_build_failed",
         "registry_ref_invalid",
         "image_registry_unset",
+        "catalog_path_forbidden",
+        "catalog_dataset_ambiguous",
     }
 )
 
@@ -85,6 +87,7 @@ class ImageActivities:
                     catalog_root=PurePosixPath(self._settings.dataset_catalog_root),
                     build_shell=self._shell,
                     bundle_root=self._core.bundle_root,
+                    heartbeat=activity.heartbeat,
                 )
                 unmapped = await unmapped_references(session, references)
         except ImagePublishError as exc:
@@ -115,7 +118,10 @@ class ImageActivities:
                     if request.reference not in still:
                         mapped = {request.reference}
                 plan = await publisher.plan(
-                    request.reference, request.dataset_dir, mapped=mapped
+                    request.reference,
+                    request.dataset_dir,
+                    mapped=mapped,
+                    force=request.force,
                 )
                 activity.heartbeat(f"{plan.action} {request.reference}")
                 outcome = await publisher.apply(
