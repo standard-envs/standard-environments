@@ -444,23 +444,28 @@ async def retry_grading_job(
             "grader-only retry is unavailable for remote evidence"
         )
     trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
-    try:
-        evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
-    except OSError as exc:
-        raise JobSubmissionRefused(
-            "retained agent outputs are temporarily unavailable"
-        ) from exc
-    except LayerManifestError as exc:
-        raise JobSubmissionRefused("retained agent outputs are invalid") from exc
     required_files = (
         trial_dir / "config.json",
         trial_dir / "result.json",
         trial_dir / "artifacts" / "manifest.json",
     )
-    if not (trial_dir / "agent").is_dir() or not all(
-        path.is_file() for path in required_files
-    ):
-        raise JobSubmissionRefused("retained agent outputs are incomplete")
+    if trial_dir.exists():
+        try:
+            evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+        except OSError as exc:
+            raise JobSubmissionRefused(
+                "retained agent outputs are temporarily unavailable"
+            ) from exc
+        except LayerManifestError as exc:
+            raise JobSubmissionRefused("retained agent outputs are invalid") from exc
+        if not (trial_dir / "agent").is_dir() or not all(
+            path.is_file() for path in required_files
+        ):
+            raise JobSubmissionRefused("retained agent outputs are incomplete")
+    elif trial.artifacts_digest is not None:
+        evidence_digest = trial.artifacts_digest
+    else:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
     source_judge = source.credential_for(CredentialRole.JUDGE)
     selected_judge_id = judge_credential_id or source_judge
     credentials: list[JobCredential] = []

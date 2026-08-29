@@ -75,7 +75,9 @@ from ge_api.services.trial_analysis import (
 )
 from ge_core.adapters.factory import Services
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
@@ -1535,6 +1537,7 @@ class JobService:
         )
 
         self._record_provider_metadata(job)
+        await self._record_retained_evidence_digests(session, job)
         await self._record_terminal_failure(session, job, current)
 
         # Receipt publication and relational replacement must be durable before
@@ -1543,6 +1546,41 @@ class JobService:
         await session.commit()
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
+
+    async def _record_retained_evidence_digests(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        if (
+            job.kind != HARBOR_RUN_KIND
+            or job.environment != "docker"
+            or not job.output_dir
+        ):
+            return
+        root = Path(job.output_dir).resolve()
+        trials = await session.scalars(
+            sa.select(Trial).where(Trial.job_id == job.job_id)
+        )
+        for trial in trials:
+            trial_dir = (root / trial.trial_name).resolve()
+            if trial_dir.parent != root:
+                continue
+            required = (
+                trial_dir / "config.json",
+                trial_dir / "result.json",
+                trial_dir / "artifacts" / "manifest.json",
+            )
+            if not (trial_dir / "agent").is_dir() or not all(
+                path.is_file() for path in required
+            ):
+                continue
+            try:
+                trial.artifacts_digest = await asyncio.to_thread(
+                    strict_tree_digest, trial_dir
+                )
+            except (OSError, LayerManifestError):
+                logger.warning(
+                    "could not retain evidence digest for trial %s", trial.trial_id
+                )
 
     async def _record_terminal_failure(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle

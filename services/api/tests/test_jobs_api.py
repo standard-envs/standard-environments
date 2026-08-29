@@ -1706,6 +1706,27 @@ async def test_grading_retry_refuses_a_trial_path_outside_the_source(
     assert response.json()["detail"] == "retained trial path leaves its source job"
 
 
+async def test_grading_retry_uses_worker_recorded_digest_when_api_path_is_absent(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="separate-api"
+    )
+    trial.artifacts_digest = tree_digest(trial_dir)
+    source.output_dir = str(tmp_path / "worker-only" / "source")
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.source_evidence_digest == trial.artifacts_digest
+
+
 async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(
     client, api_app, session, users, task, tmp_path
 ) -> None:
