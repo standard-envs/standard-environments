@@ -55,6 +55,7 @@ from ge_api.schemas import JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.trial_policy import authoritative_trial
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -149,27 +150,11 @@ def _best_reward_lateral() -> LateralFromClause:
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
             Trial.job_id == JobSubmission.job_id,
-            _authoritative_trial(Trial),
+            authoritative_trial(Trial),
         )
         .correlate(JobSubmission)
         .lateral("run_reward")
     )
-
-
-def _authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    replacement_job = sa.orm.aliased(JobSubmission)
-    replacement_trial = sa.orm.aliased(Trial)
-    superseded = sa.exists(
-        sa.select(1)
-        .select_from(replacement_job)
-        .join(replacement_trial, replacement_trial.job_id == replacement_job.job_id)
-        .where(
-            replacement_job.retry_of_trial_id == trial.trial_id,
-            replacement_job.status == RunStatus.SUCCEEDED,
-        )
-        .correlate(trial)
-    )
-    return ~superseded
 
 
 async def trial_reward_summaries(
@@ -574,7 +559,7 @@ async def _trial_ids_by_job(
         sa.select(Trial.job_id, Trial.trial_id)
         .where(
             Trial.job_id.in_(list(job_ids)),
-            _authoritative_trial(Trial),
+            authoritative_trial(Trial),
         )
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )

@@ -44,6 +44,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.trial_policy import authoritative_trial
 from ge_api.services.visibility import visible_to
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
@@ -211,6 +212,7 @@ def _scored_run_count(principal: Principal) -> sa.ScalarSelect[int]:
             TrialReward.trial_id == Trial.trial_id,
             TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
             TrialReward.status == RewardStatus.SCORED,
+            authoritative_trial(Trial),
         )
         .correlate(JobSubmission)
     )
