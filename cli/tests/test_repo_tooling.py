@@ -12,6 +12,32 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.parametrize(
+    ("target", "suite"),
+    (
+        (
+            "test-api",
+            "services/api/tests -q -n auto --dist loadfile "
+            '-m "not docker and not apex and not gcs"',
+        ),
+        (
+            "test-worker",
+            'services/worker/tests -q -n auto --dist loadfile -m "not docker"',
+        ),
+        (
+            "test-orchestrator",
+            'services/orchestrator/tests -q -n auto --dist loadfile -m "not docker"',
+        ),
+    ),
+)
+def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite: str):
+    repo = Path(__file__).parents[2]
+    command = subprocess.check_output(["make", "-n", target], cwd=repo, text=True)
+    assert command.strip() == (
+        f"uv run python scripts/suite_lock.py -- uv run pytest {suite}"
+    )
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],
@@ -105,8 +131,8 @@ def test_pre_push_scopes_api_change_to_api_tests(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(
         tmp_path, "services/api/src/ge_api/routers/tasks.py"
     )
-    assert calls == ["contracts lint-py type-py test-api"]
-    assert "API Python test surface" in output
+    assert calls == ["contracts lint-py type-py test-api test-worker test-orchestrator"]
+    assert "API + worker + orchestrator Python test surface" in output
 
 
 def test_pre_push_unions_api_and_worker_test_surfaces(tmp_path: Path):
@@ -117,8 +143,8 @@ def test_pre_push_unions_api_and_worker_test_surfaces(tmp_path: Path):
             "services/worker/src/ge_worker/service.py",
         ),
     )
-    assert calls == ["contracts lint-py type-py test-api test-worker"]
-    assert "API + worker Python test surface" in output
+    assert calls == ["contracts lint-py type-py test-api test-worker test-orchestrator"]
+    assert "API + worker + orchestrator Python test surface" in output
 
 
 def test_pre_push_unions_api_and_web_test_surfaces(tmp_path: Path):
@@ -129,8 +155,11 @@ def test_pre_push_unions_api_and_web_test_surfaces(tmp_path: Path):
             "web/src/app/tasks/page.tsx",
         ),
     )
-    assert calls == ["contracts lint-py type-py test-api lint-web test-web"]
-    assert "API Python + web test surface" in output
+    assert calls == [
+        "contracts lint-py type-py test-api test-worker test-orchestrator "
+        "lint-web test-web"
+    ]
+    assert "API + worker + orchestrator Python + web test surface" in output
 
 
 @pytest.mark.parametrize(
@@ -170,8 +199,29 @@ def test_pre_push_runs_core_and_dependents_for_core_change(tmp_path: Path):
     assert "full Python surface" in output
 
 
-def test_pre_push_scopes_repository_tooling_to_cli_tests(tmp_path: Path):
+def test_pre_push_runs_full_gate_for_unclassified_application_change(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(tmp_path, "scripts/new_tool.py")
+    assert calls == ["contracts check"]
+    assert "full Python + web surface" in output
+
+
+def test_pre_push_runs_full_gate_for_core_and_unclassified_change(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        ("packages/ge-core/src/ge_core/models/task.py", "scripts/new_tool.py"),
+    )
+    assert calls == ["contracts check"]
+    assert "full Python + web surface" in output
+
+
+def test_pre_push_runs_full_gate_for_makefile_change(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(tmp_path, "Makefile")
+    assert calls == ["contracts check"]
+    assert "full Python + web surface" in output
+
+
+def test_pre_push_scopes_hook_change_to_cli_tests(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(tmp_path, ".githooks/pre-commit")
     assert calls == ["contracts lint-py type-py test-cli"]
     assert "repository tooling Python test surface" in output
 

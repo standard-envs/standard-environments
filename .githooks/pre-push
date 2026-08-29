@@ -61,26 +61,33 @@ if [ "$scope_known" = true ] && ! printf '%s\n' "$application_paths" \
   exit $?
 fi
 
-gate_targets="contracts check-py"
-gate_label="full Python"
-if [ "$scope_known" = true ] && printf '%s\n' "$application_paths" | grep -q '^web/'; then
-  gate_targets="contracts check"
-  gate_label="full Python + web"
+gate_targets="contracts check"
+gate_label="full Python + web"
+if [ "$scope_known" = true ] \
+  && printf '%s\n' "$application_paths" | grep -q '^packages/ge-core/' \
+  && ! printf '%s\n' "$application_paths" \
+    | grep -Ev '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-core|ge-criteria|ge-adapter-apex)/|\.githooks/)' \
+    | grep -q .; then
+  gate_targets="contracts check-py"
+  gate_label="full Python"
 fi
-if [ "$scope_known" = true ] && ! printf '%s\n' "$application_paths" \
-  | grep -Ev '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|web/|\.githooks/|Makefile$)' \
+if [ "$scope_known" = true ] \
+  && ! printf '%s\n' "$application_paths" | grep -q '^packages/ge-core/' \
+  && ! printf '%s\n' "$application_paths" \
+  | grep -Ev '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|web/|\.githooks/)' \
   | grep -q .; then
   gate_targets=
   python_label=
   if printf '%s\n' "$application_paths" \
-    | grep -Eq '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|\.githooks/|Makefile$)'; then
+    | grep -Eq '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|\.githooks/)'; then
     gate_targets="contracts lint-py type-py"
   fi
   if printf '%s\n' "$application_paths" | grep -q '^services/api/'; then
-    gate_targets="$gate_targets test-api"
-    python_label="API"
+    gate_targets="$gate_targets test-api test-worker test-orchestrator"
+    python_label="API + worker + orchestrator"
   fi
-  if printf '%s\n' "$application_paths" | grep -q '^services/worker/'; then
+  if ! printf '%s\n' "$application_paths" | grep -q '^services/api/' \
+    && printf '%s\n' "$application_paths" | grep -q '^services/worker/'; then
     gate_targets="$gate_targets test-worker"
     if [ -n "$python_label" ]; then
       python_label="$python_label + worker"
@@ -88,13 +95,14 @@ if [ "$scope_known" = true ] && ! printf '%s\n' "$application_paths" \
       python_label="worker"
     fi
   fi
-  if printf '%s\n' "$application_paths" | grep -q '^services/orchestrator/'; then
+  if ! printf '%s\n' "$application_paths" | grep -q '^services/api/' \
+    && printf '%s\n' "$application_paths" | grep -q '^services/orchestrator/'; then
     gate_targets="$gate_targets test-orchestrator"
     python_label="orchestrator"
   fi
-  if printf '%s\n' "$application_paths" | grep -Eq '^(cli/|\.githooks/|Makefile$)'; then
+  if printf '%s\n' "$application_paths" | grep -Eq '^(cli/|\.githooks/)'; then
     gate_targets="$gate_targets test-cli"
-    if printf '%s\n' "$application_paths" | grep -Eq '^(\.githooks/|Makefile$)'; then
+    if printf '%s\n' "$application_paths" | grep -q '^\.githooks/'; then
       python_label="repository tooling"
     else
       python_label="CLI"

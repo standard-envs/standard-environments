@@ -58,13 +58,13 @@ test-py:
 	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
 
 test-api:
-	uv run pytest services/api/tests -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run pytest services/api/tests -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
 
 test-worker:
-	uv run pytest services/worker/tests -q -n auto --dist loadfile -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run pytest services/worker/tests -q -n auto --dist loadfile -m "not docker"
 
 test-orchestrator:
-	uv run pytest services/orchestrator/tests -q -n auto --dist loadfile -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run pytest services/orchestrator/tests -q -n auto --dist loadfile -m "not docker"
 
 test-cli:
 	uv run pytest cli -q -n auto --dist loadfile -m "not docker"
