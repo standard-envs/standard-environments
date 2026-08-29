@@ -35,6 +35,14 @@ on beast; each has `environment/PROTOCOL.md`, `build.sh`, `environment/{agent,gr
 
 ## 3. Push, record, bake, apply
 
+The platform does the push and record itself (ticket 312): submitting a task whose images
+have no registry row starts `dataset-images-<org>` on the orchestrator, which builds on the
+build host over ssh if needed (`build.sh --agent|--grader`), pushes, and records. By hand:
+`ge-ingest dataset-images plan <org>` (dry run) / `publish <org>` / `publish --all`.
+Needs `GE_API_IMAGE_BUILD_HOST=beast`, `GE_API_DATASET_CATALOG_ROOT=<beast catalog>`, a
+Temporal dev server (`brew install temporal`; `mise run temporal`) and `mise run orchestrator`.
+The manual equivalent, still valid:
+
 ```
 # on beast, after ./build.sh                                      (amd64 only)
 gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin https://us-east1-docker.pkg.dev

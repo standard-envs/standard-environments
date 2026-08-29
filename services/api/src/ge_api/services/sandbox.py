@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,8 @@ from ge_core.models.catalog import ImageDigestSource
 from ge_core.ports.storage import ObjectStorage
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+#: Starts the dataset image publish workflow for a task org; returns its id.
+ImagePublishStarter = Callable[[str], Awaitable[str | None]]
 
 
 _FROM = re.compile(
@@ -129,6 +132,7 @@ async def resolve_sandbox(
     task: Task,
     bundle_root: Path,
     session: AsyncSession | None = None,
+    image_publisher: ImagePublishStarter | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     if selection is None or selection.provider == "docker":
@@ -167,14 +171,41 @@ async def resolve_sandbox(
         elif local_refs:
             assert session is not None
             mapping, unmapped = await registry_image_map(session, local_refs)
-            for ref in unmapped:
-                reasons.append(
-                    f"image {ref!r} is local-only with no pushed registry digest; "
-                    "a Batch VM cannot pull it -- run "
-                    f"`scripts/push_task_image.py record {ref} <registry-ref>`"
+            if unmapped:
+                reasons.extend(
+                    await _unmapped_reasons(unmapped, task.org, image_publisher)
                 )
             if mapping:
                 kwargs["images"] = mapping
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
     return GCPBATCH, kwargs
+
+
+async def _unmapped_reasons(
+    unmapped: list[str], dataset: str, publisher: ImagePublishStarter | None
+) -> list[str]:
+    """Name each local-only image, and start publishing them when a publisher exists."""
+    workflow_id: str | None = None
+    failure: str | None = None
+    if publisher is not None:
+        try:
+            workflow_id = await publisher(dataset)
+        except Exception as exc:  # noqa: BLE001 -- the refusal must still name the images
+            failure = f"{type(exc).__name__}: {exc}"[:200]
+    reasons = [
+        f"image {ref!r} is local-only with no pushed registry digest; a Batch VM "
+        "cannot pull it"
+        for ref in unmapped
+    ]
+    if workflow_id:
+        reasons.append(
+            f"publishing {dataset!r} images now (workflow {workflow_id}); "
+            "resubmit when it completes"
+        )
+    else:
+        reasons.append(
+            f"run `ge-ingest dataset-images publish {dataset}`"
+            + (f" (auto-publish unavailable: {failure})" if failure else "")
+        )
+    return reasons

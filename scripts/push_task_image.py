@@ -19,12 +19,9 @@ import json
 import subprocess
 import sys
 
-import sqlalchemy as sa
-
 from ge_api.db.session import dispose_engine, session_scope
-from ge_api.db.tables.catalog import EnvironmentImage
+from ge_api.services.dataset_images import record_registry_image
 from ge_api.services.images import parse_reference
-from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 
 AMD64 = "amd64"
 
@@ -50,30 +47,8 @@ def registry_digest(registry_ref: str) -> str:
 
 async def record(local_ref: str, registry_ref: str) -> str:
     digest = registry_digest(registry_ref)
-    repository, tag, host = parse_reference(registry_ref)
-    if host is None:
-        raise SystemExit(f"{registry_ref} names no registry host")
-    _, local_tag, _ = parse_reference(local_ref)
     async with session_scope() as session:
-        row = await session.scalar(
-            sa.select(EnvironmentImage).where(
-                EnvironmentImage.reference == local_ref,
-                EnvironmentImage.resolved_digest == digest,
-            )
-        )
-        if row is None:
-            session.add(
-                EnvironmentImage(
-                    reference=local_ref,
-                    repository=repository,
-                    tag=tag or local_tag,
-                    registry_host=host,
-                    resolved_digest=digest,
-                    digest_source=ImageDigestSource.REGISTRY_DIGEST,
-                    image_origin=ImageOrigin.PLATFORM,
-                )
-            )
-    return f"{repository}@{digest}"
+        return await record_registry_image(session, local_ref, registry_ref, digest)
 
 
 def push(local_ref: str, registry: str) -> str:

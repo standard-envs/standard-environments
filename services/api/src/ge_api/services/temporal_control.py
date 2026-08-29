@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from uuid import UUID
 
 from temporalio.client import Client
+from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from ge_core.config import TemporalSettings
 
@@ -38,6 +40,19 @@ class TemporalDatasetWorkflowClient:
             id=workflow_id,
             task_queue=self._settings.dataset_task_queue,
         )
+        return workflow_id
+
+    async def start_images(self, dataset: str, *, force: bool = False) -> str:
+        """One publish workflow per dataset; a running one is reused, never doubled."""
+        workflow_id = f"dataset-images-{dataset}"
+        client = await asyncio.wait_for(self._client(), timeout=10)
+        with contextlib.suppress(WorkflowAlreadyStartedError):
+            await client.start_workflow(
+                "DatasetImagesWorkflow",
+                {"dataset": dataset, "force": force},
+                id=workflow_id,
+                task_queue=self._settings.dataset_task_queue,
+            )
         return workflow_id
 
     async def cancel(self, *, workflow_id: str) -> None:

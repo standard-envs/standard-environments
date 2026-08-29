@@ -1,0 +1,129 @@
+"""Activities behind `DatasetImagesWorkflow`; the build host is reached over ssh."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from pathlib import PurePosixPath
+
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from ge_api.db.session import session_scope
+from ge_api.services.dataset_images import (
+    DatasetImagePublisher,
+    HeartbeatingShell,
+    ImagePublishError,
+    LocalShell,
+    Shell,
+    SshShell,
+    batch_registry,
+    dataset_dir_for,
+    dataset_image_references,
+    unmapped_references,
+)
+from ge_api.settings import ApiSettings, get_api_settings
+from ge_core.adapters.factory import build_object_storage
+from ge_core.config import Settings, get_settings
+
+from .image_workflow import (
+    DatasetImagesInput,
+    ImageInventory,
+    ImagePublished,
+    ImagePublishRequest,
+)
+
+_NON_RETRYABLE = frozenset(
+    {
+        "image_wrong_arch",
+        "image_unbuildable",
+        "image_build_failed",
+        "registry_ref_invalid",
+        "image_registry_unset",
+    }
+)
+
+
+def _application_error(exc: ImagePublishError) -> ApplicationError:
+    return ApplicationError(
+        exc.detail, type=exc.code, non_retryable=exc.code in _NON_RETRYABLE
+    )
+
+
+class ImageActivities:
+    def __init__(
+        self,
+        settings: ApiSettings | None = None,
+        core: Settings | None = None,
+        *,
+        build_shell: Shell | None = None,
+    ) -> None:
+        self._settings = settings or get_api_settings()
+        self._core = core or get_settings()
+        host = self._settings.image_build_host
+        self._shell: Shell = build_shell or (SshShell(host) if host else LocalShell())
+        self._build_lock = asyncio.Lock()
+
+    def _publisher(self) -> DatasetImagePublisher:
+        return DatasetImagePublisher(
+            registry=batch_registry(self._settings, self._core),
+            catalog_root=PurePosixPath(self._settings.dataset_catalog_root),
+            build_shell=HeartbeatingShell(self._shell, activity.heartbeat),
+        )
+
+    @activity.defn(name="dataset_images_inventory")
+    async def inventory(self, request: DatasetImagesInput) -> ImageInventory:
+        storage = build_object_storage(self._core)
+        try:
+            async with session_scope(self._settings) as session:
+                dataset_dir = await dataset_dir_for(session, request.dataset)
+                references = await dataset_image_references(
+                    session,
+                    storage,
+                    dataset=request.dataset,
+                    dataset_dir=dataset_dir,
+                    catalog_root=PurePosixPath(self._settings.dataset_catalog_root),
+                    build_shell=self._shell,
+                    bundle_root=self._core.bundle_root,
+                )
+                unmapped = await unmapped_references(session, references)
+        except ImagePublishError as exc:
+            raise _application_error(exc) from exc
+        if not references:
+            raise ApplicationError(
+                f"{request.dataset}: no images named by portfolio.toml or stored tasks",
+                type="dataset_images_none",
+                non_retryable=True,
+            )
+        return ImageInventory(
+            dataset_dir=dataset_dir,
+            references=references,
+            mapped=[r for r in references if r not in unmapped],
+        )
+
+    @activity.defn(name="dataset_image_publish")
+    async def publish(self, request: ImagePublishRequest) -> ImagePublished:
+        publisher = self._publisher()
+        try:
+            async with self._build_lock, session_scope(self._settings) as session:
+                mapped: set[str] = set()
+                if not request.force:
+                    still = await unmapped_references(session, [request.reference])
+                    if request.reference not in still:
+                        mapped = {request.reference}
+                plan = await publisher.plan(
+                    request.reference, request.dataset_dir, mapped=mapped
+                )
+                activity.heartbeat(f"{plan.action} {request.reference}")
+                outcome = await publisher.apply(
+                    plan, session, heartbeat=activity.heartbeat
+                )
+        except ImagePublishError as exc:
+            raise _application_error(exc) from exc
+        return ImagePublished(outcome.reference, outcome.action, outcome.mapped)
+
+    def all(self) -> list[Callable[..., object]]:
+        return [self.inventory, self.publish]
+
+
+__all__ = ["ImageActivities"]

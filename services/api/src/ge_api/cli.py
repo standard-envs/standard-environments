@@ -42,7 +42,7 @@ import re
 import sys
 import tempfile
 from dataclasses import asdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -85,6 +85,17 @@ from ge_api.services.credentials import (
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
     load_catalog_snapshot,
+)
+from ge_api.services.dataset_images import (
+    DatasetImagePublisher,
+    ImagePublishError,
+    LocalShell,
+    Shell,
+    SshShell,
+    batch_registry,
+    dataset_dir_for,
+    dataset_image_references,
+    unmapped_references,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -426,6 +437,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pipeline_start.add_argument("definition_id", type=UUID)
     pipeline_start.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    images = sub.add_parser(
+        "dataset-images",
+        help="Plan or publish a dataset's task images to the Batch registry (312).",
+    )
+    images.add_argument("action", choices=["plan", "publish"])
+    images.add_argument("dataset", nargs="?", help="task org, e.g. ace-food")
+    images.add_argument("--all", action="store_true", help="every org with tasks")
+    images.add_argument("--force", action="store_true", help="re-push mapped images")
 
     taxonomy = sub.add_parser(
         "dataset-taxonomy-backfill",
@@ -1289,6 +1309,60 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
     print(f"run_id={run.run_id}")
     print(f"workflow_id={run.workflow_id}")
     return 0
+
+
+async def _dataset_orgs(session: AsyncSession) -> list[str]:
+    rows = await session.scalars(
+        sa.select(Task.org).where(Task.archive_digest.is_not(None)).distinct()
+    )
+    return sorted(rows)
+
+
+async def _run_dataset_images(args: argparse.Namespace) -> int:
+    if bool(args.dataset) == bool(args.all):
+        print("dataset-images: give one dataset or --all", file=sys.stderr)
+        return 2
+    api_settings = get_api_settings()
+    core = get_settings()
+    async with session_scope() as session:
+        datasets = [args.dataset] if args.dataset else await _dataset_orgs(session)
+    if args.action == "publish":
+        workflow = TemporalDatasetWorkflowClient(core.temporal)
+        for dataset in datasets:
+            workflow_id = await workflow.start_images(dataset, force=args.force)
+            print(f"{dataset}\t{workflow_id}")
+        return 0
+    host = api_settings.image_build_host
+    shell: Shell = SshShell(host) if host else LocalShell()
+    publisher = DatasetImagePublisher(
+        registry=batch_registry(api_settings, core),
+        catalog_root=PurePosixPath(api_settings.dataset_catalog_root),
+        build_shell=shell,
+    )
+    storage = build_object_storage(core)
+    failures = 0
+    async with session_scope() as session:
+        for dataset in datasets:
+            dataset_dir = await dataset_dir_for(session, dataset)
+            try:
+                references = await dataset_image_references(
+                    session,
+                    storage,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
+                    catalog_root=PurePosixPath(api_settings.dataset_catalog_root),
+                    build_shell=shell,
+                    bundle_root=core.bundle_root,
+                )
+                unmapped = set(await unmapped_references(session, references))
+                for reference in references:
+                    mapped = set() if args.force else {reference} - unmapped
+                    plan = await publisher.plan(reference, dataset_dir, mapped=mapped)
+                    print(f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}")
+            except ImagePublishError as exc:
+                failures += 1
+                print(f"{dataset}\t-\t{exc.code}\t{exc.detail}")
+    return 1 if failures else 0
 
 
 async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
@@ -2387,6 +2461,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_pipeline_list(args)
         if args.command == "dataset-pipeline-start":
             return await _run_dataset_pipeline_start(args)
+        if args.command == "dataset-images":
+            return await _run_dataset_images(args)
         if args.command == "dataset-taxonomy-backfill":
             return await _run_dataset_taxonomy_backfill(args)
         if args.command == "dataset-taxonomy-alias-set":
