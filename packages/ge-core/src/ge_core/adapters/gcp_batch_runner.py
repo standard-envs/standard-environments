@@ -319,8 +319,8 @@ class GcpBatchRunner:
                 JOB_LABEL: str(job_id),
                 PHASE_LABEL: phase.value,
             },
-            network=s.network,
-            subnetwork=s.subnetwork,
+            network=_network_path(s.network),
+            subnetwork=_subnetwork_path(s.subnetwork, s.region),
         )
 
     async def _create_phase(
@@ -794,6 +794,19 @@ class GcpBatchRunner:
             await clients.secrets.delete_secret(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+def _network_path(name: str | None) -> str | None:
+    """Inline instance policies need `global/networks/<name>`, not a bare name."""
+    if not name or "/" in name:
+        return name
+    return f"global/networks/{name}"
+
+
+def _subnetwork_path(name: str | None, region: str) -> str | None:
+    if not name or "/" in name:
+        return name
+    return f"regions/{region}/subnetworks/{name}"
 
 
 def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:

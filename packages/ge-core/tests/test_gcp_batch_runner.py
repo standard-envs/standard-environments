@@ -271,7 +271,8 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
         JOB_LABEL: str(spec.job_id),
         PHASE_LABEL: "agent",
     }
-    assert request.network == "ge-batch-vpc" and request.subnetwork == "ge-batch-subnet"
+    assert request.network == "global/networks/ge-batch-vpc"
+    assert request.subnetwork == f"regions/{REGION}/subnetworks/ge-batch-subnet"
     assert request.machine_type == "e2-standard-8"
     assert request.max_run_seconds == h.settings.max_run_seconds
     assert request.args[:4] == ["--phase", "agent", "--job-id", str(spec.job_id)]
