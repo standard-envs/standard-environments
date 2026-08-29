@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import replace
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -37,6 +38,7 @@ from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -129,8 +131,11 @@ def _candidate(payload: dict[str, object]) -> _TrialCandidate:
     return _TrialCandidate(result=payload, evidence=_TrialEvidence())
 
 
-def _inventory() -> DatasetRunInventory:
+def _inventory(root: Path) -> DatasetRunInventory:
     source_job_id = uuid4()
+    source_job_dir = root / "source-job"
+    source_job_dir.mkdir(parents=True)
+    (source_job_dir / "job.log").write_text("source log\n")
     source_job = {
         "id": str(source_job_id),
         "started_at": "2026-08-25T22:02:16Z",
@@ -158,11 +163,24 @@ def _inventory() -> DatasetRunInventory:
             "finished_at": "2026-08-25T22:03:16Z",
             "exception_info": None,
         }
+        source_trial_dir = source_job_dir / source_trial_name
+        (source_trial_dir / "agent").mkdir(parents=True)
+        (source_trial_dir / "verifier").mkdir()
+        (source_trial_dir / "agent/trajectory.json").write_text('{"steps": []}\n')
+        (source_trial_dir / "agent/codex.txt").write_text("done\n")
+        (source_trial_dir / "verifier/reward-details.json").write_text("{}\n")
         analysis_job_id = uuid4()
         analysis_trial_id = uuid4()
+        analysis_trial_name = f"analysis-{marker}"
+        analysis_job_dir = root / "analysis" / marker
+        analysis_trial_dir = analysis_job_dir / analysis_trial_name
+        (analysis_trial_dir / "agent").mkdir(parents=True)
+        (analysis_trial_dir / "agent/trajectory.json").write_text(
+            '{"steps": []}\n'
+        )
         analysis_payload: dict[str, object] = {
             "id": str(analysis_trial_id),
-            "trial_name": f"analysis-{marker}",
+            "trial_name": analysis_trial_name,
             "task_name": f"analyze-{source_trial_name}",
             "_lock_task_digest": _digest(f"analysis-lock-{marker}"),
             "agent_info": {
@@ -205,6 +223,8 @@ def _inventory() -> DatasetRunInventory:
                 "stats": {"n_completed_trials": 1, "n_errored_trials": 0},
             },
             trial_candidate=_candidate(analysis_payload),
+            source_job_dir=analysis_job_dir,
+            source_trial_dir=analysis_trial_dir,
         )
         trials.append(
             CliTrialArtifact(
@@ -222,22 +242,35 @@ def _inventory() -> DatasetRunInventory:
                 trial_digest=_digest(f"source-trial-{marker}"),
                 job_payload=source_job,
                 trial_candidate=_candidate(source_payload),
+                source_job_dir=source_job_dir,
+                source_trial_dir=source_trial_dir,
                 analysis=analysis,
             )
         )
     return DatasetRunInventory("example/benchmark", "accepted-run", tuple(trials))
 
 
+async def _apply(session, inventory: DatasetRunInventory, root: Path):
+    return await apply_cli_run_import(
+        session,
+        inventory,
+        ADMIN,
+        storage=LocalFileStorage(root / "objects"),
+        artifact_cache_root=root / "artifact-cache",
+    )
+
+
 async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
-    session, users
+    session, users, tmp_path: Path
 ) -> None:
     dataset_id, tasks = await _publication(session)
-    inventory = _inventory()
+    inventory = _inventory(tmp_path)
 
-    report = await apply_cli_run_import(session, inventory, ADMIN)
+    report = await _apply(session, inventory, tmp_path)
 
     assert report.created_runs == 3
     assert report.created_analyses == 3
+    assert report.artifact_snapshots_attached == 6
     assert report.conflicts == 0
     runs = list(
         await session.scalars(
@@ -310,11 +343,11 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
 
 
 async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
-    client, session, users
+    client, session, users, tmp_path: Path
 ) -> None:
     await _publication(session)
-    inventory = _inventory()
-    await apply_cli_run_import(session, inventory, ADMIN)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
 
     for artifact in inventory.trials:
         imported_analysis = await session.scalar(
@@ -348,9 +381,11 @@ async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
         assert "harbor_job_config" not in serialized
 
 
-async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> None:
+async def test_plan_is_read_only_and_replay_is_idempotent(
+    session, users, tmp_path: Path
+) -> None:
     await _publication(session)
-    inventory = _inventory()
+    inventory = _inventory(tmp_path)
 
     planned = await plan_cli_run_import(session, inventory, ADMIN)
     assert planned.dry_run is True
@@ -360,12 +395,13 @@ async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> Non
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
 
-    first = await apply_cli_run_import(session, inventory, ADMIN)
-    replay = await apply_cli_run_import(session, inventory, ADMIN)
+    first = await _apply(session, inventory, tmp_path)
+    replay = await _apply(session, inventory, tmp_path)
 
     assert first.created_runs == 3
     assert replay.created_runs == 0
     assert replay.created_analyses == 0
+    assert replay.artifact_snapshots_attached == 0
     assert replay.already_present == 6
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
@@ -373,11 +409,11 @@ async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> Non
 
 
 async def test_changed_bytes_under_same_source_identity_are_a_conflict(
-    session, users
+    session, users, tmp_path: Path
 ) -> None:
     await _publication(session)
-    inventory = _inventory()
-    await apply_cli_run_import(session, inventory, ADMIN)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
     changed = replace(
         inventory,
         trials=(
@@ -387,7 +423,7 @@ async def test_changed_bytes_under_same_source_identity_are_a_conflict(
     )
 
     with pytest.raises(CliRunImportConflict, match="source trial changed"):
-        await apply_cli_run_import(session, changed, ADMIN)
+        await _apply(session, changed, tmp_path)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
@@ -395,11 +431,11 @@ async def test_changed_bytes_under_same_source_identity_are_a_conflict(
 
 
 async def test_changed_analysis_report_under_same_identity_is_a_conflict(
-    session, users
+    session, users, tmp_path: Path
 ) -> None:
     await _publication(session)
-    inventory = _inventory()
-    await apply_cli_run_import(session, inventory, ADMIN)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
     first = inventory.trials[0]
     changed = replace(
         inventory,
@@ -415,12 +451,14 @@ async def test_changed_analysis_report_under_same_identity_is_a_conflict(
     )
 
     with pytest.raises(CliRunImportConflict, match="source analysis changed"):
-        await apply_cli_run_import(session, changed, ADMIN)
+        await _apply(session, changed, tmp_path)
 
 
-async def test_invalid_third_attribution_writes_nothing(session, users) -> None:
+async def test_invalid_third_attribution_writes_nothing(
+    session, users, tmp_path: Path
+) -> None:
     await _publication(session)
-    inventory = _inventory()
+    inventory = _inventory(tmp_path)
     broken = replace(
         inventory,
         trials=(
@@ -430,7 +468,7 @@ async def test_invalid_third_attribution_writes_nothing(session, users) -> None:
     )
 
     with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
-        await apply_cli_run_import(session, broken, ADMIN)
+        await _apply(session, broken, tmp_path)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0

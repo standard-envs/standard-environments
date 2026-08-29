@@ -1528,6 +1528,7 @@ def _failed_cli_run_report(
         created_runs=0,
         created_analyses=0,
         already_present=0,
+        artifact_snapshots_attached=0,
         conflicts=sum(issue.code == "import_conflict" for issue in issues),
         quarantined=issues,
         observed_task_run_count=0,
@@ -1601,6 +1602,9 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                         _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
                     )
     else:
+        settings = get_settings()
+        artifact_storage = build_object_storage(settings)
+        artifact_cache_root = settings.bundle_root / "trial-artifacts"
         for dataset in inventory.datasets:
             dataset_issues = tuple(
                 issues_by_dataset.get(dataset.catalog_dataset_id, ())
@@ -1617,7 +1621,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                         raise CliRunImportConflict(
                             "CLI run import requires an admin identity"
                         )
-                    report = await apply_cli_run_import(session, dataset, persisted)
+                    report = await apply_cli_run_import(
+                        session,
+                        dataset,
+                        persisted,
+                        storage=artifact_storage,
+                        artifact_cache_root=artifact_cache_root,
+                    )
                 reports.append(report)
             except CliRunImportConflict as exc:
                 conflict_issue = CliRunImportIssue("import_conflict", str(exc))

@@ -207,6 +207,10 @@ def test_inventory_pairs_three_exact_source_and_analysis_trials(tmp_path: Path) 
         trial.trial_name for trial in dataset.trials
     ]
     assert all(trial.job_digest.startswith("sha256:") for trial in dataset.trials)
+    assert all(trial.source_job_dir.is_dir() for trial in dataset.trials)
+    assert all(trial.source_trial_dir.is_dir() for trial in dataset.trials)
+    assert all(trial.analysis.source_job_dir.is_dir() for trial in dataset.trials)
+    assert all(trial.analysis.source_trial_dir.is_dir() for trial in dataset.trials)
     assert all(
         trial.analysis.report_digest.startswith("sha256:") for trial in dataset.trials
     )

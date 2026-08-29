@@ -33,6 +33,8 @@ class CliAnalysisArtifact:
     model: str
     job_payload: dict[str, Any]
     trial_candidate: _TrialCandidate
+    source_job_dir: Path
+    source_trial_dir: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +53,8 @@ class CliTrialArtifact:
     trial_digest: str
     job_payload: dict[str, Any]
     trial_candidate: _TrialCandidate
+    source_job_dir: Path
+    source_trial_dir: Path
     analysis: CliAnalysisArtifact
 
 
@@ -355,6 +359,8 @@ def _analysis_for_trial(
         model=model,
         job_payload=index.job_payload,
         trial_candidate=candidate,
+        source_job_dir=index.directory,
+        source_trial_dir=index.directory / analysis_trial_name,
     )
 
 
@@ -500,6 +506,8 @@ def _inventory_dataset(
                 trial_digest=trial_digest,
                 job_payload=job_payload,
                 trial_candidate=candidate,
+                source_job_dir=source_directory,
+                source_trial_dir=source_directory / trial_name,
                 analysis=analysis,
             )
         )

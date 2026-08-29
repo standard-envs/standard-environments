@@ -35,6 +35,7 @@ def _report(dataset_id: str, *, dry_run: bool) -> CliRunImportReport:
         created_runs=0 if dry_run else 3,
         created_analyses=0 if dry_run else 3,
         already_present=0,
+        artifact_snapshots_attached=0 if dry_run else 6,
         conflicts=0,
         quarantined=(),
         observed_task_run_count=0 if dry_run else 3,
@@ -144,7 +145,11 @@ async def test_apply_uses_one_transaction_per_dataset(
     async def ensure_user(session, user_id: str) -> Principal:
         return ADMIN
 
-    async def apply(session, selected, actor):
+    async def apply(
+        session, selected, actor, *, storage, artifact_cache_root: Path
+    ):
+        assert storage is not None
+        assert artifact_cache_root.name == "trial-artifacts"
         return _report(selected.catalog_dataset_id, dry_run=False)
 
     monkeypatch.setattr(cli, "session_scope", scope)

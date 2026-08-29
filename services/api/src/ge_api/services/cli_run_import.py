@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
@@ -22,6 +24,10 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
 )
+from ge_api.services.cli_run_artifact_storage import (
+    StoredCliTrialArtifacts,
+    store_cli_trial_artifacts,
+)
 from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
     CliTrialArtifact,
@@ -33,6 +39,7 @@ from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 IMPORTER_VERSION = "ge.cli-run-import/v1"
@@ -69,6 +76,7 @@ class CliRunImportReport:
     created_runs: int
     created_analyses: int
     already_present: int
+    artifact_snapshots_attached: int
     conflicts: int
     quarantined: tuple[CliRunImportIssue, ...]
     observed_task_run_count: int
@@ -379,6 +387,7 @@ def _report(
     already_present: int,
     created_runs: int,
     created_analyses: int,
+    artifact_snapshots_attached: int,
     observed_task_run_count: int,
 ) -> CliRunImportReport:
     return CliRunImportReport(
@@ -392,6 +401,7 @@ def _report(
         created_runs=created_runs,
         created_analyses=created_analyses,
         already_present=already_present,
+        artifact_snapshots_attached=artifact_snapshots_attached,
         conflicts=0,
         quarantined=(),
         observed_task_run_count=observed_task_run_count,
@@ -417,6 +427,7 @@ async def plan_cli_run_import(
         already_present=already_present,
         created_runs=0,
         created_analyses=0,
+        artifact_snapshots_attached=0,
         observed_task_run_count=observed,
     )
 
@@ -575,23 +586,162 @@ async def _create_analysis(
     await session.flush()
 
 
+def attach_stored_cli_artifacts(
+    job: JobSubmission,
+    trial: Trial,
+    stored: StoredCliTrialArtifacts,
+) -> bool:
+    """Attach one immutable snapshot, or verify an idempotent replay."""
+    digest_changed = (
+        trial.artifacts_digest is not None and trial.artifacts_digest != stored.digest
+    )
+    if digest_changed and not _aggregate_details_only_upgrade(
+        Path(job.output_dir) if job.output_dir else None,
+        stored.output_dir,
+    ):
+        raise CliRunImportConflict("historical artifact snapshot changed")
+    changed = False
+    if trial.artifacts_digest != stored.digest:
+        trial.artifacts_digest = stored.digest
+        changed = True
+    output_dir = str(stored.output_dir)
+    if job.output_dir != output_dir:
+        job.output_dir = output_dir
+        changed = True
+    return changed
+
+
+def _snapshot_files(root: Path | None) -> dict[str, str] | None:
+    if root is None or root.is_symlink() or not root.is_dir():
+        return None
+    files: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            return None
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        files[path.relative_to(root).as_posix()] = digest
+    return files
+
+
+def _aggregate_details_only_upgrade(old_root: Path | None, new_root: Path) -> bool:
+    """Permit the one declared v1 snapshot repair and no other byte drift."""
+    old_files = _snapshot_files(old_root)
+    new_files = _snapshot_files(new_root)
+    if old_files is None or new_files is None:
+        return False
+    added = set(new_files) - set(old_files)
+    if len(added) != 1 or set(old_files) - set(new_files):
+        return False
+    if any(new_files[name] != digest for name, digest in old_files.items()):
+        return False
+    [details_name] = added
+    if not details_name.endswith("/verifier/reward-details.json"):
+        return False
+    try:
+        document = json.loads((new_root / details_name).read_bytes())
+    except (json.JSONDecodeError, OSError, RecursionError):
+        return False
+    if not isinstance(document, dict) or not document:
+        return False
+    for detail in document.values():
+        if (
+            not isinstance(detail, dict)
+            or detail.get("kind") != "historical-aggregate"
+            or detail.get("source") != "verifier_result.rewards"
+            or not isinstance(detail.get("criteria"), list)
+            or len(detail["criteria"]) != 1
+        ):
+            return False
+        [criterion] = detail["criteria"]
+        criterion_id = (
+            str(criterion.get("id", "")) if isinstance(criterion, dict) else ""
+        )
+        if not criterion_id.startswith("historical_aggregate:"):
+            return False
+    return True
+
+
+async def _preserve_artifacts(
+    session: AsyncSession,
+    *,
+    job_id: UUID,
+    trial_id: UUID,
+    trial_name: str,
+    source_job_dir: Path,
+    source_trial_dir: Path,
+    storage: ObjectStorage,
+    artifact_cache_root: Path,
+) -> bool:
+    job = await session.get(JobSubmission, job_id)
+    trial = await session.get(Trial, trial_id)
+    if job is None or trial is None:
+        raise CliRunImportConflict("projected artifact owner is incomplete")
+    stored = await store_cli_trial_artifacts(
+        storage,
+        artifact_cache_root,
+        projected_job_id=job_id,
+        trial_name=trial_name,
+        source_job_dir=source_job_dir,
+        source_trial_dir=source_trial_dir,
+    )
+    changed = attach_stored_cli_artifacts(job, trial, stored)
+    await session.flush()
+    return changed
+
+
 async def apply_cli_run_import(
     session: AsyncSession,
     inventory: DatasetRunInventory,
     principal: Principal,
+    *,
+    storage: ObjectStorage,
+    artifact_cache_root: Path,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
     planned, already_present = await _plan(session, inventory)
     created_runs = 0
     created_analyses = 0
+    artifact_snapshots_attached = 0
     async with session.begin_nested():
         for item in planned:
             if not item.run_exists:
                 await _create_run(session, item, principal)
                 created_runs += 1
+            artifact_snapshots_attached += int(
+                await _preserve_artifacts(
+                    session,
+                    job_id=item.run_job_id,
+                    trial_id=item.artifact.source_trial_id,
+                    trial_name=item.artifact.trial_name,
+                    source_job_dir=item.artifact.source_job_dir,
+                    source_trial_dir=item.artifact.source_trial_dir,
+                    storage=storage,
+                    artifact_cache_root=artifact_cache_root,
+                )
+            )
             if not item.analysis_exists:
                 await _create_analysis(session, item, principal)
                 created_analyses += 1
+            artifact_snapshots_attached += int(
+                await _preserve_artifacts(
+                    session,
+                    job_id=item.analysis_job_id,
+                    trial_id=item.artifact.analysis.source_analysis_trial_id,
+                    trial_name=str(
+                        _candidate_payload(item.artifact.analysis).get("trial_name")
+                        or ""
+                    ),
+                    source_job_dir=item.artifact.analysis.source_job_dir,
+                    source_trial_dir=item.artifact.analysis.source_trial_dir,
+                    storage=storage,
+                    artifact_cache_root=artifact_cache_root,
+                )
+            )
     dataset_id = planned[0].target.publication.dataset_id if planned else None
     observed = await _observed_count(session, dataset_id) if dataset_id else 0
     return _report(
@@ -601,6 +751,7 @@ async def apply_cli_run_import(
         already_present=already_present,
         created_runs=created_runs,
         created_analyses=created_analyses,
+        artifact_snapshots_attached=artifact_snapshots_attached,
         observed_task_run_count=observed,
     )
 
@@ -612,6 +763,7 @@ __all__ = [
     "CliRunImportConflict",
     "CliRunImportIssue",
     "CliRunImportReport",
+    "attach_stored_cli_artifacts",
     "apply_cli_run_import",
     "plan_cli_run_import",
     "projected_job_id",
