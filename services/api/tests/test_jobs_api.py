@@ -21,25 +21,44 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Job, JobCredential, JobSubmission, Task, Trial
+from ge_api.db.tables import (
+    Job,
+    JobCredential,
+    JobSubmission,
+    Task,
+    Trial,
+    UserCredential,
+)
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     estimate_task_job_usd,
+    prepare_grading_retry,
+    retry_agent_job,
+    retry_grading_job,
     submit_task_job,
 )
+from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.settings import ApiSettings
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
-from ge_core.models.credential import CredentialRole
+from ge_core.harbor.batch_evidence import tree_digest
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -851,6 +870,1279 @@ async def test_replaying_the_same_active_task_returns_the_existing_job(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     ) == 1
+
+
+async def test_retryable_agent_failure_creates_one_linked_replacement(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.last_error = "runner connection reset"
+    source.litellm_key = "plaintext-platform-key-must-not-be-replayed"
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    responses = [
+        await client.post(
+            f"/jobs/{source.job_id}/retry-agent",
+            headers=as_user("dev-contributor"),
+        )
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [202, 202]
+    assert responses[0].json()["job_id"] == responses[1].json()["job_id"]
+    replacement_id = responses[0].json()["job_id"]
+    assert responses[0].json()["retry_of_job_id"] == str(source.job_id)
+    assert responses[0].json()["environment"] == source.environment
+    replacement = await session.get(JobSubmission, replacement_id)
+    assert replacement is not None
+    assert replacement.harbor_job_config == source.harbor_job_config
+    assert replacement.litellm_key is None
+    source_read = await client.get(
+        f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
+    )
+    assert source_read.json()["replaced_by_job_id"] == replacement_id
+    assert source_read.json()["replaced_by_job_status"] == "pending"
+    assert source.status is RunStatus.FAILED
+    assert source.last_error == "runner connection reset"
+
+
+async def test_agent_retry_refuses_when_the_task_is_no_longer_visible(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    task.contributor_id = "dev-reviewer"
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"no task {task.task_id}"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+async def test_agent_retry_refuses_while_an_unrelated_task_run_is_active(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    newer = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert newer.status_code == 202, newer.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "active job" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+async def _failed_openrouter_source(client, api_app, session, task, tmp_path):
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    api_app.state.services = replace(
+        api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
+    )
+    original = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "original route key",
+            "secret": "sk-or-v1-original-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert original.status_code == 201, original.text
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": original.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    return source
+
+
+async def test_agent_retry_rejects_different_provider_for_persisted_route(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    incompatible = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "wrong route provider",
+            "secret": "sk-proj-" + "R7mQ4xZ" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert incompatible.status_code == 201, incompatible.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": incompatible.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "provider does not match" in response.json()["detail"]
+
+
+async def test_agent_retry_rejects_oauth_for_api_key_route(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    oauth = UserCredential(
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="incompatible oauth",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="oauth.json",
+    )
+    session.add(oauth)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": str(oauth.credential_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "requires an API-key" in response.json()["detail"]
+
+
+async def test_agent_retry_accepts_compatible_openrouter_api_key(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    compatible = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "replacement route key",
+            "secret": "sk-or-v1-replacement-shaped-B8y_Ld4Rx9Fy3nRx9Fy3n",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert compatible.status_code == 201, compatible.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": compatible.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.model_route is not None
+    assert replacement.model_route.route_id != source.model_route.route_id
+    assert (
+        str(replacement.model_route.credential_id) == compatible.json()["credential_id"]
+    )
+    assert replacement.model_route.credential_source is CredentialSource.BYO_API_KEY
+    gateway = api_app.state.services.model_gateway
+    assert isinstance(gateway, _PreparedOpenRouterGateway)
+    assert len(gateway.selections) == 2
+
+
+async def test_route_less_agent_retry_rejects_override_incompatible_with_harness(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    anthropic = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "original claude key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert anthropic.status_code == 201, anthropic.text
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": anthropic.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    assert source.model_route is None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    openai = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "wrong claude provider",
+            "secret": "sk-proj-" + "R7mQ4xZ" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert openai.status_code == 201, openai.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": openai.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "cannot run claude-code" in response.json()["detail"]
+
+
+async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    original = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "first claude key",
+            "secret": "sk-ant-api03-" + "Aa7Wm2p" * 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": original.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.credentials.clear()
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    second = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "second claude key",
+            "secret": "sk-ant-api03-" + "Bb8Xn3q" * 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert second.status_code == 201, second.text
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "more than one stored credential" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+async def test_concurrent_agent_retries_return_one_replacement(
+    engine, tmp_path
+) -> None:
+    user_id = f"retry-concurrency-{uuid4()}"
+    task_id = uuid4()
+    source_id = uuid4()
+    digest = "sha256:" + "d" * 64
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO tasks (task_id, org, name, version, digest, "
+                "archive_digest, state, contributor_id, title, domain) VALUES "
+                "(:task, 'test', 'retry-concurrent', 1, :digest, :digest, "
+                "'draft'::review_state, :user, 'retry concurrent', 'test')"
+            ),
+            {"task": task_id, "digest": digest, "user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO job_submissions "
+                "(job_id, kind, submitted_by, task_id, status, environment, "
+                "harbor_job_config, estimated_usd, failure_stage, "
+                "failure_reason, failure_retryable, finished_at) VALUES "
+                "(:job, 'harbor_run', :user, :task, 'failed'::run_status, "
+                "'docker', CAST(:config AS jsonb), 0, 'agent', "
+                "'runner_transport', true, now())"
+            ),
+            {
+                "job": source_id,
+                "user": user_id,
+                "task": task_id,
+                "config": json.dumps({"agents": [{"name": "nop"}]}),
+            },
+        )
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    meter = NoopCostMeter(MeterSettings())
+
+    async def retry_once() -> UUID:
+        async with factory() as isolated:
+            replacement = await retry_agent_job(
+                isolated,
+                source_id,
+                meter=meter,
+                principal=Principal(user_id=user_id, role=Role.CONTRIBUTOR),
+            )
+            await isolated.commit()
+            return replacement.job_id
+
+    try:
+        first, second = await asyncio.gather(retry_once(), retry_once())
+        assert first == second
+        async with factory() as verify:
+            assert (
+                await verify.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(JobSubmission)
+                    .where(JobSubmission.retry_of_job_id == source_id)
+                )
+                == 1
+            )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+async def test_concurrent_grading_retries_return_one_replacement(
+    engine, tmp_path
+) -> None:
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    user_id = f"grading-retry-concurrency-{uuid4()}"
+    task_id = uuid4()
+    source_id = uuid4()
+    trial_id = uuid4()
+    digest = "sha256:" + "e" * 64
+    storage = LocalFileStorage(tmp_path / "concurrent-grading-blobs")
+    archive_digest = (
+        await storage.put_dir(write_bundle(tmp_path / "concurrent-grading-bundle"))
+    ).digest
+    source_dir = tmp_path / "concurrent-grading-source"
+    trial_name = "widget__grading-concurrent"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO tasks (task_id, org, name, version, digest, "
+                "archive_digest, state, contributor_id, title, domain) VALUES "
+                "(:task, 'test', 'grading-retry-concurrent', 1, :digest, :archive, "
+                "'draft'::review_state, :user, 'grading retry concurrent', 'test')"
+            ),
+            {
+                "task": task_id,
+                "digest": digest,
+                "archive": archive_digest,
+                "user": user_id,
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO job_submissions "
+                "(job_id, kind, submitted_by, task_id, status, environment, "
+                "harbor_job_config, estimated_usd, output_dir, finished_at) VALUES "
+                "(:job, 'harbor_run', :user, :task, 'succeeded'::run_status, "
+                "'docker', CAST(:config AS jsonb), 0, :output, now())"
+            ),
+            {
+                "job": source_id,
+                "user": user_id,
+                "task": task_id,
+                "config": json.dumps({"agents": [{"name": "nop"}]}),
+                "output": str(source_dir),
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO jobs "
+                "(job_id, harbor_payload, n_total_trials, n_completed_trials, "
+                "n_errored_trials, n_running_trials, n_pending_trials, "
+                "n_cancelled_trials, n_retries) VALUES "
+                "(:job, '{}'::jsonb, 1, 0, 1, 0, 0, 0, 0)"
+            ),
+            {"job": source_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO trials "
+                "(trial_id, job_id, trial_name, task_id, task_name, task_digest, "
+                "agent_name, submitted_by, credential_source, exception_type, "
+                "harbor_payload) VALUES "
+                "(:trial, :job, :trial_name, :task, 'test/grading-retry-concurrent', "
+                ":digest, 'nop', :user, 'unknown'::credential_source, "
+                "'VerifierTimeoutError', CAST(:payload AS jsonb))"
+            ),
+            {
+                "trial": trial_id,
+                "job": source_id,
+                "trial_name": trial_name,
+                "task": task_id,
+                "digest": digest,
+                "user": user_id,
+                "payload": json.dumps({"agent_result": {"completed": True}}),
+            },
+        )
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    meter = NoopCostMeter(MeterSettings())
+    principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+
+    async def retry_once() -> UUID:
+        async with factory() as isolated:
+            replacement = await retry_grading_job(
+                isolated,
+                trial_id,
+                meter=meter,
+                principal=principal,
+                storage=storage,
+                bundle_root=tmp_path / "concurrent-grading-materialised",
+            )
+            await isolated.commit()
+            return replacement.job_id
+
+    try:
+        first, second = await asyncio.gather(retry_once(), retry_once())
+        assert first == second
+        async with factory() as verify:
+            assert (
+                await verify.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(JobSubmission)
+                    .where(JobSubmission.retry_of_trial_id == trial_id)
+                )
+                == 1
+            )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE retry_of_trial_id = :trial"),
+                {"trial": trial_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM trials WHERE trial_id = :trial"),
+                {"trial": trial_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM jobs WHERE job_id = :job"), {"job": source_id}
+            )
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+@pytest.mark.parametrize(
+    ("run_status", "failure_reason", "failure_retryable"),
+    [
+        (RunStatus.SUCCEEDED, None, None),
+        (RunStatus.CANCELLED, None, None),
+        (RunStatus.FAILED, "credential_unusable", False),
+        (RunStatus.FAILED, "environment_configuration", False),
+    ],
+)
+async def test_agent_retry_excludes_nonretryable_terminal_outcomes(
+    client,
+    api_app,
+    session,
+    users,
+    task,
+    tmp_path,
+    run_status,
+    failure_reason,
+    failure_retryable,
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = run_status
+    source.failure_stage = "agent" if failure_reason else None
+    source.failure_reason = failure_reason
+    source.failure_retryable = failure_retryable
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "this attempt has no retryable agent failure"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+@pytest.mark.parametrize("unsupported_kind", [GATE_KIND, TRIAL_ANALYZE_KIND])
+async def test_agent_retry_excludes_non_harbor_job_kinds(
+    client, api_app, session, users, task, tmp_path, unsupported_kind
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.kind = unsupported_kind
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "this attempt has no retryable agent failure"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+async def _failed_grading_source(
+    client, api_app, session, task, tmp_path, *, suffix: str
+):
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source.litellm_key = "plaintext-platform-key-must-not-be-replayed"
+    source_dir = tmp_path / f"grading-source-{suffix}"
+    trial_name = f"widget__{suffix}"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="VerifierTimeoutError",
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(trial)
+    await session.flush()
+    return source, trial, trial_dir
+
+
+async def test_grading_retry_refuses_when_the_task_is_no_longer_visible(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hidden"
+    )
+    task.contributor_id = "dev-reviewer"
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"no task {task.task_id}"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_grading_retry_refuses_stored_multi_step_task_consistently(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    root = write_bundle(tmp_path / "multi-step-bundle")
+    task_toml = root / "task.toml"
+    task_toml.write_text(task_toml.read_text() + '\n[[steps]]\nname = "phase-one"\n')
+    task.archive_digest = (await bundle_storage.put_dir(root)).digest
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="multi-step"
+    )
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = (
+        "task cannot be regraded: task has [[steps]]; "
+        "Harbor regrade does not support multi-step tasks"
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_trial_detail_survives_unavailable_regrade_eligibility(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="eligibility-unavailable"
+    )
+
+    class UnavailableStorage:
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            del digest, target
+            raise OSError("object store unavailable")
+
+    services = api_app.state.services
+    unavailable_settings = services.settings.model_copy(
+        update={"data_dir": tmp_path / "unavailable-store"}
+    )
+    api_app.state.services = replace(
+        services,
+        settings=unavailable_settings,
+        storage=UnavailableStorage(),
+    )
+    warning = Mock()
+    monkeypatch.setattr("ge_api.routers.trials.logger.warning", warning)
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["trial_id"] == str(trial.trial_id)
+    assert detail.json()["harbor_payload"] == {"agent_result": {"completed": True}}
+    assert detail.json()["grading_retryable"] is False
+    assert (
+        detail.json()["grading_retry_reason"]
+        == "grading retry eligibility is temporarily unavailable"
+    )
+    warning.assert_called_once_with(
+        "grading retry eligibility unavailable for trial %s",
+        trial.trial_id,
+        exc_info=True,
+    )
+
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as strict_client:
+        retry = await strict_client.post(
+            f"/trials/{trial.trial_id}/retry-grading",
+            headers=as_user("dev-contributor"),
+        )
+
+    assert retry.status_code == 500
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+@pytest.mark.parametrize("unsupported_kind", [GATE_KIND, TRIAL_ANALYZE_KIND])
+async def test_grading_retry_excludes_non_harbor_source_kinds_consistently(
+    client, api_app, session, users, task, tmp_path, unsupported_kind
+) -> None:
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix=unsupported_kind
+    )
+    source.kind = unsupported_kind
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "grader-only retry requires an ordinary Harbor run"
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=1.0)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source_dir = tmp_path / "source-job"
+    trial_id = uuid4()
+    trial_name = "widget__grader-failed"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=source.job_id,
+            trial_name=trial_name,
+            task_id=task.task_id,
+            task_name=task.name,
+            task_digest=task.digest,
+            agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type="VerifierTimeoutError",
+            harbor_payload={"agent_result": {"completed": True}},
+            submitted_by="dev-contributor",
+        )
+    )
+    await session.flush()
+
+    responses = [
+        await client.post(
+            f"/trials/{trial_id}/retry-grading",
+            headers=as_user("dev-contributor"),
+        )
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [202, 202]
+    assert responses[0].json()["job_id"] == responses[1].json()["job_id"]
+    retry = await session.get(JobSubmission, responses[0].json()["job_id"])
+    assert retry is not None
+    assert retry.retry_of_trial_id == trial_id
+    assert retry.source_evidence_digest == tree_digest(trial_dir)
+    assert retry.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": None}
+    ]
+    assert retry.harbor_job_config["n_attempts"] == 1
+    assert retry.estimated_usd == 0.0
+    assert retry.litellm_key is None
+    assert retry.credentials == []
+    trial_read = await client.get(
+        f"/trials/{trial_id}", headers=as_user("dev-contributor")
+    )
+    assert trial_read.json()["grading_retry_job_id"] == str(retry.job_id)
+    assert trial_read.json()["grading_retry_job_status"] == "pending"
+
+    await prepare_grading_retry(
+        session,
+        retry,
+        bundle_root=api_app.state.services.settings.bundle_root,
+    )
+    from harbor.models.job.config import JobConfig
+
+    validated = JobConfig.model_validate(retry.harbor_job_config)
+    assert validated.is_regrade
+    assert validated.source_jobs[0].path is not None
+
+    (trial_dir / "agent" / "trajectory.json").write_text("changed")
+    with pytest.raises(JobSubmissionRefused, match="source evidence changed"):
+        await prepare_grading_retry(
+            session,
+            retry,
+            bundle_root=api_app.state.services.settings.bundle_root,
+        )
+    assert retry.status is RunStatus.PENDING
+    assert retry.harbor_job_config["source_jobs"][0]["path"] is not None
+
+
+async def test_grading_retry_enforces_the_retained_source_estimate(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="spend-ceiling"
+    )
+    source.estimated_usd = 500.0
+    _with_meter(api_app, tmp_path, max_job_usd=1.0)
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 402
+    assert "exceeds the per-job ceiling" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_grading_retry_refuses_incomplete_outputs_without_mutating_history(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="incomplete"
+    )
+    original_payload = dict(trial.harbor_payload)
+    original_status = source.status
+    (trial_dir / "result.json").unlink()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "retained agent outputs are incomplete"
+    assert trial.harbor_payload == original_payload
+    assert source.status is original_status
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_grading_retry_refuses_a_trial_path_outside_the_source(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="path"
+    )
+    trial.trial_name = "../outside"
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "retained trial path leaves its source job"
+
+
+async def test_grading_retry_uses_worker_recorded_digest_when_api_path_is_absent(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="separate-api"
+    )
+    trial.artifacts_digest = tree_digest(trial_dir)
+    source.output_dir = str(tmp_path / "worker-only" / "source")
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.source_evidence_digest == trial.artifacts_digest
+
+
+async def test_failed_grading_replacement_can_be_retried_without_losing_history(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-failed"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    failed = await session.get(JobSubmission, first.json()["job_id"])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.failure_stage = "grader"
+    failed.failure_reason = "grader_transport"
+    failed.failure_retryable = True
+    failed.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    retryable_detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert retryable_detail.json()["grading_retry_job_id"] == first.json()["job_id"]
+    assert retryable_detail.json()["grading_retry_job_status"] == "failed"
+    assert retryable_detail.json()["grading_retryable"] is True
+    assert retryable_detail.json()["grading_retry_reason"] is None
+
+    second = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] != first.json()["job_id"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 2
+    )
+    await session.refresh(failed)
+    assert failed.status is RunStatus.FAILED
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "pending"
+
+
+async def test_nonretryable_grading_replacement_blocks_another_attempt(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-nonretryable"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    failed = await session.get(JobSubmission, first.json()["job_id"])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.failure_stage = "grader"
+    failed.failure_reason = "invalid_task_configuration"
+    failed.failure_retryable = False
+    failed.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "grading replacement failed nonretryably"
+    assert detail.json()["grading_retry_job_id"] == first.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "failed"
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 1
+    )
+
+
+async def test_cancelled_grading_replacement_allows_another_attempt(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-cancelled"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    cancelled = await session.get(JobSubmission, first.json()["job_id"])
+    assert cancelled is not None
+    cancelled.status = RunStatus.CANCELLED
+    cancelled.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert detail.json()["grading_retry_job_id"] == first.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "cancelled"
+    assert detail.json()["grading_retryable"] is True
+    assert detail.json()["grading_retry_reason"] is None
+
+    second = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] != first.json()["job_id"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 2
+    )
+
+
+async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source_dir = tmp_path / "active-conflict-source"
+    trial_id = uuid4()
+    trial_name = "widget__active-conflict"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=source.job_id,
+            trial_name=trial_name,
+            task_id=task.task_id,
+            task_name=task.name,
+            task_digest=task.digest,
+            agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type="VerifierTimeoutError",
+            harbor_payload={"agent_result": {"completed": True}},
+            submitted_by="dev-contributor",
+        )
+    )
+    await session.flush()
+    newer = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert newer.status_code == 202, newer.text
+
+    response = await client.post(
+        f"/trials/{trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "active job" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial_id)
+        )
+        == 0
+    )
 
 
 async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(

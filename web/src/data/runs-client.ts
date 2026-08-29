@@ -116,6 +116,16 @@ const runWireSchema = z.object({
    * client renders whatever arrives and invents nothing.
    */
   last_error: z.string().nullable().default(null),
+  failure_stage: z.enum(["agent", "grader"]).nullable().default(null),
+  failure_reason: z.string().nullable().default(null),
+  failure_retryable: z.boolean().nullable().default(null),
+  retry_of_job_id: z.string().uuid().nullable().default(null),
+  retry_of_trial_id: z.string().uuid().nullable().default(null),
+  replaced_by_job_id: z.string().uuid().nullable().default(null),
+  replaced_by_job_status: z
+    .enum(["pending", "running", "succeeded", "failed", "cancelled"])
+    .nullable()
+    .default(null),
   submitted_at: z.string().datetime({ offset: true }),
   started_at: z.string().datetime({ offset: true }).nullable().default(null),
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
@@ -145,6 +155,13 @@ export interface Run {
   readonly reward: number | null;
   readonly costUsd: number | null;
   readonly lastError: string | null;
+  readonly failureStage: "agent" | "grader" | null;
+  readonly failureReason: string | null;
+  readonly failureRetryable: boolean | null;
+  readonly retryOfJobId: string | null;
+  readonly retryOfTrialId: string | null;
+  readonly replacedByJobId: string | null;
+  readonly replacedByJobStatus: RunStatus | null;
   readonly submittedAt: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
@@ -262,6 +279,13 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     reward: wire.best_reward,
     costUsd: wire.cost_usd,
     lastError: wire.last_error,
+    failureStage: wire.failure_stage,
+    failureReason: wire.failure_reason,
+    failureRetryable: wire.failure_retryable,
+    retryOfJobId: wire.retry_of_job_id,
+    retryOfTrialId: wire.retry_of_trial_id,
+    replacedByJobId: wire.replaced_by_job_id,
+    replacedByJobStatus: wire.replaced_by_job_status,
     submittedAt: wire.submitted_at,
     startedAt: wire.started_at,
     finishedAt: wire.finished_at,

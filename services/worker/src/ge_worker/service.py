@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -48,6 +49,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSubmission,
     Trial,
+    TrialReward,
     UserCredential,
     ValidityGateRun,
 )
@@ -64,7 +66,8 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
-from ge_api.services.jobs import prepare_task_job
+from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -72,7 +75,9 @@ from ge_api.services.trial_analysis import (
 )
 from ge_core.adapters.factory import Services
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
@@ -100,6 +105,10 @@ from ge_core.ports.runner import (
     RuntimeState,
 )
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.retry_policy import (
+    agent_failure_is_retryable,
+    grading_failure_is_retryable,
+)
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
@@ -129,6 +138,47 @@ _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
 
 def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
+
+
+def _remove_grading_retry_wrapper(wrapper: Path) -> None:
+    shutil.rmtree(wrapper)
+
+
+def _retry_failure_stage(job: JobSubmission) -> str:
+    return "grader" if job.retry_of_trial_id is not None else "agent"
+
+
+def _trial_agent_execution_failed(trial: Trial) -> bool:
+    payload = trial.harbor_payload
+    step_results = payload.get("step_results")
+    if isinstance(step_results, list) and step_results:
+        return not all(
+            isinstance(step, dict) and step.get("agent_result") is not None
+            for step in step_results
+        )
+    return payload.get("agent_result") is None
+
+
+async def _job_grading_failure_is_retryable(
+    session: AsyncSession, job_id: UUID, trials: Sequence[Trial]
+) -> bool:
+    reward_error = await session.scalar(
+        sa.select(TrialReward.trial_id)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .where(
+            Trial.job_id == job_id,
+            TrialReward.status == "errored",
+            TrialReward.kind.in_(("llm", "agent")),
+        )
+        .limit(1)
+    )
+    return reward_error is not None or any(
+        grading_failure_is_retryable(
+            trial.exception_type,
+            reward_error=False,
+        )
+        for trial in trials
+    )
 
 
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
@@ -602,13 +652,24 @@ class JobService:
                     storage=self._services.storage,
                     bundle_root=self._services.settings.bundle_root,
                 )
+                await prepare_grading_retry(
+                    session,
+                    job,
+                    bundle_root=self._services.settings.bundle_root,
+                )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             logger.exception("failed to materialise bundle for %s", job.job_id)
-            await store.nack(
+            failure_stage = _retry_failure_stage(job)
+            await self._nack(
                 session,
                 job,
                 error=f"bundle unavailable: {type(exc).__name__}: {exc}",
-                retry_in_seconds=self._settings.retry_backoff_seconds,
+                failure_reason=(
+                    "source_evidence_invalid"
+                    if failure_stage == "grader"
+                    else "bundle_unavailable"
+                ),
+                failure_retryable=failure_stage == "agent",
             )
             return job
 
@@ -641,6 +702,8 @@ class JobService:
                     "credential unusable: job names a credential but has no "
                     "submitted_by to scope it to"
                 ),
+                failure_reason="credential_configuration",
+                failure_retryable=False,
             )
             return job
 
@@ -667,7 +730,13 @@ class JobService:
                 # "expired", "revoked", and "no verified mapping" are
                 # different things a contributor fixes in different ways.
                 logger.warning("credential unusable for job %s: %s", job.job_id, exc)
-                await self._nack(session, job, error=f"credential unusable: {exc}")
+                await self._nack(
+                    session,
+                    job,
+                    error=f"credential unusable: {exc}",
+                    failure_reason="credential_unusable",
+                    failure_retryable=False,
+                )
                 return job
 
         model_route = _persisted_model_route(job)
@@ -682,13 +751,21 @@ class JobService:
                     "model route credential binding does not match the "
                     "runnable credential"
                 ),
+                failure_reason="credential_configuration",
+                failure_retryable=False,
             )
             return job
 
         try:
             runner = self._runner_for(job)
         except UnservedEnvironment as exc:
-            await self._nack(session, job, error=str(exc))
+            await self._nack(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_configuration",
+                failure_retryable=False,
+            )
             return job
 
         environment_kwargs = dict(job.environment_kwargs)
@@ -737,6 +814,7 @@ class JobService:
                     session,
                     job,
                     error=cleanup_error,
+                    failure_stage=_retry_failure_stage(job),
                 )
                 return job
             logger.warning(
@@ -780,7 +858,13 @@ class JobService:
         return job
 
     async def _nack(
-        self, session: AsyncSession, job: JobSubmission, *, error: str
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        error: str,
+        failure_reason: str = "runner_transport",
+        failure_retryable: bool = True,
     ) -> None:
         """Return work to the queue, destroying its material if this is the end.
 
@@ -794,12 +878,19 @@ class JobService:
         `store.claim` already charged the current launch attempt. Cleanup owns
         only a failure whose current attempt reached the launch bound.
         """
+        failure_stage = _retry_failure_stage(job)
+        if failure_stage == "grader" and failure_reason == "runner_transport":
+            failure_reason = "grader_transport"
         if job.attempts < job.max_attempts:
+            await self._discard_grading_retry_wrapper(job)
             await store.nack(
                 session,
                 job,
                 error=error,
                 retry_in_seconds=self._settings.retry_backoff_seconds,
+                failure_reason=failure_reason,
+                failure_retryable=failure_retryable,
+                failure_stage=failure_stage,
             )
             return
         if await self._runtime_may_be_live(job):
@@ -814,6 +905,9 @@ class JobService:
             session,
             job,
             error=error,
+            failure_reason=failure_reason,
+            failure_retryable=failure_retryable,
+            failure_stage=failure_stage,
             cleanup=await self._discard_run_secrets(job),
         )
 
@@ -823,13 +917,24 @@ class JobService:
         job: JobSubmission,
         *,
         error: str,
+        failure_reason: str,
+        failure_retryable: bool,
+        failure_stage: str,
         cleanup: EvidenceCleanupResult,
     ) -> None:
         """Bound retained-state cleanup after the final launch failure."""
 
         launch_error = error.partition("; runtime cleanup ")[0]
         if cleanup.complete:
-            await store.nack(session, job, error=launch_error)
+            await self._discard_grading_retry_wrapper(job)
+            await store.nack(
+                session,
+                job,
+                error=launch_error,
+                failure_reason=failure_reason,
+                failure_retryable=failure_retryable,
+                failure_stage=failure_stage,
+            )
             return
         if cleanup.progressed:
             job.terminalization_attempts = 0
@@ -855,7 +960,15 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-            await store.nack(session, job, error=launch_error)
+            await self._discard_grading_retry_wrapper(job)
+            await store.nack(
+                session,
+                job,
+                error=launch_error,
+                failure_reason=failure_reason,
+                failure_retryable=failure_retryable,
+                failure_stage=failure_stage,
+            )
             return
         await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
 
@@ -880,6 +993,31 @@ class JobService:
             complete=cleanup is not False,
             progressed=False,
         )
+
+    async def _discard_grading_retry_wrapper(self, job: JobSubmission) -> None:
+        if job.retry_of_trial_id is None:
+            return
+        wrapper = (
+            self._services.settings.bundle_root.parent
+            / "regrade-sources"
+            / str(job.job_id)
+        )
+        try:
+            await asyncio.to_thread(_remove_grading_retry_wrapper, wrapper)
+        except FileNotFoundError:
+            return
+        except OSError:
+            logger.warning("could not discard grading retry wrapper for %s", job.job_id)
+
+    async def _ack_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        status: RunStatus,
+    ) -> None:
+        await store.ack(session, job, status=status)
+        await self._discard_grading_retry_wrapper(job)
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
@@ -1094,7 +1232,7 @@ class JobService:
                     error="runtime cleanup incomplete; cancellation will resume",
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
-        await store.ack(session, job, status=RunStatus.CANCELLED)
+        await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _retry_cancellation_cleanup(
@@ -1118,7 +1256,7 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-            await store.ack(session, job, status=RunStatus.CANCELLED)
+            await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.CANCELLED,
@@ -1438,6 +1576,8 @@ class JobService:
         )
 
         self._record_provider_metadata(job)
+        await self._record_retained_evidence_digests(session, job)
+        await self._record_terminal_failure(session, job, current)
 
         # Receipt publication and relational replacement must be durable before
         # irreversible cleanup begins. A crash after this boundary re-enters
@@ -1445,6 +1585,81 @@ class JobService:
         await session.commit()
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
+
+    async def _record_retained_evidence_digests(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        if (
+            job.kind != HARBOR_RUN_KIND
+            or job.environment != "docker"
+            or not job.output_dir
+        ):
+            return
+        root = Path(job.output_dir).resolve()
+        trials = await session.scalars(
+            sa.select(Trial).where(Trial.job_id == job.job_id)
+        )
+        for trial in trials:
+            trial_dir = (root / trial.trial_name).resolve()
+            if trial_dir.parent != root:
+                continue
+            required = (
+                trial_dir / "config.json",
+                trial_dir / "result.json",
+                trial_dir / "artifacts" / "manifest.json",
+            )
+            if not (trial_dir / "agent").is_dir() or not all(
+                path.is_file() for path in required
+            ):
+                continue
+            try:
+                trial.artifacts_digest = await asyncio.to_thread(
+                    strict_tree_digest, trial_dir
+                )
+            except (OSError, LayerManifestError):
+                logger.warning(
+                    "could not retain evidence digest for trial %s", trial.trial_id
+                )
+
+    async def _record_terminal_failure(
+        self, session: AsyncSession, job: JobSubmission, current: RunHandle
+    ) -> None:
+        """Promote Harbor's terminal outcome into the explicit retry vocabulary."""
+        if current.status is not RunStatus.FAILED:
+            return
+        if job.kind != HARBOR_RUN_KIND:
+            job.failure_retryable = False
+            return
+        trials = list(
+            await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
+        )
+        if job.retry_of_trial_id is not None:
+            job.failure_stage = "grader"
+            job.failure_reason = "grader_transport"
+            job.failure_retryable = not trials or (
+                await _job_grading_failure_is_retryable(session, job.job_id, trials)
+            )
+            return
+        if not trials:
+            job.failure_stage = "agent"
+            job.failure_reason = "run_result_missing"
+            job.failure_retryable = False
+            return
+        failed_agent_trials = [
+            trial for trial in trials if _trial_agent_execution_failed(trial)
+        ]
+        if failed_agent_trials:
+            job.failure_stage = "agent"
+            job.failure_reason = "agent_execution"
+            job.failure_retryable = agent_failure_is_retryable(
+                trial.exception_type for trial in failed_agent_trials
+            )
+            return
+        job.failure_stage = "grader"
+        job.failure_reason = "grader_transport"
+        job.failure_retryable = await _job_grading_failure_is_retryable(
+            session, job.job_id, trials
+        )
 
     async def _cleanup_and_ack_terminal(
         self,
@@ -1482,7 +1697,7 @@ class JobService:
             )
 
         job.last_error = current.error
-        await store.ack(session, job, status=current.status)
+        await self._ack_terminal(session, job, status=current.status)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
             job.job_id,
@@ -1649,7 +1864,7 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-        await store.ack(session, job, status=RunStatus.FAILED)
+        await self._ack_terminal(session, job, status=RunStatus.FAILED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
 
     # -- poll ------------------------------------------------------------
@@ -1979,6 +2194,9 @@ class JobService:
                         session,
                         job,
                         error=error,
+                        failure_reason="runner_transport",
+                        failure_retryable=True,
+                        failure_stage=_retry_failure_stage(job),
                         cleanup=await self._discard_run_secrets(job),
                     )
                     touched += 1

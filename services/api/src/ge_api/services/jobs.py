@@ -30,9 +30,11 @@ create a second paid run. Historical and gate rows remain nullable.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,14 +45,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     JobCredential,
+    JobEnv,
     JobModelRoute,
     JobModelTarget,
     JobSandboxImage,
     JobSubmission,
     Task,
+    Trial,
+    TrialReward,
     UserCredential,
 )
 from ge_api.services.credentials import (
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
     credential_health,
     list_credentials,
     read_credential,
@@ -62,15 +69,25 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.regrade import (
+    stored_task_regrade_reasons,
+    task_regrade_refusal_reason,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.runs import config_agents
+from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
+    CredentialKind,
     CredentialProvider,
     CredentialRole,
     credential_source_for,
 )
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -84,6 +101,7 @@ from ge_core.ports.model_gateway import (
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.retry_policy import grading_failure_is_retryable
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +111,8 @@ DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
 #: Credential-free and spend-free are different properties; only Harbor's nop
 #: agent is guaranteed to execute without a model call.
 ZERO_COST_NATIVE_AGENTS = frozenset({"nop"})
+GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run"
+GRADING_REPLACEMENT_REFUSAL = "grading replacement failed nonretryably"
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -107,6 +127,480 @@ class JobSubmissionRefused(RuntimeError):
 
 class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
+
+
+async def _lock_retry_scope_and_refuse_active(
+    session: AsyncSession, *, submitted_by: str, task_id: UUID
+) -> None:
+    await _lock_submission_scope(session, submitted_by=submitted_by, task_id=task_id)
+    active = await active_task_job(session, submitted_by=submitted_by, task_id=task_id)
+    if active is not None:
+        raise JobSubmissionRefused(
+            f"active job {active.job_id} already exists for this task"
+        )
+
+
+def _retained_trial_dir(source_output: str, trial_name: str) -> Path:
+    root = Path(source_output).resolve()
+    candidate = (root / trial_name).resolve()
+    if candidate.parent != root:
+        raise JobSubmissionRefused("retained trial path leaves its source job")
+    return candidate
+
+
+def _copy_job_env(rows: Sequence[JobEnv]) -> list[JobEnv]:
+    try:
+        return build_job_env({row.name: row.value for row in rows})
+    except JobEnvRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+
+
+async def retry_agent_job(
+    session: AsyncSession,
+    source_job_id: UUID,
+    *,
+    meter: CostMeter,
+    principal: Principal,
+    model_gateway: ModelGateway | None = None,
+    model_catalogs: Sequence[CredentialModelCatalog] = (),
+    catalogs: ModelCatalogService | None = None,
+    estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
+    credential_id: UUID | None = None,
+    judge_credential_id: UUID | None = None,
+) -> JobSubmission:
+    """Create or replay one immutable replacement for a failed agent attempt."""
+    source = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == source_job_id)
+        .with_for_update()
+    )
+    submitted_by = principal.user_id
+    if source is None or source.submitted_by != submitted_by:
+        raise JobSubmissionRefused(f"no job {source_job_id}")
+    replacement = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)
+    )
+    if replacement is not None:
+        return replacement
+    if not (
+        source.kind == HARBOR_RUN_KIND
+        and source.status is RunStatus.FAILED
+        and source.failure_stage == "agent"
+        and source.failure_retryable is True
+    ):
+        raise JobSubmissionRefused("this attempt has no retryable agent failure")
+    if source.task_id is None:
+        raise JobSubmissionRefused("the original attempt has no task scope")
+    task = await session.scalar(
+        sa.select(Task).where(Task.task_id == source.task_id, visible_to(principal))
+    )
+    if task is None:
+        raise JobSubmissionRefused(f"no task {source.task_id}")
+
+    agents, models = config_agents(source.harbor_job_config)
+    if not agents:
+        raise JobSubmissionRefused(
+            "the original attempt has no frozen agent configuration"
+        )
+
+    bindings: list[JobCredential] = []
+    source_bindings = {
+        binding.role: binding.credential_id for binding in source.credentials
+    }
+    selected_ids = {
+        CredentialRole.AGENT: credential_id
+        or source_bindings.get(CredentialRole.AGENT),
+        CredentialRole.JUDGE: judge_credential_id
+        or source_bindings.get(CredentialRole.JUDGE),
+    }
+    if source.model_route is None:
+        try:
+            selected_credentials = await select_credentials_for_job(
+                session,
+                user_id=submitted_by,
+                agents=agents,
+                agent_credential_id=selected_ids[CredentialRole.AGENT],
+                judge_credential_id=selected_ids[CredentialRole.JUDGE],
+            )
+        except (CredentialSelectionAmbiguous, CredentialUnusable) as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
+        await _validate_models_for_selected_credential(
+            models=models,
+            selected=selected_credentials,
+            catalogs=model_catalogs,
+            service=catalogs,
+            agents=agents,
+        )
+    else:
+        selected_credentials = {}
+        agent_id = selected_ids[CredentialRole.AGENT]
+        if agent_id is None:
+            raise JobSubmissionRefused("the original attempt has no agent credential")
+        agent = await read_credential(
+            session, credential_id=agent_id, user_id=submitted_by
+        )
+        if agent.provider is not CredentialProvider.OPENROUTER:
+            raise JobSubmissionRefused(
+                "fresh agent credential provider does not match the "
+                "persisted model route"
+            )
+        if agent.kind is not CredentialKind.API_KEY:
+            raise JobSubmissionRefused(
+                "persisted model route requires an API-key agent credential"
+            )
+        if credential_health(agent) not in RUNNABLE_HEALTH:
+            raise JobSubmissionRefused(
+                "agent credential is not runnable; select a fresh credential"
+            )
+        selected_credentials[CredentialRole.AGENT] = agent
+        judge_id = selected_ids[CredentialRole.JUDGE]
+        if judge_id is not None:
+            try:
+                selected_credentials.update(
+                    await select_credentials_for_job(
+                        session,
+                        user_id=submitted_by,
+                        agents=(),
+                        judge_credential_id=judge_id,
+                    )
+                )
+            except CredentialUnusable as exc:
+                raise JobSubmissionRefused(str(exc)) from exc
+    for binding in source.credentials:
+        selected = selected_credentials.get(binding.role)
+        if selected is None:
+            raise JobSubmissionRefused(
+                f"the original attempt has no runnable {binding.role.value} credential"
+            )
+        bindings.append(
+            JobCredential(role=binding.role, credential_id=selected.credential_id)
+        )
+    if credential_id is not None and not any(
+        row.role is CredentialRole.AGENT for row in source.credentials
+    ):
+        raise JobSubmissionRefused("the original attempt has no agent credential")
+    if judge_credential_id is not None and not any(
+        row.role is CredentialRole.JUDGE for row in source.credentials
+    ):
+        raise JobSubmissionRefused("the original attempt has no judge credential")
+
+    prepared_route: ModelRoute | None = None
+    if source.model_route is not None:
+        route = source.model_route
+        selected_agent = selected_credentials.get(CredentialRole.AGENT)
+        if selected_agent is None:
+            raise JobSubmissionRefused("the original attempt has no agent credential")
+        if model_gateway is None:
+            raise JobSubmissionRefused("persisted model route cannot be re-admitted")
+        try:
+            selection = ModelSelection(
+                targets=tuple(
+                    ModelTarget(target.harness_name, target.provider_model_id)
+                    for target in route.targets
+                ),
+                attempts=int(source.harbor_job_config.get("n_attempts") or 1),
+                token_bound=estimated_tokens_per_trial,
+            )
+            ceiling = await meter.ceiling_for(submitted_by)
+            spent_usd = await meter.total_spend(user_id=submitted_by)
+            prepared_route = await model_gateway.prepare_run(
+                selection,
+                ModelCredentialRef(
+                    credential_id=selected_agent.credential_id,
+                    owner_id=selected_agent.user_id,
+                    provider=selected_agent.provider,
+                    kind=selected_agent.kind,
+                    secret_ref=selected_agent.secret_ref,
+                    health=credential_health(selected_agent),
+                    source=credential_source_for(selected_agent.kind),
+                ),
+                ceiling,
+                spent_usd=spent_usd,
+            )
+        except ValueError as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
+        expected_targets = tuple(
+            (target.harness_name, target.provider_model_id) for target in route.targets
+        )
+        actual_targets = tuple(
+            (target.harness, target.provider_model_id)
+            for target in prepared_route.targets
+        )
+        if actual_targets != expected_targets:
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise JobSubmissionRefused(
+                "model gateway changed the frozen retry target selection"
+            )
+        await session.refresh(selected_agent)
+        if credential_health(selected_agent) not in RUNNABLE_HEALTH:
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise JobSubmissionRefused(
+                "agent credential became unusable during route preparation"
+            )
+        if datetime.now(UTC) >= prepared_route.fresh_until:
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise JobSubmissionRefused("model catalog changed during route preparation")
+
+    try:
+        await _lock_retry_scope_and_refuse_active(
+            session, submitted_by=submitted_by, task_id=source.task_id
+        )
+    except BaseException:
+        await _abandon_prepared_route(model_gateway, prepared_route)
+        raise
+    if prepared_route is None:
+        await enforce_ceiling(
+            meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
+        )
+    route_row = _model_route_row(prepared_route) if prepared_route is not None else None
+
+    replacement = JobSubmission(
+        kind=source.kind,
+        submitted_by=source.submitted_by,
+        task_id=source.task_id,
+        retry_of_job_id=source.job_id,
+        status=RunStatus.PENDING,
+        environment=source.environment,
+        sandbox_project_id=source.sandbox_project_id,
+        sandbox_region=source.sandbox_region,
+        sandbox_machine_type=source.sandbox_machine_type,
+        sandbox_provisioning_model=source.sandbox_provisioning_model,
+        harbor_job_config=deepcopy(source.harbor_job_config),
+        estimated_usd=(
+            float(prepared_route.total_estimated_usd)
+            if prepared_route is not None
+            else source.estimated_usd
+        ),
+        max_attempts=source.max_attempts,
+        # A platform proxy key is plaintext execution material. The retry
+        # re-resolves durable credential ids and never replays this legacy field.
+        credentials=bindings,
+        env=_copy_job_env(source.env),
+        model_route=route_row,
+        sandbox_images=[
+            JobSandboxImage(
+                reference=row.reference,
+                registry_reference=row.registry_reference,
+            )
+            for row in source.sandbox_images
+        ],
+    )
+    session.add(replacement)
+    try:
+        await session.flush()
+    except BaseException:
+        await session.rollback()
+        await _abandon_prepared_route(model_gateway, prepared_route)
+        raise
+    return replacement
+
+
+async def retry_grading_job(
+    session: AsyncSession,
+    source_trial_id: UUID,
+    *,
+    meter: CostMeter,
+    principal: Principal,
+    storage: ObjectStorage,
+    bundle_root: Path,
+    judge_credential_id: UUID | None = None,
+) -> JobSubmission:
+    """Queue one native Harbor regrade against retained agent evidence."""
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.trial_id == source_trial_id).with_for_update()
+    )
+    submitted_by = principal.user_id
+    if trial is None or trial.submitted_by != submitted_by:
+        raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    replacement = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.retry_of_trial_id == source_trial_id)
+        .order_by(*grading_replacement_order())
+        .limit(1)
+    )
+    if replacement is not None and not grading_replacement_allows_retry(replacement):
+        if replacement.status is RunStatus.FAILED:
+            raise JobSubmissionRefused(GRADING_REPLACEMENT_REFUSAL)
+        return replacement
+    if trial.harbor_payload.get("agent_result") is None:
+        raise JobSubmissionRefused("retained trial has no successful agent result")
+    reward_error = await session.scalar(
+        sa.select(TrialReward.trial_id).where(
+            TrialReward.trial_id == source_trial_id,
+            TrialReward.status == "errored",
+            TrialReward.kind.in_(("llm", "agent")),
+        )
+    )
+    if not grading_failure_is_retryable(
+        trial.exception_type, reward_error=reward_error is not None
+    ):
+        raise JobSubmissionRefused("this trial has no retryable grading failure")
+    task = (
+        await session.scalar(
+            sa.select(Task).where(Task.task_id == trial.task_id, visible_to(principal))
+        )
+        if trial.task_id
+        else None
+    )
+    if task is None:
+        raise JobSubmissionRefused(f"no task {trial.task_id}")
+    if trial.task_digest != task.digest:
+        raise JobSubmissionRefused("retained evidence does not match the task digest")
+    if trial.job_id is None:
+        raise JobSubmissionRefused("retained trial has no source job")
+    source = await session.get(JobSubmission, trial.job_id)
+    if source is None:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
+    if source.kind != HARBOR_RUN_KIND:
+        raise JobSubmissionRefused(GRADING_SOURCE_KIND_REFUSAL)
+    if source.output_dir is None:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
+    if source.environment != "docker":
+        raise JobSubmissionRefused(
+            "grader-only retry is unavailable for remote evidence"
+        )
+    refusal = task_regrade_refusal_reason(
+        await stored_task_regrade_reasons(
+            task, storage=storage, bundle_root=bundle_root
+        )
+    )
+    if refusal is not None:
+        raise JobSubmissionRefused(refusal)
+    trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
+    required_files = (
+        trial_dir / "config.json",
+        trial_dir / "result.json",
+        trial_dir / "artifacts" / "manifest.json",
+    )
+    if trial_dir.exists():
+        try:
+            evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+        except OSError as exc:
+            raise JobSubmissionRefused(
+                "retained agent outputs are temporarily unavailable"
+            ) from exc
+        except LayerManifestError as exc:
+            raise JobSubmissionRefused("retained agent outputs are invalid") from exc
+        if not (trial_dir / "agent").is_dir() or not all(
+            path.is_file() for path in required_files
+        ):
+            raise JobSubmissionRefused("retained agent outputs are incomplete")
+    elif trial.artifacts_digest is not None:
+        evidence_digest = trial.artifacts_digest
+    else:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
+    source_judge = source.credential_for(CredentialRole.JUDGE)
+    selected_judge_id = judge_credential_id or source_judge
+    credentials: list[JobCredential] = []
+    if selected_judge_id is not None:
+        try:
+            selected = (
+                await select_credentials_for_job(
+                    session,
+                    user_id=submitted_by,
+                    agents=(),
+                    judge_credential_id=selected_judge_id,
+                )
+            )[CredentialRole.JUDGE]
+        except CredentialUnusable as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
+        credentials.append(
+            JobCredential(
+                role=CredentialRole.JUDGE,
+                credential_id=selected.credential_id,
+            )
+        )
+
+    await _lock_retry_scope_and_refuse_active(
+        session, submitted_by=submitted_by, task_id=task.task_id
+    )
+    grading_estimate = source.estimated_usd or 0.0
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
+    config = deepcopy(source.harbor_job_config)
+    config["n_attempts"] = 1
+    config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
+    replacement = JobSubmission(
+        kind=source.kind,
+        submitted_by=submitted_by,
+        task_id=task.task_id,
+        retry_of_trial_id=trial.trial_id,
+        source_evidence_digest=evidence_digest,
+        status=RunStatus.PENDING,
+        environment="docker",
+        harbor_job_config=config,
+        estimated_usd=grading_estimate,
+        max_attempts=source.max_attempts,
+        # See agent retry: retained evidence is reusable; plaintext proxy keys are not.
+        credentials=credentials,
+        env=_copy_job_env(source.env),
+    )
+    session.add(replacement)
+    await session.flush()
+    return replacement
+
+
+def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
+    priority = sa.case(
+        (
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            0,
+        ),
+        (JobSubmission.status == RunStatus.SUCCEEDED, 1),
+        else_=2,
+    )
+    return (
+        priority.asc(),
+        JobSubmission.finished_at.desc().nullslast(),
+        JobSubmission.submitted_at.desc(),
+        JobSubmission.job_id.desc(),
+    )
+
+
+def grading_replacement_allows_retry(job: JobSubmission) -> bool:
+    return job.status is RunStatus.CANCELLED or (
+        job.status is RunStatus.FAILED and job.failure_retryable is True
+    )
+
+
+async def prepare_grading_retry(
+    session: AsyncSession, job: JobSubmission, *, bundle_root: Path
+) -> None:
+    """Verify and expose one source trial to Harbor's native regrade job."""
+    if job.retry_of_trial_id is None:
+        return
+    trial = await session.get(Trial, job.retry_of_trial_id)
+    if trial is None or trial.job_id is None:
+        raise JobSubmissionRefused("grading retry source trial is unavailable")
+    source = await session.get(JobSubmission, trial.job_id)
+    if source is None or source.output_dir is None:
+        raise JobSubmissionRefused("grading retry source outputs are unavailable")
+    trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
+    try:
+        evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+    except OSError as exc:
+        raise JobSubmissionRefused(
+            "grading retry source outputs are temporarily unavailable"
+        ) from exc
+    except LayerManifestError as exc:
+        raise JobSubmissionRefused("grading retry source evidence is invalid") from exc
+    if evidence_digest != job.source_evidence_digest:
+        raise JobSubmissionRefused("grading retry source evidence changed")
+    wrapper = bundle_root.parent / "regrade-sources" / str(job.job_id)
+    wrapper.mkdir(parents=True, exist_ok=True)
+    link = wrapper / trial.trial_name
+    if link.is_symlink():
+        if link.resolve() != trial_dir.resolve():
+            link.unlink()
+    elif link.exists():
+        raise JobSubmissionRefused("grading retry source wrapper is occupied")
+    if not link.is_symlink():
+        link.symlink_to(trial_dir.resolve(), target_is_directory=True)
+    config = deepcopy(job.harbor_job_config)
+    config["source_jobs"] = [
+        {"action": "regrade", "type": "local", "path": str(wrapper)}
+    ]
+    job.harbor_job_config = config
+    await session.flush()
 
 
 async def _abandon_prepared_route(
@@ -126,6 +620,48 @@ async def _abandon_prepared_route(
             n_cache_tokens=0,
             n_output_tokens=0,
         ),
+    )
+
+
+def _model_route_row(route: ModelRoute) -> JobModelRoute:
+    return JobModelRoute(
+        route_id=route.route_id,
+        gateway_kind=route.gateway_kind,
+        provider=route.provider,
+        credential_id=route.credential_id,
+        credential_source=route.credential_source,
+        endpoint=route.endpoint,
+        api_key_env=route.runtime.api_key_env,
+        base_url_env=route.runtime.base_url_env,
+        catalog_observed_at=route.catalog_observed_at,
+        fresh_until=route.fresh_until,
+        total_estimated_usd=route.total_estimated_usd,
+        targets=[
+            JobModelTarget(
+                ordinal=target.ordinal,
+                harness_name=target.harness,
+                provider_model_id=target.provider_model_id,
+                harbor_model_name=target.harbor_model_name,
+                input_usd_per_token=target.price.input_usd_per_token,
+                output_usd_per_token=target.price.output_usd_per_token,
+                request_usd=target.price.request_usd,
+                image_usd=target.price.image_usd,
+                web_search_usd=target.price.web_search_usd,
+                internal_reasoning_usd=target.price.internal_reasoning_usd,
+                input_cache_read_usd_per_token=(
+                    target.price.input_cache_read_usd_per_token
+                ),
+                input_cache_write_usd_per_token=(
+                    target.price.input_cache_write_usd_per_token
+                ),
+                price_observed_at=target.price.observed_at,
+                currency=target.price.currency,
+                token_unit=target.price.token_unit,
+                request_unit=target.price.request_unit,
+                image_unit=target.price.image_unit,
+            )
+            for target in route.targets
+        ],
     )
 
 
@@ -662,47 +1198,7 @@ async def submit_task_job(
     if prepared_route is None:
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
-    route_row = None
-    if prepared_route is not None:
-        route_row = JobModelRoute(
-            route_id=prepared_route.route_id,
-            gateway_kind=prepared_route.gateway_kind,
-            provider=prepared_route.provider,
-            credential_id=prepared_route.credential_id,
-            credential_source=prepared_route.credential_source,
-            endpoint=prepared_route.endpoint,
-            api_key_env=prepared_route.runtime.api_key_env,
-            base_url_env=prepared_route.runtime.base_url_env,
-            catalog_observed_at=prepared_route.catalog_observed_at,
-            fresh_until=prepared_route.fresh_until,
-            total_estimated_usd=prepared_route.total_estimated_usd,
-            targets=[
-                JobModelTarget(
-                    ordinal=target.ordinal,
-                    harness_name=target.harness,
-                    provider_model_id=target.provider_model_id,
-                    harbor_model_name=target.harbor_model_name,
-                    input_usd_per_token=target.price.input_usd_per_token,
-                    output_usd_per_token=target.price.output_usd_per_token,
-                    request_usd=target.price.request_usd,
-                    image_usd=target.price.image_usd,
-                    web_search_usd=target.price.web_search_usd,
-                    internal_reasoning_usd=target.price.internal_reasoning_usd,
-                    input_cache_read_usd_per_token=(
-                        target.price.input_cache_read_usd_per_token
-                    ),
-                    input_cache_write_usd_per_token=(
-                        target.price.input_cache_write_usd_per_token
-                    ),
-                    price_observed_at=target.price.observed_at,
-                    currency=target.price.currency,
-                    token_unit=target.price.token_unit,
-                    request_unit=target.price.request_unit,
-                    image_unit=target.price.image_unit,
-                )
-                for target in prepared_route.targets
-            ],
-        )
+    route_row = _model_route_row(prepared_route) if prepared_route is not None else None
 
     job = JobSubmission(
         # Built before the insert so one flush persists the job and everything

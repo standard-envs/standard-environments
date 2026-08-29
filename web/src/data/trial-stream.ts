@@ -726,6 +726,67 @@ const trialExceptionSchema = z
   .object({ exception_type: z.string().nullable().optional() })
   .passthrough();
 
+const trialRetryStateSchema = z.object({
+  grading_retryable: z.boolean().default(false),
+  grading_retry_reason: z.string().nullable().default(null),
+  grading_retry_job_id: z.string().uuid().nullable().default(null),
+  grading_retry_job_status: z
+    .enum(["pending", "running", "succeeded", "failed", "cancelled"])
+    .nullable()
+    .default(null),
+});
+
+export interface TrialRetryState {
+  readonly retryable: boolean;
+  readonly reason: string | null;
+  readonly replacementJobId: string | null;
+  readonly replacementStatus:
+    | "pending"
+    | "running"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | null;
+}
+
+export async function fetchTrialRetryState(
+  trialId: string,
+  devUserId: string,
+): Promise<TrialRetryState> {
+  const wire = trialRetryStateSchema.parse(
+    await traceJson(`/trials/${encodeURIComponent(trialId)}`, devUserId),
+  );
+  return {
+    retryable: wire.grading_retryable,
+    reason: wire.grading_retry_reason,
+    replacementJobId: wire.grading_retry_job_id,
+    replacementStatus: wire.grading_retry_job_status,
+  };
+}
+
+export async function retryTrialGrading(
+  trialId: string,
+  devUserId: string,
+): Promise<string> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,
+    { method: "POST", headers: { "X-Dev-User": devUserId } },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? (payload as { detail?: unknown }).detail
+        : null;
+    throw new Error(typeof detail === "string" ? detail : "Grading retry failed");
+  }
+  const parsed = z.object({ job_id: z.string().uuid() }).safeParse(payload);
+  if (!parsed.success) {
+    throw new Error("Grading retry returned an invalid response");
+  }
+  return parsed.data.job_id;
+}
+
 /**
  * The verifier's verdict for one trial: `reward.json`'s numbers from the API,
  * `reward-details.json`'s per-criterion detail from the traces route.
