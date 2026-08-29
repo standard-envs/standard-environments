@@ -5130,6 +5130,17 @@
             ],
             "title": "Replaced By Job Id"
           },
+          "replaced_by_job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By Job Status"
+          },
           "retry_of_job_id": {
             "anyOf": [
               {
@@ -6745,6 +6756,17 @@
               }
             ],
             "title": "Replaced By Job Id"
+          },
+          "replaced_by_job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By Job Status"
           },
           "retry_of_job_id": {
             "anyOf": [
@@ -8710,6 +8732,17 @@
             ],
             "title": "Grading Retry Job Id"
           },
+          "grading_retry_job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Retry Job Status"
+          },
           "grading_retry_reason": {
             "anyOf": [
               {
@@ -9086,6 +9119,17 @@
               }
             ],
             "title": "Grading Retry Job Id"
+          },
+          "grading_retry_job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Retry Job Status"
           },
           "grading_retry_reason": {
             "anyOf": [
