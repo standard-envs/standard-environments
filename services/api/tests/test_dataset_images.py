@@ -464,19 +464,23 @@ async def test_a_malformed_portfolio_is_a_named_refusal(session, tmp_path) -> No
         )
 
 
-async def test_force_against_a_running_plain_workflow_is_refused_not_dropped() -> None:
+async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() -> None:
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
     from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
     from ge_core.config import TemporalSettings
 
     class Busy:
+        started: list[str] = []
+
         async def start_workflow(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-            raise WorkflowAlreadyStartedError(
-                "dataset-images-ds", "DatasetImagesWorkflow"
-            )
+            if kwargs["id"] in self.started:
+                raise WorkflowAlreadyStartedError(kwargs["id"], "DatasetImagesWorkflow")
+            self.started.append(kwargs["id"])
 
     client = TemporalDatasetWorkflowClient(TemporalSettings(), client=Busy())  # type: ignore[arg-type]
     assert await client.start_images("ds") == "dataset-images-ds"
-    with pytest.raises(RuntimeError, match="already running without --force"):
-        await client.start_images("ds", force=True)
+    assert await client.start_images("ds", force=True) == "dataset-images-ds-force"
+    assert await client.start_images("ds") == "dataset-images-ds"
+    assert await client.start_images("ds", force=True) == "dataset-images-ds-force"
+    assert Busy.started == ["dataset-images-ds", "dataset-images-ds-force"]
