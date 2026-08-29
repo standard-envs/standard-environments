@@ -51,7 +51,10 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.gate import GATE_KIND
-from ge_api.services.jobs import request_job_cancellation
+from ge_api.services.jobs import (
+    grading_replacement_allows_retry,
+    request_job_cancellation,
+)
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor.batch_evidence import tree_digest
@@ -3680,6 +3683,120 @@ async def test_reward_transport_error_is_a_retryable_grader_failure(
     assert job.failure_stage == "grader"
     assert job.failure_reason == "grader_transport"
     assert job.failure_retryable is True
+
+
+async def _record_grading_replacement_failure(
+    session,
+    worker_settings,
+    *,
+    exception_type: str | None = None,
+    reward_error: bool = False,
+    include_trial: bool = True,
+    agent_result: dict[str, bool] | None = None,
+) -> JobSubmission:
+    service = make_service(session, FakeRunner(), worker_settings)
+    source_trial_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=source_trial_id,
+            job_id=None,
+            trial_name="retained-source",
+            task_name="acme/widget",
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"agent_result": {"completed": True}},
+        )
+    )
+    replacement = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    replacement.retry_of_trial_id = source_trial_id
+    session.add(
+        Job(
+            job_id=replacement.job_id,
+            harbor_payload={},
+            n_total_trials=int(include_trial),
+        )
+    )
+    if include_trial:
+        replacement_trial_id = uuid4()
+        session.add(
+            Trial(
+                trial_id=replacement_trial_id,
+                job_id=replacement.job_id,
+                trial_name="replacement-grader",
+                task_name="acme/widget",
+                agent_name="codex",
+                credential_source=CredentialSource.UNKNOWN,
+                exception_type=exception_type,
+                harbor_payload={"agent_result": agent_result},
+            )
+        )
+        if reward_error:
+            session.add(
+                TrialReward(
+                    trial_id=replacement_trial_id,
+                    dimension="reward",
+                    status="errored",
+                    kind="llm",
+                    error="judge connection reset",
+                )
+            )
+    await session.flush()
+    await service._record_terminal_failure(
+        session,
+        replacement,
+        RunHandle(job_id=replacement.job_id, status=RunStatus.FAILED),
+    )
+    return replacement
+
+
+async def test_grading_replacement_without_trial_is_retryable_transport_failure(
+    session, users, worker_settings
+) -> None:
+    job = await _record_grading_replacement_failure(
+        session, worker_settings, include_trial=False
+    )
+
+    assert job.failure_stage == "grader"
+    assert job.failure_reason == "grader_transport"
+    assert job.failure_retryable is True
+    job.status = RunStatus.FAILED
+    assert grading_replacement_allows_retry(job) is True
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "reward_error", "retryable"),
+    [
+        ("VerifierTimeoutError", False, True),
+        ("VerifierOutputParseError", True, True),
+        ("VerifierOutputParseError", False, False),
+        ("CredentialNotFoundError", False, False),
+        ("ModelNotFoundError", False, False),
+        ("VerifierConfigError", False, False),
+    ],
+)
+async def test_grading_replacement_uses_grader_evidence_policy(
+    session,
+    users,
+    worker_settings,
+    exception_type,
+    reward_error,
+    retryable,
+) -> None:
+    job = await _record_grading_replacement_failure(
+        session,
+        worker_settings,
+        exception_type=exception_type,
+        reward_error=reward_error,
+        agent_result=None,
+    )
+
+    assert job.failure_stage == "grader"
+    assert job.failure_reason == "grader_transport"
+    assert job.failure_retryable is retryable
+    job.status = RunStatus.FAILED
+    assert grading_replacement_allows_retry(job) is retryable
 
 
 async def test_worker_records_regrade_evidence_digest_at_terminal_ingest(

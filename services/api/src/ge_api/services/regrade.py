@@ -10,6 +10,10 @@ from ge_core.bundle import materialise_bundle
 from ge_core.ports.storage import ObjectStorage
 
 
+class RegradeEligibilityUnavailable(RuntimeError):
+    """Stored task eligibility could not be determined right now."""
+
+
 def task_regrade_reasons(task_toml: str) -> list[str]:
     """Why Harbor cannot regrade recorded artifacts for this task."""
     try:
@@ -40,11 +44,16 @@ async def stored_task_regrade_reasons(
     """Read the immutable task bundle and apply the shared regrade policy."""
     if task.archive_digest is None:
         return ["task has no stored bundle"]
-    root = await materialise_bundle(storage, task.archive_digest, bundle_root)
-    task_toml = root / "task.toml"
-    if not task_toml.is_file():
-        return ["task bundle has no task.toml"]
-    return task_regrade_reasons(task_toml.read_text())
+    try:
+        root = await materialise_bundle(storage, task.archive_digest, bundle_root)
+        task_toml = root / "task.toml"
+        if not task_toml.is_file():
+            return ["task bundle has no task.toml"]
+        return task_regrade_reasons(task_toml.read_text())
+    except Exception as exc:
+        raise RegradeEligibilityUnavailable(
+            "stored task regrade eligibility is unavailable"
+        ) from exc
 
 
 def task_regrade_refusal_reason(reasons: list[str]) -> str | None:

@@ -148,6 +148,28 @@ def _retry_failure_stage(job: JobSubmission) -> str:
     return "grader" if job.retry_of_trial_id is not None else "agent"
 
 
+async def _job_grading_failure_is_retryable(
+    session: AsyncSession, job_id: UUID, trials: Sequence[Trial]
+) -> bool:
+    reward_error = await session.scalar(
+        sa.select(TrialReward.trial_id)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .where(
+            Trial.job_id == job_id,
+            TrialReward.status == "errored",
+            TrialReward.kind.in_(("llm", "agent")),
+        )
+        .limit(1)
+    )
+    return reward_error is not None or any(
+        grading_failure_is_retryable(
+            trial.exception_type,
+            reward_error=False,
+        )
+        for trial in trials
+    )
+
+
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
     row = job.model_route
     if row is None:
@@ -1597,14 +1619,16 @@ class JobService:
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False
             return
-        if job.retry_of_trial_id is not None:
-            job.failure_stage = "grader"
-            job.failure_reason = "grader_transport"
-            job.failure_retryable = True
-            return
         trials = list(
             await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
         )
+        if job.retry_of_trial_id is not None:
+            job.failure_stage = "grader"
+            job.failure_reason = "grader_transport"
+            job.failure_retryable = not trials or (
+                await _job_grading_failure_is_retryable(session, job.job_id, trials)
+            )
+            return
         if not trials:
             job.failure_stage = "agent"
             job.failure_reason = "run_result_missing"
@@ -1622,22 +1646,8 @@ class JobService:
             return
         job.failure_stage = "grader"
         job.failure_reason = "grader_transport"
-        reward_error = await session.scalar(
-            sa.select(TrialReward.trial_id)
-            .join(Trial, Trial.trial_id == TrialReward.trial_id)
-            .where(
-                Trial.job_id == job.job_id,
-                TrialReward.status == "errored",
-                TrialReward.kind.in_(("llm", "agent")),
-            )
-            .limit(1)
-        )
-        job.failure_retryable = reward_error is not None or any(
-            grading_failure_is_retryable(
-                trial.exception_type,
-                reward_error=False,
-            )
-            for trial in trials
+        job.failure_retryable = await _job_grading_failure_is_retryable(
+            session, job.job_id, trials
         )
 
     async def _cleanup_and_ack_terminal(

@@ -21,8 +21,10 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -1649,6 +1651,68 @@ async def test_grading_retry_refuses_stored_multi_step_task_consistently(
     assert detail.json()["grading_retry_reason"] == expected
     assert response.status_code == 409
     assert response.json()["detail"] == expected
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_trial_detail_survives_unavailable_regrade_eligibility(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="eligibility-unavailable"
+    )
+
+    class UnavailableStorage:
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            del digest, target
+            raise OSError("object store unavailable")
+
+    services = api_app.state.services
+    unavailable_settings = services.settings.model_copy(
+        update={"data_dir": tmp_path / "unavailable-store"}
+    )
+    api_app.state.services = replace(
+        services,
+        settings=unavailable_settings,
+        storage=UnavailableStorage(),
+    )
+    warning = Mock()
+    monkeypatch.setattr("ge_api.routers.trials.logger.warning", warning)
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["trial_id"] == str(trial.trial_id)
+    assert detail.json()["harbor_payload"] == {"agent_result": {"completed": True}}
+    assert detail.json()["grading_retryable"] is False
+    assert (
+        detail.json()["grading_retry_reason"]
+        == "grading retry eligibility is temporarily unavailable"
+    )
+    warning.assert_called_once_with(
+        "grading retry eligibility unavailable for trial %s",
+        trial.trial_id,
+        exc_info=True,
+    )
+
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as strict_client:
+        retry = await strict_client.post(
+            f"/trials/{trial.trial_id}/retry-grading",
+            headers=as_user("dev-contributor"),
+        )
+
+    assert retry.status_code == 500
     assert (
         await session.scalar(
             sa.select(sa.func.count())

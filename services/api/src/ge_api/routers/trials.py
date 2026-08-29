@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -54,6 +55,7 @@ from ge_api.services.jobs import (
     retry_grading_job,
 )
 from ge_api.services.regrade import (
+    RegradeEligibilityUnavailable,
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
@@ -86,6 +88,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import grading_failure_is_retryable
 
 router = APIRouter(prefix="/trials", tags=["trials"])
+logger = logging.getLogger(__name__)
 
 
 async def _analysis_read(
@@ -428,14 +431,28 @@ async def get_trial(
                     if task is None or trial.task_digest != task.digest:
                         detail.grading_retry_reason = "task evidence is unavailable"
                     else:
-                        detail.grading_retry_reason = task_regrade_refusal_reason(
-                            await stored_task_regrade_reasons(
+                        try:
+                            reasons = await stored_task_regrade_reasons(
                                 task,
                                 storage=services.storage,
                                 bundle_root=services.settings.bundle_root,
                             )
-                        )
-                        detail.grading_retryable = detail.grading_retry_reason is None
+                        except RegradeEligibilityUnavailable:
+                            logger.warning(
+                                "grading retry eligibility unavailable for trial %s",
+                                trial.trial_id,
+                                exc_info=True,
+                            )
+                            detail.grading_retry_reason = (
+                                "grading retry eligibility is temporarily unavailable"
+                            )
+                        else:
+                            detail.grading_retry_reason = task_regrade_refusal_reason(
+                                reasons
+                            )
+                            detail.grading_retryable = (
+                                detail.grading_retry_reason is None
+                            )
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail
