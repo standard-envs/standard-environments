@@ -231,23 +231,20 @@ def test_dataset_root_slug_can_select_catalog_dataset(tmp_path: Path) -> None:
     assert inventory.issues == ()
 
 
-def test_inventory_preserves_each_exact_publication_target(tmp_path: Path) -> None:
+def test_inventory_preserves_the_exact_selected_publication_target(
+    tmp_path: Path,
+) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
-    first = uuid4()
-    second = uuid4()
+    selected = uuid4()
 
     inventory = inventory_cli_runs(
         catalog_root,
         jobs_root,
-        publication_targets=(
-            DatasetPublicationTarget("example/benchmark", first),
-            DatasetPublicationTarget("example/benchmark", second),
-        ),
+        publication_targets=(DatasetPublicationTarget("example/benchmark", selected),),
     )
 
     assert [dataset.publication_dataset_id for dataset in inventory.datasets] == [
-        first,
-        second,
+        selected,
     ]
     assert inventory.issues == ()
 

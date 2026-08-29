@@ -191,6 +191,62 @@ async def _publication(session) -> tuple[UUID, list[Task]]:
     return dataset.dataset_id, tasks
 
 
+async def _publication_sharing_tasks(session, tasks: list[Task]) -> UUID:
+    dataset = Dataset(
+        name="example/benchmark",
+        org="example",
+        version="2.0.0",
+        content_hash=_digest("dataset-v2"),
+        task_count=len(tasks),
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="git_commit",
+            source_revision_value=_commit("source-v2"),
+            manifest_digest=_digest("manifest-v2"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="1",
+            converter_source_commit=_commit("converter-v2"),
+            converter_mapping_digest=_digest("mapping-v2"),
+            harbor_version="1",
+            source_upstream="https://example.invalid/benchmark",
+            source_digest=_digest("source-v2"),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[],
+            created_by=ADMIN.user_id,
+        )
+    )
+    for ordinal, task in enumerate(tasks):
+        marker = chr(ord("a") + ordinal)
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset.dataset_id,
+                ordinal=ordinal,
+                source_task_id=f"task-{marker}",
+                harbor_name=f"example/task-{marker}",
+                bundle_path=f"tasks/task-{marker}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"bundle-v2-{marker}"),
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=1,
+                dimensions=["reward"],
+                app_identities=[],
+            )
+        )
+    await session.flush()
+    return dataset.dataset_id
+
+
 def _candidate(payload: dict[str, object]) -> _TrialCandidate:
     return _TrialCandidate(result=payload, evidence=_TrialEvidence())
 
@@ -211,7 +267,7 @@ def _inventory(root: Path) -> DatasetRunInventory:
     for marker in ("a", "b", "c"):
         source_trial_id = uuid4()
         source_trial_name = f"task-{marker}__trial"
-        historical_digest = _digest(f"historical-{marker}")
+        historical_digest = _digest(f"canonical-{marker}")
         source_payload: dict[str, object] = {
             "id": str(source_trial_id),
             "trial_name": source_trial_name,
@@ -326,7 +382,8 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     session, users, tmp_path: Path
 ) -> None:
     dataset_id, tasks = await _publication(session)
-    inventory = _inventory(tmp_path)
+    shared_dataset_id = await _publication_sharing_tasks(session, tasks)
+    inventory = replace(_inventory(tmp_path), publication_dataset_id=dataset_id)
 
     report = await _apply(session, inventory, tmp_path)
 
@@ -396,6 +453,13 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     assert total == 3
     assert {row.job.task_id for row in visible} == {task.task_id for task in tasks}
     assert all(len(row.trial_ids) == 1 for row in visible)
+    shared_visible, shared_total = await list_runs(
+        session, ADMIN, dataset_id=shared_dataset_id, limit=50, offset=0
+    )
+    assert shared_total == 3
+    assert {row.job.job_id for row in shared_visible} == {
+        row.job.job_id for row in visible
+    }
     for task in tasks:
         task_rows, task_total = await list_runs(
             session, ADMIN, task_id=task.task_id, limit=50, offset=0
@@ -580,4 +644,26 @@ async def test_invalid_third_attribution_writes_nothing(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(CliJobImport)) == 0
+    )
+
+
+async def test_executed_task_digest_must_match_the_pinned_membership(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    mismatched = replace(
+        inventory,
+        trials=(
+            replace(first, executed_task_digest=_digest("different-task-bytes")),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+        await _apply(session, mismatched, tmp_path)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )

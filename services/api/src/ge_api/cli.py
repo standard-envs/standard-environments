@@ -41,7 +41,7 @@ import os
 import re
 import sys
 import tempfile
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -1687,6 +1687,27 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                         ),
                         artifact_issue,
                     )
+                except sa.exc.IntegrityError as integrity_error:
+                    try:
+                        async with session_scope() as verification_session:
+                            converged = await plan_cli_run_import(
+                                verification_session,
+                                dataset,
+                                principal,
+                            )
+                    except Exception as verification_error:
+                        raise integrity_error from verification_error
+                    expected = len(dataset.trials)
+                    if (
+                        expected > 0
+                        and converged.candidate_runs == expected
+                        and converged.candidate_analyses == expected
+                        and converged.would_create_runs == 0
+                        and converged.would_create_analyses == 0
+                        and converged.already_present == expected * 2
+                    ):
+                        return replace(converged, dry_run=False), None
+                    raise integrity_error
 
         semaphore = asyncio.Semaphore(args.concurrency)
         applied = await asyncio.gather(

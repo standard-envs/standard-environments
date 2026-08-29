@@ -129,6 +129,7 @@ async def resolve_canonical_target(
                 .where(
                     CanonicalDatasetTask.dataset_id == publication.dataset_id,
                     CanonicalDatasetTask.harbor_name == artifact.task_name,
+                    CanonicalDatasetTask.task_digest == artifact.executed_task_digest,
                 )
             )
         ).all()
