@@ -135,6 +135,13 @@ async def resolve_sandbox(
         return settings.runner.environment.value, {}
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
+    # The UI names only the provider; the estate comes from configuration.
+    for key, value in (
+        ("project_id", settings.gcpbatch.project),
+        ("region", settings.gcpbatch.region),
+    ):
+        if not kwargs.get(key) and value:
+            kwargs[key] = value
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
         if settings.storage.backend is StorageBackend.GCS

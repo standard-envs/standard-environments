@@ -77,6 +77,7 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         task_id=job.task_id,
         kind=job.kind,
         status=str(job.status),
+        environment=job.environment,
         cancel_requested_at=job.cancel_requested_at,
         terminal_status=str(job.terminal_status) if job.terminal_status else None,
         terminalization_attempts=job.terminalization_attempts,

@@ -504,13 +504,8 @@ class ModelTargetRequest(BaseModel):
 
 
 class SandboxSelection(BaseModel):
-    """Where the trial runs (ticket 121). Names only; never credentials.
-
-    `docker` is the worker's own machine. `gcpbatch` runs the whole trial in
-    a private GCP Batch VM pair (agent job, then grader job) and is
-    platform-credentialed and platform-priced (229 ruling): `project_id` and
-    `region` must name the Terraform-declared estate the worker serves.
-    """
+    """Where the trial runs (121): the worker's own lane, or `gcpbatch`.
+    Names only, never credentials; estate names default from configuration."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -523,8 +518,6 @@ class SandboxSelection(BaseModel):
 
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
-        if self.provider == "gcpbatch" and not (self.project_id and self.region):
-            raise ValueError("sandbox gcpbatch requires project_id and region")
         if self.provider == "docker" and (
             self.project_id or self.region or self.machine_type
         ):
@@ -534,7 +527,11 @@ class SandboxSelection(BaseModel):
     def kwargs(self) -> dict[str, str]:
         if self.provider != "gcpbatch":
             return {}
-        out = {"project_id": self.project_id or "", "region": self.region or ""}
+        out = {
+            k: v
+            for k, v in (("project_id", self.project_id), ("region", self.region))
+            if v
+        }
         if self.machine_type:
             out["machine_type"] = self.machine_type
         return out
@@ -603,6 +600,8 @@ class JobSubmissionRead(BaseModel):
     task_id: UUID | None = None
     kind: str
     status: str
+    #: Execution lane (121): `docker` on the worker, or `gcpbatch`.
+    environment: str = "docker"
     #: Durable accepted intent. Status remains RUNNING until the worker proves
     #: shutdown and completes credential cleanup.
     cancel_requested_at: datetime | None = None

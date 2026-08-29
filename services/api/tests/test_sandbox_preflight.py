@@ -101,3 +101,12 @@ def test_multi_stage_from_names_are_not_images(tmp_path: Path) -> None:
         "COPY . /tests/\n"
     )
     assert local_image_references(tmp_path) == ["ace-food-grader:0.1.0"]
+
+
+def test_gcpbatch_selection_needs_only_the_provider() -> None:
+    from ge_api.schemas import SandboxSelection
+
+    selection = SandboxSelection(provider="gcpbatch")
+    assert selection.kwargs() == {}
+    explicit = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
+    assert explicit.kwargs() == {"project_id": "p", "region": "r"}

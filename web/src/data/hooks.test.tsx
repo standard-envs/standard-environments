@@ -407,6 +407,7 @@ describe("usePlatformRun", () => {
     submittedAt: SUBMITTED_AT,
     kind: "harbor_run",
     status: "pending",
+    environment: "docker",
     cancelRequestedAt: null,
     estimatedUsd: 1,
     trialIds: [],
