@@ -473,7 +473,7 @@ async def test_force_against_a_running_plain_workflow_is_refused_not_dropped() -
     class Busy:
         async def start_workflow(self, *args, **kwargs):  # type: ignore[no-untyped-def]
             raise WorkflowAlreadyStartedError(
-                "dataset-images-ds", "run", "DatasetImagesWorkflow"
+                "dataset-images-ds", "DatasetImagesWorkflow"
             )
 
     client = TemporalDatasetWorkflowClient(TemporalSettings(), client=Busy())  # type: ignore[arg-type]
