@@ -7,7 +7,7 @@ import { useState } from "react";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { useCancelRun, useRuns } from "@/data/runs-hooks";
+import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   RUN_STATUSES,
   type Run,
@@ -116,6 +116,7 @@ export function RunsTable({
     ...scope,
   });
   const cancellation = useCancelRun(devUserId);
+  const agentRetry = useRetryAgentRun(devUserId);
 
   const page = runs.data;
   const shown = page ? page.items.length : 0;
@@ -258,6 +259,9 @@ export function RunsTable({
                   onCancel={() => void cancellation.cancel(run.jobId)}
                   cancelling={cancellation.pendingIds.has(run.jobId)}
                   cancelError={cancellation.errors.get(run.jobId) ?? null}
+                  onRetryAgent={() => void agentRetry.retry(run.jobId)}
+                  retryingAgent={agentRetry.pendingIds.has(run.jobId)}
+                  retryError={agentRetry.errors.get(run.jobId) ?? null}
                 />
               ))}
             </tbody>
@@ -330,6 +334,9 @@ function RunRow({
   onCancel,
   cancelling,
   cancelError,
+  onRetryAgent,
+  retryingAgent,
+  retryError,
 }: {
   run: Run;
   devUserId: string;
@@ -337,11 +344,16 @@ function RunRow({
   onCancel: () => void;
   cancelling: boolean;
   cancelError: string | null;
+  onRetryAgent: () => void;
+  retryingAgent: boolean;
+  retryError: string | null;
 }) {
   const href = runHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
-  const hasRowError = Boolean(cancelError || run.lastError);
+  const hasRowError = Boolean(
+    cancelError || retryError || run.lastError || run.failureReason,
+  );
 
   return (
     <>
@@ -361,6 +373,8 @@ function RunRow({
                 activity
               </Chip>
             )}
+            {run.retryOfJobId ? <Chip tone="accent">agent retry</Chip> : null}
+            {run.retryOfTrialId ? <Chip tone="accent">grading retry</Chip> : null}
           </span>
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
@@ -424,6 +438,22 @@ function RunRow({
             >
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
+          ) : own && run.replacedByJobId ? (
+            <span className="font-mono text-[10.5px] text-muted">replacement queued</span>
+          ) : own &&
+            run.status === "failed" &&
+            run.failureStage === "agent" &&
+            run.failureRetryable ? (
+            <Button
+              size="sm"
+              disabled={retryingAgent}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRetryAgent();
+              }}
+            >
+              {retryingAgent ? "Retrying…" : "Retry agent"}
+            </Button>
           ) : (
             <span className="text-faint">—</span>
           )}
@@ -436,8 +466,17 @@ function RunRow({
               {run.lastError ? (
                 <RunError label="run error" message={run.lastError} />
               ) : null}
+              {run.failureReason ? (
+                <RunError
+                  label={`${run.failureStage ?? "run"} failed`}
+                  message={run.failureReason}
+                />
+              ) : null}
               {cancelError ? (
                 <RunError label="cancellation error" message={cancelError} />
+              ) : null}
+              {retryError ? (
+                <RunError label="retry error" message={retryError} />
               ) : null}
             </div>
           </td>

@@ -33,21 +33,25 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     JobCredential,
+    JobEnv,
     JobModelRoute,
     JobModelTarget,
     JobSandboxImage,
     JobSubmission,
     Task,
+    Trial,
+    TrialReward,
     UserCredential,
 )
 from ge_api.services.credentials import (
@@ -65,6 +69,7 @@ from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialProvider,
@@ -107,6 +112,286 @@ class JobSubmissionRefused(RuntimeError):
 
 class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
+
+
+def _retained_trial_dir(source_output: str, trial_name: str) -> Path:
+    root = Path(source_output).resolve()
+    candidate = (root / trial_name).resolve()
+    if candidate.parent != root:
+        raise JobSubmissionRefused("retained trial path leaves its source job")
+    return candidate
+
+
+async def retry_agent_job(
+    session: AsyncSession,
+    source_job_id: UUID,
+    *,
+    meter: CostMeter,
+    submitted_by: str,
+    credential_id: UUID | None = None,
+    judge_credential_id: UUID | None = None,
+) -> JobSubmission:
+    """Create or replay one immutable replacement for a failed agent attempt."""
+    source = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == source_job_id)
+        .with_for_update()
+    )
+    if source is None or source.submitted_by != submitted_by:
+        raise JobSubmissionRefused(f"no job {source_job_id}")
+    replacement = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)
+    )
+    if replacement is not None:
+        return replacement
+    if not (
+        source.status is RunStatus.FAILED
+        and source.failure_stage == "agent"
+        and source.failure_retryable is True
+    ):
+        raise JobSubmissionRefused("this attempt has no retryable agent failure")
+
+    overrides = {
+        CredentialRole.AGENT: credential_id,
+        CredentialRole.JUDGE: judge_credential_id,
+    }
+    bindings: list[JobCredential] = []
+    for binding in source.credentials:
+        selected_id = overrides[binding.role] or binding.credential_id
+        selected = await read_credential(
+            session, credential_id=selected_id, user_id=submitted_by
+        )
+        if credential_health(selected) not in RUNNABLE_HEALTH:
+            role = binding.role.value
+            raise JobSubmissionRefused(
+                f"{role} credential is not runnable; select a fresh credential"
+            )
+        bindings.append(
+            JobCredential(role=binding.role, credential_id=selected.credential_id)
+        )
+    if credential_id is not None and not any(
+        row.role is CredentialRole.AGENT for row in source.credentials
+    ):
+        raise JobSubmissionRefused("the original attempt has no agent credential")
+    if judge_credential_id is not None and not any(
+        row.role is CredentialRole.JUDGE for row in source.credentials
+    ):
+        raise JobSubmissionRefused("the original attempt has no judge credential")
+
+    await enforce_ceiling(
+        meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
+    )
+    route_row = None
+    if source.model_route is not None:
+        route = source.model_route
+        agent_credential = next(
+            row.credential_id for row in bindings if row.role is CredentialRole.AGENT
+        )
+        route_row = JobModelRoute(
+            route_id=uuid4(),
+            gateway_kind=route.gateway_kind,
+            provider=route.provider,
+            credential_id=agent_credential,
+            credential_source=route.credential_source,
+            endpoint=route.endpoint,
+            api_key_env=route.api_key_env,
+            base_url_env=route.base_url_env,
+            catalog_observed_at=route.catalog_observed_at,
+            fresh_until=route.fresh_until,
+            total_estimated_usd=route.total_estimated_usd,
+            targets=[
+                JobModelTarget(
+                    ordinal=target.ordinal,
+                    harness_name=target.harness_name,
+                    provider_model_id=target.provider_model_id,
+                    harbor_model_name=target.harbor_model_name,
+                    input_usd_per_token=target.input_usd_per_token,
+                    output_usd_per_token=target.output_usd_per_token,
+                    request_usd=target.request_usd,
+                    image_usd=target.image_usd,
+                    web_search_usd=target.web_search_usd,
+                    internal_reasoning_usd=target.internal_reasoning_usd,
+                    input_cache_read_usd_per_token=target.input_cache_read_usd_per_token,
+                    input_cache_write_usd_per_token=target.input_cache_write_usd_per_token,
+                    price_observed_at=target.price_observed_at,
+                    currency=target.currency,
+                    token_unit=target.token_unit,
+                    request_unit=target.request_unit,
+                    image_unit=target.image_unit,
+                )
+                for target in route.targets
+            ],
+        )
+
+    replacement = JobSubmission(
+        kind=source.kind,
+        submitted_by=source.submitted_by,
+        task_id=source.task_id,
+        retry_of_job_id=source.job_id,
+        status=RunStatus.PENDING,
+        environment=source.environment,
+        sandbox_project_id=source.sandbox_project_id,
+        sandbox_region=source.sandbox_region,
+        sandbox_machine_type=source.sandbox_machine_type,
+        sandbox_provisioning_model=source.sandbox_provisioning_model,
+        harbor_job_config=deepcopy(source.harbor_job_config),
+        estimated_usd=source.estimated_usd,
+        max_attempts=source.max_attempts,
+        credentials=bindings,
+        env=[JobEnv(name=row.name, value=row.value) for row in source.env],
+        model_route=route_row,
+        sandbox_images=[
+            JobSandboxImage(
+                reference=row.reference,
+                registry_reference=row.registry_reference,
+            )
+            for row in source.sandbox_images
+        ],
+    )
+    session.add(replacement)
+    await session.flush()
+    return replacement
+
+
+async def retry_grading_job(
+    session: AsyncSession,
+    source_trial_id: UUID,
+    *,
+    meter: CostMeter,
+    submitted_by: str,
+    judge_credential_id: UUID | None = None,
+) -> JobSubmission:
+    """Queue one native Harbor regrade against retained agent evidence."""
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.trial_id == source_trial_id).with_for_update()
+    )
+    if trial is None or trial.submitted_by != submitted_by:
+        raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    replacement = await session.scalar(
+        sa.select(JobSubmission).where(
+            JobSubmission.retry_of_trial_id == source_trial_id
+        )
+    )
+    if replacement is not None:
+        return replacement
+    if trial.harbor_payload.get("agent_result") is None:
+        raise JobSubmissionRefused("retained trial has no successful agent result")
+    reward_error = await session.scalar(
+        sa.select(TrialReward.trial_id).where(
+            TrialReward.trial_id == source_trial_id,
+            TrialReward.status == "errored",
+            TrialReward.kind.in_(("llm", "agent")),
+        )
+    )
+    retryable_exception = trial.exception_type in {
+        "VerifierTimeoutError",
+        "VerifierTransportError",
+        "ApiUsageLimitError",
+    }
+    if reward_error is None and not retryable_exception:
+        raise JobSubmissionRefused("this trial has no retryable grading failure")
+    if trial.job_id is None:
+        raise JobSubmissionRefused("retained trial has no source job")
+    source = await session.get(JobSubmission, trial.job_id)
+    if source is None or source.output_dir is None:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
+    if source.environment != "docker":
+        raise JobSubmissionRefused(
+            "grader-only retry is unavailable for remote evidence"
+        )
+    trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
+    evidence_digest = tree_digest(trial_dir)
+    if evidence_digest is None:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
+    required_files = (
+        trial_dir / "config.json",
+        trial_dir / "result.json",
+        trial_dir / "artifacts" / "manifest.json",
+    )
+    if not (trial_dir / "agent").is_dir() or not all(
+        path.is_file() for path in required_files
+    ):
+        raise JobSubmissionRefused("retained agent outputs are incomplete")
+    task = await session.get(Task, trial.task_id) if trial.task_id else None
+    if task is None or trial.task_digest != task.digest:
+        raise JobSubmissionRefused("retained evidence does not match the task digest")
+
+    source_judge = source.credential_for(CredentialRole.JUDGE)
+    selected_judge_id = judge_credential_id or source_judge
+    credentials: list[JobCredential] = []
+    if selected_judge_id is not None:
+        selected = await read_credential(
+            session, credential_id=selected_judge_id, user_id=submitted_by
+        )
+        if credential_health(selected) not in RUNNABLE_HEALTH:
+            raise JobSubmissionRefused(
+                "judge credential is not runnable; select a fresh credential"
+            )
+        credentials.append(
+            JobCredential(
+                role=CredentialRole.JUDGE,
+                credential_id=selected.credential_id,
+            )
+        )
+    elif judge_credential_id is not None:
+        raise JobSubmissionRefused("the original attempt has no judge credential")
+
+    await enforce_ceiling(
+        meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
+    )
+    config = deepcopy(source.harbor_job_config)
+    config["n_attempts"] = 1
+    config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
+    replacement = JobSubmission(
+        kind=source.kind,
+        submitted_by=submitted_by,
+        task_id=task.task_id,
+        retry_of_trial_id=trial.trial_id,
+        source_evidence_digest=evidence_digest,
+        status=RunStatus.PENDING,
+        environment="docker",
+        harbor_job_config=config,
+        estimated_usd=source.estimated_usd,
+        max_attempts=source.max_attempts,
+        credentials=credentials,
+        env=[JobEnv(name=row.name, value=row.value) for row in source.env],
+    )
+    session.add(replacement)
+    await session.flush()
+    return replacement
+
+
+async def prepare_grading_retry(
+    session: AsyncSession, job: JobSubmission, *, bundle_root: Path
+) -> None:
+    """Verify and expose one source trial to Harbor's native regrade job."""
+    if job.retry_of_trial_id is None:
+        return
+    trial = await session.get(Trial, job.retry_of_trial_id)
+    if trial is None or trial.job_id is None:
+        raise JobSubmissionRefused("grading retry source trial is unavailable")
+    source = await session.get(JobSubmission, trial.job_id)
+    if source is None or source.output_dir is None:
+        raise JobSubmissionRefused("grading retry source outputs are unavailable")
+    trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
+    if tree_digest(trial_dir) != job.source_evidence_digest:
+        raise JobSubmissionRefused("grading retry source evidence changed")
+    wrapper = bundle_root.parent / "regrade-sources" / str(job.job_id)
+    wrapper.mkdir(parents=True, exist_ok=True)
+    link = wrapper / trial.trial_name
+    if link.is_symlink():
+        if link.resolve() != trial_dir.resolve():
+            link.unlink()
+    elif link.exists():
+        raise JobSubmissionRefused("grading retry source wrapper is occupied")
+    if not link.is_symlink():
+        link.symlink_to(trial_dir.resolve(), target_is_directory=True)
+    config = deepcopy(job.harbor_job_config)
+    config["source_jobs"] = [
+        {"action": "regrade", "type": "local", "path": str(wrapper)}
+    ]
+    job.harbor_job_config = config
+    await session.flush()
 
 
 async def _abandon_prepared_route(

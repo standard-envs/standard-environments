@@ -30,6 +30,8 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.schemas import (
+    GradingRetryRead,
+    GradingRetryRequest,
     Page,
     TrialAnalysisRead,
     TrialAnalyzeRequest,
@@ -37,6 +39,14 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRead,
     TrialRewardRead,
+)
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+)
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    retry_grading_job,
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
@@ -61,6 +71,7 @@ from ge_api.services.trial_stream import (
 )
 from ge_api.services.visibility import trial_visible_to
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
+from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 
@@ -338,9 +349,82 @@ async def get_trial(
     detail.reward_dimension, detail.reward = pick_reward(
         (reward.dimension, reward.value) for reward in detail.rewards
     )
+    if principal.is_admin or trial.submitted_by == principal.user_id:
+        retry_job = await session.scalar(
+            sa.select(JobSubmission).where(
+                JobSubmission.retry_of_trial_id == trial.trial_id
+            )
+        )
+        if retry_job is not None:
+            detail.grading_retry_job_id = retry_job.job_id
+            detail.grading_retry_reason = "grading replacement already exists"
+        elif trial.harbor_payload.get("agent_result") is None:
+            detail.grading_retry_reason = "agent execution did not complete"
+        elif not (
+            trial.exception_type
+            in {"VerifierTimeoutError", "VerifierTransportError", "ApiUsageLimitError"}
+            or any(
+                reward.status == "errored" and reward.kind in {"llm", "agent"}
+                for reward in detail.rewards
+            )
+        ):
+            detail.grading_retry_reason = "trial has no retryable grading failure"
+        else:
+            source = (
+                await session.get(JobSubmission, trial.job_id)
+                if trial.job_id is not None
+                else None
+            )
+            if source is None or source.output_dir is None:
+                detail.grading_retry_reason = "retained agent outputs are unavailable"
+            elif source.environment != "docker":
+                detail.grading_retry_reason = "remote evidence cannot be regraded here"
+            else:
+                detail.grading_retryable = True
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail
+
+
+@router.post(
+    "/{trial_id}/retry-grading",
+    response_model=GradingRetryRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Retry grading against retained agent evidence",
+)
+async def retry_trial_grading(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    trial_id: UUID,
+    body: GradingRetryRequest | None = None,
+) -> GradingRetryRead:
+    request = body or GradingRetryRequest()
+    try:
+        job = await retry_grading_job(
+            session,
+            trial_id,
+            meter=services.meter,
+            submitted_by=principal.user_id,
+            judge_credential_id=request.judge_credential_id,
+        )
+    except SpendRefused as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except JobSubmissionRefused as exc:
+        code = 404 if str(exc) == f"no trial {trial_id}" else 409
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="a credential belongs to the user who registered it",
+        ) from exc
+    except CredentialNotFound as exc:
+        raise HTTPException(status_code=404, detail=f"no credential {exc}") from exc
+    return GradingRetryRead(
+        job_id=job.job_id,
+        status=str(job.status),
+        retry_of_trial_id=trial_id,
+    )
 
 
 @router.post(

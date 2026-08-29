@@ -454,6 +454,9 @@ async def fail_unstarted_launch(
     job: JobSubmission,
     *,
     error: str,
+    failure_reason: str = "prelaunch_cleanup",
+    failure_retryable: bool = True,
+    failure_stage: str = "agent",
 ) -> None:
     """Fail cleanup-exhausted prelaunch work without charging an attempt."""
 
@@ -463,6 +466,9 @@ async def fail_unstarted_launch(
     job.attempts -= 1
     job.status = RunStatus.FAILED
     job.last_error = error
+    job.failure_stage = failure_stage
+    job.failure_reason = failure_reason
+    job.failure_retryable = failure_retryable
     job.finished_at = datetime.now(UTC)
     job.lease_token = None
     job.lease_expires_at = None
@@ -477,6 +483,9 @@ async def nack(
     *,
     error: str | None = None,
     retry_in_seconds: int = 0,
+    failure_reason: str = "runner_transport",
+    failure_retryable: bool = True,
+    failure_stage: str = "agent",
 ) -> None:
     """Return work to the queue, or fail it once attempts are exhausted."""
     _require_lease(job)
@@ -486,6 +495,9 @@ async def nack(
     job.lease_expires_at = None
     if job.is_exhausted:
         job.status = RunStatus.FAILED
+        job.failure_stage = failure_stage
+        job.failure_reason = failure_reason
+        job.failure_retryable = failure_retryable
         job.finished_at = now
     else:
         job.status = RunStatus.PENDING

@@ -32,6 +32,8 @@ from ge_api.services.bundles import ingest_bundle
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     estimate_task_job_usd,
+    prepare_grading_retry,
+    retry_agent_job,
     submit_task_job,
 )
 from ge_api.settings import ApiSettings
@@ -39,6 +41,7 @@ from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
+from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
@@ -851,6 +854,267 @@ async def test_replaying_the_same_active_task_returns_the_existing_job(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     ) == 1
+
+
+async def test_retryable_agent_failure_creates_one_linked_replacement(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.last_error = "runner connection reset"
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    responses = [
+        await client.post(
+            f"/jobs/{source.job_id}/retry-agent",
+            headers=as_user("dev-contributor"),
+        )
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [202, 202]
+    assert responses[0].json()["job_id"] == responses[1].json()["job_id"]
+    replacement_id = responses[0].json()["job_id"]
+    assert responses[0].json()["retry_of_job_id"] == str(source.job_id)
+    assert responses[0].json()["environment"] == source.environment
+    replacement = await session.get(JobSubmission, replacement_id)
+    assert replacement is not None
+    assert replacement.harbor_job_config == source.harbor_job_config
+    source_read = await client.get(
+        f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
+    )
+    assert source_read.json()["replaced_by_job_id"] == replacement_id
+    assert source.status is RunStatus.FAILED
+    assert source.last_error == "runner connection reset"
+
+
+async def test_concurrent_agent_retries_return_one_replacement(
+    engine, tmp_path
+) -> None:
+    user_id = f"retry-concurrency-{uuid4()}"
+    task_id = uuid4()
+    source_id = uuid4()
+    digest = "sha256:" + "d" * 64
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO tasks (task_id, org, name, version, digest, "
+                "archive_digest, state, contributor_id, title, domain) VALUES "
+                "(:task, 'test', 'retry-concurrent', 1, :digest, :digest, "
+                "'draft'::review_state, :user, 'retry concurrent', 'test')"
+            ),
+            {"task": task_id, "digest": digest, "user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO job_submissions "
+                "(job_id, kind, submitted_by, task_id, status, environment, "
+                "harbor_job_config, estimated_usd, failure_stage, "
+                "failure_reason, failure_retryable, finished_at) VALUES "
+                "(:job, 'harbor_run', :user, :task, 'failed'::run_status, "
+                "'docker', CAST(:config AS jsonb), 0, 'agent', "
+                "'runner_transport', true, now())"
+            ),
+            {
+                "job": source_id,
+                "user": user_id,
+                "task": task_id,
+                "config": json.dumps({"agents": [{"name": "nop"}]}),
+            },
+        )
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    meter = NoopCostMeter(MeterSettings())
+
+    async def retry_once() -> UUID:
+        async with factory() as isolated:
+            replacement = await retry_agent_job(
+                isolated,
+                source_id,
+                meter=meter,
+                submitted_by=user_id,
+            )
+            await isolated.commit()
+            return replacement.job_id
+
+    try:
+        first, second = await asyncio.gather(retry_once(), retry_once())
+        assert first == second
+        async with factory() as verify:
+            assert (
+                await verify.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(JobSubmission)
+                    .where(JobSubmission.retry_of_job_id == source_id)
+                )
+                == 1
+            )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+@pytest.mark.parametrize(
+    ("run_status", "failure_reason", "failure_retryable"),
+    [
+        (RunStatus.SUCCEEDED, None, None),
+        (RunStatus.CANCELLED, None, None),
+        (RunStatus.FAILED, "credential_unusable", False),
+        (RunStatus.FAILED, "environment_configuration", False),
+    ],
+)
+async def test_agent_retry_excludes_nonretryable_terminal_outcomes(
+    client,
+    api_app,
+    session,
+    users,
+    task,
+    tmp_path,
+    run_status,
+    failure_reason,
+    failure_retryable,
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = run_status
+    source.failure_stage = "agent" if failure_reason else None
+    source.failure_reason = failure_reason
+    source.failure_retryable = failure_retryable
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "this attempt has no retryable agent failure"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source_dir = tmp_path / "source-job"
+    trial_id = uuid4()
+    trial_name = "widget__grader-failed"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=source.job_id,
+            trial_name=trial_name,
+            task_id=task.task_id,
+            task_name=task.name,
+            task_digest=task.digest,
+            agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type="VerifierTimeoutError",
+            harbor_payload={"agent_result": {"completed": True}},
+            submitted_by="dev-contributor",
+        )
+    )
+    await session.flush()
+
+    responses = [
+        await client.post(
+            f"/trials/{trial_id}/retry-grading",
+            headers=as_user("dev-contributor"),
+        )
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [202, 202]
+    assert responses[0].json()["job_id"] == responses[1].json()["job_id"]
+    retry = await session.get(JobSubmission, responses[0].json()["job_id"])
+    assert retry is not None
+    assert retry.retry_of_trial_id == trial_id
+    assert retry.source_evidence_digest == tree_digest(trial_dir)
+    assert retry.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": None}
+    ]
+    assert retry.harbor_job_config["n_attempts"] == 1
+    assert retry.credentials == []
+
+    await prepare_grading_retry(
+        session,
+        retry,
+        bundle_root=api_app.state.services.settings.bundle_root,
+    )
+    from harbor.models.job.config import JobConfig
+
+    validated = JobConfig.model_validate(retry.harbor_job_config)
+    assert validated.is_regrade
+    assert validated.source_jobs[0].path is not None
+
+    (trial_dir / "agent" / "trajectory.json").write_text("changed")
+    with pytest.raises(JobSubmissionRefused, match="source evidence changed"):
+        await prepare_grading_retry(
+            session,
+            retry,
+            bundle_root=api_app.state.services.settings.bundle_root,
+        )
+    assert retry.status is RunStatus.PENDING
+    assert retry.harbor_job_config["source_jobs"][0]["path"] is not None
 
 
 async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(

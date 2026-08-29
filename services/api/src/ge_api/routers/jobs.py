@@ -35,7 +35,12 @@ from ge_api.deps import (
     DbSession,
     ModelCatalogs,
 )
-from ge_api.schemas import JobEnvSelectors, JobSubmissionRead, JobSubmitRequest
+from ge_api.schemas import (
+    AgentRetryRequest,
+    JobEnvSelectors,
+    JobSubmissionRead,
+    JobSubmitRequest,
+)
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -47,6 +52,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     active_task_job,
     request_job_cancellation,
+    retry_agent_job,
     submit_task_job,
 )
 from ge_api.services.sandbox import resolve_sandbox
@@ -72,6 +78,11 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         else []
     )
     live_trial_ids = [meta.stream_ref for meta in live_streams]
+    replaced_by_job_id = await session.scalar(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.retry_of_job_id == job.job_id
+        )
+    )
     return JobSubmissionRead(
         job_id=job.job_id,
         task_id=job.task_id,
@@ -97,6 +108,12 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         external_ref=job.external_ref,
         attempts=job.attempts,
         last_error=job.last_error,
+        failure_stage=job.failure_stage,
+        failure_reason=job.failure_reason,
+        failure_retryable=job.failure_retryable,
+        retry_of_job_id=job.retry_of_job_id,
+        retry_of_trial_id=job.retry_of_trial_id,
+        replaced_by_job_id=replaced_by_job_id,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
         finished_at=job.finished_at,
@@ -293,4 +310,50 @@ async def cancel_job(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
     await request_job_cancellation(session, job)
+    return await _read(session, job)
+
+
+@router.post(
+    "/{job_id}/retry-agent",
+    response_model=JobSubmissionRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Retry a failed agent attempt",
+)
+async def retry_agent(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    job_id: UUID,
+    body: AgentRetryRequest | None = None,
+) -> JobSubmissionRead:
+    request = body or AgentRetryRequest()
+    try:
+        job = await retry_agent_job(
+            session,
+            job_id,
+            meter=services.meter,
+            submitted_by=principal.user_id,
+            credential_id=request.credential_id,
+            judge_credential_id=request.judge_credential_id,
+        )
+    except SpendRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
+        ) from exc
+    except JobSubmissionRefused as exc:
+        code = (
+            status.HTTP_404_NOT_FOUND
+            if str(exc) == f"no job {job_id}"
+            else status.HTTP_409_CONFLICT
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="a credential belongs to the user who registered it",
+        ) from exc
+    except CredentialNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
+        ) from exc
     return await _read(session, job)

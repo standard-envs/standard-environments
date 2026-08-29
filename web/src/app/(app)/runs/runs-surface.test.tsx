@@ -38,6 +38,12 @@ function run(overrides: Partial<Run> = {}): Run {
     reward: 1,
     costUsd: 0.36,
     lastError: null,
+    failureStage: null,
+    failureReason: null,
+    failureRetryable: null,
+    retryOfJobId: null,
+    retryOfTrialId: null,
+    replacedByJobId: null,
     submittedAt: "2026-08-27T02:15:00Z",
     startedAt: "2026-08-27T02:15:04Z",
     finishedAt: "2026-08-27T02:17:41Z",
@@ -189,6 +195,32 @@ describe("RunsSurface table", () => {
       }),
     );
     expect(cancel).toHaveBeenCalledWith(
+      "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      VIEWER,
+    );
+  });
+
+  it("offers one agent retry only for a typed retryable agent failure", async () => {
+    const retry = vi
+      .spyOn(jobsApi, "retryAgentRun")
+      .mockResolvedValue({} as never);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "agent",
+          failureReason: "runner_transport",
+          failureRetryable: true,
+        }),
+      ]),
+    );
+
+    renderRuns();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Retry agent" }),
+    );
+
+    expect(retry).toHaveBeenCalledWith(
       "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
       VIEWER,
     );
