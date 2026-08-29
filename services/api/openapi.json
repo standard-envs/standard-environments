@@ -407,6 +407,9 @@
             ],
             "title": "Reason"
           },
+          "routing": {
+            "$ref": "#/components/schemas/HarnessRoutingRead"
+          },
           "satisfying_credential_id": {
             "anyOf": [
               {
@@ -441,7 +444,8 @@
           "satisfying_credential_id",
           "satisfying_credential_source",
           "reason",
-          "model_catalog"
+          "model_catalog",
+          "routing"
         ],
         "title": "AgentRosterRead",
         "type": "object"
@@ -4834,6 +4838,90 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HarnessRoutingClass": {
+        "description": "How the pinned harness receives model routing and credentials.",
+        "enum": [
+          "shared-routing",
+          "adapter-routing",
+          "subscription-cli",
+          "credentialless",
+          "unproven"
+        ],
+        "title": "HarnessRoutingClass",
+        "type": "string"
+      },
+      "HarnessRoutingRead": {
+        "description": "Retained pinned-Harbor route facts, never frontend inference.",
+        "properties": {
+          "accepted_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Accepted Providers",
+            "type": "array"
+          },
+          "classification": {
+            "$ref": "#/components/schemas/HarnessRoutingClass"
+          },
+          "credential_channel": {
+            "title": "Credential Channel",
+            "type": "string"
+          },
+          "evidence_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Error"
+          },
+          "evidence_freshness": {
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Evidence Freshness",
+            "type": "string"
+          },
+          "model_name_separator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name Separator"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          }
+        },
+        "required": [
+          "classification",
+          "accepted_providers",
+          "model_name_separator",
+          "credential_channel",
+          "source_sha256",
+          "evidence_freshness",
+          "evidence_error"
+        ],
+        "title": "HarnessRoutingRead",
         "type": "object"
       },
       "HealthRead": {

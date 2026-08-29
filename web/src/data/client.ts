@@ -244,6 +244,21 @@ const agentModelCatalogWireSchema = z.object({
   provider_total: z.number().int().nonnegative().optional(),
   truncated: z.boolean().optional(),
 });
+const harnessRoutingWireSchema = z.object({
+  classification: z.enum([
+    "shared-routing",
+    "adapter-routing",
+    "subscription-cli",
+    "credentialless",
+    "unproven",
+  ]),
+  accepted_providers: z.array(z.string().min(1)),
+  model_name_separator: z.string().min(1).nullable(),
+  credential_channel: z.string().min(1),
+  source_sha256: z.string().min(1).nullable(),
+  evidence_freshness: z.enum(["fresh", "stale", "unavailable"]),
+  evidence_error: z.string().min(1).nullable(),
+});
 const agentRosterWireSchema = z
   .object({
     name: z.string().min(1),
@@ -254,6 +269,7 @@ const agentRosterWireSchema = z
     satisfying_credential_source: credentialSourceWireSchema.nullable(),
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
+    routing: harnessRoutingWireSchema,
   })
   .superRefine((agent, context) => {
     if (agent.credential_provider !== "openrouter") return;
@@ -753,6 +769,21 @@ export async function fetchAgentRoster(
         ? { satisfyingCredentialSource: agent.satisfying_credential_source }
         : {}),
       ...(agent.reason ? { reason: agent.reason } : {}),
+      routing: {
+        classification: agent.routing.classification,
+        acceptedProviders: agent.routing.accepted_providers,
+        ...(agent.routing.model_name_separator
+          ? { modelNameSeparator: agent.routing.model_name_separator }
+          : {}),
+        credentialChannel: agent.routing.credential_channel,
+        ...(agent.routing.source_sha256
+          ? { sourceSha256: agent.routing.source_sha256 }
+          : {}),
+        evidenceFreshness: agent.routing.evidence_freshness,
+        ...(agent.routing.evidence_error
+          ? { evidenceError: agent.routing.evidence_error }
+          : {}),
+      },
       modelCatalog: {
         state: agent.model_catalog.state,
         choices: agent.model_catalog.choices,

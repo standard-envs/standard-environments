@@ -58,6 +58,14 @@ describe("credential defaults", () => {
 });
 
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+const SHARED_ROUTING = {
+  classification: "shared-routing" as const,
+  acceptedProviders: ["openrouter"],
+  modelNameSeparator: "/",
+  credentialChannel: "model_connection",
+  sourceSha256: "fixture-proof",
+  evidenceFreshness: "fresh" as const,
+};
 
 function liveAgent(name: string, credentialId = CREDENTIAL_ID): AgentRosterEntry {
   return {
@@ -67,6 +75,7 @@ function liveAgent(name: string, credentialId = CREDENTIAL_ID): AgentRosterEntry
     credentialKinds: ["api_key"],
     satisfyingCredentialId: credentialId,
     satisfyingCredentialSource: "byo_api_key",
+    routing: SHARED_ROUTING,
     modelCatalog: {
       state: "credential_derived",
       choices: ["vendor/model"],
@@ -120,6 +129,7 @@ function runtimeDefaultAgent(
     credentialKinds: ["api_key"],
     satisfyingCredentialId: credentialId,
     satisfyingCredentialSource: "byo_api_key",
+    routing: SHARED_ROUTING,
     modelCatalog: { state: "runtime_default", choices: [] },
   };
 }
@@ -253,6 +263,7 @@ describe("selectAvailableTargets", () => {
         credentialKinds: ["api_key"],
         satisfyingCredentialId: CREDENTIAL_ID,
         satisfyingCredentialSource: "byo_api_key",
+        routing: SHARED_ROUTING,
         modelCatalog: { state: "runtime_default", choices: [] },
       },
       {
@@ -262,6 +273,7 @@ describe("selectAvailableTargets", () => {
         credentialKinds: ["api_key"],
         satisfyingCredentialId: CREDENTIAL_ID,
         satisfyingCredentialSource: "byo_api_key",
+        routing: SHARED_ROUTING,
         modelCatalog: { state: "runtime_default", choices: [] },
       },
     ];
@@ -280,6 +292,11 @@ describe("selectAvailableTargets", () => {
     const cli: AgentRosterEntry = {
       ...liveAgent("codex"),
       credentialProvider: "openai",
+      routing: {
+        ...SHARED_ROUTING,
+        classification: "subscription-cli",
+        acceptedProviders: ["openai"],
+      },
     };
     const ordered = [target, { ...target, harness: "codex" }];
 
@@ -297,6 +314,7 @@ describe("selectAvailableTargets", () => {
         credentialKinds: ["api_key"],
         satisfyingCredentialId: CREDENTIAL_ID,
         satisfyingCredentialSource: "byo_api_key",
+        routing: SHARED_ROUTING,
         modelCatalog: { state: "runtime_default", choices: [] },
       },
     ];

@@ -228,6 +228,21 @@ export interface RunTargetSelection {
   readonly credentialSource?: CredentialSource;
 }
 
+export interface HarnessRouting {
+  readonly classification:
+    | "shared-routing"
+    | "adapter-routing"
+    | "subscription-cli"
+    | "credentialless"
+    | "unproven";
+  readonly acceptedProviders: readonly string[];
+  readonly modelNameSeparator?: string;
+  readonly credentialChannel: string;
+  readonly sourceSha256?: string;
+  readonly evidenceFreshness: "fresh" | "stale" | "unavailable";
+  readonly evidenceError?: string;
+}
+
 export interface AgentRosterEntry {
   readonly name: string;
   readonly state: "available" | "unavailable";
@@ -239,6 +254,7 @@ export interface AgentRosterEntry {
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;
   readonly modelCatalog: AgentModelCatalog;
+  readonly routing: HarnessRouting;
 }
 
 export interface Page<T> {

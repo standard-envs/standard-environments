@@ -23,8 +23,10 @@ resurrect the subrole system it exists to delete.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,8 +40,11 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
 )
 from ge_core.config import Settings, get_settings
+from ge_core.harbor.harness_registry import refresh_harness_registry
 from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -91,6 +96,17 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
     return service
 
 
+async def get_harness_registry() -> dict[str, Any] | None:
+    """Refresh the retained pinned-Harbor inventory outside the event loop."""
+    path = get_settings().data_dir / "registry" / "harnesses.json"
+    try:
+        result = await asyncio.to_thread(refresh_harness_registry, path)
+    except Exception:
+        logger.exception("harness registry unavailable")
+        return None
+    return result.snapshot
+
+
 async def get_current_user(
     request: Request,
     #: Declared so it appears in the OpenAPI document and the generated client
@@ -138,6 +154,7 @@ def get_image_publisher(request: Request) -> ImagePublishStarter | None:
 ImagePublisher = Annotated[ImagePublishStarter | None, Depends(get_image_publisher)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
+HarnessRegistry = Annotated[dict[str, Any] | None, Depends(get_harness_registry)]
 
 
 def require_roles(*roles: Role) -> Callable[[Principal], Principal]:

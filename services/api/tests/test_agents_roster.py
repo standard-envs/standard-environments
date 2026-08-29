@@ -128,6 +128,108 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     assert all(entry["satisfying_credential_id"] is None for entry in roster)
     assert all(entry["model_catalog"]["choices"] == [] for entry in roster)
 
+
+async def test_agents_expose_retained_harness_routing_facts(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+
+    async def retained_registry() -> dict[str, object]:
+        return {
+            "freshness": "fresh",
+            "harnesses": [
+                {
+                    "name": "nop",
+                    "accepted_providers": [],
+                    "model_name_separator": "/",
+                    "credential_channel": "undetermined",
+                    "source_sha256": None,
+                },
+                {
+                    "name": "claude-code",
+                    "accepted_providers": ["anthropic"],
+                    "model_name_separator": "/",
+                    "credential_channel": "model_connection",
+                    "source_sha256": "claude-proof",
+                },
+                {
+                    "name": "grok-build",
+                    "accepted_providers": ["openai", "openrouter"],
+                    "model_name_separator": "/",
+                    "credential_channel": "harbor_env",
+                    "source_sha256": "grok-proof",
+                },
+                {
+                    "name": "hermes",
+                    "accepted_providers": ["openrouter"],
+                    "model_name_separator": "/",
+                    "credential_channel": "os_environ",
+                    "source_sha256": "hermes-proof",
+                },
+            ],
+        }
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["nop"]["routing"] == {
+        "classification": "credentialless",
+        "accepted_providers": [],
+        "model_name_separator": "/",
+        "credential_channel": "undetermined",
+        "source_sha256": None,
+        "evidence_freshness": "fresh",
+        "evidence_error": None,
+    }
+    assert by_name["claude-code"]["routing"]["classification"] == ("subscription-cli")
+    assert by_name["grok-build"]["routing"] == {
+        "classification": "adapter-routing",
+        "accepted_providers": ["openai", "openrouter"],
+        "model_name_separator": "/",
+        "credential_channel": "harbor_env",
+        "source_sha256": "grok-proof",
+        "evidence_freshness": "fresh",
+        "evidence_error": None,
+    }
+    assert by_name["hermes"]["routing"]["classification"] == "unproven"
+
+
+async def test_agents_label_stale_retained_routing_evidence(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+
+    async def stale_registry() -> dict[str, object]:
+        return {
+            "freshness": "stale",
+            "refresh_error": "RuntimeError: Harbor unavailable",
+            "harnesses": [
+                {
+                    "name": "grok-build",
+                    "accepted_providers": ["openrouter"],
+                    "model_name_separator": "/",
+                    "credential_channel": "harbor_env",
+                    "source_sha256": "grok-proof",
+                }
+            ],
+        }
+
+    api_app.dependency_overrides[get_harness_registry] = stale_registry
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["grok-build"]["routing"]["evidence_freshness"] == "stale"
+    assert by_name["grok-build"]["routing"]["evidence_error"] == (
+        "RuntimeError: Harbor unavailable"
+    )
+
     assert by_name["nop"]["reason"] is None
     assert by_name["oracle"]["reason"] is None
     assert by_name["claude-code"]["credential_provider"] == "anthropic"

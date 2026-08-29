@@ -17,6 +17,7 @@ __all__ = [
     "AgentAvailability",
     "CREDENTIALLESS_NATIVE_AGENTS",
     "HARBOR_0_21_NATIVE_AGENT_NAMES",
+    "HarnessRoutingClass",
     "ModelCatalogState",
     "NativeAgentDefinition",
 ]
@@ -86,6 +87,16 @@ class ModelCatalogState(StrEnum):
     RUNTIME_DEFAULT = "runtime_default"
     CREDENTIAL_DERIVED = "credential_derived"
     UNKNOWN = "unknown"
+
+
+class HarnessRoutingClass(StrEnum):
+    """How the pinned harness receives model routing and credentials."""
+
+    SHARED_ROUTING = "shared-routing"
+    ADAPTER_ROUTING = "adapter-routing"
+    SUBSCRIPTION_CLI = "subscription-cli"
+    CREDENTIALLESS = "credentialless"
+    UNPROVEN = "unproven"
 
 
 @dataclass(frozen=True)

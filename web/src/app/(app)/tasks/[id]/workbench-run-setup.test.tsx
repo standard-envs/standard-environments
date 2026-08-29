@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { EmptyRun } from "@/components/run-setup";
+import type { AgentRosterEntry } from "@/contracts";
 
 import { RunDataPending } from "./workbench";
 
@@ -95,5 +96,80 @@ describe("execution lane", () => {
     expect(
       within(lane).getByRole("option", { name: /GCP Batch/ }),
     ).toHaveValue("gcpbatch");
+  });
+});
+
+describe("harness routing", () => {
+  it("shows every harness with its route and disables the exact server refusal", () => {
+    const reason = "Unsupported provider: openrouter";
+    const agents: readonly AgentRosterEntry[] = [
+      {
+        name: "grok-build",
+        state: "available",
+        credentialProvider: "openrouter",
+        credentialKinds: ["api_key"],
+        satisfyingCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        satisfyingCredentialSource: "byo_api_key",
+        routing: {
+          classification: "adapter-routing",
+          acceptedProviders: ["openai", "openrouter"],
+          modelNameSeparator: "/",
+          credentialChannel: "harbor_env",
+          sourceSha256: "grok-proof",
+          evidenceFreshness: "fresh",
+        },
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+      {
+        name: "codex",
+        state: "unavailable",
+        credentialProvider: "openai",
+        credentialKinds: ["oauth_subscription", "api_key"],
+        reason,
+        routing: {
+          classification: "subscription-cli",
+          acceptedProviders: ["openai"],
+          modelNameSeparator: "/",
+          credentialChannel: "model_connection",
+          sourceSha256: "codex-proof",
+          evidenceFreshness: "fresh",
+        },
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+    ];
+
+    render(
+      <EmptyRun
+        agents={agents}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(
+      screen.getByRole("option", {
+        name: "grok-build — openai, openrouter · adapter routing",
+      }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("option", {
+        name: new RegExp(`codex.*subscription CLI.*${reason}`),
+      }),
+    ).toBeDisabled();
   });
 });

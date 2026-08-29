@@ -25,6 +25,13 @@ export const agentRoster: readonly AgentRosterEntry[] = [
     credentialKinds: ["oauth_subscription", "api_key"],
     satisfyingCredentialId: "cred_anthropic_oauth",
     satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: ["anthropic"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
     modelCatalog: { state: "runtime_default", choices: [] },
   },
   {
@@ -34,6 +41,13 @@ export const agentRoster: readonly AgentRosterEntry[] = [
     credentialKinds: ["oauth_subscription", "api_key"],
     satisfyingCredentialId: "cred_codex_auth_json",
     satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: ["openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
     modelCatalog: { state: "runtime_default", choices: [] },
   },
   {
@@ -42,6 +56,13 @@ export const agentRoster: readonly AgentRosterEntry[] = [
     credentialProvider: "openai",
     credentialKinds: ["api_key"],
     reason: "Add a usable openai api_key credential to run this agent.",
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
     modelCatalog: { state: "runtime_default", choices: [] },
   },
   {
@@ -50,6 +71,13 @@ export const agentRoster: readonly AgentRosterEntry[] = [
     credentialKinds: [],
     reason:
       "Pinned Harbor does not declare one supported credential provider for this agent; provider-selectable models are not offered until their credential path can be proven.",
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["anthropic", "openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
     modelCatalog: { state: "unknown", choices: [] },
   },
 ];

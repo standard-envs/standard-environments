@@ -786,6 +786,12 @@ describe("useAgentRoster", () => {
             name: devUserId === "dev-contributor" ? "codex" : "claude-code",
             state: "available",
             credentialKinds: ["oauth_subscription"],
+            routing: {
+              classification: "subscription-cli",
+              acceptedProviders: [],
+              credentialChannel: "undetermined",
+              evidenceFreshness: "unavailable",
+            },
             modelCatalog: { state: "runtime_default", choices: [] },
           },
         ],

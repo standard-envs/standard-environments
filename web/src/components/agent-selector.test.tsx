@@ -60,6 +60,14 @@ function openRouterAgent(
     credentialKinds: ["api_key"],
     satisfyingCredentialId: credentialId,
     satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["openrouter"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "fixture-proof",
+      evidenceFreshness: "fresh",
+    },
     modelCatalog: {
       state: "credential_derived",
       choices: models.filter((item) => item.available).map((item) => item.providerModelId),
@@ -82,6 +90,14 @@ function runtimeDefaultAgent(name: string): AgentRosterEntry {
     credentialKinds: ["api_key"],
     satisfyingCredentialId: CREDENTIAL_ID,
     satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["openrouter"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "fixture-proof",
+      evidenceFreshness: "fresh",
+    },
     modelCatalog: { state: "runtime_default", choices: [] },
   };
 }
@@ -224,15 +240,55 @@ describe("AgentSelector", () => {
         credentialProvider: "openrouter",
         credentialKinds: ["api_key"],
         reason,
+        routing: {
+          classification: "unproven",
+          acceptedProviders: ["openrouter"],
+          modelNameSeparator: "/",
+          credentialChannel: "undetermined",
+          evidenceFreshness: "fresh",
+        },
         modelCatalog: { state: "unknown", choices: [] },
       },
     ]);
 
     const unavailable = screen.getByRole("option", {
-      name: `qwen-coder — ${reason}`,
+      name: new RegExp(`qwen-coder.*${reason}`),
     });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toHaveAttribute("title", reason);
+  });
+
+  it("labels harnesses with server-owned provider and routing facts", () => {
+    renderSelector([openRouterAgent("aider")], []);
+
+    expect(
+      screen.getByRole("option", {
+        name: "aider — openrouter · shared routing",
+      }),
+    ).toBeVisible();
+  });
+
+  it("labels stale retained routing evidence", () => {
+    const agent = openRouterAgent("aider");
+    renderSelector(
+      [
+        {
+          ...agent,
+          routing: {
+            ...agent.routing,
+            evidenceFreshness: "stale",
+            evidenceError: "RuntimeError: Harbor unavailable",
+          },
+        },
+      ],
+      [],
+    );
+
+    expect(
+      screen.getByRole("option", {
+        name: "aider — openrouter · shared routing · stale evidence",
+      }),
+    ).toBeVisible();
   });
 
   it("leaves a harness addable behind the target the roster derives for itself", () => {
