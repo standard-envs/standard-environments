@@ -21,7 +21,7 @@ export function TrialAnalysisControl({
   trialId: string;
   devUserId: string;
   agent: string;
-  model: string;
+  model: string | null;
   title?: string;
 }) {
   const queryClient = useQueryClient();
@@ -35,7 +35,10 @@ export function TrialAnalysisControl({
     },
   });
   const launch = useMutation({
-    mutationFn: () => startTrialAnalysis(trialId, devUserId, { agent, model }),
+    mutationFn: () => {
+      if (!model) throw new Error("An explicit model is required to analyze this trial.");
+      return startTrialAnalysis(trialId, devUserId, { agent, model });
+    },
     onSuccess: (value) => {
       queryClient.setQueryData(
         ["trial", trialId, "analysis", devUserId],
@@ -46,6 +49,8 @@ export function TrialAnalysisControl({
   });
   const value = analysis.data;
   const busy = launch.isPending || value?.status === "pending" || value?.status === "running";
+
+  if (!model && !value) return null;
 
   return (
     <>

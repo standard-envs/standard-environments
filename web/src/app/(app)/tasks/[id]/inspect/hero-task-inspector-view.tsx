@@ -360,13 +360,17 @@ function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
 function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
   return (
     <div className={styles.runActions}>
-      {run.canAnalyze && run.model ? (
+      {run.canAnalyze ? (
         <TrialAnalysisControl
           trialId={run.trialId}
           devUserId={devUserId}
           agent={run.agent}
           model={run.model}
-          title={`Requires a configured credential compatible with ${run.agent} and ${run.model}`}
+          title={
+            run.model
+              ? `Requires a configured credential compatible with ${run.agent} and ${run.model}`
+              : undefined
+          }
         />
       ) : null}
       <Link href={run.href} aria-label={`Open ${run.agent} run`}>

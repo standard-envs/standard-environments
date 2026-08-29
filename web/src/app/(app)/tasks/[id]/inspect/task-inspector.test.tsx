@@ -618,6 +618,55 @@ describe("TaskInspector", () => {
     expect(screen.queryByRole("button", { name: "Analyze" })).not.toBeInTheDocument();
   });
 
+  it("offers a retained analysis report when no source model was retained", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            agent: "codex",
+            model: null,
+            reward: 1,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: 14_000,
+            costUsd: null,
+            exceptionType: null,
+            startedAt: "2026-08-22T12:00:00Z",
+            finishedAt: "2026-08-22T12:00:14Z",
+            source: "api",
+            canAnalyze: true,
+            href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue({
+      jobId: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+      sourceTrialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      status: "succeeded",
+      agent: "codex",
+      model: "gpt-5.4-mini",
+      report: { summary: "Retained Beast analysis" },
+      error: null,
+    });
+    const startAnalysis = vi
+      .spyOn(trialStream, "startTrialAnalysis")
+      .mockRejectedValue(new Error("must not launch"));
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+
+    const view = await screen.findByRole("button", { name: "View analysis" });
+    await userEvent.click(view);
+    expect(await screen.findByRole("dialog", { name: "Trial analysis" })).toHaveTextContent(
+      "Retained Beast analysis",
+    );
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
   it("reports a load failure as an alert", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockRejectedValue(
       new Error("no task 138920ac"),
