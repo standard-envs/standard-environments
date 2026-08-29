@@ -55,6 +55,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import (
+    CredentialUnusable,
     credential_health,
     list_credentials,
     read_credential,
@@ -67,6 +68,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.runs import config_agents
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import tree_digest
@@ -115,6 +117,17 @@ class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
 
+async def _lock_retry_scope_and_refuse_active(
+    session: AsyncSession, *, submitted_by: str, task_id: UUID
+) -> None:
+    await _lock_submission_scope(session, submitted_by=submitted_by, task_id=task_id)
+    active = await active_task_job(session, submitted_by=submitted_by, task_id=task_id)
+    if active is not None:
+        raise JobSubmissionRefused(
+            f"active job {active.job_id} already exists for this task"
+        )
+
+
 def _retained_trial_dir(source_output: str, trial_name: str) -> Path:
     root = Path(source_output).resolve()
     candidate = (root / trial_name).resolve()
@@ -152,6 +165,24 @@ async def retry_agent_job(
         and source.failure_retryable is True
     ):
         raise JobSubmissionRefused("this attempt has no retryable agent failure")
+    if source.task_id is None:
+        raise JobSubmissionRefused("the original attempt has no task scope")
+
+    if credential_id is not None and source.model_route is None:
+        agents, _ = config_agents(source.harbor_job_config)
+        if not agents:
+            raise JobSubmissionRefused(
+                "the original attempt has no frozen agent configuration"
+            )
+        try:
+            await select_credentials_for_job(
+                session,
+                user_id=submitted_by,
+                agents=agents,
+                agent_credential_id=credential_id,
+            )
+        except CredentialUnusable as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
 
     overrides = {
         CredentialRole.AGENT: credential_id,
@@ -193,6 +224,9 @@ async def retry_agent_job(
     ):
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
+    await _lock_retry_scope_and_refuse_active(
+        session, submitted_by=submitted_by, task_id=source.task_id
+    )
     await enforce_ceiling(
         meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
     )
@@ -308,6 +342,9 @@ async def retry_grading_job(
     }
     if reward_error is None and not retryable_exception:
         raise JobSubmissionRefused("this trial has no retryable grading failure")
+    task = await session.get(Task, trial.task_id) if trial.task_id else None
+    if task is None or trial.task_digest != task.digest:
+        raise JobSubmissionRefused("retained evidence does not match the task digest")
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     source = await session.get(JobSubmission, trial.job_id)
@@ -330,10 +367,6 @@ async def retry_grading_job(
         path.is_file() for path in required_files
     ):
         raise JobSubmissionRefused("retained agent outputs are incomplete")
-    task = await session.get(Task, trial.task_id) if trial.task_id else None
-    if task is None or trial.task_digest != task.digest:
-        raise JobSubmissionRefused("retained evidence does not match the task digest")
-
     source_judge = source.credential_for(CredentialRole.JUDGE)
     selected_judge_id = judge_credential_id or source_judge
     credentials: list[JobCredential] = []
@@ -354,6 +387,9 @@ async def retry_grading_job(
     elif judge_credential_id is not None:
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
+    await _lock_retry_scope_and_refuse_active(
+        session, submitted_by=submitted_by, task_id=task.task_id
+    )
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=0.0)
     config = deepcopy(source.harbor_job_config)
     config["n_attempts"] = 1

@@ -1,8 +1,4 @@
-"""155: typed failure facts and immutable retry lineage.
-
-Revision ID: 155b1c2d3e4f
-Revises: 121b1c2d3e4f
-"""
+"""Add typed failure facts and immutable retry lineage."""
 
 from collections.abc import Sequence
 

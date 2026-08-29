@@ -338,13 +338,46 @@ async def _cleanup_cancellation_case(session, worker_settings, results):
     return runner, service, job
 
 
+async def _add_grading_retry_wrapper(session, service, job, tmp_path):
+    service._services = replace(
+        service._services,
+        settings=service._services.settings.model_copy(update={"data_dir": tmp_path}),
+    )
+    source_trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=source_trial_id,
+            job_id=job.job_id,
+            trial_name="retained-source",
+            task_name="acme/widget",
+            agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"agent_result": {"completed": True}},
+        )
+    )
+    job.retry_of_trial_id = source_trial_id
+    await session.flush()
+
+    retained = tmp_path / "retained" / "retained-source"
+    retained.mkdir(parents=True)
+    (retained / "result.json").write_text("retained")
+    wrapper = tmp_path / "regrade-sources" / str(job.job_id)
+    wrapper.mkdir(parents=True)
+    (wrapper / "retained-source").symlink_to(retained, target_is_directory=True)
+    return wrapper, retained
+
+
 async def test_cancellation_progress_is_attempt_free_and_acks_once(
-    session, users, worker_settings
+    session, users, worker_settings, tmp_path
 ) -> None:
     progressive = EvidenceCleanupResult(complete=False, progressed=True)
     complete = EvidenceCleanupResult(complete=True, progressed=True)
     runner, service, job = await _cleanup_cancellation_case(
         session, worker_settings, [progressive, progressive, complete]
+    )
+    wrapper, retained = await _add_grading_retry_wrapper(
+        session, service, job, tmp_path
     )
 
     first = await service.poll(session, job)
@@ -362,6 +395,8 @@ async def test_cancellation_progress_is_attempt_free_and_acks_once(
     assert runner.cleanup_calls == 3
     assert not runner.retained
     assert runner.submissions == []
+    assert not wrapper.exists()
+    assert (retained / "result.json").read_text() == "retained"
 
 
 @pytest.mark.parametrize("provider_state", ["live", "unknown"])
@@ -394,7 +429,7 @@ async def test_cancellation_provider_block_can_resume_before_exhaustion(
 
 
 async def test_cancellation_cleanup_exhaustion_acks_cancelled_with_retained_state(
-    session, users, worker_settings, monkeypatch: pytest.MonkeyPatch
+    session, users, worker_settings, monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     warnings: list[str] = []
     monkeypatch.setattr(
@@ -406,6 +441,9 @@ async def test_cancellation_cleanup_exhaustion_acks_cancelled_with_retained_stat
     )
     runner, service, job = await _cleanup_cancellation_case(
         session, worker_settings, [blocked]
+    )
+    wrapper, retained = await _add_grading_retry_wrapper(
+        session, service, job, tmp_path
     )
 
     outcomes = []
@@ -422,6 +460,8 @@ async def test_cancellation_cleanup_exhaustion_acks_cancelled_with_retained_stat
     assert runner.cleanup_calls == job.max_attempts
     assert runner.retained
     assert runner.submissions == []
+    assert not wrapper.exists()
+    assert (retained / "result.json").read_text() == "retained"
     assert any(
         "cancellation cleanup exhausted automatic retries" in warning
         for warning in warnings
@@ -3412,37 +3452,13 @@ async def test_grading_retry_terminal_removes_only_its_source_wrapper(
 ) -> None:
     runner = FakeRunner()
     service = make_service(session, runner, worker_settings)
-    service._services = replace(
-        service._services,
-        settings=service._services.settings.model_copy(update={"data_dir": tmp_path}),
-    )
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     await service.claim_and_launch(session)
-
-    source_trial_id = uuid4()
-    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
-    session.add(
-        Trial(
-            trial_id=source_trial_id,
-            job_id=job.job_id,
-            trial_name="retained-source",
-            task_name="acme/widget",
-            agent_name="nop",
-            credential_source=CredentialSource.UNKNOWN,
-            harbor_payload={"agent_result": {"completed": True}},
-        )
+    wrapper, retained = await _add_grading_retry_wrapper(
+        session, service, job, tmp_path
     )
-    job.retry_of_trial_id = source_trial_id
-    await session.flush()
-
-    retained = tmp_path / "retained" / "retained-source"
-    retained.mkdir(parents=True)
-    (retained / "result.json").write_text("retained")
-    wrapper = tmp_path / "regrade-sources" / str(job.job_id)
-    wrapper.mkdir(parents=True)
-    (wrapper / "retained-source").symlink_to(retained, target_is_directory=True)
 
     live = await service.poll(session, job)
     assert live.status is RunStatus.RUNNING
@@ -3452,6 +3468,26 @@ async def test_grading_retry_terminal_removes_only_its_source_wrapper(
     outcome = await service.poll(session, job)
 
     assert outcome.status is terminal
+    assert not wrapper.exists()
+    assert (retained / "result.json").read_text() == "retained"
+
+
+async def test_exhausted_terminalization_removes_only_grading_retry_wrapper(
+    session, users, worker_settings, tmp_path
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+    wrapper, retained = await _add_grading_retry_wrapper(
+        session, service, job, tmp_path
+    )
+    job.last_error = "terminal result processing failed"
+
+    outcome = await service._finalize_terminalization_failure(session, job)
+
+    assert outcome.status is RunStatus.FAILED
     assert not wrapper.exists()
     assert (retained / "result.json").read_text() == "retained"
 

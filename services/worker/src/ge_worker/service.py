@@ -959,6 +959,16 @@ class JobService:
         except OSError:
             logger.warning("could not discard grading retry wrapper for %s", job.job_id)
 
+    async def _ack_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        status: RunStatus,
+    ) -> None:
+        await self._discard_grading_retry_wrapper(job)
+        await store.ack(session, job, status=status)
+
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
         state = await self._runtime_state(job)
@@ -1172,8 +1182,7 @@ class JobService:
                     error="runtime cleanup incomplete; cancellation will resume",
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
-        await self._discard_grading_retry_wrapper(job)
-        await store.ack(session, job, status=RunStatus.CANCELLED)
+        await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _retry_cancellation_cleanup(
@@ -1197,7 +1206,7 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-            await store.ack(session, job, status=RunStatus.CANCELLED)
+            await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.CANCELLED,
@@ -1602,8 +1611,7 @@ class JobService:
             )
 
         job.last_error = current.error
-        await self._discard_grading_retry_wrapper(job)
-        await store.ack(session, job, status=current.status)
+        await self._ack_terminal(session, job, status=current.status)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
             job.job_id,
@@ -1770,7 +1778,7 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-        await store.ack(session, job, status=RunStatus.FAILED)
+        await self._ack_terminal(session, job, status=RunStatus.FAILED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
 
     # -- poll ------------------------------------------------------------
