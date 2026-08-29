@@ -105,7 +105,8 @@ class ImageActivities:
     async def publish(self, request: ImagePublishRequest) -> ImagePublished:
         publisher = self._publisher()
         try:
-            async with self._build_lock, session_scope(self._settings) as session:
+            await self._acquire_build_slot(request.reference)
+            async with session_scope(self._settings) as session:
                 mapped: set[str] = set()
                 if not request.force:
                     still = await unmapped_references(session, [request.reference])
@@ -120,7 +121,19 @@ class ImageActivities:
                 )
         except ImagePublishError as exc:
             raise _application_error(exc) from exc
+        finally:
+            if self._build_lock.locked():
+                self._build_lock.release()
         return ImagePublished(outcome.reference, outcome.action, outcome.mapped)
+
+    async def _acquire_build_slot(self, reference: str, *, poll: float = 30) -> None:
+        """One image at a time on the build host; waiters keep heartbeating."""
+        while True:
+            try:
+                await asyncio.wait_for(self._build_lock.acquire(), timeout=poll)
+                return
+            except TimeoutError:
+                activity.heartbeat(f"waiting for the build host: {reference}")
 
     def all(self) -> list[Callable[..., object]]:
         return [self.inventory, self.publish]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
@@ -93,3 +94,18 @@ async def test_a_named_build_failure_fails_the_workflow_once() -> None:
     assert isinstance(cause.cause, ApplicationError)
     assert cause.cause.type == "image_build_failed"
     assert len(activities.published) == 1
+
+
+async def test_waiting_for_the_build_slot_keeps_heartbeating(monkeypatch) -> None:
+    from ge_orchestrator import image_activities as ia
+
+    beats: list[str] = []
+    monkeypatch.setattr(ia.activity, "heartbeat", beats.append)
+    acts = ia.ImageActivities.__new__(ia.ImageActivities)
+    acts._build_lock = asyncio.Lock()
+    await acts._build_lock.acquire()
+    waiter = asyncio.ensure_future(acts._acquire_build_slot("ds-env:1", poll=0.01))
+    await asyncio.sleep(0.05)
+    acts._build_lock.release()
+    await waiter
+    assert acts._build_lock.locked() and beats and "ds-env:1" in beats[0]
