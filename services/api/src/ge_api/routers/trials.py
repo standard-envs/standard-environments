@@ -46,6 +46,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    grading_replacement_order,
     retry_grading_job,
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
@@ -355,7 +356,7 @@ async def get_trial(
         retry_job = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.retry_of_trial_id == trial.trial_id)
-            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .order_by(*grading_replacement_order())
             .limit(1)
         )
         if retry_job is not None:
