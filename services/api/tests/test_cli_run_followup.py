@@ -176,6 +176,7 @@ async def test_followup_uses_one_anchor_for_shared_task_and_stays_suppressed(
         dataset_root="example/a",
         tasks_path="example/a/tasks",
         manifest_path="example/a/tasks/dataset.toml",
+        task_index_path="example/a/task-index.json",
         source_id="example/source",
         source_revision="release-1",
         family="example",

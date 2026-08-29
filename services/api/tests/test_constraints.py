@@ -128,6 +128,7 @@ async def test_pipeline_definition_accepts_digest_only_authority(session) -> Non
         dataset_root="example",
         tasks_path="example/tasks",
         manifest_path="example/tasks/dataset.toml",
+        task_index_path="example/task-index.json",
         source_id="example/source",
         source_revision="release-1",
         family="example",

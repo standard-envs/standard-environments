@@ -424,6 +424,7 @@ async def test_two_active_definitions_for_one_org_are_refused(session) -> None:
                 dataset_root=root,
                 tasks_path=f"{root}/tasks",
                 manifest_path=f"{root}/tasks/dataset.toml",
+                task_index_path=f"{root}/task-index.json",
                 source_id="example/source",
                 source_revision="r1",
                 family="example",

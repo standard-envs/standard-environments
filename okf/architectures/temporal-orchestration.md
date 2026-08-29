@@ -15,7 +15,7 @@ status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/issues/pr-132-ticket-155-stage-retry-review.md"
+  - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/154-multi-task-run-groups.md"
 verified:
   by: "tool:ge-okf-validator"
@@ -30,8 +30,6 @@ depends_on:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 implements:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
-supersedes:
-  - ".notes/issues/pr-132-ticket-155-stage-retry-review.md"
 ---
 
 # Temporal Workflow Orchestration Architecture
