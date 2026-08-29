@@ -62,6 +62,7 @@ requires-python = ">=3.12"
 # at all, so there is nothing left to drift from.
 dependencies = [
     "google-cloud-batch==0.22.2",
+    "google-cloud-compute==1.51.0",
     "google-cloud-secret-manager==2.30.0",
     "google-cloud-storage==3.13.1",
     "harbor @ git+https://github.com/davidbzyk/harbor-patches@501431bc5abc186beb7e9a18438712fb9b5c489b",

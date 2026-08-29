@@ -73,6 +73,8 @@ class BatchJobRequest:
     labels: dict[str, str]
     network: str | None = None
     subnetwork: str | None = None
+    #: Pin placement to one zone (a reservation there is consumed automatically).
+    zone: str | None = None
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -101,6 +103,17 @@ class BatchClient(Protocol):
     async def delete_job(self, name: str) -> None: ...
 
     async def list_jobs(self, label_filter: str) -> list[BatchJobView]: ...
+
+
+@runtime_checkable
+class ReservationClient(Protocol):
+    """One-VM on-demand reservations: a 15 s answer instead of a blind wait."""
+
+    async def reserve(self, name: str, *, zone: str, machine_type: str) -> bool: ...
+
+    async def release(self, name: str, *, zone: str) -> None: ...
+
+    async def list_reservations(self, prefix: str) -> list[tuple[str, str]]: ...
 
 
 @runtime_checkable
@@ -215,6 +228,10 @@ class GoogleBatchClient:
             service_account=batch_v1.ServiceAccount(email=request.service_account),
             labels=dict(request.labels),
         )
+        if request.zone:
+            allocation.location = batch_v1.AllocationPolicy.LocationPolicy(
+                allowed_locations=[f"zones/{request.zone}"]
+            )
         if request.network and request.subnetwork:
             allocation.network = batch_v1.AllocationPolicy.NetworkPolicy(
                 network_interfaces=[
@@ -353,3 +370,75 @@ class GoogleSecretClient:
             return ids
 
         return await asyncio.to_thread(_run)
+
+
+#: Compute's stockout markers in a failed reservation insert.
+_NO_CAPACITY_MARKS = (
+    "ZONE_RESOURCE_POOL_EXHAUSTED",
+    "RESOURCE_POOL_EXHAUSTED",
+    "STOCKOUT",
+)
+
+
+class GoogleReservationClient:
+    def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
+        from google.cloud import compute_v1
+
+        creds = service_account.Credentials.from_service_account_info(
+            credentials_info,
+            scopes=("https://www.googleapis.com/auth/cloud-platform",),
+        )
+        self._project = project
+        self._compute = compute_v1
+        self._client = compute_v1.ReservationsClient(credentials=creds)
+
+    async def reserve(self, name: str, *, zone: str, machine_type: str) -> bool:
+        c = self._compute
+        reservation = c.Reservation(
+            name=name,
+            specific_reservation=c.AllocationSpecificSKUReservation(
+                count=1,
+                instance_properties=c.AllocationSpecificSKUAllocationReservedInstanceProperties(
+                    machine_type=machine_type
+                ),
+            ),
+            specific_reservation_required=False,
+        )
+        try:
+            op = await asyncio.to_thread(
+                self._client.insert,
+                project=self._project,
+                zone=zone,
+                reservation_resource=reservation,
+            )
+            await asyncio.to_thread(op.result, timeout=120)
+        except Exception as exc:  # noqa: BLE001 -- stockout is an answer, not a fault
+            text = str(exc)
+            if any(mark in text for mark in _NO_CAPACITY_MARKS):
+                return False
+            if "already exists" in text.lower():
+                return True
+            raise
+        return True
+
+    async def release(self, name: str, *, zone: str) -> None:
+        from google.api_core.exceptions import NotFound
+
+        try:
+            op = await asyncio.to_thread(
+                self._client.delete, project=self._project, zone=zone, reservation=name
+            )
+            await asyncio.to_thread(op.result, timeout=120)
+        except NotFound:
+            return
+
+    async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
+        found: list[tuple[str, str]] = []
+        pages = await asyncio.to_thread(
+            self._client.aggregated_list, project=self._project
+        )
+        for scope, scoped in pages:
+            for reservation in scoped.reservations or []:
+                if reservation.name.startswith(prefix):
+                    found.append((reservation.name, scope.rsplit("/", 1)[-1]))
+        return found

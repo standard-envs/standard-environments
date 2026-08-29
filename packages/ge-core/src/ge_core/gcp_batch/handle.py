@@ -32,6 +32,9 @@ class PhaseRecord(BaseModel):
     harbor_exit_code: int | None = None
     error: str | None = None
     image_digests: dict[str, str] = Field(default_factory=dict)
+    #: Reserve-then-run: the one-VM reservation this phase consumes, and where.
+    reservation: str | None = None
+    zone: str | None = None
 
 
 class GcpBatchHandle(BaseModel):

@@ -186,6 +186,28 @@ def _settings(**overrides: object) -> GcpBatchSettings:
     return GcpBatchSettings(**base)  # type: ignore[arg-type]
 
 
+class FakeReservations:
+    """Capacity as a set of (zone, machine_type) that can be reserved."""
+
+    def __init__(self, available: set[tuple[str, str]]) -> None:
+        self.available = available
+        self.held: dict[str, tuple[str, str]] = {}
+        self.released: list[str] = []
+
+    async def reserve(self, name: str, *, zone: str, machine_type: str) -> bool:
+        if (zone, machine_type) not in self.available:
+            return False
+        self.held[name] = (zone, machine_type)
+        return True
+
+    async def release(self, name: str, *, zone: str) -> None:
+        self.held.pop(name, None)
+        self.released.append(name)
+
+    async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
+        return [(n, z) for n, (z, _) in self.held.items() if n.startswith(prefix)]
+
+
 class Harness:
     def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
         self.batch = FakeBatch()
@@ -206,7 +228,11 @@ class Harness:
 
     async def _clients(self) -> GcpBatchClients:
         return GcpBatchClients(
-            batch=self.batch, secrets=self.secrets, named=self.named, batch_cas=self.cas
+            batch=self.batch,
+            secrets=self.secrets,
+            named=self.named,
+            batch_cas=self.cas,
+            reservations=getattr(self, "reservations", None),
         )
 
     def spec(self, job_id: UUID | None = None, **kwargs: object) -> JobSpec:
@@ -790,3 +816,80 @@ async def test_a_capacity_exhausted_event_triggers_fallback_before_the_timeout(
     handle = await h.runner.status(handle)
     assert h.batch.cancelled == [first]
     assert _typed(handle).fallback_pending is True
+
+
+def _reserving(tmp_path: Path, available: set[tuple[str, str]]) -> Harness:
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            reserve_first=True,
+            zones=["us-east1-b", "us-east1-c"],
+            fallback_machine_type="c2d-standard-4",
+        ),
+    )
+    h.reservations = FakeReservations(available)  # type: ignore[attr-defined]
+    return h
+
+
+async def test_reserve_first_holds_capacity_before_the_batch_job(
+    tmp_path: Path,
+) -> None:
+    # e2 (the default) is exhausted everywhere; c2d exists in the second zone.
+    h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+
+    [request] = h.batch.requests
+    assert request.machine_type == "c2d-standard-4" and request.zone == "us-east1-c"
+    typed = _typed(handle)
+    assert (
+        typed.agent.reservation == f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    )
+    assert typed.agent.zone == "us-east1-c"
+    assert list(h.reservations.held) == [typed.agent.reservation]  # type: ignore[attr-defined]
+
+    # Agent done: its reservation is released before the grader reserves its own.
+    h.batch.set_state(
+        request.job_id and h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED
+    )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert h.reservations.released == [
+        f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    ]  # type: ignore[attr-defined]
+    assert typed.agent.reservation is None
+    assert typed.grader is not None and typed.grader.reservation is not None
+    assert h.batch.requests[1].zone == "us-east1-c"
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_no_capacity_anywhere_queues_unpinned_on_batch(tmp_path: Path) -> None:
+    h = _reserving(tmp_path, set())
+    spec = h.spec()
+    await h.runner.submit(spec)
+    [request] = h.batch.requests
+    assert request.zone is None and request.machine_type == h.settings.machine_type
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_reconcile_releases_reservations_of_terminal_jobs(tmp_path: Path) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    live = h.spec()
+    await h.runner.submit(live)
+    gone = h.spec()
+    await h.runner.submit(gone)
+    report = await h.runner.reconcile(
+        active_job_ids=[live.job_id], known_job_ids=[live.job_id, gone.job_id]
+    )
+    assert report.released_reservations == [
+        f"{batch_job_id(gone.job_id, BatchPhase.AGENT)}-res"
+    ]
+    assert list(h.reservations.held) == [  # type: ignore[attr-defined]
+        f"{batch_job_id(live.job_id, BatchPhase.AGENT)}-res"
+    ]

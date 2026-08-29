@@ -22,7 +22,7 @@ import logging
 import os
 import shutil
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,7 @@ from ge_core.gcp_batch.client import (
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    ReservationClient,
     SecretClient,
 )
 from ge_core.gcp_batch.handle import (
@@ -94,12 +95,14 @@ class GcpBatchClients:
     secrets: SecretClient
     named: NamedObjectStore
     batch_cas: ObjectStorage
+    reservations: ReservationClient | None = None
 
 
 @dataclass(slots=True)
 class ReconcileReport:
     deleted_jobs: list[str] = field(default_factory=list)
     deleted_secrets: list[str] = field(default_factory=list)
+    released_reservations: list[str] = field(default_factory=list)
     kept_jobs: list[str] = field(default_factory=list)
     #: Managed jobs no row in this database explains: another deployment's.
     foreign_jobs: list[str] = field(default_factory=list)
@@ -335,6 +338,9 @@ class GcpBatchRunner:
         attempt: int = 0,
     ) -> PhaseRecord:
         clients = await self._c()
+        reserved = await self._reserve(clients, job_id, phase, machine_type, attempt)
+        if reserved is not None:
+            machine_type = reserved[1]
         request = self._job_request(
             job_id,
             phase,
@@ -344,14 +350,62 @@ class GcpBatchRunner:
             provisioning_model=provisioning_model,
             attempt=attempt,
         )
+        if reserved is not None:
+            request = replace(request, zone=reserved[2])
         try:
             view = await clients.batch.create_job(request)
         except BatchJobExists as exc:
             view = await clients.batch.get_job(exc.name)
         record = PhaseRecord(
-            job_name=view.name, uid=view.uid, created_at=view.create_time
+            job_name=view.name,
+            uid=view.uid,
+            created_at=view.create_time,
+            reservation=reserved[0] if reserved else None,
+            zone=reserved[2] if reserved else None,
         )
         return _merge_view(record, view)
+
+    async def _reserve(
+        self,
+        clients: GcpBatchClients,
+        job_id: UUID,
+        phase: BatchPhase,
+        machine_type: str,
+        attempt: int,
+    ) -> tuple[str, str, str] | None:
+        """`(reservation, machine_type, zone)` once capacity is held, else None."""
+        s = self._settings
+        if not (s.reserve_first and clients.reservations and s.zones):
+            return None
+        name = f"{batch_job_id(job_id, phase, attempt)}-res"
+        for candidate in s.machine_type_candidates(machine_type):
+            for zone in s.zones:
+                if await clients.reservations.reserve(
+                    name, zone=zone, machine_type=candidate
+                ):
+                    return name, candidate, zone
+        logger.warning(
+            "no capacity to reserve for %s %s in %s; queueing on Batch unpinned",
+            job_id,
+            phase.value,
+            s.zones,
+        )
+        return None
+
+    async def _release(
+        self, typed: GcpBatchHandle, *phases: BatchPhase
+    ) -> GcpBatchHandle:
+        clients = await self._c()
+        for phase in phases:
+            record = typed.agent if phase is BatchPhase.AGENT else typed.grader
+            if record is None or not record.reservation or not record.zone:
+                continue
+            if clients.reservations is not None:
+                await clients.reservations.release(record.reservation, zone=record.zone)
+            typed = _with_record_for(
+                typed, phase, record.model_copy(update={"reservation": None})
+            )
+        return typed
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         kwargs = dict(spec.environment_kwargs)
@@ -547,6 +601,7 @@ class GcpBatchRunner:
         """Step 2: the stalled phase is CANCELLED; recreate on the fallback type."""
         fallback = self._settings.fallback_machine_type
         assert fallback
+        typed = await self._release(typed, typed.phase)
         attempt = typed.placement_attempts + 1
         replacement = await self._create_phase(
             typed.job_id,
@@ -612,6 +667,7 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, status: RunStatus, error: str | None
     ) -> RunHandle:
         typed = await self._delete_secret(typed)
+        typed = await self._release(typed, BatchPhase.AGENT, BatchPhase.GRADER)
         try:
             typed = await self._materialise(typed)
         except Exception as exc:  # noqa: BLE001 -- report, keep the terminal state
@@ -689,6 +745,7 @@ class GcpBatchRunner:
                 done.error or f"harbor {typed.phase.value} phase {done.status.value}",
             )
         if typed.phase is BatchPhase.AGENT:
+            typed = await self._release(typed, BatchPhase.AGENT)
             typed = await self._advance_to_grader(typed)
             self._write_handle(typed)
             self._write_phases(typed)
@@ -815,6 +872,13 @@ class GcpBatchRunner:
                 continue
             await clients.batch.delete_job(view.name)
             report.deleted_jobs.append(view.name)
+        if clients.reservations is not None:
+            for name, zone in await clients.reservations.list_reservations("ge-"):
+                owner = name[3:39]  # ge-<uuid>-...
+                if owner in active or owner not in known:
+                    continue
+                await clients.reservations.release(name, zone=zone)
+                report.released_reservations.append(name)
         for secret_id in await clients.secrets.list_secret_ids("ge-job-"):
             job_id = secret_id.removeprefix("ge-job-")
             if job_id in active or job_id not in known:
@@ -856,6 +920,14 @@ def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
         ):
             update.setdefault("ended_at", event.time)
     return record.model_copy(update=update)
+
+
+def _with_record_for(
+    typed: GcpBatchHandle, phase: BatchPhase, record: PhaseRecord
+) -> GcpBatchHandle:
+    if phase is BatchPhase.GRADER:
+        return typed.model_copy(update={"grader": record})
+    return typed.model_copy(update={"agent": record})
 
 
 def _with_record(typed: GcpBatchHandle, record: PhaseRecord) -> GcpBatchHandle:
