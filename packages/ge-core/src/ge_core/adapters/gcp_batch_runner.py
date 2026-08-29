@@ -283,7 +283,9 @@ class GcpBatchRunner:
         *,
         secret_version: str,
         machine_type: str,
-        instance_template: str,
+        boot_image: str,
+        provisioning_model: str,
+        attempt: int = 0,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
@@ -301,12 +303,14 @@ class GcpBatchRunner:
         if s.registry_host:
             args.extend(["--registry-host", s.registry_host])
         return BatchJobRequest(
-            job_id=batch_job_id(job_id, phase),
+            job_id=batch_job_id(job_id, phase, attempt),
             image=s.runner_image,
             args=args,
             secret_env={SECRET_ENV_NAME: secret_version},
             plain_env={"GE_RUNNER_IMAGE": s.runner_image},
-            instance_template=instance_template,
+            boot_image=boot_image,
+            boot_disk_gb=s.boot_disk_gb,
+            provisioning_model=provisioning_model,
             service_account=s.runner_service_account,
             machine_type=machine_type,
             max_run_seconds=s.max_run_seconds,
@@ -326,7 +330,9 @@ class GcpBatchRunner:
         *,
         secret_version: str,
         machine_type: str,
-        instance_template: str,
+        boot_image: str,
+        provisioning_model: str,
+        attempt: int = 0,
     ) -> PhaseRecord:
         clients = await self._c()
         request = self._job_request(
@@ -334,7 +340,9 @@ class GcpBatchRunner:
             phase,
             secret_version=secret_version,
             machine_type=machine_type,
-            instance_template=instance_template,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
+            attempt=attempt,
         )
         try:
             view = await clients.batch.create_job(request)
@@ -409,14 +417,17 @@ class GcpBatchRunner:
         )
         machine_type = str(kwargs.get("machine_type") or s.machine_type)
         dataset = kwargs.get("dataset")
-        instance_template = s.instance_template_for(str(dataset) if dataset else None)
-        assert instance_template
+        boot_image = s.boot_image_for(str(dataset) if dataset else None)
+        provisioning_model = str(
+            kwargs.get("provisioning_model") or s.provisioning_model
+        ).upper()
         agent = await self._create_phase(
             spec.job_id,
             BatchPhase.AGENT,
             secret_version=version,
             machine_type=machine_type,
-            instance_template=instance_template,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
         )
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -424,7 +435,8 @@ class GcpBatchRunner:
             region=s.region,
             bucket=s.bucket,
             machine_type=machine_type,
-            instance_template=instance_template,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=agent,
@@ -476,7 +488,8 @@ class GcpBatchRunner:
             BatchPhase.GRADER,
             secret_version=secret_version,
             machine_type=self._machine_type_of(typed),
-            instance_template=self._template_of(typed),
+            boot_image=self._boot_image_of(typed),
+            provisioning_model=self._provisioning_of(typed),
         )
         return typed.model_copy(update={"phase": BatchPhase.GRADER, "grader": grader})
 
@@ -489,10 +502,51 @@ class GcpBatchRunner:
     def _machine_type_of(self, typed: GcpBatchHandle) -> str:
         return typed.machine_type or self._settings.machine_type
 
-    def _template_of(self, typed: GcpBatchHandle) -> str:
-        template = typed.instance_template or self._settings.instance_template
-        assert template
-        return template
+    def _boot_image_of(self, typed: GcpBatchHandle) -> str:
+        return typed.boot_image or self._settings.boot_image
+
+    def _provisioning_of(self, typed: GcpBatchHandle) -> str:
+        return typed.provisioning_model or self._settings.provisioning_model
+
+    async def _fallback_placement(self, typed: GcpBatchHandle) -> GcpBatchHandle | None:
+        """Recreate the live phase on the fallback machine type after a stall."""
+        s = self._settings
+        record = typed.live()
+        fallback = s.fallback_machine_type
+        if (
+            not fallback
+            or typed.placement_attempts > 0
+            or record.state != SCHEDULED
+            or record.created_at is None
+            or self._machine_type_of(typed) == fallback
+            or (self._clock() - record.created_at).total_seconds()
+            < s.placement_timeout_seconds
+        ):
+            return None
+        clients = await self._c()
+        await clients.batch.cancel_job(record.job_name)
+        attempt = typed.placement_attempts + 1
+        replacement = await self._create_phase(
+            typed.job_id,
+            typed.phase,
+            secret_version=await self._secret_version(typed),
+            machine_type=fallback,
+            boot_image=self._boot_image_of(typed),
+            provisioning_model=self._provisioning_of(typed),
+            attempt=attempt,
+        )
+        logger.warning(
+            "batch %s %s stalled on %s; recreated as %s on %s",
+            typed.job_id,
+            typed.phase.value,
+            self._machine_type_of(typed),
+            replacement.job_name,
+            fallback,
+        )
+        typed = _with_record(typed, replacement)
+        return typed.model_copy(
+            update={"machine_type": fallback, "placement_attempts": attempt}
+        )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         clients = await self._c()
@@ -523,7 +577,9 @@ class GcpBatchRunner:
         payload = {
             "job_id": str(typed.job_id),
             "machine_type": typed.machine_type or self._settings.machine_type,
-            "instance_template": self._template_of(typed),
+            "boot_image": self._boot_image_of(typed),
+            "provisioning_model": self._provisioning_of(typed),
+            "placement_attempts": typed.placement_attempts,
             "phases": {
                 phase: record.model_dump(mode="json")
                 for phase, record in (("agent", typed.agent), ("grader", typed.grader))
@@ -561,6 +617,10 @@ class GcpBatchRunner:
         typed = _with_record(typed, record)
 
         if view.state in LIVE_STATES:
+            moved = await self._fallback_placement(typed)
+            if moved is not None:
+                typed = moved
+                self._write_phases(typed)
             self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         if view.state == CANCELLED:

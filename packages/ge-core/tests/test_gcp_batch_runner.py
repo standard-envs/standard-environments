@@ -152,7 +152,9 @@ def _settings(**overrides: object) -> GcpBatchSettings:
         project=PROJECT,
         region=REGION,
         bucket="proj-batch",
-        instance_template="projects/proj/global/instanceTemplates/t",
+        boot_image="projects/proj/global/images/family/ge-batch-stock",
+        fallback_machine_type="n2-standard-4",
+        placement_timeout_seconds=600,
         runner_service_account="runner@proj.iam.gserviceaccount.com",
         runner_image="us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "b" * 64,
         registry_host="us-east1-docker.pkg.dev",
@@ -569,7 +571,9 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
         args=["--phase", "agent"],
         secret_env={},
         plain_env={},
-        instance_template="t",
+        boot_image="projects/proj/global/images/family/f",
+        boot_disk_gb=100,
+        provisioning_model="STANDARD",
         service_account="sa@p.iam.gserviceaccount.com",
         machine_type="e2-standard-4",
         max_run_seconds=60,
@@ -588,24 +592,59 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
     assert job.allocation_policy.service_account.email == request.service_account
 
 
-async def test_dataset_selects_its_baked_instance_template_for_both_phases(
+async def test_dataset_selects_its_baked_boot_image_for_both_phases(
     tmp_path: Path,
 ) -> None:
-    baked = "projects/proj/global/instanceTemplates/ge-batch-runner-apex-agents"
+    baked = "projects/proj/global/images/family/ge-batch-apex-agents"
     h = Harness(
         tmp_path,
-        settings=_settings(dataset_instance_templates={"apex-agents": baked}),
+        settings=_settings(dataset_boot_images={"apex-agents": baked}),
     )
-    spec = h.spec(dataset="apex-agents")
+    spec = h.spec(dataset="apex-agents", provisioning_model="SPOT")
     handle = await h.runner.submit(spec)
-    assert h.batch.requests[0].instance_template == baked
-    assert _typed(handle).instance_template == baked
+    assert h.batch.requests[0].boot_image == baked
+    assert h.batch.requests[0].provisioning_model == "SPOT"
+    assert _typed(handle).boot_image == baked
 
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     await h.runner.status(handle)
-    assert h.batch.requests[1].instance_template == baked
+    assert h.batch.requests[1].boot_image == baked
+    assert h.batch.requests[1].provisioning_model == "SPOT"
 
     other = await h.runner.submit(h.spec(dataset="unbaked"))
-    assert h.batch.requests[2].instance_template == h.settings.instance_template
-    assert _typed(other).instance_template == h.settings.instance_template
+    assert h.batch.requests[2].boot_image == h.settings.boot_image
+    assert h.batch.requests[2].provisioning_model == "STANDARD"
+    assert _typed(other).provisioning_model == "STANDARD"
+
+
+async def test_a_stalled_placement_is_recreated_on_the_fallback_machine_type(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED")
+
+    # Under the timeout: nothing moves.
+    h.now += timedelta(seconds=300)
+    handle = await h.runner.status(handle)
+    assert len(h.batch.requests) == 1
+
+    h.now += timedelta(seconds=400)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert first in h.batch.cancelled
+    assert len(h.batch.requests) == 2
+    assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
+    assert h.batch.requests[1].machine_type == "n2-standard-4"
+    typed = _typed(handle)
+    assert typed.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.agent.job_name.endswith("-agent-r1")
+
+    # A second stall does not loop: one fallback per job.
+    h.batch.set_state(typed.agent.job_name, "SCHEDULED")
+    h.now += timedelta(seconds=1200)
+    await h.runner.status(handle)
+    assert len(h.batch.requests) == 2

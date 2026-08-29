@@ -64,7 +64,9 @@ class BatchJobRequest:
     secret_env: dict[str, str]
     """env name -> Secret Manager version resource name."""
     plain_env: dict[str, str]
-    instance_template: str
+    boot_image: str
+    boot_disk_gb: int
+    provisioning_model: str
     service_account: str
     machine_type: str
     max_run_seconds: int
@@ -174,9 +176,20 @@ class GoogleBatchClient:
             max_retry_count=0,
         )
         group = batch_v1.TaskGroup(task_spec=task, task_count=1, parallelism=1)
-        instance = batch_v1.AllocationPolicy.InstancePolicyOrTemplate(
-            instance_template=request.instance_template
+        # Inline policy, not a template: machine type, spot, and boot image are
+        # per job (a template silently pins the machine type).
+        policy = batch_v1.AllocationPolicy.InstancePolicy(
+            machine_type=request.machine_type,
+            provisioning_model=getattr(
+                batch_v1.AllocationPolicy.ProvisioningModel, request.provisioning_model
+            ),
+            boot_disk=batch_v1.AllocationPolicy.Disk(
+                image=request.boot_image,
+                size_gb=request.boot_disk_gb,
+                type_="pd-balanced",
+            ),
         )
+        instance = batch_v1.AllocationPolicy.InstancePolicyOrTemplate(policy=policy)
         allocation = batch_v1.AllocationPolicy(
             instances=[instance],
             service_account=batch_v1.ServiceAccount(email=request.service_account),

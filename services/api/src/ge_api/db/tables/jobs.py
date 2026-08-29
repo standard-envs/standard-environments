@@ -226,6 +226,7 @@ class JobSubmission(Base):
     sandbox_project_id: Mapped[str | None] = mapped_column(sa.Text)
     sandbox_region: Mapped[str | None] = mapped_column(sa.Text)
     sandbox_machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    sandbox_provisioning_model: Mapped[str | None] = mapped_column(sa.Text)
     #: Object-storage prefix holding a remote lane's bulk output (121).
     artifact_ref: Mapped[str | None] = mapped_column(sa.Text)
     harbor_job_config: Mapped[dict[str, Any]] = mapped_column(
@@ -326,6 +327,8 @@ class JobSubmission(Base):
         }
         if self.sandbox_machine_type:
             kwargs["machine_type"] = self.sandbox_machine_type
+        if self.sandbox_provisioning_model:
+            kwargs["provisioning_model"] = self.sandbox_provisioning_model
         if self.sandbox_images:
             kwargs["images"] = {
                 row.reference: row.registry_reference for row in self.sandbox_images

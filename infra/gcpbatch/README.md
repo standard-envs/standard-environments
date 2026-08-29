@@ -54,3 +54,23 @@ dataset's env/grader images, and give each dataset its own tfvars file with
 `boot_image_family`, `boot_image_project = "<project>"`, `machine_type` and
 `boot_disk_gb`. `make tf-apply` then rolls that dataset's instance template. The runner still pulls by digest; with the layers
 resident that is a manifest check. Rebake after every `scripts/push_task_image.py`.
+
+## Machine type, spot, and placement fallback (inline instance policy)
+
+Batch jobs no longer use instance templates (a template silently pins the machine type).
+The runtime builds an inline instance policy per job from:
+
+- `GE_GCPBATCH__BOOT_IMAGE` / `GE_GCPBATCH__DATASET_BOOT_IMAGES` — family self-links from
+  `terraform output boot_image` / `dataset_boot_images`.
+- `GE_GCPBATCH__MACHINE_TYPE` (default `e2-standard-4`), overridable per job via
+  `sandbox.machine_type`.
+- `GE_GCPBATCH__PROVISIONING_MODEL=STANDARD|SPOT`, overridable per job via
+  `sandbox.provisioning_model`. Spot draws on the `PREEMPTIBLE_CPUS` regional quota (0 on a
+  fresh project — request it first); a preempted phase is re-run from scratch.
+- `GE_GCPBATCH__FALLBACK_MACHINE_TYPE` (e.g. `n2-standard-4`) with
+  `GE_GCPBATCH__PLACEMENT_TIMEOUT_SECONDS` (default 600): a phase still SCHEDULED past the
+  timeout (`CODE_GCE_ZONE_RESOURCE_POOL_EXHAUSTED`) is cancelled and recreated once as
+  `ge-<job>-<phase>-r1` on the fallback type.
+
+Shielded-VM options lived on the template; the inline policy does not carry them (Batch
+`InstancePolicy` has no shielded config). Recorded as debt on ticket 121.
