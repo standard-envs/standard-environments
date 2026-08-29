@@ -104,3 +104,61 @@ def test_pipeline_identity_includes_manifest_path_not_only_physical_root() -> No
         "enterpriseops/tasks-plus_5_tools/dataset.toml",
     )
     assert default.logical_key != plus_five.logical_key
+
+
+def _pipeline_definition_values() -> dict[str, object]:
+    return {
+        "catalog_dataset_id": "enterpriseops/enterpriseops",
+        "dataset_root": PurePosixPath("enterpriseops"),
+        "tasks_path": PurePosixPath("enterpriseops/tasks"),
+        "manifest_path": PurePosixPath("enterpriseops/tasks/dataset.toml"),
+        "source_id": "ServiceNow/BrowserGym",
+        "source_revision": "a" * 40,
+        "family": "compose-gym",
+        "readiness": "runnable",
+        "task_count": 649,
+        "adapter_name": "catalog-adoption",
+        "adapter_version": "1",
+        "mapping_digest": "sha256:" + "b" * 64,
+    }
+
+
+def test_pipeline_definition_keeps_schema_1_0_admission_identity_nullable() -> None:
+    definition = DatasetPipelineDefinition(**_pipeline_definition_values())
+
+    assert definition.admission_path is None
+    assert definition.admission_digest is None
+    assert definition.admission_decision is None
+
+
+def test_pipeline_definition_accepts_a_pinned_admission_identity() -> None:
+    definition = DatasetPipelineDefinition(
+        **_pipeline_definition_values(),
+        admission_path=PurePosixPath("enterpriseops/admission.json"),
+        admission_digest="sha256:" + "c" * 64,
+        admission_decision="pass",
+    )
+
+    assert definition.admission_path == PurePosixPath("enterpriseops/admission.json")
+    assert definition.admission_digest == "sha256:" + "c" * 64
+    assert definition.admission_decision == "pass"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("admission_path", PurePosixPath("/mnt/datasets/admission.json")),
+        ("admission_path", PurePosixPath("enterpriseops/../admission.json")),
+        ("admission_digest", "sha256:" + "C" * 64),
+        ("admission_digest", "c" * 64),
+        ("admission_decision", "pending"),
+    ],
+)
+def test_pipeline_definition_rejects_invalid_admission_identity(
+    field: str, value: object
+) -> None:
+    values = _pipeline_definition_values()
+    values[field] = value
+
+    with pytest.raises(ValidationError):
+        DatasetPipelineDefinition(**values)

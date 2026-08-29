@@ -21,7 +21,8 @@ from pydantic import (
     model_validator,
 )
 
-Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
+from ge_core.models.common import Digest
+
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 CATALOG_ADAPTER_NAME = "catalog-adoption"
 CATALOG_ADAPTER_VERSION = "1"
@@ -88,11 +89,21 @@ class DatasetPipelineDefinition(_ClosedModel):
     adapter_name: NonEmpty
     adapter_version: NonEmpty
     mapping_digest: Digest
+    admission_path: PurePosixPath | None = None
+    admission_digest: Digest | None = None
+    admission_decision: Literal["pass", "blocked"] | None = None
 
     @field_validator("dataset_root", "tasks_path", "manifest_path")
     @classmethod
     def relative_paths_only(cls, value: PurePosixPath) -> PurePosixPath:
         return _relative_catalog_path(value)
+
+    @field_validator("admission_path")
+    @classmethod
+    def relative_admission_path_only(
+        cls, value: PurePosixPath | None
+    ) -> PurePosixPath | None:
+        return None if value is None else _relative_catalog_path(value)
 
     @field_validator("task_count")
     @classmethod
