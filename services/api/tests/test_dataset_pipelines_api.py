@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -15,6 +16,7 @@ import ge_api.routers.dataset_pipelines as dataset_pipelines_router
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_catalog import CatalogPipelineEntry, ParsedCatalogSnapshot
 from ge_api.services.dataset_pipelines import (
+    PipelineBlocked,
     PipelineCancellationDispatchFailed,
     PipelineRunNotFound,
     PipelineRunTerminal,
@@ -33,6 +35,11 @@ def _entry(
     *,
     manifest: str,
     blockers: tuple[str, ...] = (),
+    readiness: str = "runnable",
+    admission_path: str | None = None,
+    admission_digest: str | None = None,
+    admission_decision: Literal["pass", "blocked"] | None = None,
+    task_index: str | None = None,
 ) -> CatalogPipelineEntry:
     manifest_path = PurePosixPath(manifest)
     return CatalogPipelineEntry(
@@ -41,16 +48,43 @@ def _entry(
             dataset_root=PurePosixPath(manifest_path.parts[0]),
             tasks_path=manifest_path.parent,
             manifest_path=manifest_path,
+            task_index_path=PurePosixPath(
+                task_index or f"{manifest_path.parts[0]}/task-index.json"
+            ),
             source_id="example/source",
             source_revision="a" * 40,
             family="test-family",
-            readiness="runnable",
+            readiness=readiness,
             task_count=2,
             adapter_name="catalog-adoption",
             adapter_version="1",
             mapping_digest="sha256:" + "c" * 64,
+            admission_path=(
+                None if admission_path is None else PurePosixPath(admission_path)
+            ),
+            admission_digest=admission_digest,
+            admission_decision=admission_decision,
         ),
         blockers=blockers,
+    )
+
+
+def _admitted_entry(
+    catalog_id: str,
+    *,
+    manifest: str,
+    blockers: tuple[str, ...] = (),
+    readiness: str = "runnable",
+) -> CatalogPipelineEntry:
+    root = PurePosixPath(manifest).parts[0]
+    return _entry(
+        catalog_id,
+        manifest=manifest,
+        blockers=blockers,
+        readiness=readiness,
+        admission_path=f"{root}/admission.json",
+        admission_digest="sha256:" + "d" * 64,
+        admission_decision="pass",
     )
 
 
@@ -111,6 +145,54 @@ async def test_catalog_sync_preserves_logical_variants_and_deactivates_absent_ro
     assert all(row.plugin_commit is None for row in rows)
 
 
+async def test_admission_identity_and_blockers_survive_sync_api_and_deactivation(
+    client, session, users
+) -> None:
+    admitted = _entry(
+        "example/admitted",
+        manifest="admitted/tasks/dataset.toml",
+        task_index="admitted/indexes/catalog-tasks.json",
+        admission_path="admitted/admission.json",
+        admission_digest="sha256:" + "d" * 64,
+        admission_decision="blocked",
+        blockers=("admission_receipt:digest_mismatch",),
+    )
+    await replace_catalog_snapshot(session, _snapshot(admitted))
+
+    row = await session.scalar(
+        sa.select(DatasetPipelineDefinition).where(
+            DatasetPipelineDefinition.catalog_dataset_id == "example/admitted"
+        )
+    )
+    assert row is not None
+    assert row.task_index_path == "admitted/indexes/catalog-tasks.json"
+    assert row.admission_path == "admitted/admission.json"
+    assert row.admission_digest == "sha256:" + "d" * 64
+    assert row.admission_decision == "blocked"
+    assert row.blocked_reasons == ["admission_receipt:digest_mismatch"]
+
+    response = await client.get(
+        "/dataset-pipelines", headers={"X-Dev-User": users["admin"]}
+    )
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    assert item["task_index_path"] == "admitted/indexes/catalog-tasks.json"
+    assert item["admission_path"] == "admitted/admission.json"
+    assert item["admission_digest"] == "sha256:" + "d" * 64
+    assert item["admission_decision"] == "blocked"
+    assert item["blocked_reasons"] == ["admission_receipt:digest_mismatch"]
+
+    replacement = _entry("example/current", manifest="current/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(replacement))
+    await session.refresh(row)
+    assert row.active is False
+    assert row.task_index_path == "admitted/indexes/catalog-tasks.json"
+    assert row.admission_path == "admitted/admission.json"
+    assert row.admission_digest == "sha256:" + "d" * 64
+    assert row.admission_decision == "blocked"
+    assert row.blocked_reasons == ["admission_receipt:digest_mismatch"]
+
+
 async def test_definition_pages_are_stable_across_logical_variants(session) -> None:
     later = _entry("enterpriseops", manifest="enterpriseops/z/dataset.toml")
     earlier = _entry("enterpriseops", manifest="enterpriseops/a/dataset.toml")
@@ -130,7 +212,14 @@ async def test_definition_pages_are_stable_across_logical_variants(session) -> N
 class RecordingWorkflowClient:
     starts: list[tuple[UUID, UUID]] = field(default_factory=list)
 
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str:
+        del definition
         self.starts.append((run_id, definition_id))
         return f"dataset-publish-{run_id}"
 
@@ -138,8 +227,54 @@ class RecordingWorkflowClient:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
 
 
+async def test_start_run_dispatches_exact_admitted_definition_snapshot(
+    session, users
+) -> None:
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+
+    snapshots: list[PipelineContract] = []
+
+    class CatalogChangingWorkflowClient:
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            snapshots.append(definition)
+            changed = CatalogPipelineEntry(
+                definition=entry.definition.model_copy(
+                    update={"source_revision": "b" * 40}
+                ),
+                blockers=(),
+            )
+            await replace_catalog_snapshot(session, _snapshot(changed))
+            await session.commit()
+            return f"dataset-publish-{run_id}"
+
+        async def cancel(self, *, workflow_id: str) -> None:
+            raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+    await start_run(
+        session,
+        CatalogChangingWorkflowClient(),
+        definition_id=definition.definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert snapshots == [entry.definition]
+    assert snapshots[0].readiness == "runnable"
+    assert snapshots[0].admission_path == PurePosixPath("ready/admission.json")
+    assert snapshots[0].admission_digest == "sha256:" + "d" * 64
+    assert snapshots[0].source_revision == "a" * 40
+
+
 async def _started_run(session: AsyncSession, requested_by: str) -> DatasetPipelineRun:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
@@ -157,8 +292,14 @@ class CancellingWorkflowClient:
     cancelled: list[str] = field(default_factory=list)
     fail_cancel: bool = False
 
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
-        del definition_id
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str:
+        del definition_id, definition
         return f"dataset-publish-{run_id}"
 
     async def cancel(self, *, workflow_id: str) -> None:
@@ -294,7 +435,7 @@ async def test_cancel_route_dispatch_failure_is_stable_and_retryable(
 async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
     session, users
 ) -> None:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
@@ -302,8 +443,14 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
     class MismatchedWorkflowClient:
         cancelled: list[str] = []
 
-        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
-            del run_id, definition_id
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            del run_id, definition_id, definition
             return "unexpected-workflow"
 
         async def cancel(self, *, workflow_id: str) -> None:
@@ -328,14 +475,20 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
 async def test_start_route_dispatch_failure_returns_stable_service_error(
     api_app, session, users
 ) -> None:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
 
     class FailingWorkflowClient:
-        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
-            del run_id, definition_id
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            del run_id, definition_id, definition
             raise RuntimeError("temporal unavailable")
 
         async def cancel(self, *, workflow_id: str) -> None:
@@ -362,17 +515,27 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
 async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch(
     client, api_app, session, users
 ) -> None:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     await session.flush()
 
     class InspectingWorkflowClient(RecordingWorkflowClient):
-        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
             persisted = await session.get(DatasetPipelineRun, run_id)
             assert persisted is not None
             assert persisted.status == "queued"
             assert persisted.workflow_id == f"dataset-publish-{run_id}"
-            return await super().start(run_id=run_id, definition_id=definition_id)
+            return await super().start(
+                run_id=run_id,
+                definition_id=definition_id,
+                definition=definition,
+            )
 
     workflow = InspectingWorkflowClient()
     api_app.state.dataset_workflow_client = workflow
@@ -407,7 +570,7 @@ async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch
 async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     client, api_app, session, users
 ) -> None:
-    blocked = _entry(
+    blocked = _admitted_entry(
         "example/too-large",
         manifest="too-large/tasks/dataset.toml",
         blockers=("resource_limit:max_tasks:25000",),
@@ -430,3 +593,75 @@ async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "pipeline_blocked"
     assert refused.json()["detail"]["reasons"] == ["resource_limit:max_tasks:25000"]
+
+
+async def test_start_run_refuses_generated_definition_without_persisted_blocker(
+    session, users
+) -> None:
+    generated = _admitted_entry(
+        "example/generated",
+        manifest="generated/tasks/dataset.toml",
+        readiness="generated",
+    )
+    await replace_catalog_snapshot(session, _snapshot(generated))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    definition.blocked_reasons = []
+    await session.commit()
+    workflow = RecordingWorkflowClient()
+
+    with pytest.raises(PipelineBlocked) as caught:
+        await start_run(
+            session,
+            workflow,
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert caught.value.reasons == ["catalog_readiness:generated"]
+    assert workflow.starts == []
+
+
+@pytest.mark.parametrize(
+    ("admission_path", "admission_digest", "admission_decision", "expected"),
+    [
+        (None, None, None, "admission_receipt:missing"),
+        (
+            "ready/admission.json",
+            "sha256:" + "d" * 64,
+            "blocked",
+            "admission_receipt:identity_mismatch",
+        ),
+    ],
+)
+async def test_start_run_requires_passing_admission_independent_of_blockers(
+    session,
+    users,
+    admission_path: str | None,
+    admission_digest: str | None,
+    admission_decision: Literal["pass", "blocked"] | None,
+    expected: str,
+) -> None:
+    entry = _entry(
+        "example/ready",
+        manifest="ready/tasks/dataset.toml",
+        admission_path=admission_path,
+        admission_digest=admission_digest,
+        admission_decision=admission_decision,
+    )
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    assert definition.blocked_reasons == []
+    workflow = RecordingWorkflowClient()
+
+    with pytest.raises(PipelineBlocked) as caught:
+        await start_run(
+            session,
+            workflow,
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert caught.value.reasons == [expected]
+    assert workflow.starts == []

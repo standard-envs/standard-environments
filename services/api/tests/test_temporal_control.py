@@ -1,10 +1,34 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import PurePosixPath
+from uuid import uuid4
 
 from ge_api.services import temporal_control
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
+from ge_core.dataset_pipeline import DatasetPipelineDefinition
+
+
+def _definition() -> DatasetPipelineDefinition:
+    return DatasetPipelineDefinition(
+        catalog_dataset_id="example/ready",
+        dataset_root=PurePosixPath("ready"),
+        tasks_path=PurePosixPath("ready/tasks"),
+        manifest_path=PurePosixPath("ready/tasks/dataset.toml"),
+        task_index_path=PurePosixPath("ready/task-index.json"),
+        source_id="example/source",
+        source_revision="a" * 40,
+        family="test-family",
+        readiness="runnable",
+        task_count=4,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest="sha256:" + "c" * 64,
+        admission_path=PurePosixPath("ready/admission.json"),
+        admission_digest="sha256:" + "d" * 64,
+        admission_decision="pass",
+    )
 
 
 async def test_concurrent_first_use_shares_one_temporal_connection(
@@ -30,3 +54,59 @@ async def test_concurrent_first_use_shares_one_temporal_connection(
 
     assert calls == 1
     assert first_client is second_client
+
+
+async def test_start_serializes_the_exact_host_path_free_definition() -> None:
+    class RecordingClient:
+        calls: list[tuple[str, dict[str, object], dict[str, object]]] = []
+
+        async def start_workflow(
+            self, workflow: str, request: dict[str, object], **options: object
+        ) -> None:
+            self.calls.append((workflow, request, options))
+
+    run_id = uuid4()
+    definition_id = uuid4()
+    definition = _definition()
+    client = RecordingClient()
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(dataset_task_queue="dataset-tests"),
+        client=client,  # type: ignore[arg-type]
+    )
+
+    workflow_id = await control.start(
+        run_id=run_id,
+        definition_id=definition_id,
+        definition=definition,
+    )
+
+    assert workflow_id == f"dataset-publish-{run_id}"
+    assert client.calls == [
+        (
+            "DatasetPublishWorkflow",
+            {
+                "run_id": str(run_id),
+                "definition_id": str(definition_id),
+                "definition": definition.model_dump(mode="json"),
+            },
+            {"id": workflow_id, "task_queue": "dataset-tests"},
+        )
+    ]
+    assert client.calls[0][1]["definition"] == {
+        "catalog_dataset_id": "example/ready",
+        "dataset_root": "ready",
+        "tasks_path": "ready/tasks",
+        "manifest_path": "ready/tasks/dataset.toml",
+        "task_index_path": "ready/task-index.json",
+        "source_id": "example/source",
+        "source_revision": "a" * 40,
+        "family": "test-family",
+        "readiness": "runnable",
+        "task_count": 4,
+        "adapter_name": "catalog-adoption",
+        "adapter_version": "1",
+        "mapping_digest": "sha256:" + "c" * 64,
+        "admission_path": "ready/admission.json",
+        "admission_digest": "sha256:" + "d" * 64,
+        "admission_decision": "pass",
+    }

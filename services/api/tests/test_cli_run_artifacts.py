@@ -181,6 +181,25 @@ def _accepted_evidence(root: Path) -> tuple[Path, Path, list[UUID], str]:
     return catalog_root, jobs_root, source_trials, source_ref
 
 
+def _update_catalog(
+    catalog_root: Path,
+    *,
+    schema_version: str | None = None,
+    task_count: int | None = None,
+    admission: dict[str, str] | None = None,
+) -> None:
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    if schema_version is not None:
+        catalog["schema_version"] = schema_version
+    dataset = catalog["datasets"][0]
+    if task_count is not None:
+        dataset["task_count"] = task_count
+    if admission is not None:
+        dataset["admission"] = admission
+    path.write_text(json.dumps(catalog))
+
+
 def test_inventory_pairs_three_exact_source_and_analysis_trials(tmp_path: Path) -> None:
     catalog_root, jobs_root, source_trial_ids, _ = _accepted_evidence(tmp_path)
 
@@ -218,6 +237,61 @@ def test_inventory_pairs_three_exact_source_and_analysis_trials(tmp_path: Path) 
         trial.analysis.report_digest.startswith("sha256:") for trial in dataset.trials
     )
     assert inventory.issues == ()
+
+
+def test_legacy_schema_1_0_missing_receipt_remains_inventory_eligible(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert len(inventory.datasets) == 1
+    assert inventory.issues == ()
+
+
+def test_schema_1_1_missing_receipt_is_not_inventory_eligible(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    _update_catalog(catalog_root, schema_version="1.1")
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "dataset_blocked"
+    assert issue.detail == "admission_receipt:missing"
+
+
+def test_digest_mismatched_receipt_is_not_inventory_eligible(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    (catalog_root / "example/admission.json").write_text("{}")
+    _update_catalog(
+        catalog_root,
+        schema_version="1.1",
+        admission={
+            "path": "example/admission.json",
+            "digest": "sha256:" + "0" * 64,
+        },
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "dataset_blocked"
+    assert "admission_receipt:digest_mismatch" in issue.detail.split(", ")
+
+
+def test_over_limit_legacy_dataset_is_not_inventory_eligible(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    _update_catalog(catalog_root, task_count=25_001)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "dataset_blocked"
+    assert issue.detail == "resource_limit:max_tasks:25000"
 
 
 def test_dataset_root_slug_can_select_catalog_dataset(tmp_path: Path) -> None:
@@ -321,10 +395,13 @@ def test_analysis_naming_another_source_trial_is_quarantined(tmp_path: Path) -> 
     assert [issue.code for issue in inventory.issues] == ["analysis_target_mismatch"]
 
 
-def test_blocked_catalog_entry_is_not_eligible(tmp_path: Path) -> None:
+@pytest.mark.parametrize("readiness", ["blocked", "generated"])
+def test_nonpublishable_catalog_entry_is_not_eligible(
+    tmp_path: Path, readiness: str
+) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     catalog = json.loads((catalog_root / "catalog.json").read_text())
-    catalog["datasets"][0]["readiness"] = "blocked"
+    catalog["datasets"][0]["readiness"] = readiness
     (catalog_root / "catalog.json").write_text(json.dumps(catalog))
 
     inventory = inventory_cli_runs(catalog_root, jobs_root)

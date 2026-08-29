@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -10,15 +12,326 @@ from types import SimpleNamespace
 import pytest
 from temporalio.exceptions import ApplicationError
 
+from ge_api.services.dataset_admission import validate_dataset_admission
+from ge_api.services.harbor_dataset_curate import CurationRefused
+from ge_api.services.harbor_dataset_import import ImportLimits
+from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
+from ge_core.layer_manifest import LayerEntry
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
+    _approved_source_published_at,
     _contained,
+    _curate_atomically,
+    _pinned_definition,
     _task_total,
 )
 from ge_orchestrator.dataset_workflow import (
     DatasetCancellationInput,
     DatasetWorkflowInput,
 )
+
+
+def _canonical_bytes(value: object) -> bytes:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+
+
+def _digest(value: bytes) -> str:
+    return f"sha256:{hashlib.sha256(value).hexdigest()}"
+
+
+def _workflow_input(
+    *,
+    run_id: str,
+    definition_id: str,
+    definition: dict[str, object] | None = None,
+) -> DatasetWorkflowInput:
+    return DatasetWorkflowInput(
+        run_id=run_id,
+        definition_id=definition_id,
+        definition={} if definition is None else definition,
+    )
+
+
+def _curated_fixture(out_root: Path) -> SimpleNamespace:
+    out_root.mkdir(parents=True, exist_ok=True)
+    (out_root / "harbor-dataset-manifest.v1.json").write_text("{}")
+    entries = (
+        LayerEntry(
+            path="instruction.md",
+            digest=_digest(b"Resolve the assigned incident."),
+        ),
+        LayerEntry(
+            path="task.toml",
+            digest=_digest(
+                b'name = "incident-1"\n\n[verifier.environment]\ntype = "local"\n'
+            ),
+        ),
+        LayerEntry(path="tests/test.sh", digest=_digest(b"#!/bin/sh\nexit 0\n")),
+    )
+    manifest_bytes = (
+        "[dataset]\n"
+        'name = "enterpriseops/enterpriseops"\n'
+        'version = "1.0.0"\n'
+        'description = "Admission fixture."\n\n'
+        "[[tasks]]\n"
+        'name = "enterpriseops/incident-1"\n'
+        f'digest = "sha256:{"f" * 64}"\n'
+    ).encode()
+    return SimpleNamespace(
+        manifest_digest="sha256:" + "a" * 64,
+        manifest=SimpleNamespace(
+            dataset=SimpleNamespace(
+                source_revision=SimpleNamespace(
+                    kind="sha256",
+                    value=hashlib.sha256(manifest_bytes).hexdigest(),
+                )
+            ),
+            tasks=[
+                SimpleNamespace(
+                    harbor_name="enterpriseops/incident-1",
+                    bundle_path="tasks/incident-1",
+                )
+            ],
+            conversion_failures=[],
+        ),
+        entries={"tasks/incident-1": entries},
+        metrics=SimpleNamespace(
+            logical_bytes=0,
+            unique_bytes=0,
+            dedup_ratio=1.0,
+            walk_seconds=0.0,
+        ),
+    )
+
+
+def _typed_source_value(value: object) -> object:
+    if isinstance(value, str):
+        return ["string", value]
+    if isinstance(value, list):
+        return ["array", [_typed_source_value(item) for item in value]]
+    if isinstance(value, dict):
+        return [
+            "object",
+            [[key, _typed_source_value(value[key])] for key in sorted(value)],
+        ]
+    raise TypeError("unsupported fixture source value")
+
+
+def _write_valid_catalog(
+    catalog_root: Path,
+) -> tuple[PipelineContract, dict[str, object]]:
+    dataset_root = catalog_root / "enterpriseops"
+    task_root = dataset_root / "tasks" / "incident-1"
+    evidence_root = dataset_root / "evidence"
+    source_root = dataset_root / "source"
+    (task_root / "tests").mkdir(parents=True)
+    evidence_root.mkdir()
+    source_root.mkdir()
+
+    source_row = {
+        "category": "service-management",
+        "prompt": "Resolve the assigned incident.",
+        "source_publication_date": "2025-04-01",
+        "task_id": "incident-1",
+    }
+    source_bytes = _canonical_bytes(source_row)
+    instruction = b"Resolve the assigned incident."
+    task_toml = b'name = "incident-1"\n\n[verifier.environment]\ntype = "local"\n'
+    test_script = b"#!/bin/sh\nexit 0\n"
+    task_tree = [
+        {"digest": _digest(instruction), "path": "instruction.md"},
+        {"digest": _digest(task_toml), "path": "task.toml"},
+        {"digest": _digest(test_script), "path": "tests/test.sh"},
+    ]
+    source_identity = _digest(
+        _canonical_bytes(
+            _typed_source_value({"fields": [["task_id", source_row["task_id"]]]})
+        )
+    )
+    conversion_row = {
+        "grader_only": [],
+        "harbor_name": "enterpriseops/incident-1",
+        "instruction_digest": _digest(instruction),
+        "source_artifact": "enterpriseops/source/tasks.jsonl",
+        "source_identity": source_identity,
+        "source_task_id": "incident-1",
+        "source_values_digest": _digest(
+            _canonical_bytes(_typed_source_value(source_row))
+        ),
+        "task_files": [],
+        "task_tree_digest": _digest(_canonical_bytes(task_tree)),
+    }
+    conversion_bytes = _canonical_bytes(conversion_row)
+    manifest_bytes = (
+        "[dataset]\n"
+        'name = "enterpriseops/enterpriseops"\n'
+        'version = "1.0.0"\n'
+        'description = "Admission fixture."\n\n'
+        "[[tasks]]\n"
+        'name = "enterpriseops/incident-1"\n'
+        f'digest = "sha256:{"f" * 64}"\n'
+    ).encode()
+    harbor_task = {
+        "environment_subtype": "browser",
+        "instruction": "Resolve the assigned incident.",
+        "name": "enterpriseops/incident-1",
+        "source_task_id": "incident-1",
+    }
+    task_index_bytes = _canonical_bytes([harbor_task])
+    nop = {
+        "kind": "nop",
+        "status": "passed",
+        "task_ids": ["enterpriseops/incident-1"],
+    }
+    oracle = {
+        "kind": "oracle",
+        "status": "passed",
+        "task_ids": ["enterpriseops/incident-1"],
+    }
+    agents = [
+        {
+            "agent": agent,
+            "environment_subtype": "browser",
+            "kind": "real_agent",
+            "task_id": "enterpriseops/incident-1",
+        }
+        for agent in ("agent-a", "agent-b", "agent-c")
+    ]
+    receipt = {
+        "version": "1.0",
+        "identity": {
+            "catalog_dataset_id": "enterpriseops/enterpriseops",
+            "expected_task_count": 1,
+            "family": "compose-gym",
+            "manifest_path": "enterpriseops/tasks/dataset.toml",
+            "source_id": "ServiceNow/BrowserGym",
+            "source_revision": "a" * 40,
+            "task_index_path": "enterpriseops/task-index.json",
+        },
+        "source_inventory": {
+            "artifacts": [
+                {
+                    "digest": _digest(source_bytes),
+                    "identity_fields": ["task_id"],
+                    "member_mode": "rows",
+                    "media_type": "application/x-ndjson",
+                    "path": "enterpriseops/source/tasks.jsonl",
+                    "size_bytes": len(source_bytes),
+                    "tabular": {
+                        "columns": sorted(source_row),
+                        "row_count": 1,
+                    },
+                }
+            ]
+        },
+        "conversion_contract": {
+            "fields": [
+                {"disposition": "metadata", "source": "category"},
+                {"disposition": "instruction", "source": "prompt"},
+                {
+                    "disposition": "metadata",
+                    "source": "source_publication_date",
+                },
+                {"disposition": "metadata", "source": "task_id"},
+            ],
+            "generator_digest": "sha256:" + "b" * 64,
+            "generator_id": "browsergym-to-harbor@1",
+        },
+        "conversion_index": {
+            "digest": _digest(conversion_bytes),
+            "path": "enterpriseops/conversion-index.jsonl",
+            "source_identity_count": 1,
+            "task_identity_count": 1,
+        },
+        "output_inventory": {
+            "environment_subtypes": ["browser"],
+            "manifest_digest": _digest(manifest_bytes),
+            "required_task_files": ["task.toml"],
+            "task_count": 1,
+            "task_identity_digest": _digest(
+                _canonical_bytes(["enterpriseops/incident-1"])
+            ),
+            "task_index_digest": _digest(task_index_bytes),
+            "verifier_modes": ["separate"],
+        },
+        "product_metadata": {
+            "category": {
+                "evidence_digest": _digest(source_bytes),
+                "evidence_path": "enterpriseops/source/tasks.jsonl",
+                "kind": "value",
+                "match": "utf8_exact",
+                "value": "service-management",
+            },
+            "domain": {
+                "kind": "waiver",
+                "reason": "The upstream benchmark does not define a domain.",
+            },
+            "source_publication_date": {
+                "evidence_digest": _digest(source_bytes),
+                "evidence_path": "enterpriseops/source/tasks.jsonl",
+                "kind": "value",
+                "match": "utf8_exact",
+                "value": "2025-04-01",
+            },
+            "summary": "Browser-based service-management tasks.",
+            "title": "EnterpriseOps",
+        },
+        "execution_evidence": {
+            "nop": {
+                "digest": _digest(_canonical_bytes(nop)),
+                "path": "enterpriseops/evidence/nop.json",
+            },
+            "oracle": {
+                "digest": _digest(_canonical_bytes(oracle)),
+                "path": "enterpriseops/evidence/oracle.json",
+            },
+            "real_agents": [
+                {
+                    "digest": _digest(_canonical_bytes(summary)),
+                    "environment_subtype": "browser",
+                    "path": f"enterpriseops/evidence/{summary['agent']}.json",
+                }
+                for summary in agents
+            ],
+        },
+        "decision": {"blockers": [], "status": "pass"},
+    }
+
+    (task_root / "instruction.md").write_bytes(instruction)
+    (task_root / "task.toml").write_bytes(task_toml)
+    (task_root / "tests/test.sh").write_bytes(test_script)
+    (source_root / "tasks.jsonl").write_bytes(source_bytes)
+    (dataset_root / "tasks/dataset.toml").write_bytes(manifest_bytes)
+    (dataset_root / "task-index.json").write_bytes(task_index_bytes)
+    (dataset_root / "conversion-index.jsonl").write_bytes(conversion_bytes)
+    (dataset_root / "README.md").write_text("Source publication date: 2025-04-01\n")
+    (evidence_root / "nop.json").write_bytes(_canonical_bytes(nop))
+    (evidence_root / "oracle.json").write_bytes(_canonical_bytes(oracle))
+    for summary in agents:
+        (evidence_root / f"{summary['agent']}.json").write_bytes(
+            _canonical_bytes(summary)
+        )
+    receipt_bytes = _canonical_bytes(receipt)
+    (dataset_root / "admission.json").write_bytes(receipt_bytes)
+    definition = PipelineContract(
+        catalog_dataset_id="enterpriseops/enterpriseops",
+        dataset_root=PurePosixPath("enterpriseops"),
+        tasks_path=PurePosixPath("enterpriseops/tasks"),
+        manifest_path=PurePosixPath("enterpriseops/tasks/dataset.toml"),
+        task_index_path=PurePosixPath("enterpriseops/task-index.json"),
+        source_id="ServiceNow/BrowserGym",
+        source_revision="a" * 40,
+        family="compose-gym",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest="sha256:" + "9" * 64,
+        admission_path=PurePosixPath("enterpriseops/admission.json"),
+        admission_digest=_digest(receipt_bytes),
+        admission_decision="pass",
+    )
+    return definition, receipt
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +362,55 @@ def test_worker_path_refuses_parent_escape(tmp_path) -> None:
     assert caught.value.type == "catalog_path_forbidden"
 
 
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("source_revision", "b" * 40),
+        ("admission_digest", "sha256:" + "0" * 64),
+        ("readiness", "blocked"),
+    ],
+)
+def test_pinned_definition_rejects_catalog_retargeting(
+    tmp_path: Path, field: str, replacement: str
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    current = SimpleNamespace(
+        **definition.model_dump(mode="json"),
+        active=True,
+    )
+    request = _workflow_input(
+        run_id="run",
+        definition_id="definition",
+        definition=definition.model_dump(mode="json"),
+    )
+    assert _pinned_definition(request, current) == definition
+    setattr(current, field, replacement)
+
+    with pytest.raises(ApplicationError) as caught:
+        _pinned_definition(request, current)
+
+    assert caught.value.type == "catalog_definition_drift"
+    assert caught.value.non_retryable is True
+
+
+def test_pinned_definition_rejects_inactive_catalog_row(tmp_path: Path) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    current = SimpleNamespace(
+        **definition.model_dump(mode="json"),
+        active=False,
+    )
+    request = _workflow_input(
+        run_id="run",
+        definition_id="definition",
+        definition=definition.model_dump(mode="json"),
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        _pinned_definition(request, current)
+
+    assert caught.value.type == "catalog_definition_drift"
+
+
 def test_task_inventory_reads_harbor_descriptor(tmp_path) -> None:
     manifest = tmp_path / "dataset.toml"
     manifest.write_text(
@@ -66,6 +428,73 @@ name = "example/two"
     )
 
     assert _task_total(manifest) == 2
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "expected_code"),
+    [
+        (
+            "enterpriseops/admission.json",
+            "admission_receipt:digest_mismatch",
+        ),
+        (
+            "enterpriseops/source/tasks.jsonl",
+            "conversion_index:coverage_mismatch",
+        ),
+        (
+            "enterpriseops/evidence/nop.json",
+            "execution_evidence:nop_incomplete",
+        ),
+        (
+            "enterpriseops/task-index.json",
+            "output_inventory:task_count_mismatch",
+        ),
+    ],
+    ids=["receipt", "source", "evidence", "output"],
+)
+async def test_prepare_revalidates_admission_before_side_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative_path: str,
+    expected_code: str,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    mutated = tmp_path / relative_path
+    mutated.write_bytes(mutated.read_bytes() + b" ")
+    persisted = SimpleNamespace(**definition.model_dump(mode="json"))
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=persisted,
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def forbidden_update(run_id: str, **values: object) -> None:
+        raise AssertionError((run_id, values))
+
+    async def forbidden_metadata(source_id: str, revision: str):
+        raise AssertionError((source_id, revision))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", forbidden_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        forbidden_metadata,
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.prepare(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+
+    assert caught.value.type == expected_code
+    assert caught.value.message == expected_code
+    assert caught.value.non_retryable is True
 
 
 async def test_mark_cancelled_completes_projection_without_deleting_evidence(
@@ -93,19 +522,15 @@ async def test_mark_cancelled_completes_projection_without_deleting_evidence(
 async def test_prepare_preserves_a_persisted_cancel_intent(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "dataset.toml").write_text(
-        "tasks = []\n[dataset]\nname = 'example'\nversion = '1'\n"
-    )
+    definition, _ = _write_valid_catalog(tmp_path)
     context = SimpleNamespace(
-        source_root=tmp_path,
-        source_tasks_path=PurePosixPath("."),
-        definition=SimpleNamespace(
-            task_count=0,
-            source_id="ArtificialAnalysis/AA-Briefcase-Lite",
-            source_revision="a" * 40,
-        ),
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
     )
-    activities = DatasetActivities()
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
     updates: list[tuple[bool, dict[str, object]]] = []
 
     async def load_context(request: DatasetWorkflowInput):
@@ -125,7 +550,7 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     published_at = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
 
     async def resolve_metadata(source_id: str, revision: str):
-        assert source_id == "ArtificialAnalysis/AA-Briefcase-Lite"
+        assert source_id == "ServiceNow/BrowserGym"
         assert revision == "a" * 40
         return SimpleNamespace(published_at=published_at)
 
@@ -136,28 +561,43 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
 
     assert (
         await activities.prepare(
-            DatasetWorkflowInput(run_id="run", definition_id="definition")
+            _workflow_input(run_id="run", definition_id="definition")
         )
-        == 0
+        == 1
     )
     assert updates[0][0] is True
     assert updates[0][1]["status"] == "running"
     assert updates[0][1]["source_published_at"] == published_at
 
 
-async def test_curate_reuses_a_complete_envelope_without_reading_source(
+async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(
+        catalog_root,
+        definition,
+        mode="full",
+        limits=ImportLimits(),
+    )
     envelope = tmp_path / "envelope"
     envelope.mkdir()
     raw = json.dumps({"tasks": [], "conversion_failures": []}).encode()
     (envelope / "harbor-dataset-manifest.v1.json").write_bytes(raw)
-    unavailable_source = tmp_path / "source"
+    (envelope / "admission-report.v1.json").write_bytes(report.report_bytes)
     context = SimpleNamespace(
         envelope_root=envelope,
-        source_root=unavailable_source,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
     )
-    activities = DatasetActivities()
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
     updates: list[dict[str, object]] = []
 
     async def load_context(request: DatasetWorkflowInput):
@@ -169,13 +609,300 @@ async def test_curate_reuses_a_complete_envelope_without_reading_source(
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
 
+    def recurate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(raw)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
+        return candidate
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", recurate)
+
     result = await activities.curate(
-        DatasetWorkflowInput(run_id="run", definition_id="definition")
+        _workflow_input(run_id="run", definition_id="definition")
     )
 
-    assert not unavailable_source.exists()
     assert result.manifest_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"
     assert updates[-1]["stage"] == "curate"
+
+
+async def test_curate_rejects_replaced_complete_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    envelope_root = tmp_path / "envelopes" / "run-id"
+    envelope_root.mkdir(parents=True)
+    approved = b'{"conversion_failures":[],"tasks":[]}\n'
+    replacement = b'{"conversion_failures":[],"tasks":[{"source_task_id":"other"}]}\n'
+    (envelope_root / "harbor-dataset-manifest.v1.json").write_bytes(replacement)
+    (envelope_root / "admission-report.v1.json").write_bytes(report.report_bytes)
+    context = SimpleNamespace(
+        envelope_root=envelope_root,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def forbidden_update(run_id: str, **values: object) -> None:
+        raise AssertionError((run_id, values))
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(approved)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(approved)
+        return candidate
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", forbidden_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert caught.value.type == "admission_receipt:digest_mismatch"
+
+
+async def test_curate_retains_exact_admission_report_before_atomic_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path / "catalog")
+    final_root = tmp_path / "envelopes" / "run-id"
+    persisted = SimpleNamespace(**definition.model_dump(mode="json"))
+    context = SimpleNamespace(
+        source_root=tmp_path / "catalog" / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=persisted,
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path / "catalog"
+        )
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        del run_id, values
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    expected = validate_dataset_admission(
+        tmp_path / "catalog", definition, mode="full"
+    ).report_bytes
+    real_rename = os.rename
+    observed_report: list[bytes] = []
+
+    def observe_rename(source: Path, destination: Path) -> None:
+        observed_report.append(
+            Path(source).joinpath("admission-report.v1.json").read_bytes()
+        )
+        real_rename(source, destination)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.os.rename", observe_rename)
+
+    await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert observed_report == [expected]
+    assert final_root.joinpath("admission-report.v1.json").read_bytes() == expected
+
+
+def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root
+        assert kwargs["product_metadata"] == {
+            "title": "EnterpriseOps",
+            "summary": "Browser-based service-management tasks.",
+            "domain": None,
+            "category": "service-management",
+        }
+        assert kwargs["source_published_at"] == datetime(2025, 4, 1, tzinfo=UTC)
+        envelope = _curated_fixture(Path(out_root))
+        envelope.entries = {
+            "tasks/incident-1": (
+                LayerEntry(path="instruction.md", digest="sha256:" + "0" * 64),
+            )
+        }
+        return envelope
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    with pytest.raises(CurationRefused, match="task tree"):
+        _curate_atomically(context, report)
+
+    assert not final_root.exists()
+
+
+def test_approved_source_published_at_rejects_datetime_spelling(tmp_path: Path) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    assert report.product_metadata is not None
+    report = replace(
+        report,
+        product_metadata=replace(
+            report.product_metadata,
+            source_publication_date="2025-04-01T00:00:00Z",
+        ),
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        _approved_source_published_at(report, None)
+
+    assert caught.value.code == "metadata:source_date_missing"
+
+
+def test_atomic_curation_rejects_changed_source_manifest_with_same_task_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        envelope = _curated_fixture(Path(out_root))
+        envelope.manifest.dataset.source_revision.value = "0" * 64
+        return envelope
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    with pytest.raises(CurationRefused) as caught:
+        _curate_atomically(context, report)
+
+    assert caught.value.code == "admission_receipt:digest_mismatch"
+    assert "dataset manifest" in str(caught.value)
+    assert not final_root.exists()
+
+
+@pytest.mark.parametrize(
+    "report_variant",
+    [
+        "missing",
+        "invalid-json",
+        "blocked",
+        "wrong-digest",
+        "noncanonical",
+        "symlink",
+    ],
+)
+async def test_curate_refuses_untrusted_retained_admission_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    report_variant: str,
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    authoritative = validate_dataset_admission(
+        catalog_root,
+        definition,
+        mode="full",
+        limits=ImportLimits(),
+    )
+    envelope = tmp_path / "envelope"
+    envelope.mkdir()
+    manifest = json.dumps({"tasks": [], "conversion_failures": []}).encode()
+    (envelope / "harbor-dataset-manifest.v1.json").write_bytes(manifest)
+    document = json.loads(authoritative.report_bytes)
+    if report_variant == "invalid-json":
+        report_bytes = b"{"
+    elif report_variant == "blocked":
+        document["decision"] = "blocked"
+        report_bytes = (
+            json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+        )
+    elif report_variant == "wrong-digest":
+        document["receipt_digest"] = "sha256:" + "0" * 64
+        report_bytes = (
+            json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+        )
+    elif report_variant == "noncanonical":
+        report_bytes = json.dumps(document, sort_keys=True).encode() + b"\n"
+    else:
+        report_bytes = None
+    if report_variant == "symlink":
+        external_report = tmp_path / "caller-controlled-report.json"
+        external_report.write_bytes(authoritative.report_bytes)
+        (envelope / "admission-report.v1.json").symlink_to(external_report)
+    elif report_bytes is not None:
+        (envelope / "admission-report.v1.json").write_bytes(report_bytes)
+    persisted = SimpleNamespace(**definition.model_dump(mode="json"))
+    context = SimpleNamespace(
+        envelope_root=envelope,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=persisted,
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+
+    assert caught.value.type == "admission_receipt:digest_mismatch"
+    assert caught.value.message == "admission_receipt:digest_mismatch"
+    assert caught.value.non_retryable is True
+    assert updates == []
 
 
 async def test_convert_uses_the_validated_definition_inventory(
@@ -199,7 +926,7 @@ async def test_convert_uses_the_validated_definition_inventory(
     monkeypatch.setattr(activities, "_update", record_update)
 
     total = await activities.convert(
-        DatasetWorkflowInput(run_id="run", definition_id="definition")
+        _workflow_input(run_id="run", definition_id="definition")
     )
 
     assert total == 14
@@ -209,6 +936,14 @@ async def test_convert_uses_the_validated_definition_inventory(
 async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(
+        catalog_root,
+        definition,
+        mode="full",
+        limits=ImportLimits(),
+    )
     envelope = tmp_path / "envelope"
     envelope.mkdir()
     raw = json.dumps(
@@ -216,8 +951,19 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
         separators=(",", ":"),
     ).encode()
     (envelope / "harbor-dataset-manifest.v1.json").write_bytes(raw)
-    context = SimpleNamespace(envelope_root=envelope)
-    activities = DatasetActivities()
+    (envelope / "admission-report.v1.json").write_bytes(report.report_bytes)
+    context = SimpleNamespace(
+        envelope_root=envelope,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
     updates: list[dict[str, object]] = []
 
     async def load_context(request: DatasetWorkflowInput):
@@ -229,8 +975,17 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
 
+    def recurate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(raw)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
+        return candidate
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", recurate)
+
     result = await activities.curate(
-        DatasetWorkflowInput(run_id="run", definition_id="definition")
+        _workflow_input(run_id="run", definition_id="definition")
     )
 
     digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
@@ -248,15 +1003,21 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
 async def test_curate_retries_after_a_transient_partial_attempt(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
     final_root = tmp_path / "envelopes" / "run-id"
     context = SimpleNamespace(
-        source_root=tmp_path / "catalog",
+        source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         envelope_root=final_root,
-        definition=SimpleNamespace(source_id="example/dataset"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
         run=SimpleNamespace(source_published_at=None),
     )
-    activities = DatasetActivities()
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
     output_roots: list[Path] = []
     updates: list[dict[str, object]] = []
 
@@ -273,34 +1034,26 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         source_tasks_path,
         source_upstream,
         source_published_at,
+        product_metadata,
     ):
-        del source_root, source_tasks_path, source_published_at
-        assert source_upstream == "https://huggingface.co/datasets/example/dataset"
+        del source_root, source_tasks_path, source_published_at, product_metadata
+        assert source_upstream == (
+            "https://huggingface.co/datasets/ServiceNow/BrowserGym"
+        )
         output = Path(out_root)
         output_roots.append(output)
         output.mkdir(parents=True)
         if len(output_roots) == 1:
             (output / "partial-object").write_bytes(b"partial")
             raise OSError("transient storage interruption")
-        (output / "harbor-dataset-manifest.v1.json").write_text("{}")
-        return SimpleNamespace(
-            manifest_digest="sha256:" + "a" * 64,
-            manifest=SimpleNamespace(tasks=[], conversion_failures=[]),
-            entries={},
-            metrics=SimpleNamespace(
-                logical_bytes=0,
-                unique_bytes=0,
-                dedup_ratio=1.0,
-                walk_seconds=0.0,
-            ),
-        )
+        return _curated_fixture(output)
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.curate_dataset", fail_then_succeed
     )
-    request = DatasetWorkflowInput(run_id="run-id", definition_id="definition-id")
+    request = _workflow_input(run_id="run-id", definition_id="definition-id")
 
     with pytest.raises(OSError, match="transient storage interruption"):
         await activities.curate(request)
@@ -309,11 +1062,69 @@ async def test_curate_retries_after_a_transient_partial_attempt(
 
     result = await activities.curate(request)
 
-    assert result.task_total == 0
+    assert result.task_total == 1
     assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    assert final_root.joinpath("admission-report.v1.json").is_file()
     assert len(set(output_roots)) == 1
     assert output_roots[0] != final_root
     assert updates[-1]["stage"] == "curate"
+
+
+async def test_curate_cleans_up_an_interrupted_report_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    final_root = tmp_path / "envelopes" / "run-id"
+    attempt_root = final_root.with_name(".run-id.curating")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        del run_id, values
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    real_write = os.write
+    writes = 0
+
+    def interrupted_write(fd: int, data: bytes) -> int:
+        nonlocal writes
+        writes += 1
+        if writes == 1:
+            return real_write(fd, data[: len(data) // 2])
+        raise OSError("interrupted report write")
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.os.write", interrupted_write
+    )
+
+    with pytest.raises(OSError, match="interrupted report write"):
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert not attempt_root.exists()
+    assert not final_root.exists()
 
 
 async def test_publish_refuses_a_run_without_a_curated_manifest() -> None:
@@ -324,3 +1135,79 @@ async def test_publish_refuses_a_run_without_a_curated_manifest() -> None:
         await activities._publish_once(context)  # type: ignore[arg-type]
 
     assert caught.value.type == "pipeline_manifest_missing"
+
+
+@pytest.mark.parametrize(
+    ("report_variant", "expected_code"),
+    [
+        ("missing", "admission_receipt:digest_mismatch"),
+        ("invalid-json", "admission_receipt:digest_mismatch"),
+        ("wrong-digest", "admission_receipt:digest_mismatch"),
+        ("mutated-evidence", "execution_evidence:nop_incomplete"),
+    ],
+)
+@pytest.mark.parametrize("activity_name", ["publish", "replay"])
+async def test_publish_and_replay_revalidate_retained_admission_before_import(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    report_variant: str,
+    expected_code: str,
+    activity_name: str,
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    authoritative = validate_dataset_admission(
+        catalog_root,
+        definition,
+        mode="full",
+        limits=ImportLimits(),
+    )
+    envelope = tmp_path / "envelope"
+    envelope.mkdir()
+    if report_variant == "invalid-json":
+        report_bytes = b"{"
+    elif report_variant == "wrong-digest":
+        document = json.loads(authoritative.report_bytes)
+        document["receipt_digest"] = "sha256:" + "0" * 64
+        report_bytes = (
+            json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+        )
+    elif report_variant == "missing":
+        report_bytes = None
+    else:
+        report_bytes = authoritative.report_bytes
+        evidence = catalog_root / "enterpriseops/evidence/nop.json"
+        evidence.write_bytes(evidence.read_bytes() + b" ")
+    if report_bytes is not None:
+        (envelope / "admission-report.v1.json").write_bytes(report_bytes)
+    context = SimpleNamespace(
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        envelope_root=envelope,
+        run=SimpleNamespace(
+            manifest_digest="sha256:" + "a" * 64,
+            publication_dataset_id=None,
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        del run_id, values
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+
+    with pytest.raises(ApplicationError) as caught:
+        await getattr(activities, activity_name)(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+
+    assert caught.value.type == expected_code
+    assert caught.value.message == expected_code
+    assert caught.value.non_retryable is True

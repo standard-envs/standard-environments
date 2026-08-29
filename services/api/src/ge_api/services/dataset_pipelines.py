@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Literal, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -18,11 +19,13 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
 )
 from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
-from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
+from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blocker
+from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+_RUNNABLE_READINESS = frozenset({"runnable", "benchmark-faithful"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +35,13 @@ class CatalogSyncReport:
 
 
 class DatasetWorkflowClient(Protocol):
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str: ...
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str: ...
 
     async def cancel(self, *, workflow_id: str) -> None: ...
 
@@ -72,6 +81,22 @@ def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
     )
 
 
+def _definition_contract(
+    definition: DatasetPipelineDefinition,
+) -> PipelineContract:
+    values = {name: getattr(definition, name) for name in PipelineContract.model_fields}
+    for name in (
+        "dataset_root",
+        "tasks_path",
+        "manifest_path",
+        "task_index_path",
+        "admission_path",
+    ):
+        value = values[name]
+        values[name] = None if value is None else PurePosixPath(str(value))
+    return PipelineContract.model_validate(values)
+
+
 async def replace_catalog_snapshot(
     session: AsyncSession, snapshot: ParsedCatalogSnapshot
 ) -> CatalogSyncReport:
@@ -86,6 +111,7 @@ async def replace_catalog_snapshot(
             "dataset_root": contract.dataset_root.as_posix(),
             "tasks_path": contract.tasks_path.as_posix(),
             "manifest_path": contract.manifest_path.as_posix(),
+            "task_index_path": contract.task_index_path.as_posix(),
             "source_id": contract.source_id,
             "source_revision": contract.source_revision,
             "family": contract.family,
@@ -94,6 +120,13 @@ async def replace_catalog_snapshot(
             "adapter_name": contract.adapter_name,
             "adapter_version": contract.adapter_version,
             "mapping_digest": contract.mapping_digest,
+            "admission_path": (
+                None
+                if contract.admission_path is None
+                else contract.admission_path.as_posix()
+            ),
+            "admission_digest": contract.admission_digest,
+            "admission_decision": contract.admission_decision,
             "catalog_commit": None,
             "catalog_digest": snapshot.catalog_digest,
             "plugin_commit": None,
@@ -217,10 +250,18 @@ async def start_run(
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
     reasons = list(definition.blocked_reasons)
-    if definition.readiness == "blocked":
-        reasons.insert(0, "catalog_readiness:blocked")
+    if definition.admission_path is None or definition.admission_digest is None:
+        reasons.append("admission_receipt:missing")
+    elif definition.admission_decision != "pass":
+        reasons.append("admission_receipt:identity_mismatch")
+    if definition.readiness not in _RUNNABLE_READINESS:
+        blocker = readiness_blocker(definition.readiness)
+        if blocker is not None:
+            reasons.insert(0, blocker)
     if reasons:
         raise PipelineBlocked(list(dict.fromkeys(reasons)))
+
+    definition_snapshot = _definition_contract(definition)
 
     source_kind: Literal["git_commit", "opaque"] = (
         "git_commit" if _GIT_COMMIT.fullmatch(definition.source_revision) else "opaque"
@@ -252,7 +293,9 @@ async def start_run(
     await session.commit()
     try:
         started_workflow_id = await workflow.start(
-            run_id=run.run_id, definition_id=definition.definition_id
+            run_id=run.run_id,
+            definition_id=definition.definition_id,
+            definition=definition_snapshot,
         )
         if started_workflow_id != workflow_id:
             await workflow.cancel(workflow_id=started_workflow_id)

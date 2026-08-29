@@ -924,6 +924,7 @@ class DatasetPipelineDefinitionRead(ORMModel):
     definition_id: UUID
     catalog_dataset_id: str
     manifest_path: str
+    task_index_path: str
     source_id: str
     source_revision: str
     family: str
@@ -932,6 +933,9 @@ class DatasetPipelineDefinitionRead(ORMModel):
     adapter_name: str
     adapter_version: str
     mapping_digest: str
+    admission_path: str | None
+    admission_digest: str | None
+    admission_decision: Literal["pass", "blocked"] | None
     catalog_digest: str
     blocked_reasons: list[str]
     active: bool

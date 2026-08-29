@@ -13,6 +13,7 @@ dependencies = [
     "sqlalchemy[asyncio]==2.0.52",
     "asyncpg==0.31.0",
     "alembic==1.19.1",
+    "duckdb==1.5.5",
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",
     "python-multipart==0.0.32",

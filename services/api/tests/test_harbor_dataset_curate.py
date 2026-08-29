@@ -207,6 +207,32 @@ def test_curator_reads_only_explicit_dataset_taxonomy_from_readme(
     ).read_text() == original_instruction
 
 
+def test_curator_projects_approved_product_metadata_and_null_waivers(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text(
+        "## Domain: Unapproved domain\n| Category | Unapproved category |\n"
+    )
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        product_metadata={
+            "title": "Approved title",
+            "summary": "Approved summary.",
+            "domain": None,
+            "category": "Approved category",
+        },
+    )
+
+    assert envelope.manifest.dataset.title == "Approved title"
+    assert envelope.manifest.dataset.description == "Approved summary."
+    assert envelope.manifest.dataset.domain is None
+    assert envelope.manifest.dataset.category == "Approved category"
+
+
 def test_curator_records_resolved_source_publication_metadata(tmp_path: Path) -> None:
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")

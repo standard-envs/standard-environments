@@ -21,7 +21,8 @@ from pydantic import (
     model_validator,
 )
 
-Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
+from ge_core.models.common import Digest
+
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 CATALOG_ADAPTER_NAME = "catalog-adoption"
 CATALOG_ADAPTER_VERSION = "1"
@@ -37,12 +38,15 @@ class SourceIdentity(_ClosedModel):
 
 
 def _relative_catalog_path(value: PurePosixPath) -> PurePosixPath:
+    raw = value.as_posix()
     if (
         value.is_absolute()
         or not value.parts
         or any(part == ".." for part in value.parts)
+        or "\\" in raw
+        or (len(raw) >= 2 and raw[0].isalpha() and raw[1] == ":")
     ):
-        raise ValueError("catalog paths must be nonempty relative paths without '..'")
+        raise ValueError("catalog paths must be relative POSIX paths without '..'")
     return value
 
 
@@ -80,6 +84,7 @@ class DatasetPipelineDefinition(_ClosedModel):
     dataset_root: PurePosixPath
     tasks_path: PurePosixPath
     manifest_path: PurePosixPath
+    task_index_path: PurePosixPath
     source_id: NonEmpty
     source_revision: NonEmpty
     family: NonEmpty
@@ -88,11 +93,21 @@ class DatasetPipelineDefinition(_ClosedModel):
     adapter_name: NonEmpty
     adapter_version: NonEmpty
     mapping_digest: Digest
+    admission_path: PurePosixPath | None = None
+    admission_digest: Digest | None = None
+    admission_decision: Literal["pass", "blocked"] | None = None
 
-    @field_validator("dataset_root", "tasks_path", "manifest_path")
+    @field_validator("dataset_root", "tasks_path", "manifest_path", "task_index_path")
     @classmethod
     def relative_paths_only(cls, value: PurePosixPath) -> PurePosixPath:
         return _relative_catalog_path(value)
+
+    @field_validator("admission_path")
+    @classmethod
+    def relative_admission_path_only(
+        cls, value: PurePosixPath | None
+    ) -> PurePosixPath | None:
+        return None if value is None else _relative_catalog_path(value)
 
     @field_validator("task_count")
     @classmethod
@@ -104,6 +119,19 @@ class DatasetPipelineDefinition(_ClosedModel):
     @model_validator(mode="after")
     def coherent_layout(self) -> DatasetPipelineDefinition:
         _validate_layout(self.dataset_root, self.tasks_path, self.manifest_path)
+        if not self.task_index_path.is_relative_to(self.dataset_root):
+            raise ValueError("task_index_path must be below dataset_root")
+        admission_reference = (self.admission_path, self.admission_digest)
+        if any(value is not None for value in admission_reference) and not all(
+            value is not None for value in admission_reference
+        ):
+            raise ValueError(
+                "admission identity fields must all be present or all be absent"
+            )
+        if self.admission_decision is not None and self.admission_path is None:
+            raise ValueError(
+                "admission identity fields must all be present or all be absent"
+            )
         return self
 
     @property
