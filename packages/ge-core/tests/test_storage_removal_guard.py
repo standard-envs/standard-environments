@@ -1,9 +1,24 @@
 from __future__ import annotations
 
 import re
+import subprocess
+from fnmatch import fnmatch
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+UNOWNED_DIRS = {
+    ".agents",
+    ".backup",
+    ".ge-data",
+    ".git",
+    ".notes",
+    ".pytest_cache",
+    ".venv",
+    ".worktrees",
+    "__pycache__",
+    "docs",
+    "node_modules",
+}
 
 FORBIDDEN = re.compile(
     r"\bS3ObjectStorage\b"
@@ -16,29 +31,14 @@ FORBIDDEN = re.compile(
 
 
 def _owned_surfaces() -> list[Path]:
-    roots = [
-        REPO_ROOT / "packages",
-        REPO_ROOT / "services",
-        REPO_ROOT / "cli" / "src",
-        REPO_ROOT / "cli" / "tests",
-    ]
-    files: set[Path] = set()
-    for root in roots:
-        if not root.exists():
-            continue
-        for path in root.rglob("*"):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(REPO_ROOT)
-            if "src" in relative.parts or "tests" in relative.parts:
-                files.add(path)
-
-    files.update(REPO_ROOT.glob("pyproject.toml"))
-    files.update(REPO_ROOT.glob("uv.lock"))
-    files.update(REPO_ROOT.glob("packages/*/pyproject.toml"))
-    files.update(REPO_ROOT.glob("services/*/pyproject.toml"))
-    files.update(REPO_ROOT.glob("cli/pyproject.toml"))
-    for pattern in (
+    result = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    root_patterns = (
         "compose*.yml",
         "compose*.yaml",
         "docker-compose*.yml",
@@ -46,14 +46,23 @@ def _owned_surfaces() -> list[Path]:
         "Dockerfile*",
         ".env*",
         "Makefile",
-    ):
-        files.update(
-            path
-            for path in REPO_ROOT.rglob(pattern)
-            if not {".git", "docs", ".notes"}.intersection(
-                path.relative_to(REPO_ROOT).parts
-            )
+    )
+    files: set[Path] = set()
+    for relative_text in result.stdout.splitlines():
+        relative = Path(relative_text)
+        if UNOWNED_DIRS.intersection(relative.parts):
+            continue
+        in_code_surface = relative.parts[:1] in (("packages",), ("services",)) or (
+            relative.parts[:2] in (("cli", "src"), ("cli", "tests"))
         )
+        is_project_file = relative.name in {"pyproject.toml", "uv.lock"}
+        is_root_surface = any(
+            fnmatch(relative.name, pattern) for pattern in root_patterns
+        )
+        if in_code_surface or is_project_file or is_root_surface:
+            path = REPO_ROOT / relative
+            if path.is_file():
+                files.add(path)
     files.discard(Path(__file__).resolve())
     return sorted(files)
 
@@ -63,7 +72,7 @@ def test_s3_minio_and_boto_surfaces_are_fully_removed() -> None:
     scanned = _owned_surfaces()
     assert scanned
     assert all(
-        not {".git", "docs", ".notes"}.intersection(path.relative_to(REPO_ROOT).parts)
+        not UNOWNED_DIRS.intersection(path.relative_to(REPO_ROOT).parts)
         for path in scanned
     )
 

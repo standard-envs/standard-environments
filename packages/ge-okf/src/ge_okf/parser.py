@@ -1,0 +1,279 @@
+"""OKF Frontmatter and Markdown AST Parser."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import unicodedata
+from pathlib import Path
+
+import yaml
+from markdown_it import MarkdownIt
+from pydantic import ValidationError
+
+from ge_okf.models import (
+    InlineLink,
+    MarkdownHeading,
+    OKFDocument,
+    OKFFrontmatter,
+)
+
+
+class ParserError(Exception):
+    """Exception raised during document parsing."""
+
+    def __init__(
+        self, message: str, line: int | None = None, file_path: str = ""
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.line = line
+        self.file_path = file_path
+
+
+def slugify_heading(text: str) -> str:
+    """Generate a normalized GitHub-compatible heading anchor."""
+    text = text.strip().lower()
+    text = re.sub(r"!\[(.*?)\]\(.*?\)", r"\1", text)
+    text = re.sub(r"\[(.*?)\]\(.*?\)", r"\1", text)
+    text = re.sub(r"\[(.*?)\]\[.*?\]", r"\1", text)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^\w\s-]", "", text)
+    text = re.sub(r"[\s_]+", "-", text)
+    text = re.sub(r"-+", "-", text)
+    return text.strip("-")
+
+
+def extract_frontmatter_raw(content: str) -> tuple[str, str, int]:
+    """Split raw markdown into (raw_frontmatter, body, frontmatter_line_count).
+
+    Raises ParserError if frontmatter delimiter is missing or unclosed.
+    """
+    # Strip UTF-8 BOM if present
+    if content.startswith("\ufeff"):
+        content = content[1:]
+
+    lines = content.splitlines(keepends=True)
+    if not lines or not lines[0].strip().startswith("---"):
+        raise ParserError(
+            "File does not start with frontmatter delimiter '---'", line=1
+        )
+
+    closing_index = -1
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            closing_index = i
+            break
+
+    if closing_index == -1:
+        raise ParserError("Unclosed frontmatter delimiter '---'", line=1)
+
+    raw_frontmatter = "".join(lines[1:closing_index])
+    body = "".join(lines[closing_index + 1 :])
+    frontmatter_line_count = closing_index + 1
+
+    return raw_frontmatter, body, frontmatter_line_count
+
+
+def parse_markdown_ast(
+    body: str, frontmatter_line_count: int = 0
+) -> tuple[list[MarkdownHeading], list[InlineLink]]:
+    """Parse markdown body using markdown-it-py to extract headings and links."""
+    md = MarkdownIt()
+    tokens = md.parse(body)
+
+    headings: list[MarkdownHeading] = []
+    inline_links: list[InlineLink] = []
+
+    for i, token in enumerate(tokens):
+        # Extract headings
+        if token.type == "heading_open":
+            level = (
+                int(token.tag[1:])
+                if len(token.tag) > 1 and token.tag[1:].isdigit()
+                else 1
+            )
+            heading_text = ""
+            if i + 1 < len(tokens) and tokens[i + 1].type == "inline":
+                heading_text = tokens[i + 1].content.strip()
+
+            line_no = (token.map[0] + frontmatter_line_count + 1) if token.map else 1
+            slug = slugify_heading(heading_text)
+            headings.append(
+                MarkdownHeading(
+                    level=level,
+                    text=heading_text,
+                    slug=slug,
+                    line=line_no,
+                )
+            )
+
+        # Extract inline links
+        if token.type == "inline" and token.children:
+            block_line_offset = (
+                (token.map[0] + frontmatter_line_count + 1) if token.map else 1
+            )
+            j = 0
+            while j < len(token.children):
+                child = token.children[j]
+                if child.type == "link_open":
+                    href = str(child.attrs.get("href", "")) if child.attrs else ""
+                    link_text = ""
+                    k = j + 1
+                    while (
+                        k < len(token.children)
+                        and token.children[k].type != "link_close"
+                    ):
+                        if token.children[k].content:
+                            link_text += token.children[k].content
+                        k += 1
+
+                    is_external = href.startswith(
+                        ("http://", "https://", "mailto:", "ftp://")
+                    )
+                    target_path: str | None = None
+                    target_anchor: str | None = None
+
+                    if not is_external:
+                        if "#" in href:
+                            parts = href.split("#", 1)
+                            target_path = parts[0] if parts[0] else None
+                            target_anchor = parts[1] if parts[1] else None
+                        else:
+                            target_path = href
+                            target_anchor = None
+
+                    inline_links.append(
+                        InlineLink(
+                            text=link_text.strip(),
+                            raw_target=href,
+                            target_path=target_path,
+                            target_anchor=target_anchor,
+                            is_external=is_external,
+                            line=block_line_offset,
+                        )
+                    )
+                    j = k
+                j += 1
+
+    return headings, inline_links
+
+
+def parse_okf_file(
+    file_path: str | Path,
+    repo_root: str | Path | None = None,
+) -> OKFDocument:
+    """Parse a single OKF markdown file into an OKFDocument instance."""
+    path_obj = Path(file_path).resolve()
+    if not path_obj.is_file():
+        raise FileNotFoundError(f"OKF file not found: {file_path}")
+
+    raw_bytes = path_obj.read_bytes()
+    sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
+
+    try:
+        content = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ParserError(
+            f"File is not valid UTF-8: {exc}", line=1, file_path=str(path_obj)
+        ) from exc
+
+    line_count = len(content.splitlines())
+
+    root_path = Path(repo_root).resolve() if repo_root else Path.cwd().resolve()
+    try:
+        rel_path = path_obj.relative_to(root_path).as_posix()
+    except ValueError:
+        rel_path = path_obj.as_posix()
+
+    raw_fm, body, fm_lines = extract_frontmatter_raw(content)
+
+    try:
+        fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
+    except (yaml.YAMLError, ValueError) as e:
+        line = getattr(e, "problem_mark", None)
+        line_no = line.line + 2 if line else 1
+        msg = getattr(e, "problem", str(e))
+        raise ParserError(
+            f"YAML Syntax Error: {msg}", line=line_no, file_path=rel_path
+        ) from e
+
+    if not isinstance(fm_data, dict):
+        raise ParserError(
+            "Frontmatter must be a YAML mapping/dictionary",
+            line=1,
+            file_path=rel_path,
+        )
+
+    try:
+        frontmatter = OKFFrontmatter(**fm_data)
+    except ValidationError as exc:
+        raise ParserError(
+            f"Frontmatter schema validation failed: {exc}",
+            line=2,
+            file_path=rel_path,
+        ) from exc
+    headings, inline_links = parse_markdown_ast(body, frontmatter_line_count=fm_lines)
+
+    return OKFDocument(
+        path=path_obj,
+        relative_path=rel_path,
+        frontmatter=frontmatter,
+        body=body,
+        raw_frontmatter=raw_fm,
+        headings=headings,
+        inline_links=inline_links,
+        line_count=line_count,
+        frontmatter_line_count=fm_lines,
+        sha256=sha256_hex,
+    )
+
+
+def parse_okf_directory(
+    directory: str | Path,
+    repo_root: str | Path | None = None,
+    recursive: bool = True,
+) -> list[OKFDocument]:
+    """Parse all .md files in directory into OKFDocument instances."""
+    dir_path = Path(directory).resolve()
+    if not dir_path.is_dir():
+        return []
+
+    pattern = "**/*.md" if recursive else "*.md"
+    documents: list[OKFDocument] = []
+    for md_file in sorted(dir_path.glob(pattern)):
+        if md_file.name.lower() in {
+            "graph_report.md",
+            "freshness_report.md",
+            "validation_report.md",
+        }:
+            continue
+        try:
+            doc = parse_okf_file(md_file, repo_root=repo_root)
+            documents.append(doc)
+        except (OSError, ParserError, ValidationError) as exc:
+            raise ParserError(
+                f"Failed to parse '{md_file.as_posix()}': {exc}",
+                file_path=md_file.as_posix(),
+            ) from exc
+
+    return documents
+
+
+class OKFParser:
+    """High-level OKF Parser utility class."""
+
+    def __init__(self, workspace_root: str | Path = ".") -> None:
+        self.workspace_root = Path(workspace_root).resolve()
+
+    def parse_file(self, file_path: str | Path) -> OKFDocument:
+        """Parse a single OKF document."""
+        return parse_okf_file(file_path, repo_root=self.workspace_root)
+
+    def parse_directory(
+        self, directory: str | Path, recursive: bool = True
+    ) -> list[OKFDocument]:
+        """Parse all OKF documents in a directory."""
+        return parse_okf_directory(
+            directory, repo_root=self.workspace_root, recursive=recursive
+        )

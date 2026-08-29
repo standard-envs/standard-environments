@@ -1,0 +1,84 @@
+---
+type: schema
+title: "Schema: Graphify Structural Knowledge Graph Specification"
+description: "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML)."
+resource: "packages/ge-okf/src/ge_okf/graph.py"
+tags:
+  - schema
+  - graphify
+  - knowledge-graph
+  - graphml
+  - jsonl
+  - network-analysis
+timestamp: "2026-08-29T12:00:00Z"
+status: stable
+sources:
+  - "packages/ge-okf/src/ge_okf/models.py"
+  - "packages/ge-okf/src/ge_okf/graph.py"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-08-29T12:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-08-29"
+related:
+  - "okf/schemas/okf-frontmatter-v02.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Schema: Graphify Structural Knowledge Graph Specification
+
+## Data Models for Graphify Structural Knowledge Graph
+
+The `ge-okf` graph extraction engine converts parsed OKF documents and relational edges into a rich topological graph. The core entities are defined in `packages/ge-okf/src/ge_okf/models.py`:
+
+```python
+class GraphNode(BaseModel):
+    """Node representing an OKF concept, source file, or external reference."""
+
+    id: str = Field(
+        ..., description="Unique URI identifier (e.g. 'concept:okf/architectures/...')"
+    )
+    label: str = Field(..., description="Display title")
+    file_type: NodeType = Field(
+        ..., description="okf_concept | okf_index | source_code | legacy_doc"
+    )
+    domain: OKFConceptType | None = Field(
+        None, description="architecture | adr | runbook | etc."
+    )
+    source_file: str = Field(..., description="Relative filesystem path")
+    tags: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class GraphEdge(BaseModel):
+    """Directional or associative relationship between two nodes."""
+
+    source: str = Field(..., description="Source node ID")
+    target: str = Field(..., description="Target node ID")
+    relation: RelationType = Field(
+        ..., description="depends_on | implements | related_to | etc."
+    )
+    confidence: ConfidenceLevel = Field(
+        ConfidenceLevel.EXTRACTED, description="EXTRACTED | INFERRED"
+    )
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeGraph(BaseModel):
+    """Complete in-memory knowledge graph representation."""
+
+    nodes: list[GraphNode] = Field(default_factory=list)
+    edges: list[GraphEdge] = Field(default_factory=list)
+```
+
+## Export Formats
+
+The `ge-okf graph` command exports knowledge graphs across multiple formats:
+
+1. **JSON (`graph.json`)**: Full nested representation containing nodes, edges, graph metrics, and degree centralities.
+2. **JSONL (`graph.jsonl`)**: Line-delimited stream of node and edge records suitable for high-throughput pipeline ingestion.
+3. **GraphML (`graph.graphml`)**: Standard XML-based graph format compatible with Gephi, Cytoscape, and NetworkX.
+4. **Markdown Report (`GRAPH_REPORT.md`)**: Human-readable graph summary detailing node counts, domain distributions, degree centralities, and topological connectivity.

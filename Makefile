@@ -4,7 +4,7 @@
 #
 # `check` is the full Python + web unit gate. The pre-push hook selects focused
 # test targets from the pushed diff; cross-cutting changes fall back to `check`.
-.PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+.PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test
 
@@ -75,6 +75,12 @@ test-criteria:
 test-adapter-apex:
 	uv run pytest packages/ge-adapter-apex -q -n auto --dist loadfile -m "not docker and not apex"
 
+test-okf:
+	uv run pytest packages/ge-okf -q -m "not live"
+
+test-okf-live:
+	uv run pytest packages/ge-okf/tests/test_e2e_suite.py -q -m live
+
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
 # viewer's derived state. jsdom, no server, no database.
@@ -127,7 +133,7 @@ lint-py:
 	uv run ruff format --check .
 
 type-py:
-	uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src services/api/src services/orchestrator/src services/worker/src cli/src
+	uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src packages/ge-okf/src services/api/src services/orchestrator/src services/worker/src cli/src
 
 lint-web: web/node_modules
 	cd web && pnpm type-check

@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/runbooks/beast-wheel-validation.md
+---
+
+> **OKF summary:** [`okf/runbooks/beast-wheel-validation.md`](../okf/runbooks/beast-wheel-validation.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # Beast RewardKit wheel validation
 
 Use the repository validator before accepting a Beast-built `harbor-rewardkit`

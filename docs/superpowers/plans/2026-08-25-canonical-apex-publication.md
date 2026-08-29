@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/datasets/apex-adapter.md
+---
+
+> **OKF summary:** [`okf/datasets/apex-adapter.md`](../../../okf/datasets/apex-adapter.md)
+> This legacy document remains the complete reference until migration is verified.
+
 > **Superseded in part (2026-08-25, principal ruling):** the per-app curation layer described below — `curation/apex-agents.curation.toml`, `CuratedApp`, the `app_*` gates, `AppRecord` emission, and the CLI's exit code 3 — was removed. Harbor's own `dataset.toml` and `task.toml` are the only descriptors honoured; MCP servers travel as bytes inside the task trees. The rest of the plan stands.
 
 # Deterministic Sample and Full APEX Publication Implementation Plan

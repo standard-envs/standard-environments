@@ -1,0 +1,728 @@
+"""OKF Schema and Cross-Reference Link Integrity Validator."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from ge_okf.models import (
+    OKFDocument,
+    OKFFrontmatter,
+    ValidationErrorItem,
+    ValidationReport,
+    ValidationSeverity,
+)
+from ge_okf.parser import (
+    ParserError,
+    extract_frontmatter_raw,
+    parse_markdown_ast,
+)
+
+
+def find_repo_root(path: str | Path | None = None) -> Path:
+    """Find repository root by walking upwards looking for .git or pyproject.toml."""
+    if path:
+        p = Path(path).resolve()
+        if p.is_file():
+            p = p.parent
+        curr = p
+        while curr != curr.parent:
+            if (curr / ".git").exists() or (curr / "pyproject.toml").exists():
+                return curr
+            if curr.name == "okf":
+                return curr.parent
+            curr = curr.parent
+        if p.name == "okf":
+            return p.parent
+        return p
+    return Path.cwd().resolve()
+
+
+class OKFValidator:
+    """Validator for OKF v0.2 schemas, cross-references, and graph integrity."""
+
+    def __init__(
+        self,
+        repo_root: str | Path | None = None,
+        strict: bool = False,
+        check_sources: bool = True,
+        check_anchors: bool = True,
+    ) -> None:
+        self.repo_root = Path(repo_root).resolve() if repo_root else None
+        self.strict = strict
+        self.check_sources = check_sources
+        self.check_anchors = check_anchors
+        self.documents: dict[str, OKFDocument] = {}
+        self.doc_headings: dict[str, set[str]] = {}
+
+    def _ensure_repo_root(self, target_path: Path) -> Path:
+        if self.repo_root is None:
+            self.repo_root = find_repo_root(target_path)
+        return self.repo_root
+
+    def validate_file_schema(
+        self, file_path: str | Path
+    ) -> tuple[OKFDocument | None, list[ValidationErrorItem]]:
+        """Validate single file against VAL-S01 through VAL-S09 rules."""
+        path_obj = Path(file_path).resolve()
+        root = self._ensure_repo_root(path_obj)
+        try:
+            rel_path = path_obj.relative_to(root).as_posix()
+        except ValueError:
+            rel_path = path_obj.as_posix()
+
+        errors: list[ValidationErrorItem] = []
+
+        if not path_obj.is_file():
+            errors.append(
+                ValidationErrorItem(
+                    rule_id="VAL-S01",
+                    message=f"File does not exist: {file_path}",
+                    file_path=rel_path,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+            return None, errors
+
+        try:
+            content = path_obj.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            errors.append(
+                ValidationErrorItem(
+                    rule_id="VAL-S01",
+                    message=f"File is not valid UTF-8: {e}",
+                    file_path=rel_path,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+            return None, errors
+
+        # VAL-S01: Frontmatter extraction
+        try:
+            raw_fm, body, fm_lines = extract_frontmatter_raw(content)
+        except ParserError as e:
+            errors.append(
+                ValidationErrorItem(
+                    rule_id="VAL-S01",
+                    message=e.message,
+                    file_path=rel_path,
+                    line=e.line or 1,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+            return None, errors
+
+        # VAL-S01: YAML Syntax
+        try:
+            fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
+        except (yaml.YAMLError, ValueError) as e:
+            line = getattr(e, "problem_mark", None)
+            line_no = line.line + 2 if line else 1
+            msg = getattr(e, "problem", str(e))
+            errors.append(
+                ValidationErrorItem(
+                    rule_id="VAL-S01",
+                    message=f"YAML syntax/parsing error: {msg}",
+                    file_path=rel_path,
+                    line=line_no,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+            return None, errors
+
+        if not isinstance(fm_data, dict):
+            errors.append(
+                ValidationErrorItem(
+                    rule_id="VAL-S01",
+                    message="Frontmatter must be a YAML dictionary/mapping",
+                    file_path=rel_path,
+                    line=1,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+            return None, errors
+
+        try:
+            frontmatter = OKFFrontmatter(**fm_data)
+        except ValidationError as exc:
+            rule_by_field = {
+                "type": "VAL-S02",
+                "title": "VAL-S03",
+                "description": "VAL-S04",
+                "timestamp": "VAL-S05",
+                "stale_after": "VAL-S06",
+                "status": "VAL-S07",
+                "tags": "VAL-S08",
+                "sources": "VAL-S08",
+                "related": "VAL-S08",
+                "depends_on": "VAL-S08",
+                "implements": "VAL-S08",
+                "supersedes": "VAL-S08",
+                "links": "VAL-S08",
+            }
+            for issue in exc.errors(include_url=False):
+                field = str(issue["loc"][0]) if issue["loc"] else "frontmatter"
+                errors.append(
+                    ValidationErrorItem(
+                        rule_id=rule_by_field.get(field, "VAL-S01"),
+                        message=f"Field '{field}': {issue['msg']}",
+                        file_path=rel_path,
+                        line=2,
+                        severity=ValidationSeverity.ERROR,
+                    )
+                )
+            return None, errors
+
+        headings, inline_links = parse_markdown_ast(
+            body, frontmatter_line_count=fm_lines
+        )
+
+        # VAL-S09: H1 Heading Alignment
+        h1_headings = [h for h in headings if h.level == 1]
+        if h1_headings:
+            first_h1 = h1_headings[0].text.strip()
+            if first_h1.lower() != frontmatter.title.strip().lower():
+                errors.append(
+                    ValidationErrorItem(
+                        rule_id="VAL-S09",
+                        message=(
+                            f"H1 heading '{first_h1}' does not match "
+                            f"frontmatter title '{frontmatter.title}'"
+                        ),
+                        file_path=rel_path,
+                        line=h1_headings[0].line,
+                        severity=ValidationSeverity.WARNING,
+                    )
+                )
+
+        doc = OKFDocument(
+            path=path_obj,
+            relative_path=rel_path,
+            frontmatter=frontmatter,
+            body=body,
+            raw_frontmatter=raw_fm,
+            headings=headings,
+            inline_links=inline_links,
+            line_count=len(content.splitlines()),
+            frontmatter_line_count=fm_lines,
+        )
+
+        return doc, errors
+
+    def _resolve_target_path(
+        self, source_doc: OKFDocument, target_ref: str
+    ) -> Path | None:
+        """Resolve a referenced path relative to repo root or doc directory."""
+        clean_ref = target_ref.split("#")[0].strip()
+        if not clean_ref:
+            return None
+
+        root = self._ensure_repo_root(source_doc.path)
+
+        # Disallow absolute paths outside root
+        if clean_ref.startswith("/"):
+            p = Path(os.path.normpath(root / clean_ref.lstrip("/")))
+            if p.exists() and p.is_relative_to(root):
+                return p
+            return None
+
+        # 1. Check relative to repo root
+        p1 = Path(os.path.normpath(root / clean_ref))
+        if p1.exists() and p1.is_relative_to(root):
+            return p1
+
+        # 2. Check relative to source document directory
+        p2 = Path(os.path.normpath(source_doc.path.parent / clean_ref))
+        if p2.exists() and p2.is_relative_to(root):
+            return p2
+
+        return None
+
+    def validate_link_integrity(
+        self,
+        documents: dict[str, OKFDocument],
+        legacy_dirs: list[str | Path] | None = None,
+    ) -> list[ValidationErrorItem]:
+        """Validate LNK-001 through LNK-006 rules across all loaded documents."""
+        errors: list[ValidationErrorItem] = []
+        root = self.repo_root or Path.cwd().resolve()
+
+        doc_headings = {
+            rel: {h.slug for h in doc.headings} for rel, doc in documents.items()
+        }
+
+        adj_graph: dict[str, set[str]] = {rel: set() for rel in documents}
+        dependency_graph: dict[str, set[str]] = {rel: set() for rel in documents}
+
+        for rel_path, doc in documents.items():
+            fm = doc.frontmatter
+
+            # LNK-001: Frontmatter Target Exists
+            rel_fields = [
+                ("related", fm.related),
+                ("depends_on", fm.depends_on),
+                ("implements", fm.implements),
+                ("supersedes", fm.supersedes),
+            ]
+            if self.check_sources:
+                rel_fields.append(("sources", fm.sources))
+            if fm.superseded_by:
+                rel_fields.append(("superseded_by", [fm.superseded_by]))
+
+            for field_name, targets in rel_fields:
+                for target in targets:
+                    if target.startswith(("http://", "https://", "mailto:")):
+                        continue
+                    resolved = self._resolve_target_path(doc, target)
+                    if not resolved:
+                        errors.append(
+                            ValidationErrorItem(
+                                rule_id="LNK-001",
+                                message=(
+                                    f"Referenced target does not exist: "
+                                    f"'{target}' (field: '{field_name}')"
+                                ),
+                                file_path=rel_path,
+                                severity=ValidationSeverity.ERROR,
+                            )
+                        )
+                    else:
+                        t_rel = resolved.relative_to(root).as_posix()
+                        adj_graph[rel_path].add(t_rel)
+                        if field_name in ("depends_on", "supersedes"):
+                            dependency_graph[rel_path].add(t_rel)
+
+            # LNK-002 & LNK-003: Inline Markdown Links and Anchors
+            for link in doc.inline_links:
+                if link.is_external:
+                    continue
+
+                if link.target_path:
+                    resolved = self._resolve_target_path(doc, link.target_path)
+                    if not resolved:
+                        errors.append(
+                            ValidationErrorItem(
+                                rule_id="LNK-002",
+                                message=(
+                                    f"Inline link target does not exist: "
+                                    f"'{link.target_path}'"
+                                ),
+                                file_path=rel_path,
+                                line=link.line,
+                                severity=ValidationSeverity.ERROR,
+                            )
+                        )
+                        continue
+
+                    t_rel = resolved.relative_to(root).as_posix()
+                    adj_graph[rel_path].add(t_rel)
+
+                    if self.check_anchors and link.target_anchor:
+                        target_slugs = doc_headings.get(t_rel, set())
+                        if not target_slugs and resolved.is_file():
+                            try:
+                                target_content = resolved.read_text(encoding="utf-8")
+                            except (OSError, UnicodeDecodeError) as exc:
+                                errors.append(
+                                    ValidationErrorItem(
+                                        rule_id="LNK-003",
+                                        message=f"Cannot inspect target anchors: {exc}",
+                                        file_path=rel_path,
+                                        line=link.line,
+                                        severity=ValidationSeverity.ERROR,
+                                    )
+                                )
+                                continue
+                            try:
+                                _, target_body, t_fm_lines = extract_frontmatter_raw(
+                                    target_content
+                                )
+                            except ParserError:
+                                target_body = target_content
+                                t_fm_lines = 0
+                            t_headings, _ = parse_markdown_ast(target_body, t_fm_lines)
+                            target_slugs = {h.slug for h in t_headings}
+                            doc_headings[t_rel] = target_slugs
+
+                        if target_slugs and link.target_anchor not in target_slugs:
+                            errors.append(
+                                ValidationErrorItem(
+                                    rule_id="LNK-003",
+                                    message=(
+                                        f"Anchor '#{link.target_anchor}' "
+                                        f"not found in target '{t_rel}'"
+                                    ),
+                                    file_path=rel_path,
+                                    line=link.line,
+                                    severity=ValidationSeverity.WARNING,
+                                )
+                            )
+                elif self.check_anchors and link.target_anchor:
+                    own_slugs = doc_headings.get(rel_path, set())
+                    if link.target_anchor not in own_slugs:
+                        errors.append(
+                            ValidationErrorItem(
+                                rule_id="LNK-003",
+                                message=(
+                                    f"Anchor '#{link.target_anchor}' "
+                                    f"not found in current document"
+                                ),
+                                file_path=rel_path,
+                                line=link.line,
+                                severity=ValidationSeverity.WARNING,
+                            )
+                        )
+
+        # LNK-004: Orphan Concept Detection
+        in_degrees: dict[str, int] = {rel: 0 for rel in documents}
+        out_degrees: dict[str, int] = {
+            rel: len(targets) for rel, targets in adj_graph.items()
+        }
+
+        for _rel, adjacent_targets in adj_graph.items():
+            for t in adjacent_targets:
+                if t in in_degrees:
+                    in_degrees[t] += 1
+
+        for rel, _doc in documents.items():
+            if Path(rel).name.lower() in ("index.md", "readme.md"):
+                continue
+
+            if in_degrees.get(rel, 0) == 0 and out_degrees.get(rel, 0) == 0:
+                errors.append(
+                    ValidationErrorItem(
+                        rule_id="LNK-004",
+                        message=(
+                            f"Orphan concept detected: '{rel}' has zero "
+                            f"incoming or outgoing relationships"
+                        ),
+                        file_path=rel,
+                        severity=ValidationSeverity.WARNING,
+                    )
+                )
+
+        # LNK-005: Cycle Detection
+        cycles = self._find_directed_cycles(dependency_graph)
+        for cycle in cycles:
+            errors.append(
+                ValidationErrorItem(
+                    rule_id="LNK-005",
+                    message=f"Cycle detected in dependency graph: {' -> '.join(cycle)}",
+                    file_path=cycle[0],
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+
+        # LNK-006: Legacy Redirection Integrity Check
+        if legacy_dirs:
+            for l_dir in legacy_dirs:
+                ld_path = (
+                    (root / l_dir).resolve()
+                    if not Path(l_dir).is_absolute()
+                    else Path(l_dir).resolve()
+                )
+                if not ld_path.is_dir():
+                    continue
+                for l_file in sorted(ld_path.glob("**/*.md")):
+                    try:
+                        l_rel = l_file.relative_to(root).as_posix()
+                    except ValueError:
+                        l_rel = l_file.as_posix()
+
+                    try:
+                        l_content = l_file.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError) as exc:
+                        errors.append(
+                            ValidationErrorItem(
+                                rule_id="LNK-006",
+                                message=f"Cannot inspect legacy document: {exc}",
+                                file_path=l_rel,
+                                severity=ValidationSeverity.ERROR,
+                            )
+                        )
+                        continue
+                    if not l_content.startswith(("---\n", "---\r\n")):
+                        continue
+                    try:
+                        raw_fm, _, _ = extract_frontmatter_raw(l_content)
+                        l_fm = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
+                        if isinstance(l_fm, dict) and (
+                            l_fm.get("deprecated") is True
+                            or "canonical_okf_path" in l_fm
+                        ):
+                            target_okf = l_fm.get("canonical_okf_path")
+                            if not target_okf:
+                                errors.append(
+                                    ValidationErrorItem(
+                                        rule_id="LNK-006",
+                                        message=(
+                                            f"Deprecated legacy file missing "
+                                            f"'canonical_okf_path': '{l_rel}'"
+                                        ),
+                                        file_path=l_rel,
+                                        severity=ValidationSeverity.ERROR,
+                                    )
+                                )
+                            else:
+                                target_path = (root / target_okf).resolve()
+                                if not target_path.exists():
+                                    errors.append(
+                                        ValidationErrorItem(
+                                            rule_id="LNK-006",
+                                            message=(
+                                                f"Deprecated file '{l_rel}' points "
+                                                f"to missing target '{target_okf}'"
+                                            ),
+                                            file_path=l_rel,
+                                            severity=ValidationSeverity.ERROR,
+                                        )
+                                    )
+                    except (ParserError, yaml.YAMLError, ValueError) as exc:
+                        errors.append(
+                            ValidationErrorItem(
+                                rule_id="LNK-006",
+                                message=f"Invalid legacy frontmatter: {exc}",
+                                file_path=l_rel,
+                                severity=ValidationSeverity.ERROR,
+                            )
+                        )
+
+        return errors
+
+    def _find_directed_cycles(self, graph: dict[str, set[str]]) -> list[list[str]]:
+        """Detect directed cycles in adjacency map using DFS."""
+        visited: set[str] = set()
+        rec_stack: set[str] = set()
+        cycles: list[list[str]] = []
+
+        def dfs(node: str, path: list[str]) -> None:
+            visited.add(node)
+            rec_stack.add(node)
+            for neighbor in sorted(graph.get(node, set())):
+                if neighbor not in visited:
+                    dfs(neighbor, path + [neighbor])
+                elif neighbor in rec_stack:
+                    idx = path.index(neighbor) if neighbor in path else 0
+                    cycles.append(path[idx:] + [neighbor])
+            rec_stack.remove(node)
+
+        for node in sorted(graph.keys()):
+            if node not in visited:
+                dfs(node, [node])
+
+        return cycles
+
+    def validate_knowledge_base(
+        self,
+        target_path: str | Path = "okf",
+        legacy_dirs: list[str | Path] | None = None,
+    ) -> ValidationReport:
+        """Run full validation across target knowledge base directory or file."""
+        target_obj = (
+            Path(target_path).resolve()
+            if Path(target_path).is_absolute()
+            else (
+                (self.repo_root / target_path).resolve()
+                if self.repo_root
+                else Path(target_path).resolve()
+            )
+        )
+        self._ensure_repo_root(target_obj)
+
+        all_errors: list[ValidationErrorItem] = []
+        all_warnings: list[ValidationErrorItem] = []
+        checked_files: list[str] = []
+        documents: dict[str, OKFDocument] = {}
+
+        if target_obj.is_file():
+            doc, items = self.validate_file_schema(target_obj)
+            checked_files.append(str(target_obj))
+            if doc:
+                documents[doc.relative_path] = doc
+            for it in items:
+                if it.severity == ValidationSeverity.ERROR:
+                    all_errors.append(it)
+                else:
+                    all_warnings.append(it)
+        elif target_obj.is_dir():
+            for md_file in sorted(target_obj.glob("**/*.md")):
+                if md_file.name.lower() in (
+                    "graph_report.md",
+                    "freshness_report.md",
+                    "validation_report.md",
+                ):
+                    continue
+                doc, items = self.validate_file_schema(md_file)
+                checked_files.append(str(md_file))
+                if doc:
+                    documents[doc.relative_path] = doc
+                for it in items:
+                    if it.severity == ValidationSeverity.ERROR:
+                        all_errors.append(it)
+                    else:
+                        all_warnings.append(it)
+            if not checked_files:
+                all_errors.append(
+                    ValidationErrorItem(
+                        rule_id="VAL-S01",
+                        message="No OKF Markdown documents found",
+                        file_path=str(target_obj),
+                        severity=ValidationSeverity.ERROR,
+                    )
+                )
+        else:
+            all_errors.append(
+                ValidationErrorItem(
+                    rule_id="VAL-S01",
+                    message=f"Target path does not exist: {target_path}",
+                    file_path=str(target_path),
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+
+        link_items = self.validate_link_integrity(documents, legacy_dirs=legacy_dirs)
+        for it in link_items:
+            if it.severity == ValidationSeverity.ERROR:
+                all_errors.append(it)
+            else:
+                all_warnings.append(it)
+
+        if self.strict:
+            for w in all_warnings:
+                w.severity = ValidationSeverity.ERROR
+                all_errors.append(w)
+            all_warnings.clear()
+
+        return ValidationReport(
+            file_count=len(checked_files),
+            errors=all_errors,
+            warnings=all_warnings,
+            checked_files=checked_files,
+        )
+
+
+def validate_file(
+    file_path: str | Path,
+    repo_root: str | Path | None = None,
+    strict: bool = False,
+    check_sources: bool = True,
+    check_anchors: bool = True,
+) -> ValidationReport:
+    """Validate a single OKF document."""
+    validator = OKFValidator(
+        repo_root=repo_root,
+        strict=strict,
+        check_sources=check_sources,
+        check_anchors=check_anchors,
+    )
+    return validator.validate_knowledge_base(target_path=file_path)
+
+
+def validate_directory(
+    directory: str | Path = "okf",
+    repo_root: str | Path | None = None,
+    strict: bool = False,
+    check_sources: bool = True,
+    check_anchors: bool = True,
+    legacy_dirs: list[str | Path] | None = None,
+) -> ValidationReport:
+    """Validate an entire OKF directory."""
+    validator = OKFValidator(
+        repo_root=repo_root,
+        strict=strict,
+        check_sources=check_sources,
+        check_anchors=check_anchors,
+    )
+    return validator.validate_knowledge_base(
+        target_path=directory, legacy_dirs=legacy_dirs
+    )
+
+
+class RichValidationFormatter:
+    """Renders clean, colored validation output to the terminal using Rich."""
+
+    def __init__(self, console: Console | None = None) -> None:
+        self.console = console or Console()
+
+    def format_report(self, report: ValidationReport) -> None:
+        """Print full structured validation report with tables and panels."""
+        self.console.print("\n[bold]🔍 OKF v0.2 Knowledge Base Validation[/bold]\n")
+
+        if not report.errors and not report.warnings:
+            msg = (
+                f"[bold green]✔ All {report.file_count} OKF files passed schema "
+                f"and link validation with 0 errors/warnings![/bold green]"
+            )
+            self.console.print(
+                Panel(
+                    msg,
+                    title="[bold green]VALIDATION SUCCEEDED[/bold green]",
+                    border_style="green",
+                )
+            )
+            return
+
+        table = Table(
+            title="Validation Findings",
+            show_header=True,
+            header_style="bold cyan",
+            show_lines=True,
+        )
+        table.add_column("File Path", style="dim", no_wrap=True)
+        table.add_column("Rule", style="bold", justify="center", width=10)
+        table.add_column("Severity", justify="center", width=10)
+        table.add_column("Line", justify="right", width=6)
+        table.add_column("Message", style="white")
+
+        for err in report.errors:
+            table.add_row(
+                err.file_path,
+                err.rule_id,
+                "[bold red]ERROR[/bold red]",
+                str(err.line) if err.line else "-",
+                err.message,
+            )
+
+        for warn in report.warnings:
+            table.add_row(
+                warn.file_path,
+                warn.rule_id,
+                "[bold yellow]WARN[/bold yellow]",
+                str(warn.line) if warn.line else "-",
+                warn.message,
+            )
+
+        self.console.print(table)
+        self.console.print()
+
+        err_color = "bold red" if report.error_count else "bold green"
+        warn_color = "bold yellow" if report.warning_count else "bold green"
+        status_color = "bold green" if report.valid else "bold red"
+        status_word = "PASSED" if report.valid else "FAILED"
+
+        summary_text = (
+            f"Files Scanned: [bold]{report.file_count}[/bold] | "
+            f"Errors: [{err_color}]{report.error_count}[/{err_color}] | "
+            f"Warnings: [{warn_color}]{report.warning_count}[/{warn_color}] | "
+            f"Status: [{status_color}]{status_word}[/{status_color}]"
+        )
+        border_style = "green" if report.valid else "red"
+        title = (
+            "[bold green]VALIDATION PASSED[/bold green]"
+            if report.valid
+            else "[bold red]VALIDATION FAILED[/bold red]"
+        )
+
+        self.console.print(
+            Panel(
+                summary_text,
+                title=title,
+                border_style=border_style,
+            )
+        )

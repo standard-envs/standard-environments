@@ -1,0 +1,117 @@
+---
+type: runbook
+title: "Runbook: Benchmark Onboarding onto GCP Batch"
+description: "Step-by-step operational guide for onboarding new evaluation datasets onto the two-VM GCP Batch execution lane."
+resource: "infra/gcpbatch/README.md"
+tags:
+  - runbook
+  - onboarding
+  - gcp-batch
+  - docker
+  - terraform
+  - verification
+timestamp: "2026-08-29T12:00:00Z"
+status: stable
+sources:
+  - "docs/benchmark-onboarding.md"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-08-29T12:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-08-29"
+related:
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/schemas/task-toml.md"
+depends_on:
+  - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+implements:
+  - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+supersedes:
+  - "docs/benchmark-onboarding.md"
+---
+
+# Runbook: Benchmark Onboarding onto GCP Batch
+
+## Overview and Purpose
+
+This runbook specifies the end-to-end operational procedure for onboarding a new evaluation dataset onto the isolated Two-VM GCP Batch execution lane. Following this procedure guarantees that container images, boot disks, Terraform variables, and task shapes satisfy platform invariants.
+
+## Prerequisites
+- Administrative access to Google Cloud Artifact Registry (`us-east1-docker.pkg.dev/general-environments/...`).
+- A Linux x86_64 host (e.g. Beast build server) with Docker and `gcloud` CLI installed.
+- Local repository clone with dependencies installed (`mise run setup` or `uv sync`).
+
+## Step 1: Validate Task Shape and Configuration
+Ensure all tasks in the dataset follow the canonical two-phase shape:
+1. `task.toml` must declare:
+   - `[environment] docker_image = "<dataset>-env:<version>"`
+   - `[verifier] environment_mode = "separate"`
+   - `[verifier.environment] docker_image = "<dataset>-grader:<version>"`
+   - `artifacts = ["/app/solution.patch", ...]` (explicit output paths).
+2. `[verifier.env]` must use safe parameter expansion (`${NAME:-}`) so containers run cleanly when optional secrets are absent.
+
+## Step 2: Build Base Images on Beast
+Execute Docker image builds on the x86_64 Beast build host:
+
+```bash
+# Build Agent Environment Image (World + Agent CLIs)
+docker build -t us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-env:<version> \
+  -f datasets/<dataset>/Dockerfile.env .
+
+# Build Grader Environment Image (RewardKit + Judge CLIs)
+docker build -t us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-grader:<version> \
+  -f datasets/<dataset>/Dockerfile.grader .
+```
+
+## Step 3: Push Images to Artifact Registry and Record Metadata
+Authenticate and push built images to Google Artifact Registry:
+
+```bash
+# Push Images
+docker push us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-env:<version>
+docker push us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-grader:<version>
+
+# Record Image Records in Platform Registry
+uv run python scripts/push_task_image.py \
+  --image us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-env:<version> \
+  --kind agent
+```
+
+## Step 4: Bake GCP Resident Boot Disk Image
+Bake Docker layers into the GCP Batch VM boot image family to ensure sub-second startup:
+
+```bash
+# Execute Boot Image Baking Workflow
+make bake-batch-boot-image DATASET=<dataset> VERSION=<version>
+```
+
+Verify that the new image family `ge-batch-<dataset>` exists in GCP Compute Engine.
+
+## Step 5: Update Terraform Infrastructure Configuration
+Update `infra/gcpbatch/<env>.auto.tfvars`:
+
+```hcl
+dataset_boot_images = {
+  "<dataset>" = "projects/general-environments/global/images/family/ge-batch-<dataset>"
+}
+```
+
+Apply Terraform updates:
+
+```bash
+cd infra/gcpbatch
+terraform init
+terraform apply
+```
+
+## Step 6: Execute End-to-End Trial and Verify Attestation
+Submit a verification trial and confirm output attestation:
+
+```bash
+# Submit Verification Job
+uv run ge job-submit <dataset>/task-001 --runner gcp-batch --agent codex
+
+# Check Trial Evidence
+uv run ge trial-inspect <trial_id> --assert-attestation batch_attested
+```

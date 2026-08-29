@@ -1,0 +1,116 @@
+---
+type: architecture
+title: "Content-Addressed Storage Architecture"
+description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-256 digests across Git, GCS, Postgres, and OCI registries."
+resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+tags:
+  - architecture
+  - cas
+  - storage
+  - gcs
+  - typed-references
+  - immutability
+timestamp: "2026-08-29T12:00:00Z"
+status: stable
+sources:
+  - ".notes/planning/task-store-architecture.md"
+  - ".notes/planning/gcs.md"
+  - ".notes/tickets/PROGRESS.md"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-08-29T12:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-08-29"
+related:
+  - "okf/architectures/conversion-import-boundary.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/schemas/harbor-dataset-manifest-v1.md"
+depends_on:
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
+implements:
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
+supersedes:
+  - ".notes/planning/task-store-architecture.md"
+---
+
+# Content-Addressed Storage Architecture
+
+## Storage Tier Authority Model
+
+The `general-environments` storage architecture is structured into four distinct layers of authority, eliminating mutable paths, database blob bloat, and silent configuration drift:
+
+```
++-----------------------------------------------------------------------------+
+|                          STORAGE AUTHORITY TIERS                            |
+|                                                                             |
+|  1. GIT REPOSITORY (Human Reviewable Source)                                |
+|     - Adapters, task templates, verifier source scripts, and schemas        |
+|     - Authority for code evolution and human reviews                        |
+|                                                                             |
+|  2. GOOGLE CLOUD STORAGE / CAS (Immutable Cryptographic Objects)           |
+|     - Blobs:     blobs/sha256/ab/abcdef1234...                              |
+|     - Manifests: manifests/sha256/12/12345678...                            |
+|     - Evidence:  evidence/sha256/89/89abcdef...                             |
+|     - Authority for exact byte contents, task files, and trial proofs       |
+|                                                                             |
+|  3. POSTGRESQL DATABASE (Relational Indexing & Metadata)                    |
+|     - Stores SHA-256 digests ONLY (Never raw gs:// URLs or bucket names)    |
+|     - Authority for dataset ordering, task search, runs, and user access    |
+|                                                                             |
+|  4. OCI REGISTRY (Container Image Storage)                                  |
+|     - Built container images referenced by resolved sha256 digests          |
+|     - Authority for executable runtime images                               |
++-----------------------------------------------------------------------------+
+```
+
+## Typed Reference Contracts
+
+To ensure type safety across Python, database schemas, and REST APIs, storage entities are wrapped in typed reference models (`packages/ge-core/src/ge_core/layer_manifest.py`):
+
+### 1. `GitSourceRef`
+Represents the upstream Git origin of a dataset or task:
+- `repo_url`: Fully qualified Git HTTPS/SSH URL.
+- `commit`: 40-character hexadecimal Git commit SHA.
+- `subpath`: Relative path within the repository.
+- `tree_digest`: Cryptographic SHA-256 hash of the directory tree.
+
+### 2. `ObjectRef`
+Represents an immutable content-addressed object in CAS:
+- `digest`: `sha256:<64_hex_chars>`
+- `size_bytes`: Integer byte count.
+- `kind`: `blob`, `manifest`, `archive`, or `evidence`.
+- `content_type`: MIME type (e.g. `application/x-tar`, `application/json`).
+
+### 3. `OciImageRef`
+Represents an immutable container image:
+- `registry_host`: e.g. `us-east1-docker.pkg.dev`
+- `repository`: `general-environments/batch/ge-batch-base`
+- `declared_tag`: `v1.2.0` (for human display)
+- `resolved_digest`: `sha256:d5c8...` (for execution immutability)
+
+## Physical CAS Directory Layout
+
+In Google Cloud Storage (or local storage adapters), objects are stored under deterministic prefix-sharded paths to prevent object listing bottlenecks:
+
+```text
+gs://<bucket-name>/
+├── blobs/
+│   └── sha256/
+│       └── 9f/
+│           └── 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+├── manifests/
+│   └── sha256/
+│       └── 5e/
+│           └── 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8
+└── evidence/
+    └── sha256/
+        └── a3/
+            └── a3b4c5d6e7f8...
+```
+
+## Immutability and Copy-on-Write Invariants
+
+1. **Write-Once Blobs**: Once a digest is written to CAS, it is immutable. Overwriting an existing key with different bytes is rejected at the storage adapter layer.
+2. **Copy-on-Write Task Editing**: When a user modifies a task in the Task Authoring Workbench, the system does not mutate the existing task bundle. Instead, it compiles a new bundle, generates a new SHA-256 digest, and creates a draft revision row in Postgres.
+3. **Deduplication**: Identical files across disparate benchmarks (e.g., shared Python utility scripts or benchmark entrypoint shims) share the same underlying CAS blob, minimizing storage costs.

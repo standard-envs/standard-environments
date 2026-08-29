@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/datasets/dataset-taxonomy-publication.md
+---
+
+> **OKF summary:** [`okf/datasets/dataset-taxonomy-publication.md`](../../../okf/datasets/dataset-taxonomy-publication.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # Dataset Taxonomy and Content-Addressed Import Authority
 
 Status: approved in conversation on 2026-08-28

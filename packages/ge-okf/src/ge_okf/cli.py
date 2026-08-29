@@ -1,0 +1,518 @@
+"""Typer CLI interface for ge-okf."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from ge_okf.freshness import check_freshness
+from ge_okf.graph import (
+    build_knowledge_graph,
+    export_all,
+    export_graph_report,
+)
+from ge_okf.validator import validate_directory, validate_file
+
+app = typer.Typer(
+    name="ge-okf",
+    help=(
+        "Open Knowledge Format (OKF v0.2) & Graphify Tooling.\n\n"
+        "Validate YAML frontmatter schemas, extract structural knowledge graphs, "
+        "and verify deterministic concept freshness."
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+)
+
+console = Console(stderr=False)
+err_console = Console(stderr=True)
+
+
+@app.command("validate")
+def validate_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(
+            help="Directory containing OKF concepts or path to a Markdown file."
+        ),
+    ] = Path("okf"),
+    strict: Annotated[
+        bool,
+        typer.Option(
+            "--strict/--no-strict",
+            help="Fail on warnings (e.g. missing anchors, orphans).",
+        ),
+    ] = True,
+    check_sources: Annotated[
+        bool,
+        typer.Option(
+            "--check-sources/--no-check-sources",
+            help="Verify that files referenced in 'sources' exist on disk.",
+        ),
+    ] = True,
+    check_anchors: Annotated[
+        bool,
+        typer.Option(
+            "--check-anchors/--no-check-anchors",
+            help="Verify heading anchors (#anchor) in target markdown files.",
+        ),
+    ] = True,
+    check_legacy: Annotated[
+        bool,
+        typer.Option(
+            "--check-legacy/--no-check-legacy",
+            help="Validate deprecation redirection notices in legacy dirs.",
+        ),
+    ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Emit JSON ValidationReport on stdout.",
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose",
+            "-v",
+            help="Show detailed per-file output.",
+        ),
+    ] = False,
+) -> None:
+    """Validate OKF YAML frontmatter schemas and cross-reference links."""
+    target = path.resolve()
+    if not target.exists():
+        err_console.print(
+            f"[bold red]error:[/bold red] target path '{path}' does not exist."
+        )
+        raise typer.Exit(code=2)
+
+    legacy_dirs: list[str | Path] | None = ["docs", ".notes"] if check_legacy else None
+
+    if target.is_file():
+        report = validate_file(
+            target,
+            strict=strict,
+            check_sources=check_sources,
+            check_anchors=check_anchors,
+        )
+    else:
+        report = validate_directory(
+            target,
+            strict=strict,
+            check_sources=check_sources,
+            check_anchors=check_anchors,
+            legacy_dirs=legacy_dirs,
+        )
+
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+        if not report.is_valid or (strict and report.warning_count > 0):
+            raise typer.Exit(code=1)
+        return
+
+    # Rich Output
+    console.print()
+    console.print(
+        Panel(
+            "[bold cyan]OKF v0.2 Knowledge Base Validation[/bold cyan]",
+            expand=False,
+        )
+    )
+    console.print(f"Target: [bold]{path}[/bold] ({report.file_count} files scanned)\n")
+
+    if report.errors or (verbose and report.warnings):
+        table = Table(
+            title="Validation Findings",
+            show_header=True,
+            header_style="bold magenta",
+        )
+        table.add_column("Severity", width=10)
+        table.add_column("Rule ID", width=10)
+        table.add_column("File", style="cyan")
+        table.add_column("Line", justify="right", width=6)
+        table.add_column("Message", style="white")
+
+        for err in report.errors:
+            table.add_row(
+                "[bold red]ERROR[/bold red]",
+                err.rule_id,
+                err.file_path,
+                str(err.line_number or "-"),
+                err.message,
+            )
+
+        for warn in report.warnings:
+            table.add_row(
+                "[bold yellow]WARN[/bold yellow]",
+                warn.rule_id,
+                warn.file_path,
+                str(warn.line_number or "-"),
+                warn.message,
+            )
+
+        console.print(table)
+        console.print()
+
+    summary_color = (
+        "green"
+        if report.is_valid and (not strict or report.warning_count == 0)
+        else "red"
+    )
+    err_color = "bold red" if report.error_count else "bold green"
+    warn_color = "bold yellow" if report.warning_count else "bold green"
+    summary_text = (
+        f"Files Scanned: [bold]{report.file_count}[/bold] | "
+        f"Errors: [{err_color}]{report.error_count}[/{err_color}] | "
+        f"Warnings: [{warn_color}]{report.warning_count}[/{warn_color}]"
+    )
+    verdict = (
+        "[bold green]PASSED[/bold green]"
+        if report.is_valid and (not strict or report.warning_count == 0)
+        else "[bold red]FAILED[/bold red]"
+    )
+    console.print(
+        Panel(
+            f"{summary_text}\n\nVerdict: {verdict}",
+            border_style=summary_color,
+            expand=False,
+        )
+    )
+
+    if not report.is_valid or (strict and report.warning_count > 0):
+        raise typer.Exit(code=1)
+
+
+@app.command("graph")
+def graph_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to OKF knowledge base root directory.",
+        ),
+    ] = Path("okf"),
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output-dir",
+            "-o",
+            help="Directory to write graph artifacts.",
+        ),
+    ] = Path("okf"),
+    format: Annotated[
+        str,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Export format: 'json', 'jsonl', 'graphml', 'report', or 'all'.",
+        ),
+    ] = "all",
+    name: Annotated[
+        str,
+        typer.Option(
+            "--name",
+            help="Graph name metadata.",
+        ),
+    ] = "general-environments-okf-graph",
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Emit graph metrics as JSON on stdout.",
+        ),
+    ] = False,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet",
+            "-q",
+            help="Suppress summary table output.",
+        ),
+    ] = False,
+) -> None:
+    """Extract structural Graphify knowledge graph and export artifacts."""
+    supported_formats = {"all", "json", "jsonl", "graphml", "report", "md", "markdown"}
+    if format.lower() not in supported_formats:
+        err_console.print(
+            f"[bold red]error:[/bold red] unsupported graph format '{format}'."
+        )
+        raise typer.Exit(code=2)
+
+    target = path.resolve()
+    if not target.is_dir():
+        err_console.print(
+            f"[bold red]error:[/bold red] directory '{path}' does not exist."
+        )
+        raise typer.Exit(code=2)
+
+    try:
+        kg = build_knowledge_graph(target, graph_name=name)
+    except Exception as exc:
+        err_console.print(
+            f"[bold red]error:[/bold red] failed to extract knowledge graph: {exc}"
+        )
+        raise typer.Exit(code=1) from exc
+
+    if as_json:
+        typer.echo(json.dumps(kg.summary_dict(), indent=2))
+        return
+
+    out_dir = output_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        written_files = export_all(kg, out_dir, format=format)
+    except Exception as exc:
+        err_console.print(
+            f"[bold red]error:[/bold red] failed to export knowledge graph: {exc}"
+        )
+        raise typer.Exit(code=1) from exc
+
+    if not quiet:
+        console.print()
+        console.print(
+            Panel(
+                "[bold cyan]Graphify Knowledge Graph Extractor[/bold cyan]",
+                expand=False,
+            )
+        )
+        cnt_nodes = len(kg.nodes)
+        cnt_edges = len(kg.edges)
+        console.print(
+            f"Extracted [bold green]{cnt_nodes}[/bold green] nodes "
+            f"and [bold green]{cnt_edges}[/bold green] edges.\n"
+        )
+
+        table = Table(
+            title="Knowledge Nodes by Domain",
+            show_header=True,
+            header_style="bold magenta",
+        )
+        table.add_column("Domain", style="cyan")
+        table.add_column("Nodes", justify="right")
+        table.add_column("Edge Count", justify="right")
+
+        for domain, count in sorted(kg.domain_breakdown().items()):
+            table.add_row(domain, str(count), str(kg.domain_edge_count(domain)))
+        console.print(table)
+        console.print()
+
+        file_table = Table(
+            title="Generated Graph Artifacts",
+            show_header=True,
+            header_style="bold green",
+        )
+        file_table.add_column("Artifact", style="bold white")
+        file_table.add_column("Path", style="cyan")
+        file_table.add_column("Size (Bytes)", justify="right")
+
+        for fmt, fpath in written_files.items():
+            file_table.add_row(
+                fmt.upper(),
+                str(fpath),
+                str(fpath.stat().st_size if fpath.exists() else "-"),
+            )
+        console.print(file_table)
+        console.print()
+
+
+@app.command("freshness")
+def freshness_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to OKF knowledge base root directory.",
+        ),
+    ] = Path("okf"),
+    as_of: Annotated[
+        str | None,
+        typer.Option(
+            "--as-of",
+            help="Deterministic ISO 8601 evaluation timestamp.",
+        ),
+    ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option(
+            "--strict/--no-strict",
+            help="Fail on impending expirations (<14d) or source code drift.",
+        ),
+    ] = True,
+    check_git: Annotated[
+        bool,
+        typer.Option(
+            "--check-git/--no-check-git",
+            help="Compare committed source timestamps against concept timestamps.",
+        ),
+    ] = True,
+    warn_days: Annotated[
+        int,
+        typer.Option(
+            "--warn-days",
+            help="Days threshold for expiring soon warning.",
+        ),
+    ] = 14,
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Emit FreshnessReport JSON on stdout.",
+        ),
+    ] = False,
+) -> None:
+    """Verify concept freshness, expiration dates, and source code drift."""
+    target = path.resolve()
+    if not target.is_dir():
+        err_console.print(
+            f"[bold red]error:[/bold red] directory '{path}' does not exist."
+        )
+        raise typer.Exit(code=2)
+
+    eval_dt = None
+    if as_of:
+        try:
+            eval_dt = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+            if eval_dt.tzinfo is None:
+                eval_dt = eval_dt.replace(tzinfo=UTC)
+        except ValueError as exc:
+            err_console.print(
+                f"[bold red]error:[/bold red] invalid ISO timestamp for --as-of: {exc}"
+            )
+            raise typer.Exit(code=2) from exc
+
+    report = check_freshness(
+        target,
+        as_of=eval_dt,
+        check_git=check_git,
+        warn_days=warn_days,
+        strict=strict,
+    )
+
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+        if not report.is_fresh:
+            raise typer.Exit(code=1)
+        return
+
+    console.print()
+    console.print(
+        Panel(
+            "[bold cyan]OKF Concept Freshness & Staleness Audit[/bold cyan]",
+            expand=False,
+        )
+    )
+    ts_iso = report.evaluated_at.isoformat()
+    console.print(
+        f"Evaluated [bold]{report.total_concepts_evaluated}[/bold] concepts "
+        f"as of [cyan]{ts_iso}[/cyan]\n"
+    )
+
+    table = Table(
+        title="Concept Freshness Status",
+        show_header=True,
+        header_style="bold magenta",
+    )
+    table.add_column("Status", width=14)
+    table.add_column("Concept", style="cyan")
+    table.add_column("Stale After", width=12)
+    table.add_column("Days Left", justify="right", width=10)
+    table.add_column("Details", style="white")
+
+    for item in report.items:
+        if item.status == "FRESH":
+            status_str = "[bold green]FRESH[/bold green]"
+        elif item.status == "EXPIRING_SOON":
+            status_str = "[bold yellow]EXPIRING[/bold yellow]"
+        elif item.status == "STALE":
+            status_str = "[bold red]STALE[/bold red]"
+        else:
+            status_str = f"[dim]{item.status}[/dim]"
+
+        stale_date_str = "-"
+        if item.stale_after:
+            if isinstance(item.stale_after, datetime):
+                stale_date_str = item.stale_after.strftime("%Y-%m-%d")
+            else:
+                stale_date_str = str(item.stale_after)[:10]
+
+        table.add_row(
+            status_str,
+            item.file_path,
+            stale_date_str,
+            str(item.days_remaining) if item.days_remaining is not None else "-",
+            item.notes or "",
+        )
+
+    console.print(table)
+    console.print()
+
+    summary_color = "green" if report.is_fresh else "red"
+    stale_color = "bold red" if report.stale_count else "bold green"
+    exp_color = "bold yellow" if report.expiring_soon_count else "bold green"
+    drift_color = "bold yellow" if report.drift_count else "bold green"
+    summary_text = (
+        f"Fresh: [bold green]{report.fresh_count}[/bold green] | "
+        f"Expired: [{stale_color}]{report.stale_count}[/{stale_color}] | "
+        f"Expiring Soon: [{exp_color}]{report.expiring_soon_count}[/{exp_color}] | "
+        f"Drifted: [{drift_color}]{report.drift_count}[/{drift_color}]"
+    )
+    verdict = (
+        "[bold green]ALL CONCEPTS FRESH[/bold green]"
+        if report.is_fresh
+        else "[bold red]STALENESS DETECTED[/bold red]"
+    )
+    console.print(
+        Panel(
+            f"{summary_text}\n\nVerdict: {verdict}",
+            border_style=summary_color,
+            expand=False,
+        )
+    )
+
+    if not report.is_fresh:
+        raise typer.Exit(code=1)
+
+
+@app.command("report")
+def report_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to OKF knowledge base root directory.",
+        ),
+    ] = Path("okf"),
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Path where GRAPH_REPORT.md will be written.",
+        ),
+    ] = Path("okf/GRAPH_REPORT.md"),
+) -> None:
+    """Generate Markdown summary report from knowledge graph."""
+    target = path.resolve()
+    if not target.is_dir():
+        err_console.print(
+            f"[bold red]error:[/bold red] directory '{path}' does not exist."
+        )
+        raise typer.Exit(code=2)
+
+    kg = build_knowledge_graph(target)
+    out_file = output.resolve()
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    export_graph_report(kg, out_file)
+    console.print(
+        f"[bold green]Wrote knowledge graph report to {out_file}[/bold green]"
+    )
+
+
+if __name__ == "__main__":
+    app()

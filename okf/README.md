@@ -1,0 +1,116 @@
+---
+type: index
+title: "Open Knowledge Format (OKF v0.2) Knowledge Base"
+description: "Graph-validated OKF foundation for selected general-environments architecture, operations, dataset, and research knowledge."
+resource: "packages/ge-okf/src/ge_okf/models.py"
+tags:
+  - okf
+  - knowledge-base
+  - index
+  - architecture
+  - documentation
+timestamp: "2026-08-29T12:00:00Z"
+status: stable
+sources:
+  - "docs/benchmark-onboarding.md"
+  - "docs/beast-wheel-validation.md"
+  - "docs/harbor-harness-provider-matrix.md"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-08-29T12:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-08-29"
+related:
+  - "okf/architectures/conversion-import-boundary.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/content-addressed-storage.md"
+  - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/architectures/temporal-orchestration.md"
+  - "okf/architectures/ui-lab-consoles.md"
+  - "okf/adrs/adr-0001-conversion-import-boundary.md"
+  - "okf/runbooks/benchmark-onboarding.md"
+  - "okf/datasets/harbor-task-shape.md"
+  - "okf/research/sandbox-providers-and-byok.md"
+  - "okf/schemas/okf-frontmatter-v02.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Open Knowledge Format (OKF v0.2) Knowledge Base
+
+## Welcome to the Canonical Knowledge Base
+
+This directory is the graph-validated foundation for structured `general-environments` knowledge. It summarizes selected material from `docs/` and `.notes/`; those complete legacy documents remain authoritative until their migrations are individually verified.
+
+Every concept document is a UTF-8 Markdown file adhering to the [OKF v0.2 Frontmatter Specification](schemas/okf-frontmatter-v02.md), with automated link resolution and graph verification.
+
+## Knowledge Base Domains
+
+### 1. [Architectures](architectures/)
+System blueprints, component topologies, and runtime data flows:
+- [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
+- [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
+- [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
+- [Content-Addressed Storage Architecture](architectures/content-addressed-storage.md)
+- [OIDC and BYOK Credential Vaulting Architecture](architectures/oidc-byok-vaulting.md)
+- [Temporal Workflow Orchestration Architecture](architectures/temporal-orchestration.md)
+- [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
+
+### 2. [Architectural Decision Records (ADRs)](adrs/)
+Immutable historical records of key engineering decisions:
+- [ADR-0001: Separate Dataset Conversion from Harbor Import](adrs/adr-0001-conversion-import-boundary.md)
+- [ADR-0002: Content-Addressed Storage and Immutable Task Bundles](adrs/adr-0002-content-addressed-task-store.md)
+- [ADR-0003: Provider-Neutral Model Gateway and Credential Isolation](adrs/adr-0003-provider-neutral-model-gateway.md)
+- [ADR-0004: Two-VM Isolated Execution Topology on GCP Batch](adrs/adr-0004-two-vm-isolated-execution.md)
+- [ADR-0005: Temporal Workflow Engine for Long-Running Operations](adrs/adr-0005-temporal-workflow-orchestration.md)
+
+### 3. [Runbooks](runbooks/)
+Operational procedures, validation checklists, and execution workflows:
+- [Runbook: Benchmark Onboarding onto GCP Batch](runbooks/benchmark-onboarding.md)
+- [Runbook: Beast RewardKit Wheel Validation](runbooks/beast-wheel-validation.md)
+- [Runbook: Task Execution through the Internal Worker Queue](runbooks/worker-loop.md)
+- [Runbook: Agent Execution, LLM Judging, and Independent Ticket Review](runbooks/agent-and-review.md)
+- [Runbook: Archipelago Skills and Tools Checksum Validation](runbooks/archipelago-checksum-validation.md)
+
+### 4. [Datasets](datasets/)
+Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
+- [Canonical Harbor Task Shape Specification](datasets/harbor-task-shape.md)
+- [Dataset Taxonomy and Publication Pipeline](datasets/dataset-taxonomy-publication.md)
+- [Supported Benchmark Suites and Corpus Inventory](datasets/benchmark-suites.md)
+- [APEX Benchmark Adapter and Conversion Specification](datasets/apex-adapter.md)
+
+### 5. [Research](research/)
+Empirical findings, provider evaluations, probe matrices, and audit records:
+- [Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies](research/sandbox-providers-and-byok.md)
+- [Research: Task Artifacts to Composed Images Gap Matrix](research/ticket-133-task-artifact-gap-matrix.md)
+- [Research: Run and Trial Metadata Inventory and Capture Design](research/ticket-143-metadata-capture.md)
+- [Research: Local Model Endpoints and Hugging Face Probes](research/ticket-144-local-endpoint-hf-probes.md)
+- [Research: S4 Acceptance Trials and Model-Agent Journey Verification](research/acceptance-trials.md)
+- [Research: Milestone Ticket History and Monorepo Roadmap Reconciliation](research/milestone-ticket-history.md)
+
+### 6. [Schemas](schemas/)
+Formal JSON and TOML contracts, data models, and specification standards:
+- [Schema: Harbor task.toml Specification](schemas/task-toml.md)
+- [Schema: Harbor Dataset Manifest v1 Specification](schemas/harbor-dataset-manifest-v1.md)
+- [Schema: CTRF and RewardKit Evaluation Results Specification](schemas/ctrf-test-results.md)
+- [Schema: Agent Roster and Harness Interface Contract](schemas/agent-roster.md)
+- [Schema: OKF v0.2 YAML Frontmatter Specification](schemas/okf-frontmatter-v02.md)
+- [Schema: Graphify Structural Knowledge Graph Specification](schemas/graphify-knowledge-graph.md)
+
+## Tooling & Validation
+
+The OKF knowledge base is managed and verified using the repository's `ge-okf` toolchain:
+
+```bash
+# Validate frontmatter schemas and cross-reference links
+uv run ge-okf validate okf/
+
+# Extract and export knowledge graph (JSON, JSONL, GraphML, Markdown)
+uv run ge-okf graph okf/ -o okf/ --format all
+
+# Run deterministic freshness audit
+uv run ge-okf freshness okf/
+```

@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/adrs/adr-0001-conversion-import-boundary.md
+---
+
+> **OKF summary:** [`okf/adrs/adr-0001-conversion-import-boundary.md`](../../okf/adrs/adr-0001-conversion-import-boundary.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # ADR-0001: Separate Dataset Conversion from Harbor Import
 
 - Status: Accepted

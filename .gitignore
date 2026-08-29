@@ -15,3 +15,5 @@ __pycache__/
 logs/
 .claude/worktrees/
 Plans/
+.agents/
+.backup/
