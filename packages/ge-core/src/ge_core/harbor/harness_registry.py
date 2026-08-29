@@ -138,7 +138,10 @@ def _read_valid_snapshot(path: Path) -> dict[str, Any] | None:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if snapshot.get("schema_version") != SCHEMA_VERSION:
+    if (
+        not isinstance(snapshot, dict)
+        or snapshot.get("schema_version") != SCHEMA_VERSION
+    ):
         return None
     if not isinstance(snapshot.get("harnesses"), list):
         return None

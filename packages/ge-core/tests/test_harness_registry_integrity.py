@@ -33,6 +33,22 @@ def test_refresh_rebuilds_snapshot_when_retained_payload_does_not_match_digest(
     assert retained["harnesses"][0]["name"] == "oracle"
 
 
+@pytest.mark.parametrize("retained_payload", [[], "not-a-snapshot", 1])
+def test_refresh_rebuilds_when_retained_json_is_not_an_object(
+    tmp_path: Path,
+    retained_payload: object,
+) -> None:
+    path = tmp_path / "harnesses.json"
+    path.write_text(json.dumps(retained_payload), encoding="utf-8")
+
+    result = refresh_harness_registry(path, now=datetime(2026, 8, 29, 13, tzinfo=UTC))
+
+    assert result.refreshed is True
+    retained = json.loads(path.read_text(encoding="utf-8"))
+    assert retained["schema_version"] == harness_registry.SCHEMA_VERSION
+    assert retained["harnesses"][0]["name"] == "oracle"
+
+
 def test_refresh_rebuilds_when_retained_freshness_timestamp_is_tampered(
     tmp_path: Path,
 ) -> None:
