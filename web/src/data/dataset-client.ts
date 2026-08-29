@@ -133,13 +133,18 @@ export interface DatasetSummary {
   readonly name: string;
   readonly version: string | null;
   readonly taskCount: number;
-  readonly completedRunCount: number;
+  readonly scoredRunCount: number;
   readonly licenseExpression: string | null;
   readonly sourceRevision: string | null;
   readonly description: string | null;
   readonly sourcePublishedAt: string | null;
   /** True when this row was synthesised from the task index, not published. */
   readonly derived: boolean;
+}
+
+export interface DatasetCollection {
+  readonly items: readonly DatasetSummary[];
+  readonly total: number;
 }
 
 export interface DatasetProvenance {
@@ -166,7 +171,7 @@ const datasetWireSchema = z.object({
   name: z.string().min(1),
   version: z.string().nullable(),
   task_count: z.number().int().nonnegative(),
-  completed_run_count: z.number().int().nonnegative(),
+  scored_run_count: z.number().int().nonnegative(),
   license_expression: z.string().nullable(),
   source_revision_value: z.string().nullable(),
   description: z.string().nullable(),
@@ -176,7 +181,14 @@ const datasetWireSchema = z.object({
 const datasetPageWireSchema = z.object({
   items: z.array(datasetWireSchema),
   total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+  order_digest: z.string().regex(/^[0-9a-f]{64}$/),
 });
+
+const DATASET_PAGE_SIZE = 500;
+const MAX_DATASET_PAGES = 10;
+const MAX_DATASET_READ_ATTEMPTS = 3;
 
 const datasetDetailWireSchema = datasetWireSchema.extend({
   source_upstream: z.string().min(1),
@@ -199,7 +211,7 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
     name: wire.name,
     version: wire.version,
     taskCount: wire.task_count,
-    completedRunCount: wire.completed_run_count,
+    scoredRunCount: wire.scored_run_count,
     licenseExpression: wire.license_expression,
     sourceRevision: wire.source_revision_value,
     description: wire.description,
@@ -218,29 +230,134 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
 export async function fetchDatasets(
   devUserId: string,
   signal?: AbortSignal,
-): Promise<readonly DatasetSummary[]> {
-  const payload = await proposedJson("/datasets", devUserId, signal);
-  if (payload !== undefined) {
-    return datasetPageWireSchema.parse(payload).items.map(datasetFromWire);
+): Promise<DatasetCollection> {
+  for (let attempt = 0; attempt < MAX_DATASET_READ_ATTEMPTS; attempt += 1) {
+    const payload = await proposedJson(
+      `/datasets?limit=${DATASET_PAGE_SIZE}&offset=0`,
+      devUserId,
+      signal,
+    );
+    if (payload === undefined) {
+      if (attempt === 0) break;
+      throw new DatasetRequestError(
+        "Dataset route disappeared during a coherent read",
+        502,
+      );
+    }
+    try {
+      return await collectDatasetPages(payload, devUserId, signal);
+    } catch (error) {
+      if (!(error instanceof DatasetOrderChanged)) throw error;
+      if (attempt === MAX_DATASET_READ_ATTEMPTS - 1) {
+        throw new DatasetRequestError(
+          `Dataset library kept changing during the read: ${error.expectedDigest} -> ${error.actualDigest}`,
+          502,
+        );
+      }
+    }
   }
 
   const corpus = await fetchCorpusTaskPage(devUserId, { limit: 1 }, signal);
-  if (corpus.total === 0) return [];
-  return [
-    {
-      id: DERIVED_CORPUS_ID,
-      org: corpus.items[0]?.org ?? "—",
-      name: "benchmark corpus",
-      version: null,
-      taskCount: corpus.total,
-      completedRunCount: 0,
-      licenseExpression: null,
-      sourceRevision: null,
-      description: null,
-      sourcePublishedAt: null,
-      derived: true,
-    },
-  ];
+  if (corpus.total === 0) return { items: [], total: 0 };
+  return {
+    items: [
+      {
+        id: DERIVED_CORPUS_ID,
+        org: corpus.items[0]?.org ?? "—",
+        name: "benchmark corpus",
+        version: null,
+        taskCount: corpus.total,
+        scoredRunCount: 0,
+        licenseExpression: null,
+        sourceRevision: null,
+        description: null,
+        sourcePublishedAt: null,
+        derived: true,
+      },
+    ],
+    total: 1,
+  };
+}
+
+class DatasetOrderChanged extends Error {
+  constructor(
+    readonly expectedDigest: string,
+    readonly actualDigest: string,
+  ) {
+    super(`Dataset order changed: ${expectedDigest} -> ${actualDigest}`);
+    this.name = "DatasetOrderChanged";
+  }
+}
+
+async function collectDatasetPages(
+  payload: unknown,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<DatasetCollection> {
+  const first = datasetPageWireSchema.parse(payload);
+  if (
+    first.offset !== 0 ||
+    first.limit > DATASET_PAGE_SIZE ||
+    first.items.length > first.limit
+  ) {
+    throw new DatasetRequestError(
+      "Dataset page does not match the requested window",
+      502,
+    );
+  }
+  const items = first.items.map(datasetFromWire);
+  if (items.length > first.total) {
+    throw new DatasetRequestError("Dataset pagination exceeded its total", 502);
+  }
+  const seen = new Set(items.map((item) => item.id));
+  let pages = 1;
+  while (items.length < first.total) {
+    if (pages >= MAX_DATASET_PAGES) {
+      throw new DatasetRequestError(
+        "Dataset pagination exceeded its page cap",
+        502,
+      );
+    }
+    const offset = items.length;
+    const next = datasetPageWireSchema.parse(
+      await datasetJson(
+        `/datasets?limit=${first.limit}&offset=${offset}`,
+        devUserId,
+        signal,
+      ),
+    );
+    pages += 1;
+    if (next.order_digest !== first.order_digest) {
+      throw new DatasetOrderChanged(first.order_digest, next.order_digest);
+    }
+    if (
+      next.total !== first.total ||
+      next.limit !== first.limit ||
+      next.offset !== offset ||
+      next.items.length === 0 ||
+      next.items.length > next.limit
+    ) {
+      throw new DatasetRequestError(
+        "Dataset pagination changed during the read",
+        502,
+      );
+    }
+    for (const wire of next.items) {
+      const item = datasetFromWire(wire);
+      if (seen.has(item.id)) {
+        throw new DatasetRequestError(
+          "Dataset pagination returned a duplicate",
+          502,
+        );
+      }
+      seen.add(item.id);
+      items.push(item);
+    }
+    if (items.length > first.total) {
+      throw new DatasetRequestError("Dataset pagination exceeded its total", 502);
+    }
+  }
+  return { items, total: first.total };
 }
 
 /** One publication's provenance, or `undefined` while the route is absent. */

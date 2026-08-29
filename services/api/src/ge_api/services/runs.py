@@ -31,7 +31,7 @@ extraction is a pure function of a document we already load.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -53,19 +53,15 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.trial_policy import authoritative_trial
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-
-#: rewardkit's name for the single reward of a one-dimension task, and the one
-#: a caller means by "the score" when a task has several. Preferred rather than
-#: required: a multi-dimension task with no `reward` entry still gets a number
-#: instead of a blank column.
-PREFERRED_REWARD_DIMENSION = "reward"
 
 #: Withheld from a caller who does not own the run. **Not the error, and not
 #: the cost** -- the principal's ruling is that a visible run row is fully
@@ -134,30 +130,6 @@ def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
 # --------------------------------------------------------------------------
 
 
-def pick_reward(
-    rewards: Iterable[tuple[str, float | None]],
-) -> tuple[str | None, float | None]:
-    """The one number that stands for a set of `(dimension, value)` rows.
-
-    Prefer the dimension literally named `reward` -- rewardkit's name for a
-    single-dimension task's score, and the one a leaderboard column means.
-    Failing that, the highest scored value across dimensions, so a
-    multi-dimension task shows something rather than an empty cell.
-
-    Returns the dimension alongside the value, because a bare float in a column
-    headed "reward" that actually came from `accuracy` is a number that lies
-    quietly. `(None, None)` when nothing was scored -- an errored reward row
-    carries a null value and must not be mistaken for a zero.
-    """
-    scored = [(dim, value) for dim, value in rewards if value is not None]
-    if not scored:
-        return (None, None)
-    for dimension, value in scored:
-        if dimension == PREFERRED_REWARD_DIMENSION:
-            return (dimension, value)
-    return max(scored, key=lambda pair: pair[1])
-
-
 def _best_reward_lateral() -> LateralFromClause:
     """Return `pick_reward`'s value as one nullable aggregate row per job."""
     return (
@@ -178,27 +150,11 @@ def _best_reward_lateral() -> LateralFromClause:
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
             Trial.job_id == JobSubmission.job_id,
-            _authoritative_trial(Trial),
+            authoritative_trial(Trial),
         )
         .correlate(JobSubmission)
         .lateral("run_reward")
     )
-
-
-def _authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    replacement_job = sa.orm.aliased(JobSubmission)
-    replacement_trial = sa.orm.aliased(Trial)
-    superseded = sa.exists(
-        sa.select(1)
-        .select_from(replacement_job)
-        .join(replacement_trial, replacement_trial.job_id == replacement_job.job_id)
-        .where(
-            replacement_job.retry_of_trial_id == trial.trial_id,
-            replacement_job.status == RunStatus.SUCCEEDED,
-        )
-        .correlate(trial)
-    )
-    return ~superseded
 
 
 async def trial_reward_summaries(
@@ -603,7 +559,7 @@ async def _trial_ids_by_job(
         sa.select(Trial.job_id, Trial.trial_id)
         .where(
             Trial.job_id.in_(list(job_ids)),
-            _authoritative_trial(Trial),
+            authoritative_trial(Trial),
         )
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )

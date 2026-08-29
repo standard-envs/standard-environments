@@ -22,6 +22,7 @@ from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
+    DatasetPage,
     DatasetRead,
     DatasetTaskRead,
     Page,
@@ -52,7 +53,7 @@ def _summary(row: PublicationRow) -> DatasetRead:
         name=publication.name,
         version=publication.version,
         task_count=row.dataset.task_count,
-        completed_run_count=row.completed_run_count,
+        scored_run_count=row.scored_run_count,
         description=row.dataset.description,
         license_expression=publication.license_expression,
         source_revision_kind=publication.source_revision_kind,
@@ -64,7 +65,7 @@ def _summary(row: PublicationRow) -> DatasetRead:
 
 @router.get(
     "",
-    response_model=Page[DatasetRead],
+    response_model=DatasetPage,
     summary="List canonical dataset publications",
 )
 async def list_datasets(
@@ -73,27 +74,19 @@ async def list_datasets(
     settings: ApiConfig,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Page[DatasetRead]:
-    """Every canonical publication, newest first.
+) -> DatasetPage:
+    """Current named publications ordered by caller-visible scored runs.
 
-    Unfiltered by principal, and that is the rule rather than an omission: a
-    publication is provenance for the curated corpus, which `visible_to` makes
-    public to every authenticated principal (R25). What *is* principal-scoped
-    is membership -- see `GET /datasets/{dataset_id}/tasks`.
-
-    `principal` is therefore taken and not read. It is the dependency that
-    makes the route require authentication at all, which is the access rule
-    this endpoint actually has.
+    Publication rows are public; run counts and therefore ordering are principal-scoped.
     """
     limit = min(limit, settings.max_page_size)
-    rows, total = await list_publications(
-        session, principal, limit=limit, offset=offset
-    )
-    return Page(
-        items=[_summary(row) for row in rows],
-        total=total,
+    listing = await list_publications(session, principal, limit=limit, offset=offset)
+    return DatasetPage(
+        items=[_summary(row) for row in listing.rows],
+        total=listing.total,
         limit=limit,
         offset=offset,
+        order_digest=listing.order_digest,
     )
 
 
@@ -127,7 +120,7 @@ async def get_dataset(
             PublicationRow(
                 publication=publication,
                 dataset=found.dataset,
-                completed_run_count=found.completed_run_count,
+                scored_run_count=found.scored_run_count,
             )
         ).model_dump(),
         manifest_digest=publication.manifest_digest,

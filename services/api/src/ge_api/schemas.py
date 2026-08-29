@@ -833,13 +833,19 @@ class DatasetRead(ORMModel):
     name: str
     version: str
     task_count: int
-    completed_run_count: int
+    scored_run_count: int
     description: str | None
     license_expression: str
     source_revision_kind: str
     source_revision_value: str
     source_published_at: datetime | None
     created_at: datetime
+
+
+class DatasetPage(Page[DatasetRead]):
+    """A page stamped with the benchmark library's current ordering digest."""
+
+    order_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class DatasetComponentRead(ORMModel):

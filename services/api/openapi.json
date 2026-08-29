@@ -2433,10 +2433,6 @@
       "DatasetDetail": {
         "description": "One publication with the whole provenance record.\n\nEvery field is a column on `canonical_dataset_publications`. Nothing is\nderived and nothing is inferred -- a provenance panel that showed a\ncomputed value would be claiming something the import never recorded.",
         "properties": {
-          "completed_run_count": {
-            "title": "Completed Run Count",
-            "type": "integer"
-          },
           "components": {
             "items": {
               "$ref": "#/components/schemas/DatasetComponentRead"
@@ -2545,6 +2541,10 @@
             "title": "Org",
             "type": "string"
           },
+          "scored_run_count": {
+            "title": "Scored Run Count",
+            "type": "integer"
+          },
           "source_digest": {
             "anyOf": [
               {
@@ -2595,7 +2595,7 @@
           "name",
           "version",
           "task_count",
-          "completed_run_count",
+          "scored_run_count",
           "description",
           "license_expression",
           "source_revision_kind",
@@ -2618,6 +2618,44 @@
           "components"
         ],
         "title": "DatasetDetail",
+        "type": "object"
+      },
+      "DatasetPage": {
+        "description": "A page stamped with the benchmark library's current ordering digest.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "order_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Order Digest",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "order_digest"
+        ],
+        "title": "DatasetPage",
         "type": "object"
       },
       "DatasetPipelineDefinitionRead": {
@@ -2929,10 +2967,6 @@
       "DatasetRead": {
         "description": "One canonical publication, as a list row.\n\n`org` comes from the legacy `datasets` row this publication projects;\neverything else is the publication's own. The two are joined rather than\ndenormalised because the FK is on `(dataset_id, name, version)` -- the\npublication already cannot disagree with the row it names.",
         "properties": {
-          "completed_run_count": {
-            "title": "Completed Run Count",
-            "type": "integer"
-          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2965,6 +2999,10 @@
           "org": {
             "title": "Org",
             "type": "string"
+          },
+          "scored_run_count": {
+            "title": "Scored Run Count",
+            "type": "integer"
           },
           "source_published_at": {
             "anyOf": [
@@ -3001,7 +3039,7 @@
           "name",
           "version",
           "task_count",
-          "completed_run_count",
+          "scored_run_count",
           "description",
           "license_expression",
           "source_revision_kind",
@@ -6054,37 +6092,6 @@
           "offset"
         ],
         "title": "Page[DatasetPipelineRunRead]",
-        "type": "object"
-      },
-      "Page_DatasetRead_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/DatasetRead"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "Page[DatasetRead]",
         "type": "object"
       },
       "Page_DatasetTaskRead_": {
@@ -11133,7 +11140,7 @@
     },
     "/datasets": {
       "get": {
-        "description": "Every canonical publication, newest first.\n\nUnfiltered by principal, and that is the rule rather than an omission: a\npublication is provenance for the curated corpus, which `visible_to` makes\npublic to every authenticated principal (R25). What *is* principal-scoped\nis membership -- see `GET /datasets/{dataset_id}/tasks`.\n\n`principal` is therefore taken and not read. It is the dependency that\nmakes the route require authentication at all, which is the access rule\nthis endpoint actually has.",
+        "description": "Current named publications ordered by caller-visible scored runs.\n\nPublication rows are public; run counts and therefore ordering are principal-scoped.",
         "operationId": "listDatasets",
         "parameters": [
           {
@@ -11180,7 +11187,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_DatasetRead_"
+                  "$ref": "#/components/schemas/DatasetPage"
                 }
               }
             },

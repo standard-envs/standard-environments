@@ -33,14 +33,19 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    Job,
     JobSubmission,
     RegistryComponent,
     Task,
+    Trial,
+    TrialReward,
 )
 from ge_api.testing import as_user
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
 CURATOR = "dev-admin"
@@ -192,6 +197,58 @@ async def _run(
     return job
 
 
+async def _score(
+    session: AsyncSession,
+    job: JobSubmission,
+    task: Task,
+    *,
+    seed: str,
+    dimension: str = "reward",
+    status: RewardStatus = RewardStatus.SCORED,
+) -> None:
+    session.add(
+        Job(
+            job_id=job.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{seed}",
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="codex",
+        model_name="gpt-test",
+        submitted_by=job.submitted_by,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension=dimension,
+            value=1.0 if status is RewardStatus.SCORED else None,
+            status=status,
+            error="verifier failed" if status is RewardStatus.ERRORED else None,
+            kind="verifier_error" if status is RewardStatus.ERRORED else None,
+        )
+    )
+    await session.flush()
+
+
+async def _scored_run(session: AsyncSession, task: Task, *, seed: str) -> JobSubmission:
+    job = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(session, job, task, seed=seed)
+    return job
+
+
 @pytest.fixture
 async def two_publications(session: AsyncSession, users) -> dict[str, UUID]:
     """Two published datasets, three tasks and two tasks.
@@ -237,7 +294,7 @@ async def test_list_datasets_returns_both_publications(
     assert alpha["source_published_at"] == "2026-06-18T21:09:53Z"
 
 
-async def test_list_datasets_counts_only_completed_platform_runs(
+async def test_list_datasets_counts_only_successful_scored_platform_runs(
     client, session, two_publications
 ) -> None:
     memberships = await session.scalars(
@@ -248,6 +305,7 @@ async def test_list_datasets_counts_only_completed_platform_runs(
     tasks = [await session.get(Task, row.task_id) for row in memberships]
     assert all(task is not None for task in tasks)
 
+    await _scored_run(session, tasks[0], seed="scored")
     await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
     await _run(session, tasks[1], status=RunStatus.FAILED)
     await _run(session, tasks[1], status=RunStatus.RUNNING)
@@ -259,11 +317,121 @@ async def test_list_datasets_counts_only_completed_platform_runs(
     assert response.status_code == 200, response.text
     by_name = {row["name"]: row for row in response.json()["items"]}
 
-    assert by_name["alpha"]["completed_run_count"] == 2
-    assert by_name["beta"]["completed_run_count"] == 0
+    assert by_name["alpha"]["scored_run_count"] == 1
+    assert by_name["beta"]["scored_run_count"] == 0
 
 
-async def test_completed_run_count_obeys_run_visibility(client, session, users) -> None:
+async def test_scored_run_count_excludes_a_succeeded_run_without_a_score(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    await _run(session, task, status=RunStatus.SUCCEEDED)
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_excludes_a_failed_run_with_a_score(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    job = await _run(session, task, status=RunStatus.FAILED)
+    await _score(session, job, task, seed="failed")
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_excludes_a_trial_superseded_by_successful_retry(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    source = await _scored_run(session, task, seed="source")
+    source_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    assert source_trial is not None
+
+    replacement = await _scored_run(session, task, seed="replacement")
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await session.flush()
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 1
+
+
+async def test_scored_run_count_excludes_a_non_run_job_with_a_score(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    job = await _run(session, task, status=RunStatus.SUCCEEDED, kind="validity_gate")
+    await _score(session, job, task, seed="gate")
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_requires_a_scored_primary_reward(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    errored = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        errored,
+        task,
+        seed="errored-primary",
+        status=RewardStatus.ERRORED,
+    )
+    subreward_only = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        subreward_only,
+        task,
+        seed="subreward",
+        dimension="step/accuracy",
+    )
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_obeys_run_visibility(client, session, users) -> None:
     dataset_id = await _publication(
         session, name="private-member", seed="private", task_count=1
     )
@@ -276,15 +444,39 @@ async def test_completed_run_count_obeys_run_visibility(client, session, users) 
         visibility=TaskVisibility.PRIVATE,
         provenance=TaskProvenance.CONTRIBUTED,
     )
-    await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=READER)
+    job = await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=READER)
+    await _score(session, job, task, seed="private")
 
     owner_response = await client.get("/datasets", headers=as_user(READER))
     stranger_response = await client.get("/datasets", headers=as_user(STRANGER))
 
     assert owner_response.status_code == 200, owner_response.text
     assert stranger_response.status_code == 200, stranger_response.text
-    assert owner_response.json()["items"][0]["completed_run_count"] == 1
-    assert stranger_response.json()["items"][0]["completed_run_count"] == 0
+    assert owner_response.json()["items"][0]["scored_run_count"] == 1
+    assert stranger_response.json()["items"][0]["scored_run_count"] == 0
+
+
+async def test_scored_run_count_includes_visible_public_runs_from_other_users(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    job = await _run(
+        session,
+        task,
+        status=RunStatus.SUCCEEDED,
+        submitted_by=STRANGER,
+    )
+    await _score(session, job, task, seed="public-stranger")
+
+    response = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in response.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 1
 
 
 async def test_list_datasets_is_newest_first_and_paginates(
@@ -305,6 +497,125 @@ async def test_list_datasets_is_newest_first_and_paginates(
     second = await client.get("/datasets?limit=1&offset=1", headers=as_user(READER))
     assert [item["dataset_id"] for item in second.json()["items"]] == ordered[1:]
     assert second.json()["offset"] == 1
+
+
+async def test_list_datasets_orders_globally_before_page_slicing(
+    client, session, users
+) -> None:
+    two_runs = await _publication(
+        session,
+        name="two-runs",
+        seed="two-runs",
+        task_count=1,
+        source_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
+    one_run = await _publication(
+        session,
+        name="one-run",
+        seed="one-run",
+        task_count=1,
+        source_published_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    await _publication(
+        session,
+        name="newest-idle",
+        seed="newest-idle",
+        task_count=0,
+        source_published_at=datetime(2027, 1, 1, tzinfo=UTC),
+    )
+    await _publication(
+        session,
+        name="zebra-undated",
+        seed="zebra-undated",
+        task_count=0,
+        source_published_at=None,
+    )
+    await _publication(
+        session,
+        name="alpha-undated",
+        seed="alpha-undated",
+        task_count=0,
+        source_published_at=None,
+    )
+
+    two_run_task = await _member(session, two_runs, ordinal=0, seed="two-runs")
+    one_run_task = await _member(session, one_run, ordinal=0, seed="one-run")
+    await _scored_run(session, two_run_task, seed="two-runs-a")
+    await _scored_run(session, two_run_task, seed="two-runs-b")
+    await _scored_run(session, one_run_task, seed="one-run")
+
+    first = await client.get("/datasets?limit=2", headers=as_user(READER))
+    second = await client.get("/datasets?limit=2&offset=2", headers=as_user(READER))
+    third = await client.get("/datasets?limit=2&offset=4", headers=as_user(READER))
+
+    assert first.status_code == 200, first.text
+    assert first.json()["total"] == 5
+    assert first.json()["order_digest"] == second.json()["order_digest"]
+    assert second.json()["order_digest"] == third.json()["order_digest"]
+    assert [item["name"] for item in first.json()["items"]] == [
+        "two-runs",
+        "one-run",
+    ]
+    assert [item["name"] for item in second.json()["items"]] == [
+        "newest-idle",
+        "alpha-undated",
+    ]
+    assert [item["name"] for item in third.json()["items"]] == ["zebra-undated"]
+
+
+async def test_list_datasets_reorders_after_a_run_becomes_successfully_scored(
+    client, session, users
+) -> None:
+    older = await _publication(
+        session,
+        name="older",
+        seed="older",
+        task_count=1,
+        source_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
+    await _publication(
+        session,
+        name="newer",
+        seed="newer",
+        task_count=0,
+        source_published_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    task = await _member(session, older, ordinal=0, seed="older")
+    job = await _run(session, task, status=RunStatus.RUNNING)
+
+    before = await client.get("/datasets", headers=as_user(READER))
+    assert [item["name"] for item in before.json()["items"]] == ["newer", "older"]
+
+    job.status = RunStatus.SUCCEEDED
+    await _score(session, job, task, seed="completed")
+
+    after = await client.get("/datasets", headers=as_user(READER))
+    assert [item["name"] for item in after.json()["items"]] == ["older", "newer"]
+    assert after.json()["order_digest"] != before.json()["order_digest"]
+
+
+async def test_list_datasets_pages_all_73_publications_without_gaps(
+    client, session, users
+) -> None:
+    expected = [f"benchmark-{index:02d}" for index in range(73)]
+    for index, name in enumerate(expected):
+        await _publication(
+            session,
+            name=name,
+            seed=name,
+            task_count=index,
+            source_published_at=None,
+        )
+
+    first = await client.get("/datasets?limit=50", headers=as_user(READER))
+    second = await client.get("/datasets?limit=50&offset=50", headers=as_user(READER))
+
+    assert first.json()["total"] == 73
+    assert second.json()["total"] == 73
+    names = [item["name"] for item in first.json()["items"]]
+    names.extend(item["name"] for item in second.json()["items"])
+    assert names == expected
+    assert len(names) == len(set(names)) == 73
 
 
 async def test_list_datasets_keeps_only_the_current_publication_per_name(
