@@ -3643,6 +3643,99 @@ async def test_agent_failure_classification(
     assert job.failure_retryable is retryable
 
 
+async def test_completed_multi_step_agent_is_a_nonretryable_grader_failure(
+    session, users, worker_settings
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name="failed-multi-step-grader",
+            task_name="acme/widget",
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type="VerifierOutputParseError",
+            harbor_payload={
+                "agent_result": None,
+                "step_results": [
+                    {"step_name": "setup", "agent_result": {"completed": True}},
+                    {"step_name": "solve", "agent_result": {"completed": True}},
+                ],
+            },
+        )
+    )
+    await session.flush()
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(job_id=job.job_id, status=RunStatus.FAILED),
+    )
+
+    assert job.failure_stage == "grader"
+    assert job.failure_reason == "grader_transport"
+    assert job.failure_retryable is False
+
+
+async def test_failed_multi_step_agent_ignores_completed_trial_exception(
+    session, users, worker_settings
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=2))
+    session.add_all(
+        [
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name="failed-multi-step-agent",
+                task_name="acme/widget",
+                agent_name="codex",
+                credential_source=CredentialSource.UNKNOWN,
+                exception_type="AgentTransportError",
+                harbor_payload={
+                    "agent_result": {"completed": True},
+                    "step_results": [
+                        {
+                            "step_name": "setup",
+                            "agent_result": {"completed": True},
+                        },
+                        {"step_name": "solve", "agent_result": None},
+                    ],
+                },
+            ),
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name="completed-agent",
+                task_name="acme/widget",
+                agent_name="codex",
+                credential_source=CredentialSource.UNKNOWN,
+                exception_type="AgentAuthenticationError",
+                harbor_payload={"agent_result": {"completed": True}},
+            ),
+        ]
+    )
+    await session.flush()
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(job_id=job.job_id, status=RunStatus.FAILED),
+    )
+
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "agent_execution"
+    assert job.failure_retryable is True
+
+
 async def test_reward_transport_error_is_a_retryable_grader_failure(
     session, users, worker_settings
 ) -> None:

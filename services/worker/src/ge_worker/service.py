@@ -148,6 +148,17 @@ def _retry_failure_stage(job: JobSubmission) -> str:
     return "grader" if job.retry_of_trial_id is not None else "agent"
 
 
+def _trial_agent_execution_failed(trial: Trial) -> bool:
+    payload = trial.harbor_payload
+    step_results = payload.get("step_results")
+    if isinstance(step_results, list) and step_results:
+        return not all(
+            isinstance(step, dict) and step.get("agent_result") is not None
+            for step in step_results
+        )
+    return payload.get("agent_result") is None
+
+
 async def _job_grading_failure_is_retryable(
     session: AsyncSession, job_id: UUID, trials: Sequence[Trial]
 ) -> bool:
@@ -1634,14 +1645,14 @@ class JobService:
             job.failure_reason = "run_result_missing"
             job.failure_retryable = False
             return
-        agent_failed = any(
-            trial.harbor_payload.get("agent_result") is None for trial in trials
-        )
-        if agent_failed:
+        failed_agent_trials = [
+            trial for trial in trials if _trial_agent_execution_failed(trial)
+        ]
+        if failed_agent_trials:
             job.failure_stage = "agent"
             job.failure_reason = "agent_execution"
             job.failure_retryable = agent_failure_is_retryable(
-                trial.exception_type for trial in trials
+                trial.exception_type for trial in failed_agent_trials
             )
             return
         job.failure_stage = "grader"
