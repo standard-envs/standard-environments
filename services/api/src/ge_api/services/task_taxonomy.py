@@ -30,6 +30,20 @@ _README_HEADING = re.compile(
 )
 _MAX_TAXONOMY_LABEL_LENGTH = 100
 _MAX_DESCRIPTION_SUBJECT_LENGTH = 64
+_DATASET_DOMAIN_METADATA: dict[str, tuple[str, str]] = {
+    "google/deepsearchqa": (
+        "problem_category",
+        "task.metadata.problem_category:deepsearchqa-domain",
+    ),
+    "openai/frontierscience": (
+        "subject",
+        "task.metadata.subject:frontierscience-domain",
+    ),
+    "scaleai/visualtoolbench": (
+        "prompt_category",
+        "task.metadata.prompt_category:visualtoolbench-domain",
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +97,12 @@ def extract_taxonomy(
     readme_values = _readme_taxonomy(readmes)
     readme_domain = readme_values.get("domain")
     readme_category = readme_values.get("category")
-    is_agencybench = (dataset_id or "").casefold() == "gair/agencybench"
+    normalized_dataset_id = (dataset_id or "").casefold()
+    is_agencybench = normalized_dataset_id == "gair/agencybench"
+    dataset_domain_field, dataset_domain_source = _DATASET_DOMAIN_METADATA.get(
+        normalized_dataset_id,
+        ("", "task.metadata.dataset-specific-domain"),
+    )
 
     domain = _first_candidate(
         (metadata.get("domain"), "task.metadata.domain"),
@@ -94,6 +113,7 @@ def extract_taxonomy(
             if is_agencybench
             else ((metadata.get("upstream_domain"), "task.metadata.upstream_domain"),)
         ),
+        (metadata.get(dataset_domain_field), dataset_domain_source),
         (_description_domain(task_table), "task.task.description:domain-prefix"),
         (dataset_values.get("domain"), "dataset.domain"),
         (tags.get("domain"), "task.tags.domain"),

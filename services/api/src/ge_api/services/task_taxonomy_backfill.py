@@ -195,19 +195,12 @@ async def _backfill_task_taxonomy(
         )
 
         for membership, task in rows:
+            if task.domain is not None and task.category is not None:
+                unchanged += len(_KINDS)
+                continue
             try:
                 source_path = _safe_relative(membership.source_task_id)
-                task_root_relative = definition.tasks_path / source_path
-                task_toml_relative = task_root_relative / "task.toml"
-                task_document = _read_toml(
-                    _catalog_path(catalog_root, task_toml_relative)
-                )
-            except (
-                ValueError,
-                OSError,
-                UnicodeDecodeError,
-                tomllib.TOMLDecodeError,
-            ) as exc:
+            except ValueError as exc:
                 errors.append(
                     TaxonomyBackfillError(
                         definition.catalog_dataset_id,
@@ -217,6 +210,22 @@ async def _backfill_task_taxonomy(
                     )
                 )
                 continue
+            task_root_relative = definition.tasks_path / source_path
+            task_toml_relative = task_root_relative / "task.toml"
+            try:
+                task_document = _read_toml(
+                    _catalog_path(catalog_root, task_toml_relative)
+                )
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+                errors.append(
+                    TaxonomyBackfillError(
+                        definition.catalog_dataset_id,
+                        membership.source_task_id,
+                        "catalog_member_unreadable",
+                        str(exc),
+                    )
+                )
+                task_document = {}
 
             task_readme_relative = task_root_relative / "README.md"
             readmes = {

@@ -356,6 +356,43 @@ async def test_missing_taxonomy_reports_every_allowed_evidence_path(
     }.issubset(set(report.missing[0].checked_paths))
 
 
+async def test_complete_task_does_not_require_catalog_file_reread(
+    session, users, tmp_path
+) -> None:
+    dataset_name = f"example/complete-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    task.domain = "Sports"
+    task.category = "Research"
+    await session.flush()
+    _write_catalog(tmp_path, dataset_name=dataset_name)
+    (tmp_path / "bench/tasks/source-1/task.toml").unlink()
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=False)
+
+    assert report.errors == ()
+    assert report.changed == 0
+    assert report.unchanged == 2
+
+
+async def test_missing_task_file_can_use_explicit_dataset_readme_fallback(
+    session, users, tmp_path
+) -> None:
+    dataset_name = f"example/missing-member-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    _write_catalog(tmp_path, dataset_name=dataset_name, taxonomy=False)
+    (tmp_path / "bench/README.md").write_text(
+        "# Benchmark\n\n## Domain: Finance\n\n## Category: Question Answering\n"
+    )
+    (tmp_path / "bench/tasks/source-1/task.toml").unlink()
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
+
+    assert task.domain == "Finance"
+    assert task.category == "Question Answering"
+    assert report.changed == 2
+    assert [item.code for item in report.errors] == ["catalog_member_unreadable"]
+
+
 @pytest.mark.parametrize("readiness", ["blocked", "generated"])
 async def test_nonpublishable_catalog_entry_is_not_backfilled(
     session, users, tmp_path, readiness
