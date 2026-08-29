@@ -1084,7 +1084,7 @@ async def test_an_expired_credential_is_refused_at_submit_not_at_launch(
     assert "refresh is not implemented" in detail
 
 
-async def test_the_gate_attaches_a_credential_because_the_judge_spends(
+async def test_the_gate_attaches_only_an_explicit_judge_credential(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:
     """`nop` and `oracle` spend nothing; the rubric's judge does.
@@ -1097,7 +1097,7 @@ async def test_the_gate_attaches_a_credential_because_the_judge_spends(
     from ge_core.config import MeterSettings
 
     task = await _stored_task(session, users)
-    await register_credential(
+    credential = await register_credential(
         session,
         secret_store,
         user_id=users["contributor"],
@@ -1114,9 +1114,11 @@ async def test_the_gate_attaches_a_credential_because_the_judge_spends(
         meter=NoopCostMeter(MeterSettings()),
         bundle_root=Path("/tmp/bundles"),
         submitted_by=users["contributor"],
+        judge_credential_id=credential.credential_id,
     )
 
-    assert job.credential_for(CredentialRole.AGENT) is not None
+    assert job.credential_for(CredentialRole.JUDGE) == credential.credential_id
+    assert job.credential_for(CredentialRole.AGENT) is None
 
 
 # ── health ─────────────────────────────────────────────────────────────────
@@ -2230,18 +2232,12 @@ async def test_the_gate_route_resolves_the_ordinary_two_provider_vault(
     assert resolved.status_code in (200, 201, 202), resolved.text
 
 
-async def test_the_gate_route_refuses_real_ambiguity_instead_of_500ing(
+async def test_agent_credential_ambiguity_does_not_block_the_spendless_gate(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """Two credentials the check rung could equally use is still a 409.
+    """Quality ambiguity stops only the optional check, not nop or oracle."""
+    from ge_api.db.tables import JobSubmission, ValidityGateRun
 
-    The route caught only `SpendRefused` and `GateRunRefused`, so ambiguity
-    surfaced as an unhandled 500; worse, the message it should have returned
-    told the caller to "name one explicitly with credential_id", a field
-    `GateRunRequest` did not have. Both halves are still asserted — the status,
-    and that the remedy works — on a vault where nothing can decide for the
-    caller.
-    """
     task = await _stored_task(session, users)
     headers = as_user(users["contributor"])
     first = await client.post("/settings/credentials", json=_body(), headers=headers)
@@ -2255,10 +2251,18 @@ async def test_the_gate_route_refuses_real_ambiguity_instead_of_500ing(
     ambiguous = await client.post(
         f"/tasks/{task.task_id}/gate", json={"estimated_usd": 0.0}, headers=headers
     )
-    assert ambiguous.status_code == 409, ambiguous.text
-    assert "credential_id" in ambiguous.json()["detail"]
+    assert ambiguous.status_code == 202, ambiguous.text
+    ambiguous_job = await session.get(JobSubmission, UUID(ambiguous.json()["job_id"]))
+    ambiguous_run = await session.get(ValidityGateRun, UUID(ambiguous.json()["job_id"]))
+    assert ambiguous_job is not None and ambiguous_job.credentials == []
+    assert ambiguous_run is not None
+    assert ambiguous_run.quality_credential_id is None
 
-    # The remedy the message names is a field the request can carry.
+    # Naming the future check credential retains it outside the spendless job.
+    from ge_core.ports.runner import RunStatus
+
+    ambiguous_job.status = RunStatus.SUCCEEDED
+    await session.flush()
     named = await client.post(
         f"/tasks/{task.task_id}/gate",
         json={
@@ -2267,7 +2271,12 @@ async def test_the_gate_route_refuses_real_ambiguity_instead_of_500ing(
         },
         headers=headers,
     )
-    assert named.status_code in (200, 201, 202), named.text
+    assert named.status_code == 202, named.text
+    named_job = await session.get(JobSubmission, UUID(named.json()["job_id"]))
+    named_run = await session.get(ValidityGateRun, UUID(named.json()["job_id"]))
+    assert named_job is not None and named_job.credentials == []
+    assert named_run is not None
+    assert str(named_run.quality_credential_id) == first.json()["credential_id"]
 
 
 # ── OpenRouter first-class provider (ticket 118 S1) ─────────────────────────

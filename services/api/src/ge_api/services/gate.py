@@ -93,6 +93,7 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    assert_usable_for_run,
     select_credentials_for_job,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
@@ -282,14 +283,8 @@ async def enqueue_draft_gate_run_idempotent(
         credential_id=kwargs.get("credential_id"),
         judge_credential_id=kwargs.get("judge_credential_id"),
     )
-    selected = await select_credentials_for_job(
-        session,
-        user_id=principal.user_id,
-        agents=[QUALITY_AGENT],
-        agent_credential_id=quality_credential_id,
-        judge_credential_id=kwargs.get("judge_credential_id"),
-    )
-    kwargs["credential_id"] = quality_credential_id
+    kwargs["credential_id"] = None
+    kwargs["quality_credential_id"] = quality_credential_id
     subject = _GateSubject(
         task_id=None,
         draft_revision_id=revision.revision_id,
@@ -316,22 +311,25 @@ async def enqueue_draft_gate_run_idempotent(
         )
         if quality_job is None or oracle_job is None or oracle_run is None:
             raise GateRunRefused("active quality check lost its gate jobs")
-        requested_bindings = {
-            role: credential.credential_id for role, credential in selected.items()
-        }
+        requested_bindings: dict[CredentialRole, UUID] = {}
+        if judge_credential_id := kwargs.get("judge_credential_id"):
+            requested_bindings[CredentialRole.JUDGE] = judge_credential_id
         active_bindings = {
             binding.role: binding.credential_id for binding in oracle_job.credentials
         }
+        legacy_quality_id = active_bindings.pop(CredentialRole.AGENT, None)
         requested_env = kwargs.get("env") or {}
         active_env = {row.name: row.value for row in oracle_job.env}
         if (
             oracle_job.submitted_by != principal.user_id
             or active_bindings != requested_bindings
+            or legacy_quality_id not in (None, oracle_run.quality_credential_id)
             or active_env != requested_env
             or oracle_job.environment != kwargs.get("environment", "docker")
             or (oracle_job.estimated_usd or 0.0) != kwargs.get("estimated_usd", 0.0)
             or (oracle_run.quality_estimated_usd or 0.0)
             != kwargs.get("quality_estimated_usd", 0.0)
+            or oracle_run.quality_credential_id != quality_credential_id
         ):
             raise GateRunRefused("active draft gate has incompatible intent")
         return GateEnqueueResult(job=quality_job, created=False)
@@ -352,6 +350,7 @@ async def enqueue_gate_run_idempotent(
     submitted_by: str | None = None,
     estimated_usd: float = 0.0,
     quality_estimated_usd: float | None = None,
+    quality_credential_id: UUID | None = None,
     environment: str = "docker",
     max_attempts: int = 3,
     rung: GateRung = GateRung.NOP,
@@ -386,15 +385,8 @@ async def enqueue_gate_run_idempotent(
     the process that runs Harbor is the one that has to have Harbor's inputs on
     a filesystem it can see.
 
-    **The gate carries a credential too, and the reason is the judge.** `nop`
-    and `oracle` are stock Harbor agents that spend nothing themselves, so it
-    is tempting to treat a gate run as free -- but the oracle rung writes a
-    gold answer and rewardkit then invokes the rubric's judge, which needs a
-    working model credential. A gate that ran without attributable credentials
-    while the contributor believed they were self-testing would be the D14 promise
-    broken in the direction that costs us money. No agent name can identify
-    whose credential that should be, which is why selection falls back to the
-    submitter's single unambiguous one.
+    **Gate jobs bind only the judge.** The quality credential remains on the
+    gate run until the check child exists.
 
     `env` matters more here than anywhere else. The oracle rung is the one
     that actually invokes the judge, so `REWARDKIT_JUDGE=codex` -- the selector
@@ -476,19 +468,29 @@ async def enqueue_gate_run_idempotent(
         raise GateRunRefused(str(exc)) from exc
 
     bindings: dict[CredentialRole, UUID] = {}
-    if submitted_by is None and (credential_id or judge_credential_id):
+    if submitted_by is None and (
+        credential_id or judge_credential_id or quality_credential_id
+    ):
         raise GateRunRefused(
             "a gate run naming a credential must name a submitter to scope it to"
         )
     if submitted_by is not None:
-        selected = await select_credentials_for_job(
-            session,
-            user_id=submitted_by,
-            agents=[rung.value],
-            agent_credential_id=credential_id,
-            judge_credential_id=judge_credential_id,
-        )
-        bindings = {role: c.credential_id for role, c in selected.items()}
+        if credential_id is not None:
+            await assert_usable_for_run(
+                session, credential_id=credential_id, user_id=submitted_by
+            )
+        if quality_credential_id is not None:
+            quality_credential_id = await quality_check_credential_id(
+                session,
+                user_id=submitted_by,
+                credential_id=quality_credential_id,
+                judge_credential_id=judge_credential_id,
+            )
+        if judge_credential_id is not None:
+            judge = await assert_usable_for_run(
+                session, credential_id=judge_credential_id, user_id=submitted_by
+            )
+            bindings[CredentialRole.JUDGE] = judge.credential_id
 
     requested_env = {row.name: row.value for row in env_rows}
     candidates = ([predecessor_replay] if predecessor_replay is not None else []) + [
@@ -512,6 +514,8 @@ async def enqueue_gate_run_idempotent(
             differences.append("estimated_usd")
         if active_run.quality_estimated_usd != quality_estimated_usd:
             differences.append("quality_estimated_usd")
+        if active_run.quality_credential_id != quality_credential_id:
+            differences.append("quality_credential_id")
         if active_job.max_attempts != max_attempts:
             differences.append("max_attempts")
         if (
@@ -522,8 +526,11 @@ async def enqueue_gate_run_idempotent(
         active_bindings = {
             binding.role: binding.credential_id for binding in active_job.credentials
         }
+        legacy_quality_id = active_bindings.pop(CredentialRole.AGENT, None)
         if active_bindings != bindings:
             differences.append("credential_ids")
+        if legacy_quality_id not in (None, active_run.quality_credential_id):
+            differences.append("legacy_quality_credential_id")
         active_env = {row.name: row.value for row in active_job.env}
         if active_env != requested_env:
             differences.append("env")
@@ -562,6 +569,7 @@ async def enqueue_gate_run_idempotent(
             draft_revision_id=task.draft_revision_id,
             digest=task.digest,
             quality_estimated_usd=quality_estimated_usd,
+            quality_credential_id=quality_credential_id,
             rung=rung,
             oracle_authorized=oracle_authorized,
             predecessor_job_id=predecessor_job_id,
@@ -1057,16 +1065,13 @@ async def _enqueue_oracle_rung(
         submitted_by=nop_job.submitted_by,
         estimated_usd=nop_job.estimated_usd or 0.0,
         quality_estimated_usd=run.quality_estimated_usd,
+        quality_credential_id=run.quality_credential_id,
         environment=nop_job.environment,
         max_attempts=nop_job.max_attempts,
         rung=GateRung.ORACLE,
-        # Carried from the nop job rather than re-selected, both roles. The
-        # oracle rung is the one that actually invokes the judge, and it must
-        # bill the same credentials the contributor started the ladder on --
-        # re-running selection could land elsewhere if they registered
-        # something in between, and the two rungs of one gate would then have
-        # different provenance.
-        credential_id=nop_job.credential_for(CredentialRole.AGENT),
+        # Spendless rungs bind only the judge. The quality credential remains
+        # on `ValidityGateRun` until the check child exists.
+        credential_id=None,
         judge_credential_id=nop_job.credential_for(CredentialRole.JUDGE),
         # Carried too: a ladder whose oracle rung selects a different judge
         # from the one the contributor chose is not the same gate.

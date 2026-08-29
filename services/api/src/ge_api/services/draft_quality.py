@@ -143,7 +143,9 @@ async def enqueue_draft_quality_check(
             raise GateRunRefused("quality check lost its durable job")
         return GateEnqueueResult(job=job, created=False)
 
-    credential_id = oracle_job.credential_for(CredentialRole.AGENT)
+    credential_id = oracle_run.quality_credential_id or oracle_job.credential_for(
+        CredentialRole.AGENT
+    )
     if credential_id is None or oracle_job.submitted_by is None:
         raise GateRunRefused("quality check has no verified agent credential")
     if oracle_run.quality_estimated_usd is None:

@@ -591,6 +591,10 @@ class ValidityGateRun(Base):
     )
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     quality_estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
+    quality_credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+    )
     #: Which rung this job runs. One rung per job, because the two are not
     #: equivalent: nop is free and oracle is paid, and a task that fails nop
     #: must never reach the paid one (SPEC 3.4 -- the gate establishes that a
