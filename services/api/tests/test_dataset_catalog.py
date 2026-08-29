@@ -14,10 +14,10 @@ from ge_api.services.dataset_catalog import (
 )
 
 
-def _catalog_bytes(*datasets: dict[str, object]) -> bytes:
+def _catalog_bytes(*datasets: dict[str, object], schema_version: str = "1.0") -> bytes:
     return (
         json.dumps(
-            {"schema_version": "1.0", "datasets": list(datasets)},
+            {"schema_version": schema_version, "datasets": list(datasets)},
             sort_keys=True,
             separators=(",", ":"),
         ).encode()
@@ -51,6 +51,79 @@ def _entry(
         "task_index": f"{dataset_root}/task-index.json",
         "tasks_path": tasks_path,
     }
+
+
+def _receipt_bytes(entry: dict[str, object]) -> bytes:
+    source = entry["source"]
+    assert isinstance(source, dict)
+    return (
+        json.dumps(
+            {
+                "version": "1.0",
+                "identity": {
+                    "catalog_dataset_id": entry["id"],
+                    "source_id": source["id"],
+                    "source_revision": source["revision"],
+                    "family": entry["family"],
+                    "manifest_path": entry["manifest_path"],
+                    "task_index_path": entry["task_index"],
+                    "expected_task_count": entry["task_count"],
+                },
+                "source_inventory": {"artifacts": []},
+                "conversion_contract": {
+                    "generator_id": "fixture@1",
+                    "generator_digest": "sha256:" + "1" * 64,
+                    "fields": [],
+                },
+                "conversion_index": {
+                    "path": f"{entry['path']}/conversion-index.jsonl",
+                    "digest": "sha256:" + "2" * 64,
+                    "source_identity_count": 0,
+                    "task_identity_count": 0,
+                },
+                "output_inventory": {
+                    "manifest_digest": "sha256:" + "3" * 64,
+                    "task_index_digest": "sha256:" + "4" * 64,
+                    "task_count": entry["task_count"],
+                    "task_identity_digest": "sha256:" + "5" * 64,
+                    "required_task_files": [],
+                    "environment_subtypes": [],
+                    "verifier_modes": [],
+                },
+                "product_metadata": {
+                    "title": "Fixture",
+                    "summary": "Catalog loader fixture.",
+                    "source_publication_date": {
+                        "kind": "waiver",
+                        "reason": "Not supplied by the fixture.",
+                    },
+                    "domain": {
+                        "kind": "waiver",
+                        "reason": "Not supplied by the fixture.",
+                    },
+                    "category": {
+                        "kind": "waiver",
+                        "reason": "Not supplied by the fixture.",
+                    },
+                },
+                "execution_evidence": {
+                    "nop": {
+                        "path": f"{entry['path']}/nop.json",
+                        "digest": "sha256:" + "6" * 64,
+                    },
+                    "oracle": {
+                        "path": f"{entry['path']}/oracle.json",
+                        "digest": "sha256:" + "7" * 64,
+                    },
+                    "real_agents": [],
+                },
+                "decision": {"status": "pass", "blockers": []},
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        + b"\n"
+    )
 
 
 def test_catalog_snapshot_preserves_logical_entries_sharing_a_root() -> None:
@@ -120,6 +193,103 @@ def test_mapping_digest_covers_the_complete_row_without_cross_row_churn() -> Non
         first.entries[0].definition.mapping_digest
         != third.entries[0].definition.mapping_digest
     )
+
+
+def test_schema_1_1_preserves_closed_admission_reference_without_fs_claims() -> None:
+    entry = _entry(
+        dataset_id="example/ready",
+        manifest_path="example/tasks/dataset.toml",
+        tasks_path="example/tasks",
+    )
+    entry["admission"] = {
+        "path": "example/admission.json",
+        "digest": "sha256:" + "b" * 64,
+    }
+
+    snapshot = parse_catalog_snapshot(_catalog_bytes(entry, schema_version="1.1"))
+
+    definition = snapshot.entries[0].definition
+    assert definition.admission_path == PurePosixPath("example/admission.json")
+    assert definition.admission_digest == "sha256:" + "b" * 64
+    assert definition.admission_decision == "pass"
+    assert snapshot.entries[0].blockers == ()
+
+
+def test_schema_1_1_missing_reference_blocks_only_its_publishable_row() -> None:
+    missing = _entry(
+        dataset_id="example/missing",
+        manifest_path="missing/tasks/dataset.toml",
+        tasks_path="missing/tasks",
+    )
+    referenced = _entry(
+        dataset_id="example/referenced",
+        manifest_path="referenced/tasks/dataset.toml",
+        tasks_path="referenced/tasks",
+    )
+    referenced["admission"] = {
+        "path": "referenced/admission.json",
+        "digest": "sha256:" + "b" * 64,
+    }
+
+    snapshot = parse_catalog_snapshot(
+        _catalog_bytes(missing, referenced, schema_version="1.1")
+    )
+
+    assert [entry.blockers for entry in snapshot.entries] == [
+        ("admission_receipt:missing",),
+        (),
+    ]
+
+
+def test_mapping_digest_covers_admission_and_exact_task_index_identity() -> None:
+    entry = _entry(
+        dataset_id="example/ready",
+        manifest_path="example/tasks/dataset.toml",
+        tasks_path="example/tasks",
+    )
+    entry["admission"] = {
+        "path": "example/admission.json",
+        "digest": "sha256:" + "b" * 64,
+    }
+    baseline = parse_catalog_snapshot(_catalog_bytes(entry, schema_version="1.1"))
+    changed_receipt = dict(
+        entry,
+        admission={
+            "path": "example/admission.json",
+            "digest": "sha256:" + "c" * 64,
+        },
+    )
+    changed_index = dict(entry, task_index="example/indexes/tasks.json")
+
+    assert (
+        baseline.entries[0].definition.mapping_digest
+        != parse_catalog_snapshot(_catalog_bytes(changed_receipt, schema_version="1.1"))
+        .entries[0]
+        .definition.mapping_digest
+    )
+    assert (
+        baseline.entries[0].definition.mapping_digest
+        != parse_catalog_snapshot(_catalog_bytes(changed_index, schema_version="1.1"))
+        .entries[0]
+        .definition.mapping_digest
+    )
+
+
+def test_schema_1_0_remains_visible_with_missing_receipt_blocker() -> None:
+    snapshot = parse_catalog_snapshot(
+        _catalog_bytes(
+            _entry(
+                dataset_id="example/legacy",
+                manifest_path="example/tasks/dataset.toml",
+                tasks_path="example/tasks",
+            )
+        )
+    )
+
+    assert snapshot.entries[0].definition.admission_path is None
+    assert snapshot.entries[0].definition.admission_digest is None
+    assert snapshot.entries[0].definition.admission_decision is None
+    assert snapshot.entries[0].blockers == ("admission_receipt:missing",)
 
 
 def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
@@ -226,3 +396,64 @@ def test_catalog_load_reads_one_file_without_running_a_subprocess(
     assert snapshot.catalog_digest == _digest(raw)
     assert snapshot.entries[0].definition.adapter_name == "catalog-adoption"
     assert snapshot.entries[0].definition.adapter_version == "1"
+
+
+def test_catalog_load_validates_each_receipt_without_erasing_other_rows(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "catalog"
+    valid = _entry(
+        dataset_id="example/valid",
+        manifest_path="valid/tasks/dataset.toml",
+        tasks_path="valid/tasks",
+    )
+    valid_receipt = _receipt_bytes(valid)
+    valid["admission"] = {
+        "path": "valid/admission.json",
+        "digest": _digest(valid_receipt),
+    }
+    missing = _entry(
+        dataset_id="example/missing",
+        manifest_path="missing/tasks/dataset.toml",
+        tasks_path="missing/tasks",
+    )
+    missing["admission"] = {
+        "path": "missing/admission.json",
+        "digest": "sha256:" + "b" * 64,
+    }
+    generated = _entry(
+        dataset_id="example/generated",
+        manifest_path="generated/tasks/dataset.toml",
+        tasks_path="generated/tasks",
+        readiness="generated",
+    )
+    generated_receipt = _receipt_bytes(generated)
+    generated["admission"] = {
+        "path": "generated/admission.json",
+        "digest": _digest(generated_receipt),
+    }
+    (root / "valid").mkdir(parents=True)
+    (root / "valid" / "admission.json").write_bytes(valid_receipt)
+    (root / "generated").mkdir()
+    (root / "generated" / "admission.json").write_bytes(generated_receipt)
+    (root / "catalog.json").write_bytes(
+        _catalog_bytes(valid, missing, generated, schema_version="1.1")
+    )
+
+    snapshot = load_catalog_snapshot(root)
+
+    assert [entry.definition.catalog_dataset_id for entry in snapshot.entries] == [
+        "example/valid",
+        "example/missing",
+        "example/generated",
+    ]
+    assert [entry.blockers for entry in snapshot.entries] == [
+        (),
+        ("admission_receipt:missing",),
+        ("catalog_readiness:generated",),
+    ]
+    assert [entry.definition.admission_decision for entry in snapshot.entries] == [
+        "pass",
+        "blocked",
+        "pass",
+    ]

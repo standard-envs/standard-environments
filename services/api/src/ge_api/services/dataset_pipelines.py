@@ -87,6 +87,7 @@ async def replace_catalog_snapshot(
             "dataset_root": contract.dataset_root.as_posix(),
             "tasks_path": contract.tasks_path.as_posix(),
             "manifest_path": contract.manifest_path.as_posix(),
+            "task_index_path": contract.task_index_path.as_posix(),
             "source_id": contract.source_id,
             "source_revision": contract.source_revision,
             "family": contract.family,
@@ -95,6 +96,13 @@ async def replace_catalog_snapshot(
             "adapter_name": contract.adapter_name,
             "adapter_version": contract.adapter_version,
             "mapping_digest": contract.mapping_digest,
+            "admission_path": (
+                None
+                if contract.admission_path is None
+                else contract.admission_path.as_posix()
+            ),
+            "admission_digest": contract.admission_digest,
+            "admission_decision": contract.admission_decision,
             "catalog_commit": None,
             "catalog_digest": snapshot.catalog_digest,
             "plugin_commit": None,

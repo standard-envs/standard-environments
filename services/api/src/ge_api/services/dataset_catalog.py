@@ -10,6 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from ge_api.services.dataset_admission import validate_dataset_admission
 from ge_core.dataset_pipeline import (
     CATALOG_ADAPTER_NAME,
     CATALOG_ADAPTER_VERSION,
@@ -43,7 +44,13 @@ class _CatalogSource(_ClosedModel):
     revision: str
 
 
+class _CatalogAdmission(_ClosedModel):
+    path: str
+    digest: str
+
+
 class _CatalogDataset(_ClosedModel):
+    admission: _CatalogAdmission | None = None
     apps: list[str]
     family: str
     id: str
@@ -58,7 +65,7 @@ class _CatalogDataset(_ClosedModel):
 
 
 class _CatalogDocument(_ClosedModel):
-    schema_version: Literal["1.0"]
+    schema_version: Literal["1.0", "1.1"]
     datasets: list[_CatalogDataset]
 
 
@@ -81,7 +88,7 @@ def _digest(data: bytes) -> str:
 def _mapping_digest(dataset: _CatalogDataset) -> str:
     return _digest(
         json.dumps(
-            dataset.model_dump(mode="json"),
+            dataset.model_dump(mode="json", exclude_none=True),
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
@@ -90,6 +97,7 @@ def _mapping_digest(dataset: _CatalogDataset) -> str:
 
 
 def _catalog_entry(dataset: _CatalogDataset) -> CatalogPipelineEntry:
+    admission = dataset.admission
     try:
         definition = DatasetPipelineDefinition(
             catalog_dataset_id=dataset.id,
@@ -105,13 +113,18 @@ def _catalog_entry(dataset: _CatalogDataset) -> CatalogPipelineEntry:
             adapter_name=CATALOG_ADAPTER_NAME,
             adapter_version=CATALOG_ADAPTER_VERSION,
             mapping_digest=_mapping_digest(dataset),
+            admission_path=(
+                None if admission is None else PurePosixPath(admission.path)
+            ),
+            admission_digest=None if admission is None else admission.digest,
+            admission_decision=None if admission is None else "pass",
         )
     except ValidationError as exc:
         raise CatalogCheckoutRefused("catalog_invalid", f"{dataset.id}: {exc}") from exc
     blockers: list[str] = []
     if blocker := readiness_blocker(definition.readiness):
         blockers.append(blocker)
-    else:
+    elif admission is None:
         blockers.append("admission_receipt:missing")
     if definition.task_count > MAX_PIPELINE_TASKS:
         blockers.append(f"resource_limit:max_tasks:{MAX_PIPELINE_TASKS}")
@@ -138,7 +151,26 @@ def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
         raw = (catalog_root / "catalog.json").read_bytes()
     except OSError as exc:
         raise CatalogCheckoutRefused("catalog_unreadable") from exc
-    return parse_catalog_snapshot(raw)
+    snapshot = parse_catalog_snapshot(raw)
+    entries: list[CatalogPipelineEntry] = []
+    for entry in snapshot.entries:
+        report = validate_dataset_admission(
+            catalog_root,
+            entry.definition,
+            mode="sync",
+        )
+        definition = entry.definition
+        if definition.admission_path is not None:
+            definition = definition.model_copy(
+                update={"admission_decision": report.decision}
+            )
+        blockers = tuple(
+            dict.fromkeys(
+                (*entry.blockers, *(finding.code for finding in report.findings))
+            )
+        )
+        entries.append(CatalogPipelineEntry(definition, blockers))
+    return ParsedCatalogSnapshot(snapshot.catalog_digest, tuple(entries))
 
 
 __all__ = [

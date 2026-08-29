@@ -28,6 +28,24 @@ class DatasetPipelineDefinition(Base):
         ),
         sa.CheckConstraint("task_count >= 0", name="task_count_nonnegative"),
         sa.CheckConstraint(
+            "length(task_index_path) > 0", name="task_index_path_nonempty"
+        ),
+        sa.CheckConstraint(
+            "admission_path IS NULL OR length(admission_path) > 0",
+            name="admission_path_nonempty",
+        ),
+        sa.CheckConstraint(
+            "admission_decision IS NULL OR admission_decision IN ('pass','blocked')",
+            name="admission_decision_closed",
+        ),
+        sa.CheckConstraint(
+            "(admission_path IS NULL AND admission_digest IS NULL "
+            "AND admission_decision IS NULL) OR "
+            "(admission_path IS NOT NULL AND admission_digest IS NOT NULL "
+            "AND admission_decision IS NOT NULL)",
+            name="admission_identity_complete",
+        ),
+        sa.CheckConstraint(
             "length(catalog_dataset_id) > 0 AND length(dataset_root) > 0 "
             "AND length(tasks_path) > 0 AND length(manifest_path) > 0 "
             "AND length(source_id) > 0 AND length(source_revision) > 0 "
@@ -36,6 +54,7 @@ class DatasetPipelineDefinition(Base):
         ),
         digest_check("catalog_digest"),
         digest_check("mapping_digest"),
+        digest_check("admission_digest"),
     )
 
     definition_id: Mapped[UUID] = mapped_column(
@@ -45,6 +64,7 @@ class DatasetPipelineDefinition(Base):
     dataset_root: Mapped[str] = mapped_column(sa.Text, nullable=False)
     tasks_path: Mapped[str] = mapped_column(sa.Text, nullable=False)
     manifest_path: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_index_path: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_revision: Mapped[str] = mapped_column(sa.Text, nullable=False)
     family: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -53,6 +73,9 @@ class DatasetPipelineDefinition(Base):
     adapter_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     adapter_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
     mapping_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    admission_path: Mapped[str | None] = mapped_column(sa.Text)
+    admission_digest: Mapped[str | None] = mapped_column(sa.Text)
+    admission_decision: Mapped[str | None] = mapped_column(sa.Text)
     catalog_commit: Mapped[str | None] = mapped_column(sa.Text)
     catalog_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     plugin_commit: Mapped[str | None] = mapped_column(sa.Text)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -35,6 +36,10 @@ def _entry(
     manifest: str,
     blockers: tuple[str, ...] = (),
     readiness: str = "runnable",
+    admission_path: str | None = None,
+    admission_digest: str | None = None,
+    admission_decision: Literal["pass", "blocked"] | None = None,
+    task_index: str | None = None,
 ) -> CatalogPipelineEntry:
     manifest_path = PurePosixPath(manifest)
     return CatalogPipelineEntry(
@@ -43,7 +48,9 @@ def _entry(
             dataset_root=PurePosixPath(manifest_path.parts[0]),
             tasks_path=manifest_path.parent,
             manifest_path=manifest_path,
-            task_index_path=PurePosixPath(manifest_path.parts[0], "task-index.json"),
+            task_index_path=PurePosixPath(
+                task_index or f"{manifest_path.parts[0]}/task-index.json"
+            ),
             source_id="example/source",
             source_revision="a" * 40,
             family="test-family",
@@ -52,6 +59,11 @@ def _entry(
             adapter_name="catalog-adoption",
             adapter_version="1",
             mapping_digest="sha256:" + "c" * 64,
+            admission_path=(
+                None if admission_path is None else PurePosixPath(admission_path)
+            ),
+            admission_digest=admission_digest,
+            admission_decision=admission_decision,
         ),
         blockers=blockers,
     )
@@ -112,6 +124,54 @@ async def test_catalog_sync_preserves_logical_variants_and_deactivates_absent_ro
     ]
     assert all(row.catalog_commit is None for row in rows)
     assert all(row.plugin_commit is None for row in rows)
+
+
+async def test_admission_identity_and_blockers_survive_sync_api_and_deactivation(
+    client, session, users
+) -> None:
+    admitted = _entry(
+        "example/admitted",
+        manifest="admitted/tasks/dataset.toml",
+        task_index="admitted/indexes/catalog-tasks.json",
+        admission_path="admitted/admission.json",
+        admission_digest="sha256:" + "d" * 64,
+        admission_decision="blocked",
+        blockers=("admission_receipt:digest_mismatch",),
+    )
+    await replace_catalog_snapshot(session, _snapshot(admitted))
+
+    row = await session.scalar(
+        sa.select(DatasetPipelineDefinition).where(
+            DatasetPipelineDefinition.catalog_dataset_id == "example/admitted"
+        )
+    )
+    assert row is not None
+    assert row.task_index_path == "admitted/indexes/catalog-tasks.json"
+    assert row.admission_path == "admitted/admission.json"
+    assert row.admission_digest == "sha256:" + "d" * 64
+    assert row.admission_decision == "blocked"
+    assert row.blocked_reasons == ["admission_receipt:digest_mismatch"]
+
+    response = await client.get(
+        "/dataset-pipelines", headers={"X-Dev-User": users["admin"]}
+    )
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    assert item["task_index_path"] == "admitted/indexes/catalog-tasks.json"
+    assert item["admission_path"] == "admitted/admission.json"
+    assert item["admission_digest"] == "sha256:" + "d" * 64
+    assert item["admission_decision"] == "blocked"
+    assert item["blocked_reasons"] == ["admission_receipt:digest_mismatch"]
+
+    replacement = _entry("example/current", manifest="current/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(replacement))
+    await session.refresh(row)
+    assert row.active is False
+    assert row.task_index_path == "admitted/indexes/catalog-tasks.json"
+    assert row.admission_path == "admitted/admission.json"
+    assert row.admission_digest == "sha256:" + "d" * 64
+    assert row.admission_decision == "blocked"
+    assert row.blocked_reasons == ["admission_receipt:digest_mismatch"]
 
 
 async def test_definition_pages_are_stable_across_logical_variants(session) -> None:
