@@ -1,0 +1,168 @@
+"""Unit tests for ge-okf CLI commands and options."""
+
+import json
+import textwrap
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from ge_cli.main import app as ge_app
+from ge_okf.cli import app
+
+runner = CliRunner()
+
+
+def test_cli_validate_success(sample_populated_kb: Path):
+    result = runner.invoke(app, ["validate", str(sample_populated_kb), "--no-strict"])
+    assert result.exit_code == 0
+    assert "PASSED" in result.stdout
+
+
+def test_cli_validate_failure(temp_okf_workspace: Path):
+    bad_file = temp_okf_workspace / "architectures" / "bad.md"
+    bad_file.write_text("---\ntitle: Missing Type\n---\n# Bad", encoding="utf-8")
+
+    result = runner.invoke(app, ["validate", str(temp_okf_workspace)])
+    assert result.exit_code == 1
+
+
+def test_cli_validate_missing_target():
+    result = runner.invoke(app, ["validate", "non_existent_path_xyz"])
+    assert result.exit_code == 2
+
+
+def test_cli_validate_json_mode(sample_populated_kb: Path):
+    result = runner.invoke(
+        app, ["validate", str(sample_populated_kb), "--json", "--no-strict"]
+    )
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert "valid" in data
+    assert "file_count" in data
+
+
+def test_cli_graph_export_all(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "graph_out"
+    result = runner.invoke(
+        app,
+        [
+            "graph",
+            str(sample_populated_kb),
+            "--output-dir",
+            str(out_dir),
+            "--format",
+            "all",
+        ],
+    )
+    assert result.exit_code == 0
+    assert (out_dir / "graph.json").exists()
+    assert (out_dir / "graph.jsonl").exists()
+    assert (out_dir / "graph.graphml").exists()
+    assert (out_dir / "GRAPH_REPORT.md").exists()
+
+
+def test_cli_graph_json_stdout(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "graph_out_json"
+    result = runner.invoke(
+        app,
+        [
+            "graph",
+            str(sample_populated_kb),
+            "--output-dir",
+            str(out_dir),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert "node_count" in data
+    assert "edge_count" in data
+
+
+def test_cli_graph_rejects_unknown_format(sample_populated_kb: Path, tmp_path: Path):
+    result = runner.invoke(
+        app,
+        [
+            "graph",
+            str(sample_populated_kb),
+            "--output-dir",
+            str(tmp_path / "graph_out"),
+            "--format",
+            "bogus",
+        ],
+    )
+
+    assert result.exit_code == 2
+
+
+def test_cli_validate_rejects_empty_directory(tmp_path: Path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    result = runner.invoke(app, ["validate", str(empty)])
+
+    assert result.exit_code == 1
+
+
+def test_cli_freshness_success(sample_populated_kb: Path):
+    result = runner.invoke(
+        app,
+        [
+            "freshness",
+            str(sample_populated_kb),
+            "--as-of",
+            "2026-09-01T00:00:00Z",
+            "--no-strict",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "FRESH" in result.stdout
+
+
+def test_cli_freshness_failure(temp_okf_workspace: Path):
+    expired = temp_okf_workspace / "architectures" / "expired_cli.md"
+    expired.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Expired CLI
+        description: Expired test.
+        timestamp: 2026-01-01T00:00:00Z
+        stale_after: 2026-06-01T00:00:00Z
+        ---
+        # Expired CLI
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "freshness",
+            str(temp_okf_workspace),
+            "--as-of",
+            "2026-08-29T16:00:00Z",
+        ],
+    )
+    assert result.exit_code == 1
+
+
+def test_cli_report_command(sample_populated_kb: Path, tmp_path: Path):
+    report_file = tmp_path / "custom_report.md"
+    result = runner.invoke(
+        app,
+        [
+            "report",
+            str(sample_populated_kb),
+            "--output",
+            str(report_file),
+        ],
+    )
+    assert result.exit_code == 0
+    assert report_file.exists()
+
+
+def test_ge_cli_mounts_okf_subcommand():
+    result = runner.invoke(ge_app, ["okf", "--help"])
+    assert result.exit_code == 0
+    assert "Open Knowledge Format (OKF v0.2)" in result.stdout

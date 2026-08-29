@@ -1,0 +1,280 @@
+"""Unit tests for deterministic graph freshness and drift auditor."""
+
+import os
+import subprocess
+import textwrap
+from pathlib import Path
+
+from ge_okf.freshness import FreshnessAuditor, check_freshness
+from ge_okf.graph import KnowledgeGraphBuilder
+
+
+def test_freshness_clean_future_stale_after(sample_populated_kb: Path, tmp_path: Path):
+    # Reference date is before stale_after (2026-11-29)
+    as_of = "2026-09-01T00:00:00Z"
+    report = check_freshness(
+        sample_populated_kb,
+        as_of=as_of,
+        workspace_root=tmp_path,
+        strict=False,
+    )
+    assert report.is_fresh
+    assert report.stale_count == 0
+    assert report.exit_code == 0
+
+
+def test_freshness_hard_expiration_frs001(temp_okf_workspace: Path, tmp_path: Path):
+    file_p = temp_okf_workspace / "architectures" / "expired.md"
+    file_p.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Expired Concept
+        description: This concept is past its stale_after date.
+        timestamp: 2026-01-01T00:00:00Z
+        stale_after: 2026-06-01T00:00:00Z
+        ---
+        # Expired Concept
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    as_of = "2026-08-29T16:00:00Z"
+    report = check_freshness(temp_okf_workspace, as_of=as_of, workspace_root=tmp_path)
+    assert not report.is_fresh
+    assert report.stale_count >= 1
+    assert report.exit_code == 1
+    assert any(
+        it.reason == "HARD_EXPIRED" and it.concept_id.endswith("expired.md")
+        for it in report.items
+    )
+
+
+def test_freshness_expiring_soon_warning(temp_okf_workspace: Path, tmp_path: Path):
+    file_p = temp_okf_workspace / "architectures" / "expiring_soon.md"
+    file_p.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Expiring Soon Concept
+        description: Expires in 5 days.
+        timestamp: 2026-08-01T00:00:00Z
+        stale_after: 2026-08-20T00:00:00Z
+        ---
+        # Expiring Soon Concept
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    as_of = "2026-08-15T00:00:00Z"
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of=as_of,
+        workspace_root=tmp_path,
+        strict=False,
+        warn_days=14,
+    )
+    assert report.expiring_soon_count >= 1
+    assert any(it.reason == "EXPIRING_SOON" for it in report.items)
+
+
+def test_freshness_transitive_staleness_frs002(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    upstream = temp_okf_workspace / "schemas" / "upstream_stale.md"
+    upstream.write_text(
+        textwrap.dedent("""
+        ---
+        type: schema
+        title: Upstream Stale
+        description: Upstream expired schema.
+        timestamp: 2026-01-01T00:00:00Z
+        stale_after: 2026-05-01T00:00:00Z
+        ---
+        # Upstream Stale
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    downstream = temp_okf_workspace / "architectures" / "downstream_fresh.md"
+    downstream.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Downstream Fresh
+        description: Downstream fresh architecture.
+        timestamp: 2026-08-01T00:00:00Z
+        stale_after: 2026-12-01T00:00:00Z
+        depends_on:
+          - okf/schemas/upstream_stale.md
+        ---
+        # Downstream Fresh
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    as_of = "2026-08-29T16:00:00Z"
+    report = check_freshness(
+        temp_okf_workspace, as_of=as_of, workspace_root=tmp_path, strict=False
+    )
+    assert any(it.reason == "TRANSITIVE_DEPENDENCY_STALE" for it in report.items)
+
+
+def test_freshness_source_drift_frs003(temp_okf_workspace: Path, tmp_path: Path):
+    code_file = tmp_path / "packages" / "ge-core" / "models" / "service.py"
+    code_file.parent.mkdir(parents=True, exist_ok=True)
+    code_file.write_text("# Initial code", encoding="utf-8")
+
+    concept = temp_okf_workspace / "architectures" / "service_doc.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Service Doc
+        description: Service documentation.
+        resource: packages/ge-core/models/service.py
+        timestamp: 2026-01-01T00:00:00Z
+        stale_after: 2026-12-31T00:00:00Z
+        ---
+        # Service Doc
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    as_of = "2026-08-29T16:00:00Z"
+    report = check_freshness(
+        temp_okf_workspace, as_of=as_of, workspace_root=tmp_path, strict=False
+    )
+    assert report.drift_count >= 1
+    assert any(it.reason == "SOURCE_CODE_DRIFT_MTIME" for it in report.items)
+
+
+def test_freshness_broken_reference_frs005(temp_okf_workspace: Path, tmp_path: Path):
+    concept = temp_okf_workspace / "architectures" / "broken_res.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Broken Resource Doc
+        description: Broken resource.
+        resource: packages/ge-core/non_existent_file.py
+        ---
+        # Broken Resource Doc
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+    )
+    assert not report.is_fresh
+    assert any(it.reason == "BROKEN_REFERENCE" for it in report.items)
+
+
+def test_freshness_can_disable_source_drift(temp_okf_workspace: Path, tmp_path: Path):
+    source = tmp_path / "source.py"
+    source.write_text("# current\n", encoding="utf-8")
+    concept = temp_okf_workspace / "architectures" / "source.md"
+    concept.write_text(
+        "---\n"
+        "type: architecture\n"
+        "title: Source\n"
+        "description: Documents a source file.\n"
+        "resource: source.py\n"
+        "timestamp: 2020-01-01T00:00:00Z\n"
+        "---\n"
+        "# Source\n",
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        check_git=False,
+    )
+
+    assert report.drift_count == 0
+
+
+def test_freshness_uses_git_timestamp_in_a_checkout(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    source = tmp_path / "source.py"
+    source.write_text("# committed\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "source.py"], cwd=tmp_path, check=True)
+    commit_env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": "2020-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z",
+    }
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "source",
+        ],
+        cwd=tmp_path,
+        env=commit_env,
+        check=True,
+    )
+    source.touch()
+    concept = temp_okf_workspace / "architectures" / "source-git.md"
+    concept.write_text(
+        "---\n"
+        "type: architecture\n"
+        "title: Source Git\n"
+        "description: Documents a committed source file.\n"
+        "resource: source.py\n"
+        "timestamp: 2021-01-01T00:00:00Z\n"
+        "---\n"
+        "# Source Git\n",
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        check_git=True,
+    )
+
+    assert report.drift_count == 0
+
+
+def test_freshness_strict_mode_exit_code(temp_okf_workspace: Path, tmp_path: Path):
+    concept = temp_okf_workspace / "architectures" / "unverified.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Unverified Stable
+        description: Stable concept without verified records.
+        status: stable
+        timestamp: 2026-08-29T00:00:00Z
+        stale_after: 2026-12-29T00:00:00Z
+        ---
+        # Unverified Stable
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    builder = KnowledgeGraphBuilder(
+        workspace_root=tmp_path, okf_root=temp_okf_workspace
+    )
+    kg = builder.build_from_directory(temp_okf_workspace)
+
+    auditor = FreshnessAuditor(workspace_root=tmp_path)
+    rep_non_strict = auditor.audit(kg, as_of="2026-08-29T16:00:00Z", strict=False)
+    assert rep_non_strict.exit_code == 0
+
+    rep_strict = auditor.audit(kg, as_of="2026-08-29T16:00:00Z", strict=True)
+    assert rep_strict.exit_code == 2

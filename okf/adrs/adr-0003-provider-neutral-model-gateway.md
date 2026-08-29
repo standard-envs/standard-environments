@@ -1,0 +1,71 @@
+---
+type: adr
+title: "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation"
+description: "Architectural Decision Record defining the provider-neutral model routing contract, separating OAuth subscription tokens from API keys and enforcing static gate verification."
+resource: "packages/ge-core/src/ge_core/ports/model_gateway.py"
+tags:
+  - adr
+  - model-gateway
+  - provider-matrix
+  - credential-isolation
+  - openrouter
+  - oidc
+timestamp: "2026-08-29T12:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/ports/model_gateway.py"
+  - "docs/harbor-harness-provider-matrix.md"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-08-29T12:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-08-29"
+related:
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/schemas/agent-roster.md"
+depends_on: []
+implements: []
+supersedes:
+  - "docs/harbor-harness-provider-matrix.md"
+---
+
+# ADR-0003: Provider-Neutral Model Gateway and Credential Isolation
+
+## Status
+Accepted
+
+## Date
+2026-08-26
+
+## Context
+Harbor supports 40 autonomous agent harnesses, but each harness possesses divergent assumptions about model providers, authentication mechanisms, and model name formats. Furthermore, evaluating commercial models requires supporting multiple credential modalities:
+- First-party API keys (OpenAI, Anthropic, Google Vertex).
+- Virtual model aggregators (OpenRouter).
+- Subscription OAuth tokens (OpenAI Codex `auth.json`, Claude Code OAuth tokens).
+
+Directly coupling individual workers and harnesses to arbitrary vendor SDKs or passing unvetted environment variables into agent containers creates severe security vulnerabilities, credential leak risks, and high error rates from incompatible model identifier strings.
+
+## Decision
+We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
+
+1. **Typed Model Gateway Port (`IModelGateway`)**:
+   - Defines a standardized interface for model routing, pricing lookups, and token metering (`packages/ge-core/src/ge_core/ports/model_gateway.py`).
+2. **Strict Credential Channel Classification**:
+   - `connection`: Structured configuration injection for harnesses supporting programmatic base URLs and keys (Codex, Claude Code, Aider, Goose).
+   - `agent env`: Explicitly sanctioned container environment variable injection (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) for supported agents (DeerFlow, Grok-Build).
+   - `host env`: Prohibited. Reading from worker host `os.environ` is strictly blocked in production execution.
+3. **Static Model Gating**:
+   - Every agent harness must have a verified provider gate in `ge_core/harbor/provider_support.py`.
+   - Submitting jobs with unverified provider-harness combinations or incompatible model name formats (e.g. `:` vs `/`) fails closed at job validation time.
+
+## Consequences
+
+### Positive
+- Prevents silent runtime failures during remote evaluations on GCP Batch.
+- Protects user credentials and eliminates cross-tenant key leakage.
+- Cleanly supports OpenRouter virtual models for capable harnesses (`grok-build`, `deerflow`, `trae-agent`).
+
+### Negative
+- New agent harnesses added to Harbor cannot be used immediately without defining an explicit provider gate and credential mapping in `ge-core`.

@@ -1,0 +1,80 @@
+---
+type: dataset
+title: "Canonical Harbor Task Shape Specification"
+description: "Exhaustive structure and filesystem contract for canonical Harbor evaluation tasks."
+resource: "docs/spike/a2-sep/task.toml"
+tags:
+  - dataset
+  - harbor-task
+  - task-shape
+  - docker
+  - verifier
+  - solution
+timestamp: "2026-08-29T12:00:00Z"
+status: stable
+sources:
+  - ".notes/planning/131-harbor-task-shape.md"
+  - "docs/spike/a2-pg/task.toml"
+  - "docs/spike/a2-sep/task.toml"
+  - "docs/spike/a3-mcp/task.toml"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-08-29T12:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-08-29"
+related:
+  - "okf/architectures/conversion-import-boundary.md"
+  - "okf/datasets/benchmark-suites.md"
+depends_on:
+  - "okf/schemas/task-toml.md"
+implements:
+  - "okf/schemas/task-toml.md"
+supersedes:
+  - ".notes/planning/131-harbor-task-shape.md"
+---
+
+# Canonical Harbor Task Shape Specification
+
+## Directory Layout and Filesystem Contract
+
+Every canonical Harbor task directory in `general-environments` adheres to a standardized multi-file layout, ensuring consistent agent evaluation, isolation, and automated verification:
+
+```text
+task-<dataset>-<task_id>/
+├── task.toml            # Canonical task manifest (resources, timeout, verifier mode)
+├── instruction.md       # Natural language task instruction / prompt fed to the agent
+├── environment/         # Agent runtime definition & world files
+│   ├── Dockerfile       # Container build instructions (or base image reference)
+│   └── setup.sh         # Optional environment initialization script
+├── solution/            # Reference solution (for baseline verification)
+│   └── solve.sh         # Shell script executing gold solution
+└── tests/               # Evaluation verifier definition
+    ├── Dockerfile       # Grader container definition
+    ├── test.sh          # Evaluation harness entrypoint invoking RewardKit
+    └── rubric/          # Evaluation rubrics and test assertions
+        └── rubric.toml  # Multi-criterion structured scoring rules
+```
+
+## Component Roles & Invariants
+
+### 1. `task.toml`
+The root descriptor for the task. It specifies CPU and memory allocations, agent timeouts, Docker image references, and the execution mode (`separate` vs `shared`). See full specification in [task-toml.md](../schemas/task-toml.md).
+
+### 2. `instruction.md`
+Contains the precise problem prompt presented to the agent. It may include scenario context, file locations, expected output formats, and constraints.
+
+### 3. `environment/`
+Defines the world container where the agent operates. For two-VM setups, this container runs on Phase 1 (Agent VM) with agent tools and MCP servers.
+
+### 4. `solution/`
+Contains reference scripts used during benchmark onboarding to prove that the task is solvable and that the verifier correctly scores a gold submission with reward 1.0.
+
+### 5. `tests/`
+Contains the grading harness executed on Phase 2 (Grader VM). It mounts the artifacts exported by the agent environment, executes unit tests, runs LLM judges, and writes `reward.json`.
+
+## Artifact Boundary Hand-off
+
+The boundary between `environment/` and `tests/` is governed strictly by the `artifacts` list declared in `task.toml`:
+- Only declared paths (e.g. `/app/output.json`, `/workdir/solution.patch`) are captured upon agent completion.
+- Undeclared changes in the agent environment are discarded, guaranteeing that verifiers depend only on explicit outputs.

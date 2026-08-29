@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/architectures/harbor-harness-matrix.md
+---
+
+> **OKF summary:** [`okf/architectures/harbor-harness-matrix.md`](../okf/architectures/harbor-harness-matrix.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # Harbor harness/provider matrix
 
 **Phase 1 evidence inventory — 2026-08-28. No new route is authorized by this document.**

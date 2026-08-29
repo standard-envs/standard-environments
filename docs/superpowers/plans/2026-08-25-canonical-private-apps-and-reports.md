@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/architectures/conversion-import-boundary.md
+---
+
+> **OKF summary:** [`okf/architectures/conversion-import-boundary.md`](../../../okf/architectures/conversion-import-boundary.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # Canonical Private Apps and Durable Import Reports Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

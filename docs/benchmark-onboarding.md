@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/runbooks/benchmark-onboarding.md
+---
+
+> **OKF summary:** [`okf/runbooks/benchmark-onboarding.md`](../okf/runbooks/benchmark-onboarding.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # Onboarding a benchmark onto the GCP Batch lane
 
 What a dataset needs so its tasks run on `--sandbox gcpbatch` (ticket 121) with the

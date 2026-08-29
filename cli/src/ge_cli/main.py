@@ -27,6 +27,7 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
+from ge_okf.cli import app as okf_app
 
 app = typer.Typer(
     name="ge",
@@ -49,6 +50,12 @@ criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
 )
 app.add_typer(criteria_app, name="criteria")
+
+app.add_typer(
+    okf_app,
+    name="okf",
+    help="Open Knowledge Format (OKF v0.2) and Graphify tooling.",
+)
 
 
 def _report(title: str, findings: list[Finding]) -> bool:

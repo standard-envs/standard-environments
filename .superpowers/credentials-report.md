@@ -1,3 +1,10 @@
+---
+okf_summary_path: okf/architectures/oidc-byok-vaulting.md
+---
+
+> **OKF summary:** [`okf/architectures/oidc-byok-vaulting.md`](../okf/architectures/oidc-byok-vaulting.md)
+> This legacy document remains the complete reference until migration is verified.
+
 # Report — credential entry in the GUI
 
 Branch `feat/ui-credentials` off `f2f192d` (origin/main). Three commits, not

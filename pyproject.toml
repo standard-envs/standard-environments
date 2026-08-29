@@ -14,6 +14,7 @@ dependencies = [
     "ge-cli",
     # Un-parked 2026-08-17: the converted corpus exists, so the loader is real.
     "ge-adapter-apex",
+    "ge-okf",
 ]
 
 [tool.uv]
@@ -32,6 +33,7 @@ ge-orchestrator = { workspace = true }
 ge-criteria = { workspace = true }
 ge-cli = { workspace = true }
 ge-adapter-apex = { workspace = true }
+ge-okf = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -66,7 +68,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 "cli/src/ge_cli/main.py" = ["B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli"]
+known-first-party = ["ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli", "ge_okf"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -74,6 +76,7 @@ mypy_path = [
     "packages/ge-core/src",
     "packages/ge-criteria/src",
     "packages/ge-adapter-apex/src",
+    "packages/ge-okf/src",
     "services/api/src",
     "services/worker/src",
     "services/orchestrator/src",
@@ -98,6 +101,7 @@ testpaths = [
     "packages/ge-adapter-apex/tests",
     "packages/ge-core/tests",
     "packages/ge-criteria/tests",
+    "packages/ge-okf/tests",
     "services/api/tests",
     "services/orchestrator/tests",
     "services/worker/tests",
@@ -109,7 +113,7 @@ asyncio_mode = "auto"
 # explicit `-m` on the command line replaces this outright -- which is why
 # `make test-py` spells out `not docker` rather than relying on this, and why
 # `-m harbor` selects the loop instead of intersecting with a deselection.
-addopts = "-m 'not harbor and not apex and not gcs'"
+addopts = "-m 'not harbor and not apex and not gcs and not live'"
 markers = [
     # Anything needing a real multi-gigabyte container image (tickets 012, 015,
     # 018). Deselected in CI and run by `make test-docker` locally. Marked
@@ -137,4 +141,5 @@ markers = [
     # skipped it would be claiming the pooled path is covered when nothing ran.
     # `make test-gcs` runs it where the credentials are.
     "gcs: publishes to a real GCS bucket; excluded from CI",
+    "live: reads machine-local repository companions; run explicitly",
 ]

@@ -1,0 +1,147 @@
+"""Unit tests for Graphify structural knowledge graph builder and exporters."""
+
+import json
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from ge_okf.graph import (
+    KnowledgeGraphBuilder,
+    build_knowledge_graph,
+    export_all,
+    export_graph_report,
+)
+
+
+def test_build_knowledge_graph(sample_populated_kb: Path, tmp_path: Path):
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    assert len(kg.nodes) >= 4
+    assert len(kg.edges) >= 3
+    assert kg.graph.is_dag
+    assert "architectures" in kg.graph.domains
+
+
+def test_graph_reports_disconnected_components(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    for index, domain in enumerate(("architectures", "schemas"), start=1):
+        concept = temp_okf_workspace / domain / f"isolated-{index}.md"
+        concept.write_text(
+            "---\n"
+            f"type: {domain[:-1]}\n"
+            f"title: Isolated {index}\n"
+            "description: A deliberately disconnected concept.\n"
+            "---\n"
+            f"# Isolated {index}\n",
+            encoding="utf-8",
+        )
+
+    kg = build_knowledge_graph(temp_okf_workspace, workspace_root=tmp_path)
+
+    assert kg.graph.connected_components_count == 2
+
+
+def test_graph_algorithms(sample_populated_kb: Path, tmp_path: Path):
+    builder = KnowledgeGraphBuilder(
+        workspace_root=tmp_path, okf_root=sample_populated_kb
+    )
+    builder.build_from_directory(sample_populated_kb)
+
+    # In/Out Degree
+    arch_id = "okf/architectures/task-store.md"
+    schema_id = "okf/schemas/task-shape.md"
+
+    assert builder.out_degree(arch_id) >= 1
+    assert builder.in_degree(schema_id) >= 1
+
+    # Hub nodes
+    hubs = builder.get_hub_nodes(top_n=3)
+    assert len(hubs) >= 1
+
+    # Cycle check on sample DAG
+    is_dag, cycles = builder.check_cycles()
+    assert is_dag
+    assert len(cycles) == 0
+
+    # Transitive dependencies
+    deps = builder.get_transitive_dependencies(arch_id)
+    assert schema_id in deps
+
+    # Transitive dependents
+    dependents = builder.get_transitive_dependents(schema_id)
+    assert arch_id in dependents
+
+
+def test_graph_export_json(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "out"
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    builder = KnowledgeGraphBuilder(workspace_root=tmp_path)
+    builder._nodes = {n.id: n for n in kg.nodes}
+    builder._edges = list(kg.edges)
+
+    json_file = out_dir / "graph.json"
+    content = builder.export_json(json_file)
+    assert json_file.exists()
+
+    data = json.loads(content)
+    assert data["directed"] is True
+    assert "nodes" in data
+    assert "links" in data
+    assert len(data["nodes"]) == len(kg.nodes)
+
+
+def test_graph_export_jsonl(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "out"
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    builder = KnowledgeGraphBuilder(workspace_root=tmp_path)
+    builder._nodes = {n.id: n for n in kg.nodes}
+    builder._edges = list(kg.edges)
+
+    jsonl_file = out_dir / "graph.jsonl"
+    builder.export_jsonl(jsonl_file)
+    assert jsonl_file.exists()
+
+    lines = jsonl_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) >= 1 + len(kg.nodes) + len(kg.edges)
+    header = json.loads(lines[0])
+    assert header["type"] == "graph_header"
+
+
+def test_graph_export_graphml(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "out"
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    builder = KnowledgeGraphBuilder(workspace_root=tmp_path)
+    builder._nodes = {n.id: n for n in kg.nodes}
+    builder._edges = list(kg.edges)
+
+    graphml_file = out_dir / "graph.graphml"
+    xml_str = builder.export_graphml(graphml_file)
+    assert graphml_file.exists()
+
+    root = ET.fromstring(xml_str)
+    assert root.tag.endswith("graphml")
+
+
+def test_graph_export_markdown_report(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "out"
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    report_file = out_dir / "GRAPH_REPORT.md"
+    export_graph_report(kg, report_file)
+    assert report_file.exists()
+
+    md_content = report_file.read_text(encoding="utf-8")
+    assert "# OKF Structural Knowledge Graph Report" in md_content
+    assert "Graph Metrics Overview" in md_content
+    assert "Top Hub Concepts" in md_content
+
+
+def test_export_all_helper(sample_populated_kb: Path, tmp_path: Path):
+    out_dir = tmp_path / "export_all_out"
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    written = export_all(kg, out_dir, format="all", workspace_root=tmp_path)
+
+    assert "json" in written
+    assert "jsonl" in written
+    assert "graphml" in written
+    assert "report" in written
+    for path in written.values():
+        assert path.exists()

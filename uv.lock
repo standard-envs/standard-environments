@@ -17,6 +17,7 @@ members = [
     "ge-cli",
     "ge-core",
     "ge-criteria",
+    "ge-okf",
     "ge-orchestrator",
     "ge-worker",
     "general-environments",
@@ -1119,6 +1120,39 @@ dev = [
 ]
 
 [[package]]
+name = "ge-okf"
+version = "0.1.0"
+source = { editable = "packages/ge-okf" }
+dependencies = [
+    { name = "markdown-it-py" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "rich" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "markdown-it-py", specifier = "==4.2.0" },
+    { name = "pydantic", specifier = "==2.13.4" },
+    { name = "pyyaml", specifier = "==6.0.3" },
+    { name = "rich", specifier = "==15.0.0" },
+    { name = "typer", specifier = "==0.27.1" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+]
+
+[[package]]
 name = "ge-orchestrator"
 version = "0.1.0"
 source = { editable = "services/orchestrator" }
@@ -1196,6 +1230,7 @@ dependencies = [
     { name = "ge-cli" },
     { name = "ge-core" },
     { name = "ge-criteria", extra = ["all"] },
+    { name = "ge-okf" },
     { name = "ge-orchestrator" },
     { name = "ge-worker" },
 ]
@@ -1217,6 +1252,7 @@ requires-dist = [
     { name = "ge-cli", editable = "cli" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "ge-criteria", extras = ["all"], editable = "packages/ge-criteria" },
+    { name = "ge-okf", editable = "packages/ge-okf" },
     { name = "ge-orchestrator", editable = "services/orchestrator" },
     { name = "ge-worker", editable = "services/worker" },
 ]
