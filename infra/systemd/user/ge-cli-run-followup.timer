@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for newly published datasets awaiting retained run evidence
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+RandomizedDelaySec=15s
+Unit=ge-cli-run-followup.service
+
+[Install]
+WantedBy=timers.target

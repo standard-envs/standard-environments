@@ -59,6 +59,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import SandboxSelection
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
+    CliRunInventory,
     DatasetRunInventory,
     InventoryIssue,
     inventory_cli_runs,
@@ -89,6 +90,7 @@ from ge_api.services.dataset_catalog import (
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineNotFound,
+    list_cli_run_followup_candidates,
     list_definitions,
     replace_catalog_snapshot,
     start_run,
@@ -329,6 +331,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cli_runs.add_argument("--as-user", default=DEFAULT_OWNER)
     cli_runs.add_argument("--report", type=Path, required=True)
+    cli_runs.add_argument(
+        "--follow-up",
+        action="store_true",
+        help=(
+            "Select replay-verified publications that have no retained CLI-run "
+            "projection yet. Cannot be combined with --dataset or --run-id."
+        ),
+    )
+    cli_runs.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="Apply independent datasets concurrently (default: 1).",
+    )
     cli_runs.add_argument(
         "--apply",
         action="store_true",
@@ -1559,15 +1575,35 @@ def _inventory_issue(issue: InventoryIssue) -> CliRunImportIssue:
 
 async def _run_cli_runs(args: argparse.Namespace) -> int:
     """Plan by default; apply only explicit, exact catalog-selected evidence."""
+    if args.concurrency < 1:
+        print("error: --concurrency must be at least 1", file=sys.stderr)
+        return 2
+    if args.follow_up and (args.dataset or args.run_id):
+        print(
+            "error: --follow-up cannot be combined with --dataset or --run-id",
+            file=sys.stderr,
+        )
+        return 2
+
+    follow_up_candidates: tuple[str, ...] = ()
     try:
         run_ids = _parse_run_ids(args.run_id)
+        if args.follow_up:
+            async with session_scope() as session:
+                follow_up_candidates = await list_cli_run_followup_candidates(session)
+            inventory = CliRunInventory((), ()) if not follow_up_candidates else None
+        else:
+            inventory = None
         principal = await _cli_run_principal(args.as_user)
-        inventory = inventory_cli_runs(
-            args.catalog_root,
-            args.jobs_root,
-            dataset_ids=tuple(args.dataset),
-            run_ids=run_ids,
-        )
+        if inventory is None:
+            inventory = inventory_cli_runs(
+                args.catalog_root,
+                args.jobs_root,
+                dataset_ids=(
+                    follow_up_candidates if args.follow_up else tuple(args.dataset)
+                ),
+                run_ids=run_ids,
+            )
     except (CatalogCheckoutRefused, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -1605,44 +1641,62 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         settings = get_settings()
         artifact_storage = build_object_storage(settings)
         artifact_cache_root = settings.bundle_root / "trial-artifacts"
-        for dataset in inventory.datasets:
+
+        async def apply_one(
+            dataset: DatasetRunInventory,
+            semaphore: asyncio.Semaphore,
+        ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
             dataset_issues = tuple(
                 issues_by_dataset.get(dataset.catalog_dataset_id, ())
             )
             if dataset_issues:
-                reports.append(
-                    _failed_cli_run_report(dataset, dataset_issues, dry_run=False)
+                return (
+                    _failed_cli_run_report(dataset, dataset_issues, dry_run=False),
+                    None,
                 )
-                continue
-            try:
-                async with session_scope() as session:
-                    persisted = await _ensure_user(session, principal.user_id)
-                    if not persisted.is_admin:
-                        raise CliRunImportConflict(
-                            "CLI run import requires an admin identity"
+            async with semaphore:
+                try:
+                    async with session_scope() as session:
+                        persisted = await _ensure_user(session, principal.user_id)
+                        if not persisted.is_admin:
+                            raise CliRunImportConflict(
+                                "CLI run import requires an admin identity"
+                            )
+                        report = await apply_cli_run_import(
+                            session,
+                            dataset,
+                            persisted,
+                            storage=artifact_storage,
+                            artifact_cache_root=artifact_cache_root,
                         )
-                    report = await apply_cli_run_import(
-                        session,
-                        dataset,
-                        persisted,
-                        storage=artifact_storage,
-                        artifact_cache_root=artifact_cache_root,
+                    return report, None
+                except CliRunImportConflict as exc:
+                    conflict_issue = CliRunImportIssue("import_conflict", str(exc))
+                    return (
+                        _failed_cli_run_report(
+                            dataset, (conflict_issue,), dry_run=False
+                        ),
+                        conflict_issue,
                     )
-                reports.append(report)
-            except CliRunImportConflict as exc:
-                conflict_issue = CliRunImportIssue("import_conflict", str(exc))
-                issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
-                    conflict_issue
+
+        semaphore = asyncio.Semaphore(args.concurrency)
+        applied = await asyncio.gather(
+            *(apply_one(dataset, semaphore) for dataset in inventory.datasets)
+        )
+        for report, applied_conflict in applied:
+            if applied_conflict is not None:
+                issues_by_dataset.setdefault(report.catalog_dataset_id, []).append(
+                    applied_conflict
                 )
-                reports.append(
-                    _failed_cli_run_report(dataset, (conflict_issue,), dry_run=False)
-                )
+            reports.append(report)
 
     payload: dict[str, object] = {
         "schema_version": "ge.cli-run-import-report/v1",
         "dry_run": not args.apply,
         "catalog_root": str(args.catalog_root.resolve()),
         "jobs_root": str(args.jobs_root.resolve()),
+        "follow_up": args.follow_up,
+        "follow_up_candidates": list(follow_up_candidates),
         "datasets": [asdict(report) for report in reports],
         "inventory_issues": [asdict(issue) for issue in inventory.issues],
     }

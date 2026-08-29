@@ -1,0 +1,13 @@
+[Unit]
+Description=Import retained Harbor trials and analyses after dataset publication
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/dave/Projects/general-environments
+EnvironmentFile=-/home/dave/Projects/general-environments/.env
+Environment=GE_CLI_RUN_FOLLOWUP_CONCURRENCY=3
+ExecStart=/home/dave/Projects/general-environments/scripts/cli-run-followup.sh
+SuccessExitStatus=1
+TimeoutStartSec=2h

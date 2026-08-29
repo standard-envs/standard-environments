@@ -10,7 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+from ge_api.db.tables import CliJobImport, DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
@@ -147,6 +147,33 @@ async def list_runs(
     return list(rows), int(total or 0)
 
 
+async def list_cli_run_followup_candidates(session: AsyncSession) -> tuple[str, ...]:
+    """Return replay-verified publications with no retained CLI projection yet."""
+    already_imported = sa.exists(
+        sa.select(CliJobImport.job_id).where(
+            CliJobImport.dataset_id == DatasetPipelineRun.publication_dataset_id
+        )
+    )
+    rows = await session.scalars(
+        sa.select(DatasetPipelineDefinition.catalog_dataset_id)
+        .join(
+            DatasetPipelineRun,
+            DatasetPipelineRun.definition_id == DatasetPipelineDefinition.definition_id,
+        )
+        .where(
+            DatasetPipelineDefinition.active.is_(True),
+            DatasetPipelineRun.status == "succeeded",
+            DatasetPipelineRun.stage == "complete",
+            DatasetPipelineRun.replay_verified.is_(True),
+            DatasetPipelineRun.publication_dataset_id.is_not(None),
+            ~already_imported,
+        )
+        .distinct()
+        .order_by(DatasetPipelineDefinition.catalog_dataset_id)
+    )
+    return tuple(rows.all())
+
+
 async def start_run(
     session: AsyncSession,
     workflow: DatasetWorkflowClient,
@@ -252,6 +279,7 @@ __all__ = [
     "PipelineRunTerminal",
     "PipelineWorkflowDispatchFailed",
     "list_definitions",
+    "list_cli_run_followup_candidates",
     "list_runs",
     "replace_catalog_snapshot",
     "request_cancel",
