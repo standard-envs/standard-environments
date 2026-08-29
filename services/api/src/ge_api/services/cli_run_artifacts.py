@@ -12,7 +12,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from ge_api.services.dataset_catalog import CatalogPipelineEntry, load_catalog_snapshot
+from ge_api.services.dataset_catalog import (
+    CatalogPipelineEntry,
+    load_catalog_snapshot,
+    maintenance_blockers,
+)
 from ge_api.services.results import _read_trial_results, _TrialCandidate
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -556,12 +560,13 @@ def inventory_cli_runs(
         if requested and not matched:
             continue
         seen_selectors.update(matched)
-        if entry.blockers or entry.definition.readiness == "blocked":
+        blockers = maintenance_blockers(entry)
+        if blockers:
             issues.append(
                 InventoryIssue(
                     dataset_id,
                     "dataset_blocked",
-                    ", ".join(entry.blockers) or "catalog readiness is blocked",
+                    ", ".join(blockers),
                 )
             )
             continue

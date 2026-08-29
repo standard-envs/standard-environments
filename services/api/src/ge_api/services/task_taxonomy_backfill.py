@@ -17,7 +17,7 @@ from ge_api.db.tables import (
     TaskTaxonomySuggestion,
     TaskTaxonomyTerm,
 )
-from ge_api.services.dataset_catalog import load_catalog_snapshot
+from ge_api.services.dataset_catalog import load_catalog_snapshot, maintenance_blockers
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
     TaxonomyKind,
@@ -139,7 +139,7 @@ async def _backfill_task_taxonomy(
         snapshot.entries, key=lambda item: item.definition.catalog_dataset_id
     ):
         definition = entry.definition
-        if entry.blockers or definition.readiness == "blocked":
+        if maintenance_blockers(entry):
             continue
         rows = list(
             (

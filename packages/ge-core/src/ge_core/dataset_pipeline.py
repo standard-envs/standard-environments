@@ -121,14 +121,14 @@ class DatasetPipelineDefinition(_ClosedModel):
         _validate_layout(self.dataset_root, self.tasks_path, self.manifest_path)
         if not self.task_index_path.is_relative_to(self.dataset_root):
             raise ValueError("task_index_path must be below dataset_root")
-        admission_fields = (
-            self.admission_path,
-            self.admission_digest,
-            self.admission_decision,
-        )
-        if any(value is not None for value in admission_fields) and not all(
-            value is not None for value in admission_fields
+        admission_reference = (self.admission_path, self.admission_digest)
+        if any(value is not None for value in admission_reference) and not all(
+            value is not None for value in admission_reference
         ):
+            raise ValueError(
+                "admission identity fields must all be present or all be absent"
+            )
+        if self.admission_decision is not None and self.admission_path is None:
             raise ValueError(
                 "admission identity fields must all be present or all be absent"
             )

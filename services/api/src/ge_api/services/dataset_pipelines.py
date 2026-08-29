@@ -226,6 +226,10 @@ async def start_run(
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
     reasons = list(definition.blocked_reasons)
+    if definition.admission_path is None or definition.admission_digest is None:
+        reasons.append("admission_receipt:missing")
+    elif definition.admission_decision != "pass":
+        reasons.append("admission_receipt:identity_mismatch")
     if definition.readiness not in _RUNNABLE_READINESS:
         blocker = readiness_blocker(definition.readiness)
         if blocker is not None:

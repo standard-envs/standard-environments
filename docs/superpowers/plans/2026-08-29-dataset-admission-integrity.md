@@ -28,9 +28,9 @@
 - Modify: `services/api/tests/test_dataset_catalog.py`
 - Modify: `services/api/tests/test_dataset_pipelines_api.py`
 
-- [ ] Add failing catalog tests proving `generated` produces `catalog_readiness:generated`, `blocked` remains blocked, and schema 1.0 `runnable`/`benchmark-faithful` rows remain visible with `admission_receipt:missing`.
-- [ ] Add a failing service/API test proving `start_run` refuses a generated definition even if an old persisted row has no blocker.
-- [ ] Replace the one-state check with one closed readiness classifier:
+- [x] Add failing catalog tests proving `generated` produces `catalog_readiness:generated`, `blocked` remains blocked, and schema 1.0 `runnable`/`benchmark-faithful` rows remain visible with `admission_receipt:missing`.
+- [x] Add a failing service/API test proving `start_run` refuses a generated definition even if an old persisted row has no blocker.
+- [x] Replace the one-state check with one closed readiness classifier:
 
 ```python
 READINESS_BLOCKERS = {
@@ -43,15 +43,15 @@ def readiness_blocker(readiness: str) -> str | None:
     return READINESS_BLOCKERS.get(readiness)
 ```
 
-- [ ] Add `admission_receipt:missing` to publishable schema-1.0 rows. Do not add this second blocker to `generated` or `blocked` rows because readiness is already the controlling failure.
-- [ ] Harden `start_run` so only `runnable` and `benchmark-faithful` can start, independently of stored blockers.
-- [ ] Run:
+- [x] Add `admission_receipt:missing` to publishable schema-1.0 rows. Do not add this second blocker to `generated` or `blocked` rows because readiness is already the controlling failure.
+- [x] Harden `start_run` so only `runnable` and `benchmark-faithful` can start, independently of stored blockers.
+- [x] Run:
 
 ```bash
 uv run pytest -q services/api/tests/test_dataset_catalog.py services/api/tests/test_dataset_pipelines_api.py
 ```
 
-- [ ] Commit: `Block non-admitted dataset readiness states`
+- [x] Commit: `Block non-admitted dataset readiness states`
 
 ## Task 2: Define the Closed Receipt Schema and Pure Validation Result
 
@@ -62,16 +62,18 @@ uv run pytest -q services/api/tests/test_dataset_catalog.py services/api/tests/t
 - Modify: `packages/ge-core/src/ge_core/dataset_pipeline.py`
 - Modify: `packages/ge-core/tests/test_dataset_pipeline.py`
 
-- [ ] Add failing core tests for optional `admission_path`, `admission_digest`, and `admission_decision`, including relative-path and digest validation.
-- [ ] Add those fields to `DatasetPipelineDefinition`; keep them nullable only for schema-1.0 registry visibility.
-- [ ] Add focused fixture builders in `test_dataset_admission.py` for one source JSONL row, one Harbor task, one conversion-index row, nop/oracle summaries, and three real-agent summaries.
-- [ ] Define closed Pydantic receipt models. Use discriminated value-or-waiver metadata rather than nullable free text:
+- [x] Add failing core tests for optional `admission_path`, `admission_digest`, and `admission_decision`, including relative-path and digest validation.
+- [x] Add those fields to `DatasetPipelineDefinition`; keep them nullable only for schema-1.0 registry visibility.
+- [x] Add focused fixture builders in `test_dataset_admission.py` for one source JSONL row, one Harbor task, one conversion-index row, nop/oracle summaries, and three real-agent summaries.
+- [x] Define closed Pydantic receipt models. Use discriminated value-or-waiver metadata rather than nullable free text:
 
 ```python
 class MetadataValue(_ClosedModel):
     kind: Literal["value"]
     value: NonEmpty
     evidence_path: RelativePath
+    evidence_digest: Digest
+    match: Literal["utf8_exact"]
 
 
 class MetadataWaiver(_ClosedModel):
@@ -85,8 +87,8 @@ MetadataDisposition = Annotated[
 ]
 ```
 
-- [ ] Model receipt version `1.0` with the exact approved sections: `identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`, `execution_evidence`, and `decision`. Forbid extra keys at every level.
-- [ ] Define stable, typed pure results:
+- [x] Model receipt version `1.0` with the exact approved sections: `identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`, `execution_evidence`, and `decision`. Forbid extra keys at every level.
+- [x] Define stable, typed pure results:
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -105,15 +107,15 @@ class AdmissionReport:
     report_bytes: bytes
 ```
 
-- [ ] Implement deterministic canonical JSON serialization for `report_bytes`: sorted keys, compact separators, UTF-8, and one trailing newline. Never include host paths or current timestamps.
-- [ ] Add unit tests for closed-schema rejection, invalid path/digest formats, mandatory title/summary, value-or-waiver domain/category/source date, and blocked receipt decisions.
-- [ ] Run:
+- [x] Implement deterministic canonical JSON serialization for `report_bytes`: sorted keys, compact separators, UTF-8, and one trailing newline. Never include host paths or current timestamps.
+- [x] Add unit tests for closed-schema rejection, invalid path/digest formats, mandatory title/summary, value-or-waiver domain/category/source date, and blocked receipt decisions.
+- [x] Run:
 
 ```bash
 uv run pytest -q packages/ge-core/tests/test_dataset_pipeline.py services/api/tests/test_dataset_admission.py
 ```
 
-- [ ] Commit: `Define dataset admission receipt contract`
+- [x] Commit: `Define dataset admission receipt contract`
 
 ## Task 3: Implement Cheap and Full Filesystem Validation
 
@@ -122,14 +124,14 @@ uv run pytest -q packages/ge-core/tests/test_dataset_pipeline.py services/api/te
 - Modify: `services/api/src/ge_api/services/dataset_admission.py`
 - Modify: `services/api/tests/test_dataset_admission.py`
 
-- [ ] Add failing sync-mode tests for missing, malformed, symlinked, out-of-root, non-regular, and digest-mismatched receipts.
-- [ ] Implement `_confined_regular_file(root, logical_path)` using `lstat`, rejecting every symlink component and requiring the resolved candidate to remain under `root`.
-- [ ] Implement `validate_dataset_admission(catalog_root, definition, *, mode: Literal["sync", "full"], limits=ImportLimits())`. Sync mode must hash exact receipt bytes, validate the closed schema, compare every receipt identity field with the catalog definition, and surface the receipt decision/blocker list.
-- [ ] Add failing full-mode tests for source digest/size drift, JSONL row/column shape drift, Parquet row/column shape drift, and unaccounted conversion-contract fields. Open DuckDB lazily and read only the referenced Parquet file.
-- [ ] Add failing conversion-index tests for malformed JSONL, unsorted rows, duplicate source/task identities, source-count drift, task-count drift, instruction digest mismatch, task-file digest mismatch, and grader-only digest mismatch.
-- [ ] Add failing output tests for manifest/task-index digest drift, missing task directories, task identity-set mismatch, per-task and aggregate import-limit failures, and missing required files.
-- [ ] Add failing evidence tests for incomplete full-corpus nop/oracle coverage, fewer than three or more than ten real-agent diagnostics, missing declared environment subtypes, evidence digest drift, and task IDs outside the admitted inventory.
-- [ ] Implement full validation as deterministic stages. Collect all findings in `(code, evidence_path, detail)` order rather than failing on the first file:
+- [x] Add failing sync-mode tests for missing, malformed, symlinked, out-of-root, non-regular, and digest-mismatched receipts.
+- [x] Implement `_confined_regular_file(root, logical_path)` using `lstat`, rejecting every symlink component and requiring the resolved candidate to remain under `root`.
+- [x] Implement `validate_dataset_admission(catalog_root, definition, *, mode: Literal["sync", "full"], limits=ImportLimits())`. Sync mode must hash exact receipt bytes, validate the closed schema, compare every receipt identity field with the catalog definition, and surface the receipt decision/blocker list.
+- [x] Add failing full-mode tests for source digest/size drift, JSONL row/column shape drift, Parquet row/column shape drift, and unaccounted conversion-contract fields. Open DuckDB lazily and read only the referenced Parquet file.
+- [x] Add failing conversion-index tests for malformed JSONL, unsorted rows, duplicate source/task identities, source-count drift, task-count drift, instruction digest mismatch, task-tree digest mismatch, task-file digest mismatch, and grader-only digest mismatch. The task-tree digest is computed from the canonical path-sorted list of every relative regular-file path and file digest.
+- [x] Add failing output tests for manifest/task-index digest drift, missing task directories, task identity-set mismatch, byte drift in task configuration, verifier, test, and otherwise unreferenced files, per-task and aggregate import-limit failures, and missing required files.
+- [x] Add failing evidence tests for incomplete full-corpus nop/oracle coverage, fewer than three or more than ten real-agent diagnostics, missing declared environment subtypes, evidence digest drift, and task IDs outside the admitted inventory.
+- [x] Implement full validation as deterministic stages. Collect all findings in `(code, evidence_path, detail)` order rather than failing on the first file:
 
 ```python
 for validator in (
@@ -143,14 +145,14 @@ for validator in (
     findings.extend(validator(context))
 ```
 
-- [ ] Enforce `ImportLimits` with the same `max_tasks`, `max_file_bytes`, `max_task_bytes`, and `max_job_bytes` meanings used by Harbor import.
-- [ ] Run:
+- [x] Enforce `ImportLimits` with the same `max_tasks`, `max_file_bytes`, `max_task_bytes`, and `max_job_bytes` meanings used by Harbor import.
+- [x] Run:
 
 ```bash
 uv run pytest -q services/api/tests/test_dataset_admission.py
 ```
 
-- [ ] Commit: `Validate dataset admission evidence`
+- [x] Commit: `Validate dataset admission evidence`
 
 ## Task 4: Wire Schema 1.1 into Catalog Sync and Persistence
 
@@ -164,21 +166,21 @@ uv run pytest -q services/api/tests/test_dataset_admission.py
 - Modify: `services/api/src/ge_api/schemas.py`
 - Create: `services/api/alembic/versions/156a1b2c3d4e_add_dataset_admission_identity.py`
 
-- [ ] Add failing parser tests for schema 1.1 admission references, receipt identity in the mapping digest, and schema 1.0 compatibility.
-- [ ] Parse `schema_version: Literal["1.0", "1.1"]` and optional closed `{path, digest}` admission references. Reject a schema-1.1 publishable row without the reference as a per-entry blocker, not a whole-catalog failure.
-- [ ] Change `load_catalog_snapshot` to run sync-mode validation for each row and merge stable findings into that row's blockers. `parse_catalog_snapshot` remains byte-only for parser tests and marks references as `admission_receipt:unchecked` until a root-aware load replaces that marker.
-- [ ] Add persistence/API tests proving admission path, digest, decision, and blockers survive `replace_catalog_snapshot`, list/read APIs expose them, and stale rows deactivate without losing historical identity.
-- [ ] Persist `admission_path`, `admission_digest`, and `admission_decision` as nullable strings on `dataset_pipeline_definitions`; add checks limiting decision to `pass`/`blocked`.
-- [ ] Add the same optional fields to `DatasetPipelineDefinitionRead` and every definition conversion helper.
-- [ ] Create an Alembic migration from the current head `155b1c2d3e4f`. Before final verification, re-check the head and rebase/renumber if main advanced.
-- [ ] Run:
+- [x] Add failing parser tests for schema 1.1 admission references, receipt identity in the mapping digest, and schema 1.0 compatibility.
+- [x] Parse `schema_version: Literal["1.0", "1.1"]` and optional closed `{path, digest}` admission references. Reject a schema-1.1 publishable row without the reference as a per-entry blocker, not a whole-catalog failure.
+- [x] Change `load_catalog_snapshot` to run sync-mode validation for each row and merge stable findings into that row's blockers. `parse_catalog_snapshot` remains byte-only for parser tests and marks references as `admission_receipt:unchecked` until a root-aware load removes only that provisional marker and replaces it with the sync report findings.
+- [x] Add persistence/API tests proving admission path, digest, decision, and blockers survive `replace_catalog_snapshot`, list/read APIs expose them, and stale rows deactivate without losing historical identity.
+- [x] Persist `admission_path`, `admission_digest`, and `admission_decision` as nullable strings on `dataset_pipeline_definitions`; add checks limiting decision to `pass`/`blocked`.
+- [x] Add the same optional fields to `DatasetPipelineDefinitionRead` and every definition conversion helper.
+- [x] Create an Alembic migration from the current head `155b1c2d3e4f`. Before final verification, re-check the head and rebase/renumber if main advanced.
+- [x] Run:
 
 ```bash
 uv run pytest -q services/api/tests/test_dataset_catalog.py services/api/tests/test_dataset_pipelines_api.py
 (cd services/api && uv run alembic upgrade head && uv run alembic downgrade 155b1c2d3e4f && uv run alembic upgrade head && uv run alembic heads)
 ```
 
-- [ ] Commit: `Persist dataset admission identity`
+- [x] Commit: `Persist dataset admission identity`
 
 ## Task 5: Revalidate in Temporal and Retain the Admission Report
 
@@ -188,19 +190,19 @@ uv run pytest -q services/api/tests/test_dataset_catalog.py services/api/tests/t
 - Modify: `services/orchestrator/tests/test_dataset_activities.py`
 - Modify: `services/orchestrator/tests/test_dataset_workflow.py`
 
-- [ ] Add failing prepare tests proving receipt, source, evidence, and output mutations after sync raise a non-retryable `ApplicationError` whose `type` is the first stable blocker code.
-- [ ] In `prepare`, call full-mode validation in `asyncio.to_thread` before source metadata resolution or any curation update. Keep the Temporal activity result as `int` for workflow compatibility.
-- [ ] Add failing curation tests proving a passing canonical `admission-report.v1.json` is written inside the temporary attempt root before atomic rename.
-- [ ] Change `_curate_atomically` to accept the already recomputed `AdmissionReport`, write its exact `report_bytes`, fsync it, then promote the envelope. The report must include the synced receipt digest and full validation decision.
-- [ ] Add a failing retry/replay test: a complete retained envelope is reusable only when its report is valid, says `pass`, and matches the definition's admission digest; otherwise raise `admission_receipt:digest_mismatch` before publication.
-- [ ] Preserve current cleanup behavior for partial attempts and prove an interrupted report write cannot leave an adoptable envelope.
-- [ ] Run:
+- [x] Add failing prepare tests proving receipt, source, evidence, and output mutations after sync raise a non-retryable `ApplicationError` whose `type` is the first stable blocker code.
+- [x] In `prepare`, call full-mode validation in `asyncio.to_thread` before source metadata resolution or any curation update. Keep the Temporal activity result as `int` for workflow compatibility.
+- [x] Add failing curation tests proving a passing canonical `admission-report.v1.json` is written inside the temporary attempt root before atomic rename.
+- [x] Change `_curate_atomically` to accept the already recomputed `AdmissionReport`, write its exact `report_bytes`, fsync it, then promote the envelope. The report must include the synced receipt digest and full validation decision.
+- [x] Add a failing retry/replay test: a complete retained envelope is reusable only when its report is valid, says `pass`, and matches the definition's admission digest; otherwise raise `admission_receipt:digest_mismatch` before publication.
+- [x] Preserve current cleanup behavior for partial attempts and prove an interrupted report write cannot leave an adoptable envelope.
+- [x] Run:
 
 ```bash
 uv run pytest -q services/orchestrator/tests/test_dataset_activities.py services/orchestrator/tests/test_dataset_workflow.py
 ```
 
-- [ ] Commit: `Revalidate admission before dataset publication`
+- [x] Commit: `Revalidate admission before dataset publication`
 
 ## Task 6: Add the Read-Only Existing-Publication Audit
 

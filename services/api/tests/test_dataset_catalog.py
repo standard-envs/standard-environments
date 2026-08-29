@@ -211,8 +211,9 @@ def test_schema_1_1_preserves_closed_admission_reference_without_fs_claims() -> 
     definition = snapshot.entries[0].definition
     assert definition.admission_path == PurePosixPath("example/admission.json")
     assert definition.admission_digest == "sha256:" + "b" * 64
-    assert definition.admission_decision == "pass"
-    assert snapshot.entries[0].blockers == ()
+    assert definition.admission_decision is None
+    assert snapshot.entries[0].catalog_schema_version == "1.1"
+    assert snapshot.entries[0].blockers == ("admission_receipt:unchecked",)
 
 
 def test_schema_1_1_missing_reference_blocks_only_its_publishable_row() -> None:
@@ -237,7 +238,7 @@ def test_schema_1_1_missing_reference_blocks_only_its_publishable_row() -> None:
 
     assert [entry.blockers for entry in snapshot.entries] == [
         ("admission_receipt:missing",),
-        (),
+        ("admission_receipt:unchecked",),
     ]
 
 
@@ -289,7 +290,23 @@ def test_schema_1_0_remains_visible_with_missing_receipt_blocker() -> None:
     assert snapshot.entries[0].definition.admission_path is None
     assert snapshot.entries[0].definition.admission_digest is None
     assert snapshot.entries[0].definition.admission_decision is None
+    assert snapshot.entries[0].catalog_schema_version == "1.0"
     assert snapshot.entries[0].blockers == ("admission_receipt:missing",)
+
+
+def test_schema_1_0_rejects_schema_1_1_admission_reference() -> None:
+    entry = _entry(
+        dataset_id="example/legacy",
+        manifest_path="example/tasks/dataset.toml",
+        tasks_path="example/tasks",
+    )
+    entry["admission"] = {
+        "path": "example/admission.json",
+        "digest": "sha256:" + "b" * 64,
+    }
+
+    with pytest.raises(CatalogCheckoutRefused, match="catalog_invalid"):
+        parse_catalog_snapshot(_catalog_bytes(entry, schema_version="1.0"))
 
 
 def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
@@ -452,6 +469,10 @@ def test_catalog_load_validates_each_receipt_without_erasing_other_rows(
         ("admission_receipt:missing",),
         ("catalog_readiness:generated",),
     ]
+    assert all(
+        "admission_receipt:unchecked" not in entry.blockers
+        for entry in snapshot.entries
+    )
     assert [entry.definition.admission_decision for entry in snapshot.entries] == [
         "pass",
         "blocked",

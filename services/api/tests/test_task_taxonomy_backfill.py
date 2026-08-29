@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
@@ -93,7 +94,9 @@ async def _publish_task(
     return task
 
 
-def _write_catalog(root, *, dataset_name: str, taxonomy: bool = True) -> None:
+def _write_catalog(
+    root, *, dataset_name: str, taxonomy: bool = True, readiness: str = "runnable"
+) -> None:
     task_root = write_bundle(root / "bench/tasks/source-1", name="example/source-1")
     task_toml = task_root / "task.toml"
     content = task_toml.read_text().replace('category = "accounting"\n', "")
@@ -118,7 +121,7 @@ def _write_catalog(root, *, dataset_name: str, taxonomy: bool = True) -> None:
                         "images": [],
                         "manifest_path": "bench/tasks/dataset.toml",
                         "path": "bench",
-                        "readiness": "runnable",
+                        "readiness": readiness,
                         "source": {"id": "example/source", "revision": "1"},
                         "task_count": 1,
                         "task_index": "bench/tasks/dataset.toml",
@@ -174,6 +177,25 @@ def _write_cosmetic_variant_catalog(root, *, dataset_name: str) -> None:
     )
 
 
+def _update_catalog(
+    root,
+    *,
+    schema_version: str | None = None,
+    task_count: int | None = None,
+    admission: dict[str, str] | None = None,
+) -> None:
+    path = root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    if schema_version is not None:
+        catalog["schema_version"] = schema_version
+    dataset = catalog["datasets"][0]
+    if task_count is not None:
+        dataset["task_count"] = task_count
+    if admission is not None:
+        dataset["admission"] = admission
+    path.write_text(json.dumps(catalog))
+
+
 async def test_backfill_dry_run_and_apply_make_the_same_decisions(
     session, users, tmp_path
 ) -> None:
@@ -192,6 +214,76 @@ async def test_backfill_dry_run_and_apply_make_the_same_decisions(
 
     repeated = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
     assert repeated.changed == 0
+
+
+async def test_legacy_schema_1_0_missing_receipt_remains_backfill_eligible(
+    session, users, tmp_path
+) -> None:
+    dataset_name = f"example/legacy-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    _write_catalog(tmp_path, dataset_name=dataset_name)
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
+
+    assert report.changed == 2
+    assert task.domain == "Sports"
+    assert task.category == "Research"
+
+
+async def test_schema_1_1_missing_receipt_is_not_backfill_eligible(
+    session, users, tmp_path
+) -> None:
+    dataset_name = f"example/schema11-missing-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    _write_catalog(tmp_path, dataset_name=dataset_name)
+    _update_catalog(tmp_path, schema_version="1.1")
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
+
+    assert report.datasets == ()
+    assert report.decisions == ()
+    assert task.domain is None
+    assert task.category is None
+
+
+async def test_digest_mismatched_receipt_is_not_backfill_eligible(
+    session, users, tmp_path
+) -> None:
+    dataset_name = f"example/digest-mismatch-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    _write_catalog(tmp_path, dataset_name=dataset_name)
+    (tmp_path / "bench/admission.json").write_text("{}")
+    _update_catalog(
+        tmp_path,
+        schema_version="1.1",
+        admission={
+            "path": "bench/admission.json",
+            "digest": "sha256:" + "0" * 64,
+        },
+    )
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
+
+    assert report.datasets == ()
+    assert report.decisions == ()
+    assert task.domain is None
+    assert task.category is None
+
+
+async def test_over_limit_legacy_dataset_is_not_backfill_eligible(
+    session, users, tmp_path
+) -> None:
+    dataset_name = f"example/over-limit-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    _write_catalog(tmp_path, dataset_name=dataset_name)
+    _update_catalog(tmp_path, task_count=25_001)
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
+
+    assert report.datasets == ()
+    assert report.decisions == ()
+    assert task.domain is None
+    assert task.category is None
 
 
 async def test_dry_run_evolves_the_same_first_seen_vocabulary_as_apply(
@@ -262,3 +354,19 @@ async def test_missing_taxonomy_reports_every_allowed_evidence_path(
         "bench/README.md",
         "bench/tasks/README.md",
     }.issubset(set(report.missing[0].checked_paths))
+
+
+@pytest.mark.parametrize("readiness", ["blocked", "generated"])
+async def test_nonpublishable_catalog_entry_is_not_backfilled(
+    session, users, tmp_path, readiness
+) -> None:
+    dataset_name = f"example/nonpublishable-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    _write_catalog(tmp_path, dataset_name=dataset_name, readiness=readiness)
+
+    report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
+
+    assert report.datasets == ()
+    assert report.decisions == ()
+    assert task.domain is None
+    assert task.category is None

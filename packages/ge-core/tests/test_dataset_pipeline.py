@@ -175,13 +175,24 @@ def test_pipeline_definition_accepts_a_pinned_admission_identity() -> None:
     assert definition.admission_decision == "pass"
 
 
+def test_pipeline_definition_accepts_reference_pending_root_validation() -> None:
+    definition = DatasetPipelineDefinition(
+        **_pipeline_definition_values(),
+        admission_path=PurePosixPath("enterpriseops/admission.json"),
+        admission_digest="sha256:" + "c" * 64,
+    )
+
+    assert definition.admission_path == PurePosixPath("enterpriseops/admission.json")
+    assert definition.admission_digest == "sha256:" + "c" * 64
+    assert definition.admission_decision is None
+
+
 @pytest.mark.parametrize(
     "present_fields",
     [
         ("admission_path",),
         ("admission_digest",),
         ("admission_decision",),
-        ("admission_path", "admission_digest"),
         ("admission_path", "admission_decision"),
         ("admission_digest", "admission_decision"),
     ],

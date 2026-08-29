@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 import copy
 import hashlib
 import json
@@ -34,6 +35,23 @@ def _canonical_bytes(value: object) -> bytes:
 
 def _digest(value: bytes) -> str:
     return f"sha256:{hashlib.sha256(value).hexdigest()}"
+
+
+def _open_parquet_fixture(path: Path):
+    root_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        opened = admission_module._open_regular_at(root_fd, PurePosixPath(path.name))
+    finally:
+        os.close(root_fd)
+    assert opened is not None
+    return opened
+
+
+def _task_tree_digest(files: dict[str, bytes]) -> str:
+    inventory = [
+        {"digest": _digest(files[path]), "path": path} for path in sorted(files)
+    ]
+    return _digest(_canonical_bytes(inventory))
 
 
 def _typed_source_value(value: object) -> object:
@@ -84,6 +102,7 @@ def _source_jsonl_row(task_id: str = "incident-1") -> dict[str, object]:
     return {
         "category": "service-management",
         "prompt": "Resolve the assigned incident.",
+        "source_publication_date": "2025-04-01",
         "task_id": task_id,
     }
 
@@ -110,6 +129,13 @@ def _conversion_index_row(task_id: str = "incident-1") -> dict[str, object]:
         "source_task_id": task["source_task_id"],
         "source_values_digest": _digest(_canonical_source_bytes(source_row)),
         "task_files": [],
+        "task_tree_digest": _task_tree_digest(
+            {
+                "instruction.md": instruction,
+                "task.toml": f'name = "{task_id}"\n'.encode(),
+                "tests/test.sh": b"#!/bin/sh\nexit 0\n",
+            }
+        ),
     }
 
 
@@ -168,7 +194,12 @@ def _receipt() -> dict[str, object]:
                     "path": "enterpriseops/source/tasks.jsonl",
                     "size_bytes": len(source_bytes),
                     "tabular": {
-                        "columns": ["category", "prompt", "task_id"],
+                        "columns": [
+                            "category",
+                            "prompt",
+                            "source_publication_date",
+                            "task_id",
+                        ],
                         "row_count": 1,
                     },
                 }
@@ -178,6 +209,10 @@ def _receipt() -> dict[str, object]:
             "fields": [
                 {"disposition": "metadata", "source": "category"},
                 {"disposition": "instruction", "source": "prompt"},
+                {
+                    "disposition": "metadata",
+                    "source": "source_publication_date",
+                },
                 {"disposition": "metadata", "source": "task_id"},
             ],
             "generator_digest": "sha256:" + "b" * 64,
@@ -200,8 +235,10 @@ def _receipt() -> dict[str, object]:
         },
         "product_metadata": {
             "category": {
+                "evidence_digest": _digest(source_bytes),
                 "evidence_path": "enterpriseops/source/tasks.jsonl",
                 "kind": "value",
+                "match": "utf8_exact",
                 "value": "service-management",
             },
             "domain": {
@@ -209,8 +246,10 @@ def _receipt() -> dict[str, object]:
                 "reason": "The upstream benchmark does not define a domain.",
             },
             "source_publication_date": {
+                "evidence_digest": _digest(source_bytes),
                 "evidence_path": "enterpriseops/source/tasks.jsonl",
                 "kind": "value",
+                "match": "utf8_exact",
                 "value": "2025-04-01",
             },
             "summary": "Browser-based service-management tasks.",
@@ -236,6 +275,18 @@ def _receipt() -> dict[str, object]:
         },
         "decision": {"blockers": [], "status": "pass"},
     }
+
+
+def _waive_evidenced_product_metadata(receipt: dict[str, object]) -> None:
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    for field in ("category", "source_publication_date"):
+        metadata[field] = {
+            "kind": "waiver",
+            "reason": (
+                "This source-validation fixture does not exercise product metadata."
+            ),
+        }
 
 
 def _validate(receipt: dict[str, object]) -> AdmissionReceipt:
@@ -530,6 +581,41 @@ def test_receipt_requires_nonempty_product_title_and_summary(field: str) -> None
         _validate(receipt)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("product_metadata", "title"),
+        ("product_metadata", "summary"),
+        ("product_metadata", "domain", "reason"),
+        ("conversion_contract", "generator_id"),
+    ],
+)
+def test_receipt_rejects_whitespace_only_required_strings(
+    path: tuple[str, ...],
+) -> None:
+    receipt = _receipt()
+    target: object = receipt
+    for part in path[:-1]:
+        assert isinstance(target, dict)
+        target = target[part]
+    assert isinstance(target, dict)
+    target[path[-1]] = " \t\n "
+
+    with pytest.raises(ValidationError):
+        _validate(receipt)
+
+
+def test_receipt_trims_required_strings() -> None:
+    receipt = _receipt()
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    metadata["title"] = "  EnterpriseOps \t"
+
+    validated = _validate(receipt)
+
+    assert validated.product_metadata.title == "EnterpriseOps"
+
+
 @pytest.mark.parametrize("field", ["domain", "category", "source_publication_date"])
 def test_metadata_requires_a_value_with_evidence_or_a_reasoned_waiver(
     field: str,
@@ -575,6 +661,60 @@ def test_receipt_decision_and_blockers_must_agree(decision: dict[str, object]) -
 
     with pytest.raises(ValidationError):
         _validate(receipt)
+
+
+@pytest.mark.parametrize("field", ["evidence_digest", "match"])
+def test_metadata_value_requires_digest_pinned_exact_utf8_match_contract(
+    field: str,
+) -> None:
+    receipt = _receipt()
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    category = metadata["category"]
+    assert isinstance(category, dict)
+    category.pop(field)
+
+    with pytest.raises(ValidationError):
+        _validate(receipt)
+
+
+def test_metadata_value_rejects_unapproved_match_mode() -> None:
+    receipt = _receipt()
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    category = metadata["category"]
+    assert isinstance(category, dict)
+    category["match"] = "utf8_contains"
+
+    with pytest.raises(ValidationError):
+        _validate(receipt)
+
+
+@pytest.mark.parametrize(
+    "decision,findings",
+    [
+        (
+            "pass",
+            (
+                AdmissionFinding(
+                    code="source_inventory:missing", detail="source missing"
+                ),
+            ),
+        ),
+        ("blocked", ()),
+    ],
+)
+def test_admission_report_decision_and_findings_must_agree(
+    decision: str,
+    findings: tuple[AdmissionFinding, ...],
+) -> None:
+    with pytest.raises(ValueError, match="decision and findings"):
+        build_admission_report(
+            decision=decision,  # type: ignore[arg-type]
+            receipt_path=None,
+            receipt_digest=None,
+            findings=findings,
+        )
 
 
 def test_admission_report_bytes_are_sorted_compact_utf8_and_newline_terminated() -> (
@@ -972,6 +1112,62 @@ def test_full_validation_inspects_referenced_parquet_shape(
     assert "source_inventory:shape_mismatch" in _codes(report)
 
 
+def test_parquet_reader_propagates_missing_duckdb_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.parquet"
+    source.write_bytes(b"not parquet")
+    opened = _open_parquet_fixture(source)
+    real_import = builtins.__import__
+
+    def missing_duckdb(name, *args, **kwargs):
+        if name == "duckdb":
+            raise ImportError("duckdb is unavailable")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing_duckdb)
+    try:
+        with pytest.raises(ImportError, match="duckdb is unavailable"):
+            admission_module._parquet_rows(opened)
+    finally:
+        admission_module._close_regular(opened)
+
+
+@pytest.mark.parametrize("error_type", [MemoryError, OSError])
+def test_parquet_reader_propagates_unexpected_runtime_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[Exception],
+) -> None:
+    import duckdb
+
+    source = tmp_path / "source.parquet"
+    source.write_bytes(b"not parquet")
+    opened = _open_parquet_fixture(source)
+
+    def fail_connect(*args, **kwargs):
+        raise error_type("unexpected runtime failure")
+
+    monkeypatch.setattr(duckdb, "connect", fail_connect)
+    try:
+        with pytest.raises(error_type, match="unexpected runtime failure"):
+            admission_module._parquet_rows(opened)
+    finally:
+        admission_module._close_regular(opened)
+
+
+def test_parquet_reader_treats_invalid_parquet_data_as_unreadable(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.parquet"
+    source.write_bytes(b"not parquet")
+    opened = _open_parquet_fixture(source)
+    try:
+        assert admission_module._parquet_rows(opened) is None
+    finally:
+        admission_module._close_regular(opened)
+
+
 def test_full_validation_reads_wildcard_shaped_parquet_path_as_one_literal_file(
     tmp_path: Path,
 ) -> None:
@@ -989,6 +1185,7 @@ def test_full_validation_reads_wildcard_shaped_parquet_path_as_one_literal_file(
                 SELECT
                     'service-management' AS category,
                     'Resolve the assigned incident.' AS prompt,
+                    '2025-04-01' AS source_publication_date,
                     'incident-1' AS task_id
             ) TO ? (FORMAT PARQUET)
             """,
@@ -1017,12 +1214,7 @@ def test_full_validation_reads_wildcard_shaped_parquet_path_as_one_literal_file(
             "size_bytes": len(literal_bytes),
         }
     )
-    metadata = receipt["product_metadata"]
-    assert isinstance(metadata, dict)
-    for field in ("category", "source_publication_date"):
-        value = metadata[field]
-        assert isinstance(value, dict)
-        value["evidence_path"] = "enterpriseops/source/tasks[12].parquet"
+    _waive_evidenced_product_metadata(receipt)
     row = _conversion_index_row()
     row["source_artifact"] = "enterpriseops/source/tasks[12].parquet"
     definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
@@ -1048,6 +1240,7 @@ def test_full_validation_canonicalizes_supported_typed_parquet_values(
                 SELECT
                     'service-management' AS category,
                     'Resolve the assigned incident.' AS prompt,
+                    '2025-04-01' AS source_publication_date,
                     'incident-1' AS task_id,
                     12.340::DECIMAL(6, 3) AS amount,
                     DATE '2026-08-29' AS event_date,
@@ -1083,6 +1276,7 @@ def test_full_validation_canonicalizes_supported_typed_parquet_values(
                 "columns": [
                     "category",
                     "prompt",
+                    "source_publication_date",
                     "task_id",
                     "amount",
                     "event_date",
@@ -1101,12 +1295,7 @@ def test_full_validation_canonicalizes_supported_typed_parquet_values(
         {"disposition": "metadata", "source": field}
         for field in ("amount", "event_date", "event_time", "payload")
     )
-    metadata = receipt["product_metadata"]
-    assert isinstance(metadata, dict)
-    for field in ("category", "source_publication_date"):
-        value = metadata[field]
-        assert isinstance(value, dict)
-        value["evidence_path"] = "enterpriseops/source/typed.parquet"
+    _waive_evidenced_product_metadata(receipt)
     row = _conversion_index_row()
     row["source_artifact"] = "enterpriseops/source/typed.parquet"
     row["source_values_digest"] = _digest(_canonical_source_bytes(source_row))
@@ -1347,12 +1536,7 @@ def test_full_validation_accepts_digest_indexed_opaque_artifact(
     contract = receipt["conversion_contract"]
     assert isinstance(contract, dict)
     contract["fields"] = []
-    metadata = receipt["product_metadata"]
-    assert isinstance(metadata, dict)
-    for field in ("category", "source_publication_date"):
-        value = metadata[field]
-        assert isinstance(value, dict)
-        value["evidence_path"] = payload_logical
+    _waive_evidenced_product_metadata(receipt)
     row = _conversion_index_row()
     row["source_artifact"] = payload_logical
     row["source_identity"] = payload_digest
@@ -1433,6 +1617,7 @@ def test_full_validation_uses_declared_multifield_nonstring_source_identity(
             "source_values_digest": _digest(_canonical_source_bytes(source_row)),
         }
     )
+    _waive_evidenced_product_metadata(receipt)
     definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
@@ -1811,6 +1996,34 @@ def test_full_validation_rejects_missing_required_task_files(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
+    "relative_path",
+    [
+        "task.toml",
+        "tests/test.sh",
+        "tests/additional-case.txt",
+        "unreferenced.txt",
+    ],
+    ids=["task-config", "verifier", "tests", "unreferenced"],
+)
+def test_full_validation_binds_every_task_tree_byte(
+    tmp_path: Path,
+    relative_path: str,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    task_file = tmp_path / "enterpriseops" / "tasks" / "incident-1" / relative_path
+    task_file.parent.mkdir(parents=True, exist_ok=True)
+    original = task_file.read_bytes() if task_file.exists() else b""
+    task_file.write_bytes(original + b"reviewed-byte-drift\n")
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "task tree digest" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+@pytest.mark.parametrize(
     "limits,detail",
     [
         (ImportLimits(max_tasks=0), "max_tasks"),
@@ -1956,6 +2169,47 @@ def test_full_validation_requires_declared_metadata_evidence_files(
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert code in _codes(report)
+
+
+@pytest.mark.parametrize(
+    "field,code",
+    [
+        ("category", "metadata:category_missing"),
+        ("source_publication_date", "metadata:source_date_missing"),
+    ],
+)
+def test_full_validation_requires_metadata_evidence_to_contain_declared_value(
+    tmp_path: Path,
+    field: str,
+    code: str,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    disposition = metadata[field]
+    assert isinstance(disposition, dict)
+    disposition["value"] = "declared-value-absent-from-evidence"
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert code in _codes(report)
+
+
+def test_full_validation_requires_metadata_evidence_digest_match(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    category = metadata["category"]
+    assert isinstance(category, dict)
+    category["evidence_digest"] = "sha256:" + "0" * 64
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "metadata:category_missing" in _codes(report)
 
 
 @pytest.mark.parametrize("kind", ["nop", "oracle"])

@@ -79,13 +79,19 @@ Catalog schema `1.1` adds a required admission reference to each publishable dat
 
 The path is relative, confined below the dataset root, and must name a regular file. The digest
 covers the exact receipt bytes and participates in the catalog row's mapping digest. Changing
-the receipt therefore creates a new conversion identity.
+the receipt therefore creates a new conversion identity. Byte-only parsing records
+`admission_receipt:unchecked` for a schema-1.1 reference; root-aware loading removes only that
+provisional marker and replaces it with the sync validator's actual findings.
 
 Schema `1.0` remains parseable during rollout so current definitions stay visible, but every
 `runnable` or `benchmark-faithful` row without a receipt gains
 `admission_receipt:missing` and cannot start. `generated` gains
 `catalog_readiness:generated`; `blocked` retains `catalog_readiness:blocked`. Only
 `runnable` and `benchmark-faithful` can become unblocked.
+
+Read-only evidence inventory and taxonomy repair may bypass `admission_receipt:missing` only
+for schema-1.0 legacy rows. Every other blocker, including resource limits and failed receipt
+validation, remains controlling for maintenance.
 
 ## Admission receipt
 
@@ -104,8 +110,9 @@ Schema `1.0` remains parseable during rollout so current definitions stay visibl
 - **output inventory**: dataset manifest digest, task-index digest, task count, task identity
   digest, required task files, and declared environment/verifier modes.
 - **product metadata**: title, summary, source publication date, domain, and category. Domain,
-  category, and source date use either a value with its evidence path or an explicit waiver
-  with a reason. Title and summary cannot be waived.
+  category, and source date use either a value with its evidence path, evidence digest, and
+  `utf8_exact` match mode or an explicit waiver with a reason. The declared value's exact UTF-8
+  bytes must occur in the digest-pinned evidence bytes. Title and summary cannot be waived.
 - **execution evidence**: full-corpus nop/oracle evidence and three to ten retained real-agent
   diagnostics spanning every declared environment subtype. Each reference carries a stable
   logical path and content digest.
@@ -125,6 +132,8 @@ contains:
 - a digest of the source values covered by the conversion contract;
 - the generated source task ID and Harbor task name;
 - the generated instruction digest;
+- a task-tree digest over the canonical, path-sorted list of every relative regular-file path
+  and file digest;
 - the logical paths and digests of extracted task files;
 - the logical paths and digests of grader-only material.
 
@@ -158,7 +167,7 @@ against the selected local tree:
 1. rehash the receipt and referenced evidence;
 2. verify source artifact digests and declared tabular shape;
 3. verify conversion-contract coverage and conversion-index cardinality;
-4. verify the task manifest, task index, task directories, and required files;
+4. verify the task manifest, task index, task-directory tree digests, and required files;
 5. require title and summary and resolve domain/category/date values or waivers;
 6. verify nop/oracle and retained real-agent evidence against the declared task inventory;
 7. emit a canonical admission report into the curation envelope.

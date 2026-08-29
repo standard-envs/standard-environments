@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -27,6 +28,10 @@ from ge_api.db.tables import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
     User,
+)
+from ge_api.services.dataset_admission import (
+    AdmissionReport,
+    validate_dataset_admission,
 )
 from ge_api.services.dataset_source_metadata import (
     resolve_source_metadata,
@@ -50,6 +55,9 @@ from ge_api.services.harbor_dataset_publish import (
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.config import get_settings
+from ge_core.dataset_pipeline import (
+    DatasetPipelineDefinition as DatasetPipelineContract,
+)
 from ge_core.ports.identity import Principal
 
 from .dataset_workflow import (
@@ -71,7 +79,80 @@ class _Context:
     envelope_root: Path
 
 
-def _curate_atomically(context: _Context) -> CuratedEnvelope:
+def _admission_contract(
+    definition: DatasetPipelineDefinition,
+) -> DatasetPipelineContract:
+    values = {
+        name: getattr(definition, name) for name in DatasetPipelineContract.model_fields
+    }
+    for name in (
+        "dataset_root",
+        "tasks_path",
+        "manifest_path",
+        "task_index_path",
+        "admission_path",
+    ):
+        value = values[name]
+        values[name] = None if value is None else PurePosixPath(str(value))
+    return DatasetPipelineContract.model_validate(values)
+
+
+def _retained_report_is_authoritative(
+    report_path: Path,
+    authoritative: AdmissionReport,
+    expected_receipt_digest: str | None,
+) -> bool:
+    report_fd: int | None = None
+    try:
+        report_fd = os.open(
+            report_path,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        )
+        metadata = os.fstat(report_fd)
+        expected_size = len(authoritative.report_bytes)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != expected_size:
+            return False
+        chunks: list[bytes] = []
+        remaining = expected_size
+        while remaining:
+            chunk = os.read(report_fd, remaining)
+            if not chunk:
+                return False
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        document = json.loads(raw)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    finally:
+        if report_fd is not None:
+            os.close(report_fd)
+    return (
+        isinstance(document, dict)
+        and document.get("decision") == "pass"
+        and document.get("receipt_digest") == expected_receipt_digest
+        and raw == authoritative.report_bytes
+    )
+
+
+def _write_admission_report(path: Path, report_bytes: bytes) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    report_fd = os.open(path, flags, 0o600)
+    try:
+        remaining = memoryview(report_bytes)
+        while remaining:
+            written = os.write(report_fd, remaining)
+            if written <= 0:
+                raise OSError("incomplete admission report write")
+            remaining = remaining[written:]
+        os.fsync(report_fd)
+    finally:
+        os.close(report_fd)
+
+
+def _curate_atomically(
+    context: _Context, admission_report: AdmissionReport
+) -> CuratedEnvelope:
     """Build outside the final path so a retry never adopts partial output."""
     final_root = context.envelope_root
     attempt_root = final_root.with_name(f".{final_root.name}.curating")
@@ -92,6 +173,8 @@ def _curate_atomically(context: _Context) -> CuratedEnvelope:
             source_upstream=source_upstream_url(context.definition.source_id),
             source_published_at=context.run.source_published_at,
         )
+        report_path = attempt_root / "admission-report.v1.json"
+        _write_admission_report(report_path, admission_report.report_bytes)
         if final_root.exists() or final_root.is_symlink():
             raise CurationRefused(
                 "incomplete_envelope_requires_operator", final_root.name
@@ -224,9 +307,40 @@ class DatasetActivities:
                     non_retryable=True,
                 )
 
+    async def _full_admission_report(self, context: _Context) -> AdmissionReport:
+        admission_definition = _admission_contract(context.definition)
+        report = await asyncio.to_thread(
+            validate_dataset_admission,
+            self._settings.dataset_catalog_root,
+            admission_definition,
+            mode="full",
+            limits=ImportLimits(),
+        )
+        if report.decision != "pass":
+            code = report.findings[0].code
+            raise ApplicationError(code, type=code, non_retryable=True)
+        return report
+
+    async def _require_retained_report(
+        self,
+        context: _Context,
+        authoritative: AdmissionReport,
+    ) -> None:
+        report_path = context.envelope_root / "admission-report.v1.json"
+        report_is_authoritative = await asyncio.to_thread(
+            _retained_report_is_authoritative,
+            report_path,
+            authoritative,
+            context.definition.admission_digest,
+        )
+        if not report_is_authoritative:
+            code = "admission_receipt:digest_mismatch"
+            raise ApplicationError(code, type=code, non_retryable=True)
+
     @activity.defn(name="dataset_prepare")
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
+        await self._full_admission_report(context)
         manifest = context.source_root / context.source_tasks_path / "dataset.toml"
         total = await asyncio.to_thread(_task_total, manifest)
         if total != context.definition.task_count:
@@ -258,8 +372,10 @@ class DatasetActivities:
     @activity.defn(name="dataset_curate")
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
+        admission_report = await self._full_admission_report(context)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         if manifest_path.is_file():
+            await self._require_retained_report(context, admission_report)
             raw = await asyncio.to_thread(manifest_path.read_bytes)
             try:
                 document = json.loads(raw)
@@ -293,7 +409,9 @@ class DatasetActivities:
                 non_retryable=True,
             )
         try:
-            envelope = await asyncio.to_thread(_curate_atomically, context)
+            envelope = await asyncio.to_thread(
+                _curate_atomically, context, admission_report
+            )
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
         metrics = envelope.metrics
@@ -323,6 +441,8 @@ class DatasetActivities:
                 type="pipeline_manifest_missing",
                 non_retryable=True,
             )
+        admission_report = await self._full_admission_report(context)
+        await self._require_retained_report(context, admission_report)
         async with session_scope(self._settings) as session:
             user = await session.get(User, context.run.requested_by)
             if user is None or not user.role.value == "admin":

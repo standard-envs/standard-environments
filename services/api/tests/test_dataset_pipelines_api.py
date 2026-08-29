@@ -69,6 +69,25 @@ def _entry(
     )
 
 
+def _admitted_entry(
+    catalog_id: str,
+    *,
+    manifest: str,
+    blockers: tuple[str, ...] = (),
+    readiness: str = "runnable",
+) -> CatalogPipelineEntry:
+    root = PurePosixPath(manifest).parts[0]
+    return _entry(
+        catalog_id,
+        manifest=manifest,
+        blockers=blockers,
+        readiness=readiness,
+        admission_path=f"{root}/admission.json",
+        admission_digest="sha256:" + "d" * 64,
+        admission_decision="pass",
+    )
+
+
 def _snapshot(*entries: CatalogPipelineEntry) -> ParsedCatalogSnapshot:
     return ParsedCatalogSnapshot(
         catalog_digest="sha256:" + "f" * 64,
@@ -202,7 +221,7 @@ class RecordingWorkflowClient:
 
 
 async def _started_run(session: AsyncSession, requested_by: str) -> DatasetPipelineRun:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
@@ -357,7 +376,7 @@ async def test_cancel_route_dispatch_failure_is_stable_and_retryable(
 async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
     session, users
 ) -> None:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
@@ -391,7 +410,7 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
 async def test_start_route_dispatch_failure_returns_stable_service_error(
     api_app, session, users
 ) -> None:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     definition = await session.scalar(sa.select(DatasetPipelineDefinition))
     assert definition is not None
@@ -425,7 +444,7 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
 async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch(
     client, api_app, session, users
 ) -> None:
-    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
     await replace_catalog_snapshot(session, _snapshot(entry))
     await session.flush()
 
@@ -470,7 +489,7 @@ async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch
 async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     client, api_app, session, users
 ) -> None:
-    blocked = _entry(
+    blocked = _admitted_entry(
         "example/too-large",
         manifest="too-large/tasks/dataset.toml",
         blockers=("resource_limit:max_tasks:25000",),
@@ -498,7 +517,7 @@ async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
 async def test_start_run_refuses_generated_definition_without_persisted_blocker(
     session, users
 ) -> None:
-    generated = _entry(
+    generated = _admitted_entry(
         "example/generated",
         manifest="generated/tasks/dataset.toml",
         readiness="generated",
@@ -519,4 +538,49 @@ async def test_start_run_refuses_generated_definition_without_persisted_blocker(
         )
 
     assert caught.value.reasons == ["catalog_readiness:generated"]
+    assert workflow.starts == []
+
+
+@pytest.mark.parametrize(
+    ("admission_path", "admission_digest", "admission_decision", "expected"),
+    [
+        (None, None, None, "admission_receipt:missing"),
+        (
+            "ready/admission.json",
+            "sha256:" + "d" * 64,
+            "blocked",
+            "admission_receipt:identity_mismatch",
+        ),
+    ],
+)
+async def test_start_run_requires_passing_admission_independent_of_blockers(
+    session,
+    users,
+    admission_path: str | None,
+    admission_digest: str | None,
+    admission_decision: Literal["pass", "blocked"] | None,
+    expected: str,
+) -> None:
+    entry = _entry(
+        "example/ready",
+        manifest="ready/tasks/dataset.toml",
+        admission_path=admission_path,
+        admission_digest=admission_digest,
+        admission_decision=admission_decision,
+    )
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    assert definition.blocked_reasons == []
+    workflow = RecordingWorkflowClient()
+
+    with pytest.raises(PipelineBlocked) as caught:
+        await start_run(
+            session,
+            workflow,
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert caught.value.reasons == [expected]
     assert workflow.starts == []

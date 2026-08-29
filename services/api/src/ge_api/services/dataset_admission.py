@@ -30,7 +30,7 @@ from ge_api.services.harbor_dataset_import import ImportLimits
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_core.models.common import Digest
 
-NonEmpty = Annotated[str, StringConstraints(min_length=1)]
+NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 NonNegative = Annotated[int, Field(ge=0)]
 _DEFAULT_IMPORT_LIMITS = ImportLimits()
 _APPROVED_BLOCKER_CODES = frozenset(
@@ -197,6 +197,8 @@ class MetadataValue(_ClosedModel):
     kind: Literal["value"]
     value: NonEmpty
     evidence_path: RelativePath
+    evidence_digest: Digest
+    match: Literal["utf8_exact"]
 
 
 class MetadataWaiver(_ClosedModel):
@@ -238,6 +240,7 @@ class _ConversionIndexRow(_ClosedModel):
     source_task_id: NonEmpty
     harbor_name: NonEmpty
     instruction_digest: Digest
+    task_tree_digest: Digest
     task_files: tuple[_ConversionOutputReference, ...]
     grader_only: tuple[_ConversionOutputReference, ...]
 
@@ -311,6 +314,8 @@ def build_admission_report(
     receipt_digest: str | None,
     findings: tuple[AdmissionFinding, ...],
 ) -> AdmissionReport:
+    if (decision == "pass" and findings) or (decision == "blocked" and not findings):
+        raise ValueError("report decision and findings must agree")
     logical_path = (
         None if receipt_path is None else _relative_path(receipt_path).as_posix()
     )
@@ -545,10 +550,12 @@ def _jsonl_rows(value: bytes) -> list[dict[str, object]] | None:
 
 
 def _parquet_rows(opened: _OpenedRegular) -> list[dict[str, object]] | None:
-    rows: list[dict[str, object]] | None = None
     try:
         import duckdb
+    except ImportError:
+        raise
 
+    try:
         connection = duckdb.connect(":memory:")
         try:
             descriptor_path = f"/proc/self/fd/{opened.fd}"
@@ -561,8 +568,12 @@ def _parquet_rows(opened: _OpenedRegular) -> list[dict[str, object]] | None:
             ]
         finally:
             connection.close()
-    except Exception:
-        pass
+    except (
+        duckdb.ConversionException,
+        duckdb.IOException,
+        duckdb.InvalidInputException,
+    ):
+        return None
     return rows
 
 
@@ -1078,16 +1089,17 @@ def _directory_names(
 
 def _directory_resources(
     root_fd: int, logical: PurePosixPath
-) -> tuple[int, int] | None:
+) -> tuple[str, int, int] | None:
     initial_fd = _open_directory_at(root_fd, logical)
     if initial_fd is None:
         return None
     logical_bytes = 0
     max_file_bytes = 0
-    pending = [initial_fd]
+    file_digests: list[dict[str, str]] = []
+    pending = [(initial_fd, PurePosixPath())]
     try:
         while pending:
-            directory_fd = pending.pop()
+            directory_fd, relative_directory = pending.pop()
             try:
                 for name in os.listdir(directory_fd):
                     entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
@@ -1103,11 +1115,17 @@ def _directory_resources(
                         if _stat_identity(entry) != _stat_identity(child_stat):
                             os.close(child_fd)
                             return None
-                        pending.append(child_fd)
+                        pending.append((child_fd, relative_directory / name))
                     elif stat.S_ISREG(entry.st_mode):
                         file_fd = os.open(name, _FILE_FLAGS, dir_fd=directory_fd)
                         try:
                             opened = os.fstat(file_fd)
+                            digest = hashlib.sha256()
+                            bytes_read = 0
+                            while chunk := os.read(file_fd, 1024 * 1024):
+                                digest.update(chunk)
+                                bytes_read += len(chunk)
+                            final_fd = os.fstat(file_fd)
                             final = os.stat(
                                 name,
                                 dir_fd=directory_fd,
@@ -1115,24 +1133,44 @@ def _directory_resources(
                             )
                         finally:
                             os.close(file_fd)
-                        if not (
-                            _stat_identity(entry)
-                            == _stat_identity(opened)
-                            == _stat_identity(final)
+                        if (
+                            not (
+                                _stat_identity(entry)
+                                == _stat_identity(opened)
+                                == _stat_identity(final_fd)
+                                == _stat_identity(final)
+                            )
+                            or bytes_read != entry.st_size
                         ):
                             return None
+                        file_digests.append(
+                            {
+                                "digest": f"sha256:{digest.hexdigest()}",
+                                "path": (relative_directory / name).as_posix(),
+                            }
+                        )
                         logical_bytes += entry.st_size
                         max_file_bytes = max(max_file_bytes, entry.st_size)
                     else:
                         return None
             finally:
                 os.close(directory_fd)
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     finally:
-        for directory_fd in pending:
+        for directory_fd, _ in pending:
             os.close(directory_fd)
-    return logical_bytes, max_file_bytes
+    tree_bytes = (
+        json.dumps(
+            sorted(file_digests, key=lambda item: item["path"]),
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    return _digest_bytes(tree_bytes), logical_bytes, max_file_bytes
 
 
 def _validate_output_inventory(
@@ -1300,6 +1338,7 @@ def _validate_output_inventory(
                 )
                 is not None
             )
+    conversion_by_name = {row.harbor_name: row for row in context.conversion_rows}
     job_bytes = 0
     for task_identity in sorted(manifested_identities | indexed_identities):
         task_directory = (
@@ -1337,7 +1376,18 @@ def _validate_output_inventory(
                 )
             )
             continue
-        task_bytes, max_file_bytes = resources
+        tree_digest, task_bytes, max_file_bytes = resources
+        task_conversion_row = conversion_by_name.get(task_identity)
+        if (
+            task_conversion_row is not None
+            and tree_digest != task_conversion_row.task_tree_digest
+        ):
+            findings.append(
+                _conversion_finding(
+                    "task tree digest differs",
+                    context.receipt.conversion_index.path.as_posix(),
+                )
+            )
         job_bytes += task_bytes
         if max_file_bytes > context.limits.max_file_bytes:
             findings.append(
@@ -1398,13 +1448,17 @@ def _validate_product_metadata(
         available = (
             source_artifact is not None
             and evidence_bytes is not None
+            and disposition.evidence_digest == source_artifact.digest
             and _digest_bytes(evidence_bytes) == source_artifact.digest
+            and disposition.value.encode("utf-8") in evidence_bytes
         )
         if not available:
             findings.append(
                 AdmissionFinding(
                     code=code,
-                    detail="declared metadata evidence is unavailable",
+                    detail=(
+                        "declared metadata evidence does not substantiate its value"
+                    ),
                     evidence_path=logical.as_posix(),
                 )
             )
@@ -1618,7 +1672,11 @@ def _validate_receipt_bytes(
             findings,
         )
     mismatches = _identity_mismatches(receipt, definition)
-    if mismatches or receipt.decision.status != definition.admission_decision:
+    decision_mismatch = (
+        definition.admission_decision is not None
+        and receipt.decision.status != definition.admission_decision
+    )
+    if mismatches or decision_mismatch:
         detail = (
             "receipt identity differs from the catalog definition"
             if not mismatches
