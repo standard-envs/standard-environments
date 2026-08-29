@@ -508,8 +508,8 @@ class SandboxSelection(BaseModel):
 
     `docker` is the worker's own machine. `gcpbatch` runs the whole trial in
     a private GCP Batch VM pair (agent job, then grader job) and is
-    platform-credentialed and platform-priced (229 ruling): `project_id` and
-    `region` must name the Terraform-declared estate the worker serves.
+    platform-credentialed and platform-priced (229 ruling). `project_id` and
+    `region` default to the Terraform-declared estate the API is configured for.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -523,8 +523,6 @@ class SandboxSelection(BaseModel):
 
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
-        if self.provider == "gcpbatch" and not (self.project_id and self.region):
-            raise ValueError("sandbox gcpbatch requires project_id and region")
         if self.provider == "docker" and (
             self.project_id or self.region or self.machine_type
         ):
@@ -534,7 +532,11 @@ class SandboxSelection(BaseModel):
     def kwargs(self) -> dict[str, str]:
         if self.provider != "gcpbatch":
             return {}
-        out = {"project_id": self.project_id or "", "region": self.region or ""}
+        out = {
+            k: v
+            for k, v in (("project_id", self.project_id), ("region", self.region))
+            if v
+        }
         if self.machine_type:
             out["machine_type"] = self.machine_type
         return out

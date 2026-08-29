@@ -20,6 +20,8 @@ describe("Codex judge effort", () => {
         target={null}
         onPickAgent={vi.fn()}
         onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend="codex"
@@ -57,5 +59,39 @@ describe("Codex judge effort", () => {
     expect(within(effort).getByRole("option", { name: "ultra" })).toHaveValue(
       "ultra",
     );
+  });
+});
+
+describe("execution lane", () => {
+  it("offers local docker by default and GCP Batch as the other lane", () => {
+    const onPickSandbox = vi.fn();
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={onPickSandbox}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    const lane = screen.getByRole("combobox", { name: "run on" });
+    expect(lane).toHaveValue("docker");
+    expect(
+      within(lane).getByRole("option", { name: /GCP Batch/ }),
+    ).toHaveValue("gcpbatch");
   });
 });

@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
-import type { JudgeSourceCatalog } from "@/data/client";
+import type { JudgeSourceCatalog, SandboxProvider } from "@/data/client";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
@@ -75,6 +75,10 @@ export function Workbench({ taskId }: { taskId: string }) {
      on a judge-graded task finishes NOT SCORED (it cost the principal his
      first two real trials, 2026-08-26). */
   const [judgeCredentialId, setJudgeCredentialId] = useState<string>("");
+  /* Execution lane (121): this worker's docker, or a private GCP Batch VM
+     pair (agent job, then grader job). Local is the narrow default. */
+  const [sandboxProvider, setSandboxProvider] =
+    useState<SandboxProvider>("docker");
   /* REWARDKIT_JUDGE is the approved per-job selector naming which judge
      backend rewardkit invokes; values are the reviewed set in
      ge_core.models.job_env. */
@@ -177,6 +181,7 @@ export function Workbench({ taskId }: { taskId: string }) {
           selectedCredentialId,
           judge,
           judgeEnv,
+          sandboxProvider,
         )
       : startPlatformRun(
           first.harness,
@@ -185,9 +190,11 @@ export function Workbench({ taskId }: { taskId: string }) {
           selectedCredentialId,
           judge,
           judgeEnv,
+          sandboxProvider,
         );
     void request.catch(() => undefined);
   }, [
+    sandboxProvider,
     judgeBackend,
     codexEffort,
     judgeCredentialId,
@@ -366,6 +373,8 @@ export function Workbench({ taskId }: { taskId: string }) {
                   ),
                 )
               }
+              sandboxProvider={sandboxProvider}
+              onPickSandbox={setSandboxProvider}
               judgeCredentialId={judgeCredentialId}
               onPickJudgeCredential={setJudgeCredentialId}
               judgeBackend={judgeBackend}
@@ -804,6 +813,8 @@ export function EmptyRun({
   target,
   onPickAgent,
   onPickModel,
+  sandboxProvider,
+  onPickSandbox,
   judgeCredentialId,
   onPickJudgeCredential,
   judgeBackend,
@@ -824,6 +835,8 @@ export function EmptyRun({
   target: RunTargetSelection | null;
   onPickAgent: (name: string) => void;
   onPickModel: (providerModelId: string) => void;
+  sandboxProvider: SandboxProvider;
+  onPickSandbox: (provider: SandboxProvider) => void;
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
   judgeBackend: string;
@@ -1020,6 +1033,19 @@ export function EmptyRun({
               </select>
             </label>
           ) : null}
+          <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+            run on
+            <select
+              className="input"
+              value={sandboxProvider}
+              onChange={(event) =>
+                onPickSandbox(event.target.value as SandboxProvider)
+              }
+            >
+              <option value="docker">local docker (this worker)</option>
+              <option value="gcpbatch">GCP Batch (private VM pair)</option>
+            </select>
+          </label>
           {/* Credential self-satisfies like the agent's (one match = it IS
               the credential); a select only for a genuine choice. */}
           {judgeBackend && judgeCredentialChoices.length > 1 ? (

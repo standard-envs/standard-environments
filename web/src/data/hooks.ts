@@ -22,6 +22,7 @@ import { parseObservation, redactArtifact, redactSecrets } from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
+import type { SandboxProvider } from "./client";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
@@ -233,6 +234,7 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       credentialId?: string,
       judgeCredentialId?: string,
       env?: Record<string, string>,
+      sandbox?: SandboxProvider,
     ) => {
       const requestKey = `${taskId}\u0000${devUserId}`;
       setPending((current) => ({
@@ -254,6 +256,7 @@ export function usePlatformRun(taskId: string, devUserId: string) {
           ...(credentialId ? { credentialId } : {}),
           ...(judgeCredentialId ? { judgeCredentialId } : {}),
           ...(env ? { env } : {}),
+          ...(sandbox ? { sandbox } : {}),
           devUserId,
         });
         await queryClient.invalidateQueries({

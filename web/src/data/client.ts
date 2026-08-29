@@ -72,8 +72,12 @@ export interface StartRunInput {
   /** Approved per-job selectors only (REWARDKIT_JUDGE=…); the server refuses
       anything outside the reviewed set. */
   readonly env?: Record<string, string>;
+  /** Execution lane (121): the worker's docker, or a private GCP Batch VM pair. */
+  readonly sandbox?: SandboxProvider;
   readonly devUserId: string;
 }
+
+export type SandboxProvider = "docker" | "gcpbatch";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -454,6 +458,9 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         ? { judge_credential_id: input.judgeCredentialId }
         : {}),
       ...(input.env ? { env: input.env } : {}),
+      ...(input.sandbox === "gcpbatch"
+        ? { sandbox: { provider: "gcpbatch" } }
+        : {}),
     }),
   });
 }
