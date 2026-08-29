@@ -22,6 +22,7 @@ from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
+    DatasetPage,
     DatasetRead,
     DatasetTaskRead,
     Page,
@@ -52,7 +53,7 @@ def _summary(row: PublicationRow) -> DatasetRead:
         name=publication.name,
         version=publication.version,
         task_count=row.dataset.task_count,
-        completed_run_count=row.completed_run_count,
+        scored_run_count=row.scored_run_count,
         description=row.dataset.description,
         license_expression=publication.license_expression,
         source_revision_kind=publication.source_revision_kind,
@@ -64,7 +65,7 @@ def _summary(row: PublicationRow) -> DatasetRead:
 
 @router.get(
     "",
-    response_model=Page[DatasetRead],
+    response_model=DatasetPage,
     summary="List canonical dataset publications",
 )
 async def list_datasets(
@@ -73,7 +74,7 @@ async def list_datasets(
     settings: ApiConfig,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Page[DatasetRead]:
+) -> DatasetPage:
     """Every canonical publication in benchmark-library order.
 
     Unfiltered by principal, and that is the rule rather than an omission: a
@@ -86,14 +87,15 @@ async def list_datasets(
     this endpoint actually has.
     """
     limit = min(limit, settings.max_page_size)
-    rows, total = await list_publications(
+    rows, total, revision = await list_publications(
         session, principal, limit=limit, offset=offset
     )
-    return Page(
+    return DatasetPage(
         items=[_summary(row) for row in rows],
         total=total,
         limit=limit,
         offset=offset,
+        revision=revision,
     )
 
 
@@ -127,7 +129,7 @@ async def get_dataset(
             PublicationRow(
                 publication=publication,
                 dataset=found.dataset,
-                completed_run_count=found.completed_run_count,
+                scored_run_count=found.scored_run_count,
             )
         ).model_dump(),
         manifest_digest=publication.manifest_digest,

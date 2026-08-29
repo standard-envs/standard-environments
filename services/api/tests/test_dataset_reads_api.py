@@ -45,6 +45,7 @@ from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewSt
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
 CURATOR = "dev-admin"
@@ -197,7 +198,13 @@ async def _run(
 
 
 async def _score(
-    session: AsyncSession, job: JobSubmission, task: Task, *, seed: str
+    session: AsyncSession,
+    job: JobSubmission,
+    task: Task,
+    *,
+    seed: str,
+    dimension: str = "reward",
+    status: RewardStatus = RewardStatus.SCORED,
 ) -> None:
     session.add(
         Job(
@@ -226,9 +233,11 @@ async def _score(
     session.add(
         TrialReward(
             trial_id=trial.trial_id,
-            dimension="reward",
-            value=1.0,
-            status="scored",
+            dimension=dimension,
+            value=1.0 if status is RewardStatus.SCORED else None,
+            status=status,
+            error="verifier failed" if status is RewardStatus.ERRORED else None,
+            kind="verifier_error" if status is RewardStatus.ERRORED else None,
         )
     )
     await session.flush()
@@ -308,11 +317,96 @@ async def test_list_datasets_counts_only_successful_scored_platform_runs(
     assert response.status_code == 200, response.text
     by_name = {row["name"]: row for row in response.json()["items"]}
 
-    assert by_name["alpha"]["completed_run_count"] == 1
-    assert by_name["beta"]["completed_run_count"] == 0
+    assert by_name["alpha"]["scored_run_count"] == 1
+    assert by_name["beta"]["scored_run_count"] == 0
 
 
-async def test_completed_run_count_obeys_run_visibility(client, session, users) -> None:
+async def test_scored_run_count_excludes_a_succeeded_run_without_a_score(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    await _run(session, task, status=RunStatus.SUCCEEDED)
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_excludes_a_failed_run_with_a_score(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    job = await _run(session, task, status=RunStatus.FAILED)
+    await _score(session, job, task, seed="failed")
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_excludes_a_non_run_job_with_a_score(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    job = await _run(session, task, status=RunStatus.SUCCEEDED, kind="validity_gate")
+    await _score(session, job, task, seed="gate")
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_requires_a_scored_primary_reward(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    errored = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        errored,
+        task,
+        seed="errored-primary",
+        status=RewardStatus.ERRORED,
+    )
+    subreward_only = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        subreward_only,
+        task,
+        seed="subreward",
+        dimension="step/accuracy",
+    )
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 0
+
+
+async def test_scored_run_count_obeys_run_visibility(client, session, users) -> None:
     dataset_id = await _publication(
         session, name="private-member", seed="private", task_count=1
     )
@@ -333,8 +427,8 @@ async def test_completed_run_count_obeys_run_visibility(client, session, users) 
 
     assert owner_response.status_code == 200, owner_response.text
     assert stranger_response.status_code == 200, stranger_response.text
-    assert owner_response.json()["items"][0]["completed_run_count"] == 1
-    assert stranger_response.json()["items"][0]["completed_run_count"] == 0
+    assert owner_response.json()["items"][0]["scored_run_count"] == 1
+    assert stranger_response.json()["items"][0]["scored_run_count"] == 0
 
 
 async def test_list_datasets_is_newest_first_and_paginates(
@@ -408,6 +502,8 @@ async def test_list_datasets_orders_globally_before_page_slicing(
 
     assert first.status_code == 200, first.text
     assert first.json()["total"] == 5
+    assert first.json()["revision"] == second.json()["revision"]
+    assert second.json()["revision"] == third.json()["revision"]
     assert [item["name"] for item in first.json()["items"]] == [
         "two-runs",
         "one-run",
@@ -447,6 +543,7 @@ async def test_list_datasets_reorders_after_a_run_becomes_successfully_scored(
 
     after = await client.get("/datasets", headers=as_user(READER))
     assert [item["name"] for item in after.json()["items"]] == ["older", "newer"]
+    assert after.json()["revision"] != before.json()["revision"]
 
 
 async def test_list_datasets_pages_all_73_publications_without_gaps(

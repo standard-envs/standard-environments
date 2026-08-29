@@ -156,7 +156,7 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
       </span>
 
       <span className="font-mono text-[11px] font-medium text-accent">
-        {benchmark.completedRunCount} completed runs
+        {benchmark.scoredRunCount} scored runs
       </span>
 
       {benchmark.sourcePublishedAt ? (

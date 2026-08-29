@@ -833,13 +833,19 @@ class DatasetRead(ORMModel):
     name: str
     version: str
     task_count: int
-    completed_run_count: int
+    scored_run_count: int
     description: str | None
     license_expression: str
     source_revision_kind: str
     source_revision_value: str
     source_published_at: datetime | None
     created_at: datetime
+
+
+class DatasetPage(Page[DatasetRead]):
+    """A page pinned to one ordered benchmark-library revision."""
+
+    revision: str
 
 
 class DatasetComponentRead(ORMModel):

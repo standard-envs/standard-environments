@@ -89,6 +89,31 @@ function taskPageWire(total: number, items = [taskWire()], limit = 50, offset = 
   return { items, total, limit, offset };
 }
 
+function datasetWire(index: number) {
+  return {
+    dataset_id: `dataset-${index.toString().padStart(2, "0")}`,
+    org: "harbor",
+    name: `benchmark-${index.toString().padStart(2, "0")}`,
+    version: "1.0.0",
+    task_count: index,
+    scored_run_count: 0,
+    license_expression: "Apache-2.0",
+    source_revision_value: `revision-${index}`,
+    description: null,
+    source_published_at: null,
+  };
+}
+
+function datasetPage(
+  items: ReturnType<typeof datasetWire>[],
+  total: number,
+  limit: number,
+  offset: number,
+  revision = "collection-a",
+) {
+  return { items, total, limit, offset, revision };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -96,25 +121,13 @@ afterEach(() => {
 
 describe("fetchDatasets", () => {
   it("returns all 73 publications across server pages without gaps or duplicates", async () => {
-    const row = (index: number) => ({
-      dataset_id: `dataset-${index.toString().padStart(2, "0")}`,
-      org: "harbor",
-      name: `benchmark-${index.toString().padStart(2, "0")}`,
-      version: "1.0.0",
-      task_count: index,
-      completed_run_count: 0,
-      license_expression: "Apache-2.0",
-      source_revision_value: `revision-${index}`,
-      description: null,
-      source_published_at: null,
-    });
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(
-        json({ items: Array.from({ length: 50 }, (_, index) => row(index)), total: 73, limit: 50, offset: 0 }),
+        json(datasetPage(Array.from({ length: 50 }, (_, index) => datasetWire(index)), 73, 50, 0)),
       )
       .mockResolvedValueOnce(
-        json({ items: Array.from({ length: 23 }, (_, index) => row(index + 50)), total: 73, limit: 50, offset: 50 }),
+        json(datasetPage(Array.from({ length: 23 }, (_, index) => datasetWire(index + 50)), 73, 50, 50)),
       );
     vi.stubGlobal("fetch", fetch);
 
@@ -130,6 +143,166 @@ describe("fetchDatasets", () => {
     ]);
   });
 
+  it("uses the server-clamped first-page size for every remaining page", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(datasetPage(Array.from({ length: 25 }, (_, index) => datasetWire(index)), 30, 25, 0)),
+      )
+      .mockResolvedValueOnce(
+        json(datasetPage(Array.from({ length: 5 }, (_, index) => datasetWire(index + 25)), 30, 25, 25)),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDatasets("dev-contributor")).resolves.toMatchObject({
+      total: 30,
+      items: expect.arrayContaining([
+        expect.objectContaining({ id: "dataset-29" }),
+      ]),
+    });
+    expect(fetch.mock.calls[1]?.[0]).toBe(
+      "http://localhost:8000/datasets?limit=25&offset=25",
+    );
+  });
+
+  it("restarts the whole walk when the ordered collection changes", async () => {
+    const first = Array.from({ length: 50 }, (_, index) => datasetWire(index));
+    const last = Array.from({ length: 23 }, (_, index) => datasetWire(index + 50));
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json(datasetPage(first, 73, 50, 0, "old")))
+      .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, "changed")))
+      .mockResolvedValueOnce(json(datasetPage(first, 73, 50, 0, "stable")))
+      .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, "stable")));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchDatasets("dev-contributor");
+
+    expect(result.items).toHaveLength(73);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects a malformed first-page window", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(datasetPage([datasetWire(0)], 1, 50, 1)),
+      ),
+    );
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+      "Dataset page does not match the requested window",
+    );
+  });
+
+  it("stops a fetch-all walk at the dataset page cap", async () => {
+    const fetch = vi.fn();
+    for (let page = 0; page < 10; page += 1) {
+      fetch.mockResolvedValueOnce(
+        json(datasetPage(
+          Array.from({ length: 50 }, (_, index) => datasetWire(page * 50 + index)),
+          501,
+          50,
+          page * 50,
+        )),
+      );
+    }
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+      "Dataset pagination exceeded its page cap",
+    );
+    expect(fetch).toHaveBeenCalledTimes(10);
+  });
+
+  it("fails clearly after three collection-revision restarts", async () => {
+    const fetch = vi.fn();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      fetch
+        .mockResolvedValueOnce(
+          json(datasetPage([datasetWire(0)], 2, 1, 0, `start-${attempt}`)),
+        )
+        .mockResolvedValueOnce(
+          json(datasetPage([datasetWire(1)], 2, 1, 1, `changed-${attempt}`)),
+        );
+    }
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+      "Dataset library kept changing during the read; retry shortly",
+    );
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
+  it.each([
+    {
+      name: "a changed total",
+      next: datasetPage([datasetWire(1)], 3, 1, 1),
+      message: "Dataset pagination changed during the read",
+    },
+    {
+      name: "a changed page size",
+      next: datasetPage([datasetWire(1)], 2, 2, 1),
+      message: "Dataset pagination changed during the read",
+    },
+    {
+      name: "a changed offset",
+      next: datasetPage([datasetWire(1)], 2, 1, 0),
+      message: "Dataset pagination changed during the read",
+    },
+    {
+      name: "an empty page before the total",
+      next: datasetPage([], 2, 1, 1),
+      message: "Dataset pagination changed during the read",
+    },
+    {
+      name: "a duplicate publication",
+      next: datasetPage([datasetWire(0)], 2, 1, 1),
+      message: "Dataset pagination returned a duplicate",
+    },
+  ])("rejects $name", async ({ next, message }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(json(datasetPage([datasetWire(0)], 2, 1, 0)))
+        .mockResolvedValueOnce(json(next)),
+    );
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(message);
+  });
+
+  it("rejects when a later page exceeds the reported total", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          json(datasetPage([datasetWire(0)], 2, 2, 0)),
+        )
+        .mockResolvedValueOnce(
+          json(datasetPage([datasetWire(1), datasetWire(2)], 2, 2, 1)),
+        ),
+    );
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+      "Dataset pagination exceeded its total",
+    );
+  });
+
+  it("rejects a first page that already exceeds its total", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(datasetPage([datasetWire(0), datasetWire(1)], 1, 50, 0)),
+      ),
+    );
+
+    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+      "Dataset pagination exceeded its total",
+    );
+  });
+
   it("maps published datasets when GET /datasets answers", async () => {
     vi.stubGlobal(
       "fetch",
@@ -142,7 +315,7 @@ describe("fetchDatasets", () => {
               name: "apex-agents",
               version: "1.0.0",
               task_count: 480,
-              completed_run_count: 12,
+              scored_run_count: 12,
               license_expression: "CC-BY-4.0",
               source_revision_value: "abc1234",
               description: "A benchmark of long-horizon agent tasks.",
@@ -152,6 +325,7 @@ describe("fetchDatasets", () => {
           total: 1,
           limit: 50,
           offset: 0,
+          revision: "collection-a",
         }),
       ),
     );
@@ -164,7 +338,7 @@ describe("fetchDatasets", () => {
           name: "apex-agents",
           version: "1.0.0",
           taskCount: 480,
-          completedRunCount: 12,
+          scoredRunCount: 12,
           licenseExpression: "CC-BY-4.0",
           sourceRevision: "abc1234",
           description: "A benchmark of long-horizon agent tasks.",
@@ -193,7 +367,7 @@ describe("fetchDatasets", () => {
           name: "benchmark corpus",
           version: null,
           taskCount: 480,
-          completedRunCount: 0,
+          scoredRunCount: 0,
           licenseExpression: null,
           sourceRevision: null,
           description: null,

@@ -24,6 +24,8 @@ queries are what makes a dataset addressable by its own id.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -42,6 +44,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.visibility import visible_to
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -57,7 +60,7 @@ class PublicationRow:
 
     publication: CanonicalDatasetPublication
     dataset: Dataset
-    completed_run_count: int
+    scored_run_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +68,7 @@ class PublicationDetail:
     publication: CanonicalDatasetPublication
     dataset: Dataset
     components: tuple[CanonicalDatasetComponent, ...]
-    completed_run_count: int
+    scored_run_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,14 +92,8 @@ def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]
 
 async def list_publications(
     session: AsyncSession, principal: Principal, *, limit: int, offset: int
-) -> tuple[tuple[PublicationRow, ...], int]:
-    """Every canonical publication in the benchmark library's natural order.
-
-    `dataset_id` breaks ties on `created_at`. Two imports in the same
-    transaction share a timestamp, and ordering by a non-total order makes
-    pagination drop and repeat rows -- the same reason `list_tasks` orders by
-    `(created_at, task_id)`.
-    """
+) -> tuple[tuple[PublicationRow, ...], int, str]:
+    """Canonical publications ordered by scored runs, publication date, and name."""
     ranked = sa.select(
         CanonicalDatasetPublication.dataset_id,
         sa.func.row_number()
@@ -109,40 +106,39 @@ async def list_publications(
         )
         .label("position"),
     ).subquery()
-    current = sa.join(
-        CanonicalDatasetPublication,
-        ranked,
-        sa.and_(
-            ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id,
-            ranked.c.position == 1,
-        ),
-    )
-    total = await session.scalar(sa.select(sa.func.count()).select_from(current))
-    completed_run_count = _completed_run_count(principal)
-    rows = await session.execute(
-        _publication_join()
-        .add_columns(completed_run_count)
-        .join(ranked, ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id)
-        .where(ranked.c.position == 1)
-        .order_by(
-            completed_run_count.desc(),
-            CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
-            CanonicalDatasetPublication.name.asc(),
-            CanonicalDatasetPublication.dataset_id.asc(),
+    scored_run_count = _scored_run_count(principal)
+    rows = (
+        await session.execute(
+            _publication_join()
+            .add_columns(scored_run_count)
+            .join(ranked, ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .where(ranked.c.position == 1)
+            .order_by(
+                scored_run_count.desc(),
+                CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
+                CanonicalDatasetPublication.name.asc(),
+            )
         )
-        .limit(limit)
-        .offset(offset)
-    )
+    ).all()
+    revision_payload = [
+        (str(publication.dataset_id), scored_count)
+        for publication, _, scored_count in rows
+    ]
+    revision = hashlib.sha256(
+        json.dumps(revision_payload, separators=(",", ":")).encode()
+    ).hexdigest()
+    page = rows[offset : offset + limit]
     return (
         tuple(
             PublicationRow(
                 publication=publication,
                 dataset=dataset,
-                completed_run_count=completed_count,
+                scored_run_count=scored_count,
             )
-            for publication, dataset, completed_count in rows.all()
+            for publication, dataset, scored_count in page
         ),
-        total or 0,
+        len(rows),
+        revision,
     )
 
 
@@ -153,13 +149,13 @@ async def get_publication(
     row = (
         await session.execute(
             _publication_join()
-            .add_columns(_completed_run_count(principal))
+            .add_columns(_scored_run_count(principal))
             .where(CanonicalDatasetPublication.dataset_id == dataset_id)
         )
     ).first()
     if row is None:
         return None
-    publication, dataset, completed_run_count = row
+    publication, dataset, scored_run_count = row
     components = await session.scalars(
         sa.select(CanonicalDatasetComponent)
         .where(CanonicalDatasetComponent.dataset_id == dataset_id)
@@ -169,11 +165,11 @@ async def get_publication(
         publication=publication,
         dataset=dataset,
         components=tuple(components),
-        completed_run_count=completed_run_count,
+        scored_run_count=scored_run_count,
     )
 
 
-def _completed_run_count(principal: Principal) -> sa.ScalarSelect[int]:
+def _scored_run_count(principal: Principal) -> sa.ScalarSelect[int]:
     """Caller-visible successful scored runs in the current publication."""
     exact_member = (
         sa.exists()
@@ -191,8 +187,8 @@ def _completed_run_count(principal: Principal) -> sa.ScalarSelect[int]:
         .where(
             Trial.job_id == JobSubmission.job_id,
             TrialReward.trial_id == Trial.trial_id,
-            TrialReward.status == "scored",
-            TrialReward.value.is_not(None),
+            TrialReward.dimension == "reward",
+            TrialReward.status == RewardStatus.SCORED,
         )
         .correlate(JobSubmission)
     )
