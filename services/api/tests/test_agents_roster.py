@@ -27,6 +27,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -78,6 +79,22 @@ def _service_with_fake_codex(
             )
 
     return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
+
+
+async def test_initial_harness_registry_failure_keeps_the_exact_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_api import deps
+
+    def fail_refresh(path):
+        raise RuntimeError("pinned Harbor package is unavailable")
+
+    monkeypatch.setattr(deps, "refresh_harness_registry", fail_refresh)
+
+    registry = await deps.get_harness_registry()
+
+    assert registry.freshness == "unavailable"
+    assert registry.error == "RuntimeError: pinned Harbor package is unavailable"
 
 
 def _assert_private_roster(response: httpx.Response) -> None:
@@ -136,40 +153,50 @@ async def test_agents_expose_retained_harness_routing_facts(
 ) -> None:
     from ge_api.deps import get_harness_registry
 
-    async def retained_registry() -> dict[str, object]:
-        return {
-            "freshness": "fresh",
-            "harnesses": [
-                {
-                    "name": "nop",
-                    "accepted_providers": [],
-                    "model_name_separator": "/",
-                    "credential_channel": "undetermined",
-                    "source_sha256": None,
-                },
-                {
-                    "name": "claude-code",
-                    "accepted_providers": ["anthropic"],
-                    "model_name_separator": "/",
-                    "credential_channel": "model_connection",
-                    "source_sha256": "claude-proof",
-                },
-                {
-                    "name": "grok-build",
-                    "accepted_providers": ["openai", "openrouter"],
-                    "model_name_separator": "/",
-                    "credential_channel": "harbor_env",
-                    "source_sha256": "grok-proof",
-                },
-                {
-                    "name": "hermes",
-                    "accepted_providers": ["openrouter"],
-                    "model_name_separator": "/",
-                    "credential_channel": "os_environ",
-                    "source_sha256": "hermes-proof",
-                },
-            ],
-        }
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "harnesses": [
+                    {
+                        "name": "nop",
+                        "classification": "credentialless",
+                        "routing_mechanism": "credentialless",
+                        "accepted_providers": [],
+                        "model_name_separator": "/",
+                        "credential_channel": "undetermined",
+                        "source_sha256": None,
+                    },
+                    {
+                        "name": "claude-code",
+                        "classification": "subscription-cli",
+                        "routing_mechanism": "external_cli",
+                        "accepted_providers": ["anthropic"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "claude-proof",
+                    },
+                    {
+                        "name": "grok-build",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["openai", "openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "harbor_env",
+                        "source_sha256": "grok-proof",
+                    },
+                    {
+                        "name": "hermes",
+                        "classification": "unproven",
+                        "routing_mechanism": "undetermined",
+                        "accepted_providers": ["openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "os_environ",
+                        "source_sha256": "hermes-proof",
+                    },
+                ],
+            }
+        )
 
     api_app.dependency_overrides[get_harness_registry] = retained_registry
     response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -178,6 +205,7 @@ async def test_agents_expose_retained_harness_routing_facts(
     by_name = {item["name"]: item for item in response.json()["items"]}
     assert by_name["nop"]["routing"] == {
         "classification": "credentialless",
+        "routing_mechanism": "credentialless",
         "accepted_providers": [],
         "model_name_separator": "/",
         "credential_channel": "undetermined",
@@ -186,8 +214,10 @@ async def test_agents_expose_retained_harness_routing_facts(
         "evidence_error": None,
     }
     assert by_name["claude-code"]["routing"]["classification"] == ("subscription-cli")
+    assert by_name["claude-code"]["routing"]["routing_mechanism"] == "external_cli"
     assert by_name["grok-build"]["routing"] == {
-        "classification": "adapter-routing",
+        "classification": "shared-routing",
+        "routing_mechanism": "resolved_model_connection",
         "accepted_providers": ["openai", "openrouter"],
         "model_name_separator": "/",
         "credential_channel": "harbor_env",
@@ -205,20 +235,24 @@ async def test_agents_label_stale_retained_routing_evidence(
 ) -> None:
     from ge_api.deps import get_harness_registry
 
-    async def stale_registry() -> dict[str, object]:
-        return {
-            "freshness": "stale",
-            "refresh_error": "RuntimeError: Harbor unavailable",
-            "harnesses": [
-                {
-                    "name": "grok-build",
-                    "accepted_providers": ["openrouter"],
-                    "model_name_separator": "/",
-                    "credential_channel": "harbor_env",
-                    "source_sha256": "grok-proof",
-                }
-            ],
-        }
+    async def stale_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "stale",
+                "refresh_error": "RuntimeError: Harbor unavailable",
+                "harnesses": [
+                    {
+                        "name": "grok-build",
+                        "classification": "adapter-routing",
+                        "routing_mechanism": "agent_env",
+                        "accepted_providers": ["openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "harbor_env",
+                        "source_sha256": "grok-proof",
+                    }
+                ],
+            }
+        )
 
     api_app.dependency_overrides[get_harness_registry] = stale_registry
     response = await client.get("/agents", headers=as_user(users["contributor"]))

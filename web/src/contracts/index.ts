@@ -235,6 +235,12 @@ export interface HarnessRouting {
     | "subscription-cli"
     | "credentialless"
     | "unproven";
+  readonly routingMechanism?:
+    | "resolved_model_connection"
+    | "agent_env"
+    | "external_cli"
+    | "credentialless"
+    | "undetermined";
   readonly acceptedProviders: readonly string[];
   readonly modelNameSeparator?: string;
   readonly credentialChannel: string;

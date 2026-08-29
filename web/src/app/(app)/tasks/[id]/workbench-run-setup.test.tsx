@@ -112,6 +112,7 @@ describe("harness routing", () => {
         satisfyingCredentialSource: "byo_api_key",
         routing: {
           classification: "adapter-routing",
+          routingMechanism: "agent_env",
           acceptedProviders: ["openai", "openrouter"],
           modelNameSeparator: "/",
           credentialChannel: "harbor_env",
@@ -128,6 +129,7 @@ describe("harness routing", () => {
         reason,
         routing: {
           classification: "subscription-cli",
+          routingMechanism: "external_cli",
           acceptedProviders: ["openai"],
           modelNameSeparator: "/",
           credentialChannel: "model_connection",
@@ -163,7 +165,7 @@ describe("harness routing", () => {
 
     expect(
       screen.getByRole("option", {
-        name: "grok-build — openai, openrouter · adapter routing",
+        name: "grok-build — source accepts openai, openrouter; smoke unproven · adapter routing",
       }),
     ).toBeEnabled();
     expect(

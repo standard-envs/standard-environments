@@ -42,8 +42,10 @@ from ge_api.gate_diagnostics import (
 from ge_core.models.agent_roster import (
     AgentAvailability,
     HarnessRoutingClass,
+    HarnessRoutingMechanism,
     ModelCatalogState,
 )
+from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,
@@ -1503,9 +1505,10 @@ class HarnessRoutingRead(BaseModel):
     """Retained pinned-Harbor route facts, never frontend inference."""
 
     classification: HarnessRoutingClass
+    routing_mechanism: HarnessRoutingMechanism
     accepted_providers: list[str]
     model_name_separator: str | None
-    credential_channel: str
+    credential_channel: KeyResolution
     source_sha256: str | None
     evidence_freshness: Literal["fresh", "stale", "unavailable"]
     evidence_error: str | None

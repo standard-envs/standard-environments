@@ -252,6 +252,13 @@ const harnessRoutingWireSchema = z.object({
     "credentialless",
     "unproven",
   ]),
+  routing_mechanism: z.enum([
+    "resolved_model_connection",
+    "agent_env",
+    "external_cli",
+    "credentialless",
+    "undetermined",
+  ]),
   accepted_providers: z.array(z.string().min(1)),
   model_name_separator: z.string().min(1).nullable(),
   credential_channel: z.string().min(1),
@@ -771,6 +778,7 @@ export async function fetchAgentRoster(
       ...(agent.reason ? { reason: agent.reason } : {}),
       routing: {
         classification: agent.routing.classification,
+        routingMechanism: agent.routing.routing_mechanism,
         acceptedProviders: agent.routing.accepted_providers,
         ...(agent.routing.model_name_separator
           ? { modelNameSeparator: agent.routing.model_name_separator }

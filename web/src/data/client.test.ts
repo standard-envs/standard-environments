@@ -557,6 +557,7 @@ describe("fetchAgentRoster", () => {
               reason: null,
               routing: {
                 classification: "subscription-cli",
+                routing_mechanism: "external_cli",
                 accepted_providers: ["openai"],
                 model_name_separator: "/",
                 credential_channel: "model_connection",
@@ -576,6 +577,7 @@ describe("fetchAgentRoster", () => {
               reason: "Add a usable openai api_key credential to run this agent.",
               routing: {
                 classification: "shared-routing",
+                routing_mechanism: "resolved_model_connection",
                 accepted_providers: ["openai"],
                 model_name_separator: "/",
                 credential_channel: "model_connection",
@@ -608,6 +610,7 @@ describe("fetchAgentRoster", () => {
         satisfyingCredentialSource: "byo_oauth",
         routing: {
           classification: "subscription-cli",
+          routingMechanism: "external_cli",
           acceptedProviders: ["openai"],
           modelNameSeparator: "/",
           credentialChannel: "model_connection",
@@ -624,6 +627,7 @@ describe("fetchAgentRoster", () => {
         reason: "Add a usable openai api_key credential to run this agent.",
         routing: {
           classification: "shared-routing",
+          routingMechanism: "resolved_model_connection",
           acceptedProviders: ["openai"],
           modelNameSeparator: "/",
           credentialChannel: "model_connection",
@@ -661,6 +665,7 @@ describe("fetchAgentRoster", () => {
                 reason: null,
                 routing: {
                   classification: "shared-routing",
+                  routing_mechanism: "resolved_model_connection",
                   accepted_providers: ["openrouter"],
                   model_name_separator: "/",
                   credential_channel: "model_connection",
@@ -770,6 +775,7 @@ describe("fetchAgentRoster", () => {
                 reason: null,
                 routing: {
                   classification: "subscription-cli",
+                  routing_mechanism: "external_cli",
                   accepted_providers: ["openai"],
                   model_name_separator: "/",
                   credential_channel: "model_connection",

@@ -18,8 +18,10 @@ __all__ = [
     "CREDENTIALLESS_NATIVE_AGENTS",
     "HARBOR_0_21_NATIVE_AGENT_NAMES",
     "HarnessRoutingClass",
+    "HarnessRoutingMechanism",
     "ModelCatalogState",
     "NativeAgentDefinition",
+    "SUBSCRIPTION_CLI_NATIVE_AGENTS",
 ]
 
 
@@ -74,6 +76,7 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
 )
 
 CREDENTIALLESS_NATIVE_AGENTS = frozenset({"nop", "oracle"})
+SUBSCRIPTION_CLI_NATIVE_AGENTS = frozenset({"antigravity-cli", "claude-code", "codex"})
 
 
 class AgentAvailability(StrEnum):
@@ -97,6 +100,16 @@ class HarnessRoutingClass(StrEnum):
     SUBSCRIPTION_CLI = "subscription-cli"
     CREDENTIALLESS = "credentialless"
     UNPROVEN = "unproven"
+
+
+class HarnessRoutingMechanism(StrEnum):
+    """The pinned source seam Harbor uses to configure one harness."""
+
+    RESOLVED_MODEL_CONNECTION = "resolved_model_connection"
+    AGENT_ENV = "agent_env"
+    EXTERNAL_CLI = "external_cli"
+    CREDENTIALLESS = "credentialless"
+    UNDETERMINED = "undetermined"
 
 
 @dataclass(frozen=True)

@@ -10,14 +10,14 @@ export function harnessOptionLabel(
   reason?: string,
 ): string {
   const providers = agent.routing.acceptedProviders.length
-    ? agent.routing.acceptedProviders.join(", ")
+    ? `source accepts ${agent.routing.acceptedProviders.join(", ")}; smoke unproven`
     : (agent.credentialProvider ?? "no proven provider");
   const route = routingLabel(agent.routing.classification);
   const evidence =
     agent.routing.evidenceFreshness === "fresh"
       ? ""
       : agent.routing.evidenceFreshness === "stale"
-        ? " · stale evidence"
-        : " · evidence unavailable";
+        ? ` · stale evidence${agent.routing.evidenceError ? `: ${agent.routing.evidenceError}` : ""}`
+        : ` · evidence unavailable${agent.routing.evidenceError ? `: ${agent.routing.evidenceError}` : ""}`;
   return `${agent.name} — ${providers} · ${route}${evidence}${reason ? ` — ${reason}` : ""}`;
 }

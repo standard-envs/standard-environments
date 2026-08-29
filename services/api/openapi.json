@@ -4852,6 +4852,18 @@
         "title": "HarnessRoutingClass",
         "type": "string"
       },
+      "HarnessRoutingMechanism": {
+        "description": "The pinned source seam Harbor uses to configure one harness.",
+        "enum": [
+          "resolved_model_connection",
+          "agent_env",
+          "external_cli",
+          "credentialless",
+          "undetermined"
+        ],
+        "title": "HarnessRoutingMechanism",
+        "type": "string"
+      },
       "HarnessRoutingRead": {
         "description": "Retained pinned-Harbor route facts, never frontend inference.",
         "properties": {
@@ -4866,8 +4878,7 @@
             "$ref": "#/components/schemas/HarnessRoutingClass"
           },
           "credential_channel": {
-            "title": "Credential Channel",
-            "type": "string"
+            "$ref": "#/components/schemas/KeyResolution"
           },
           "evidence_error": {
             "anyOf": [
@@ -4900,6 +4911,9 @@
             ],
             "title": "Model Name Separator"
           },
+          "routing_mechanism": {
+            "$ref": "#/components/schemas/HarnessRoutingMechanism"
+          },
           "source_sha256": {
             "anyOf": [
               {
@@ -4914,6 +4928,7 @@
         },
         "required": [
           "classification",
+          "routing_mechanism",
           "accepted_providers",
           "model_name_separator",
           "credential_channel",
@@ -5751,6 +5766,17 @@
         ],
         "title": "JudgeSourceRead",
         "type": "object"
+      },
+      "KeyResolution": {
+        "description": "Where one agent reads its provider API key from.\n\n``BaseAgent._env_sources`` is ``(self._extra_env, os.environ)`` in that\norder, and our credential lands in ``extra_env`` only: the API writes it\ninto the agent's Harbor config ``env`` (``ge_core.harbor_process``), which\n``AgentFactory`` passes as ``extra_env``, while ``local_runner._child_env``\ndeliberately keeps provider credentials out of the Harbor process\nenvironment so a task cannot copy an agent token into its verifier.\n\nAn agent that reaches the key through ``_get_env``/``_resolve_env`` or its\n``MODEL_CONNECTION`` therefore sees ours.  One that reads ``os.environ``\ndirectly never does, however well it supports the provider.",
+        "enum": [
+          "model_connection",
+          "harbor_env",
+          "os_environ",
+          "undetermined"
+        ],
+        "title": "KeyResolution",
+        "type": "string"
       },
       "McpToolIn": {
         "properties": {

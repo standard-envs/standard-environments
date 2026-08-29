@@ -70,3 +70,20 @@ def test_discovery_refuses_provider_facts_that_drifted_from_installed_harbor(
 
     with pytest.raises(RuntimeError, match="provider support drifted"):
         discover_harness_registry()
+
+
+def test_discovery_retains_route_mechanism_separately_from_credential_channel() -> None:
+    snapshot = discover_harness_registry(
+        generated_at=datetime(2026, 8, 29, 12, tzinfo=UTC)
+    )
+    by_name = {row["name"]: row for row in snapshot["harnesses"]}
+
+    assert by_name["nop"]["classification"] == "credentialless"
+    assert by_name["nop"]["routing_mechanism"] == "credentialless"
+    assert by_name["claude-code"]["classification"] == "subscription-cli"
+    assert by_name["claude-code"]["routing_mechanism"] == "external_cli"
+    assert by_name["aider"]["classification"] == "shared-routing"
+    assert by_name["aider"]["routing_mechanism"] == "resolved_model_connection"
+    assert by_name["grok-build"]["classification"] == "adapter-routing"
+    assert by_name["grok-build"]["routing_mechanism"] == "agent_env"
+    assert by_name["hermes"]["classification"] == "unproven"

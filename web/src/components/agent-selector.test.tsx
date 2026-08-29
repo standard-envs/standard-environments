@@ -263,7 +263,7 @@ describe("AgentSelector", () => {
 
     expect(
       screen.getByRole("option", {
-        name: "aider — openrouter · shared routing",
+        name: "aider — source accepts openrouter; smoke unproven · shared routing",
       }),
     ).toBeVisible();
   });
@@ -286,7 +286,30 @@ describe("AgentSelector", () => {
 
     expect(
       screen.getByRole("option", {
-        name: "aider — openrouter · shared routing · stale evidence",
+        name: "aider — source accepts openrouter; smoke unproven · shared routing · stale evidence: RuntimeError: Harbor unavailable",
+      }),
+    ).toBeVisible();
+  });
+
+  it("renders the exact initial registry failure", () => {
+    const agent = openRouterAgent("aider");
+    renderSelector(
+      [
+        {
+          ...agent,
+          routing: {
+            ...agent.routing,
+            evidenceFreshness: "unavailable",
+            evidenceError: "RuntimeError: pinned Harbor package is unavailable",
+          },
+        },
+      ],
+      [],
+    );
+
+    expect(
+      screen.getByRole("option", {
+        name: /evidence unavailable: RuntimeError: pinned Harbor package is unavailable/,
       }),
     ).toBeVisible();
   });

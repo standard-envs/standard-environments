@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,11 +18,20 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.harbor.provider_support import (
+    HARBOR_MODEL_NAME_SEPARATOR,
     PINNED_HARNESS_PROVIDER_SUPPORT,
+    PLATFORM_REACHABLE_KEY_RESOLUTIONS,
+    KeyResolution,
     rederive_harness_provider_support,
 )
+from ge_core.models.agent_roster import (
+    CREDENTIALLESS_NATIVE_AGENTS,
+    SUBSCRIPTION_CLI_NATIVE_AGENTS,
+    HarnessRoutingClass,
+    HarnessRoutingMechanism,
+)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
 
@@ -35,6 +45,140 @@ class HarnessRegistryRefresh:
     @property
     def refreshed(self) -> bool:
         return self.status == "refreshed"
+
+    def view(self) -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(self.snapshot, error=self.error)
+
+
+@dataclass(frozen=True)
+class HarnessRegistryRow:
+    """Typed routing evidence retained for one pinned Harbor harness."""
+
+    name: str
+    classification: HarnessRoutingClass
+    routing_mechanism: HarnessRoutingMechanism
+    accepted_providers: tuple[str, ...]
+    model_name_separator: str | None
+    credential_channel: KeyResolution
+    source_sha256: str | None
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
+        accepted = value.get("accepted_providers")
+        return cls(
+            name=str(value["name"]),
+            classification=HarnessRoutingClass(str(value["classification"])),
+            routing_mechanism=HarnessRoutingMechanism(str(value["routing_mechanism"])),
+            accepted_providers=tuple(item for item in accepted if isinstance(item, str))
+            if isinstance(accepted, list)
+            else (),
+            model_name_separator=(
+                value["model_name_separator"]
+                if isinstance(value.get("model_name_separator"), str)
+                else None
+            ),
+            credential_channel=KeyResolution(
+                str(value.get("credential_channel", KeyResolution.UNDETERMINED))
+            ),
+            source_sha256=(
+                value["source_sha256"]
+                if isinstance(value.get("source_sha256"), str)
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class HarnessRegistryView:
+    """Validated registry evidence presented to API consumers."""
+
+    rows: tuple[HarnessRegistryRow, ...]
+    freshness: Literal["fresh", "stale", "unavailable"]
+    error: str | None = None
+
+    @classmethod
+    def from_snapshot(
+        cls, snapshot: Mapping[str, Any], *, error: str | None = None
+    ) -> HarnessRegistryView:
+        rows = snapshot.get("harnesses")
+        freshness = snapshot.get("freshness")
+        normalized_freshness: Literal["fresh", "stale", "unavailable"]
+        if freshness == "fresh":
+            normalized_freshness = "fresh"
+        elif freshness == "stale":
+            normalized_freshness = "stale"
+        else:
+            normalized_freshness = "unavailable"
+        return cls(
+            rows=tuple(
+                HarnessRegistryRow.from_mapping(row)
+                for row in rows
+                if isinstance(row, Mapping)
+            )
+            if isinstance(rows, list)
+            else (),
+            freshness=normalized_freshness,
+            error=error
+            or (
+                snapshot["refresh_error"]
+                if isinstance(snapshot.get("refresh_error"), str)
+                else None
+            ),
+        )
+
+    @classmethod
+    def unavailable(cls, error: str) -> HarnessRegistryView:
+        return cls(rows=(), freshness="unavailable", error=error)
+
+    def by_name(self) -> dict[str, HarnessRegistryRow]:
+        return {row.name: row for row in self.rows}
+
+    def row_for(self, name: str) -> HarnessRegistryRow:
+        row = self.by_name().get(name)
+        if row is not None:
+            return row
+        classification, mechanism = _routing_profile(name)
+        return HarnessRegistryRow(
+            name=name,
+            classification=classification,
+            routing_mechanism=mechanism,
+            accepted_providers=(),
+            model_name_separator=None,
+            credential_channel=KeyResolution.UNDETERMINED,
+            source_sha256=None,
+        )
+
+
+def _routing_profile(
+    harness: str,
+) -> tuple[HarnessRoutingClass, HarnessRoutingMechanism]:
+    if harness in CREDENTIALLESS_NATIVE_AGENTS:
+        return (
+            HarnessRoutingClass.CREDENTIALLESS,
+            HarnessRoutingMechanism.CREDENTIALLESS,
+        )
+    if harness in SUBSCRIPTION_CLI_NATIVE_AGENTS:
+        return (
+            HarnessRoutingClass.SUBSCRIPTION_CLI,
+            HarnessRoutingMechanism.EXTERNAL_CLI,
+        )
+    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if support is None:
+        return HarnessRoutingClass.UNPROVEN, HarnessRoutingMechanism.UNDETERMINED
+    proven_shape = (
+        bool(support.accepted_providers)
+        and support.model_name_separator == HARBOR_MODEL_NAME_SEPARATOR
+        and support.key_resolution in PLATFORM_REACHABLE_KEY_RESOLUTIONS
+    )
+    if (
+        proven_shape
+        and support.routing_mechanism
+        is HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION
+    ):
+        return HarnessRoutingClass.SHARED_ROUTING, support.routing_mechanism
+    if proven_shape and support.routing_mechanism is HarnessRoutingMechanism.AGENT_ENV:
+        return HarnessRoutingClass.ADAPTER_ROUTING, support.routing_mechanism
+    return HarnessRoutingClass.UNPROVEN, support.routing_mechanism
 
 
 def _current_source() -> dict[str, str | None]:
@@ -80,9 +224,12 @@ def discover_harness_registry(
             except Exception as exc:
                 load_error = f"{type(exc).__name__}: {exc}"
             support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+            classification, routing_mechanism = _routing_profile(harness)
             rows.append(
                 {
                     "name": harness,
+                    "classification": classification.value,
+                    "routing_mechanism": routing_mechanism.value,
                     "load_error": load_error,
                     "default_provider": default_provider,
                     "accepted_providers": (
@@ -196,6 +343,8 @@ __all__ = [
     "SCHEMA_VERSION",
     "SOURCE_COMMAND",
     "HarnessRegistryRefresh",
+    "HarnessRegistryRow",
+    "HarnessRegistryView",
     "discover_harness_registry",
     "refresh_harness_registry",
     "write_harness_registry",

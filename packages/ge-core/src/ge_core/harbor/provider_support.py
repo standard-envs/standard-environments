@@ -48,6 +48,8 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
+from ge_core.models.agent_roster import HarnessRoutingMechanism
+
 __all__ = [
     "HARBOR_PINNED_VERSION",
     "OPENROUTER_API_KEY_ENV",
@@ -153,6 +155,7 @@ class HarnessProviderSupport:
     key_symbol: str | None = None
     #: Measured from that function's body.
     key_resolution: KeyResolution = KeyResolution.UNDETERMINED
+    routing_mechanism: HarnessRoutingMechanism = HarnessRoutingMechanism.UNDETERMINED
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
@@ -428,6 +431,7 @@ def _row(
     separator: str = HARBOR_MODEL_NAME_SEPARATOR,
     key_symbol: str | None = None,
     key_resolution: KeyResolution = KeyResolution.UNDETERMINED,
+    routing_mechanism: HarnessRoutingMechanism = HarnessRoutingMechanism.UNDETERMINED,
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
         harness=harness,
@@ -442,6 +446,7 @@ def _row(
         note=note,
         key_symbol=key_symbol,
         key_resolution=key_resolution,
+        routing_mechanism=routing_mechanism,
     )
 
 
@@ -498,6 +503,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
         ),
         _row(
             "copilot-cli",
@@ -517,6 +523,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
         ),
         _row(
             "cline-cli",
@@ -543,6 +550,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             separator=":",
             key_symbol="_resolve_api_key",
             key_resolution=KeyResolution.HARBOR_ENV,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
         ),
         _row(
             "codex",
@@ -557,6 +565,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
         ),
         _row(
             "cortex-code",
@@ -587,6 +596,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
         ),
         _row(
             "antigravity-cli",
@@ -613,6 +623,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             key_symbol="_resolve_auth_token_path",
             key_resolution=KeyResolution.HARBOR_ENV,
+            routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
         ),
         _row(
             "antigravity-sdk",
@@ -640,6 +651,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
         ),
         _row(
             "grok-build",
@@ -656,6 +668,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("if provider in self._PROVIDERS and rest:",),
             key_symbol="run",
             key_resolution=KeyResolution.HARBOR_ENV,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
         ),
         _row(
             "hermes",
@@ -686,6 +699,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             key_symbol="run",
             key_resolution=KeyResolution.OS_ENVIRON,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
         ),
         _row(
             "kimi-code",
@@ -724,6 +738,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             key_symbol="_resolve_api_key",
             key_resolution=KeyResolution.OS_ENVIRON,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
         ),
         _row(
             "langgraph",
@@ -751,6 +766,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=('if sep and provider == "openrouter":',),
             key_symbol="run",
             key_resolution=KeyResolution.HARBOR_ENV,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
         ),
         _row(
             "mini-swe-agent",
@@ -820,6 +836,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
             key_symbol="run",
             key_resolution=KeyResolution.HARBOR_ENV,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
         ),
         _row(
             "openhands",
@@ -858,6 +875,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
         ),
         _row(
             "devin",
@@ -889,6 +907,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("if not trae_provider or access.provider != trae_provider:",),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
         ),
         _row(
             "computer-1",
@@ -922,6 +941,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
         ),
         _row(
             "dspy-rlm",

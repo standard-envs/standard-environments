@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +27,7 @@ from ge_api.services.credentials import (
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
@@ -37,9 +37,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.models.agent_roster import (
     CREDENTIALLESS_NATIVE_AGENTS,
     AgentAvailability,
-    HarnessRoutingClass,
     ModelCatalogState,
-    NativeAgentDefinition,
 )
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -57,9 +55,6 @@ from ge_core.ports.model_gateway import (
 __all__ = ["list_agent_roster"]
 
 _OPENROUTER = CredentialProvider.OPENROUTER.value
-_REACHABLE_CHANNELS = frozenset({"model_connection", "harbor_env"})
-
-
 _UNPROVEN_CREDENTIAL_PATH = (
     "Pinned Harbor does not declare one supported credential provider for this "
     "agent; provider-selectable models are not offered until their credential "
@@ -116,45 +111,19 @@ def _live_catalog(
 
 
 def _routing_facts(
-    definition: NativeAgentDefinition,
-    row: Mapping[str, Any] | None,
+    row: HarnessRegistryRow,
     *,
-    evidence_freshness: Literal["fresh", "stale", "unavailable"],
+    registry: HarnessRegistryView,
     evidence_error: str | None,
 ) -> HarnessRoutingRead:
-    accepted = (
-        sorted(
-            value
-            for value in row.get("accepted_providers", [])
-            if isinstance(value, str)
-        )
-        if row is not None and isinstance(row.get("accepted_providers"), list)
-        else []
-    )
-    separator_value = row.get("model_name_separator") if row is not None else None
-    separator = separator_value if isinstance(separator_value, str) else None
-    channel_value = row.get("credential_channel") if row is not None else None
-    channel = channel_value if isinstance(channel_value, str) else "undetermined"
-    source_value = row.get("source_sha256") if row is not None else None
-    source = source_value if isinstance(source_value, str) else None
-
-    if definition.name in CREDENTIALLESS_NATIVE_AGENTS:
-        classification = HarnessRoutingClass.CREDENTIALLESS
-    elif CredentialKind.OAUTH_SUBSCRIPTION in definition.credential_kinds:
-        classification = HarnessRoutingClass.SUBSCRIPTION_CLI
-    elif separator != "/" or channel not in _REACHABLE_CHANNELS or not accepted:
-        classification = HarnessRoutingClass.UNPROVEN
-    elif channel == "model_connection":
-        classification = HarnessRoutingClass.SHARED_ROUTING
-    else:
-        classification = HarnessRoutingClass.ADAPTER_ROUTING
     return HarnessRoutingRead(
-        classification=classification,
-        accepted_providers=accepted,
-        model_name_separator=separator,
-        credential_channel=channel,
-        source_sha256=source,
-        evidence_freshness=evidence_freshness,
+        classification=row.classification,
+        routing_mechanism=row.routing_mechanism,
+        accepted_providers=list(row.accepted_providers),
+        model_name_separator=row.model_name_separator,
+        credential_channel=row.credential_channel,
+        source_sha256=row.source_sha256,
+        evidence_freshness=registry.freshness,
         evidence_error=evidence_error,
     )
 
@@ -165,8 +134,11 @@ async def list_agent_roster(
     user_id: str,
     catalogs: ModelCatalogService,
     model_catalogs: Sequence[CredentialModelCatalog] = (),
-    harness_registry: Mapping[str, Any] | None = None,
+    harness_registry: HarnessRegistryView | None = None,
 ) -> list[AgentRosterRead]:
+    harness_registry = harness_registry or HarnessRegistryView.unavailable(
+        "retained harness registry not supplied"
+    )
     credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
@@ -195,29 +167,8 @@ async def list_agent_roster(
     openrouter_catalog_revoked = _OPENROUTER in revoked
 
     rows: list[AgentRosterRead] = []
-    registry_rows = {
-        row["name"]: row
-        for row in (
-            harness_registry.get("harnesses", [])
-            if harness_registry is not None
-            else []
-        )
-        if isinstance(row, dict) and isinstance(row.get("name"), str)
-    }
-    freshness_value = (
-        harness_registry.get("freshness") if harness_registry is not None else None
-    )
-    evidence_freshness: Literal["fresh", "stale", "unavailable"]
-    if freshness_value == "fresh":
-        evidence_freshness = "fresh"
-    elif freshness_value == "stale":
-        evidence_freshness = "stale"
-    else:
-        evidence_freshness = "unavailable"
-    error_value = (
-        harness_registry.get("refresh_error") if harness_registry is not None else None
-    )
-    evidence_error = error_value if isinstance(error_value, str) else None
+    registry_rows = harness_registry.by_name()
+    evidence_error = harness_registry.error
     for definition in native_agent_definitions():
         provider = definition.credential_provider
         candidates = [
@@ -374,9 +325,9 @@ async def list_agent_roster(
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(
-                    definition,
-                    registry_rows.get(definition.name),
-                    evidence_freshness=evidence_freshness,
+                    registry_rows.get(definition.name)
+                    or harness_registry.row_for(definition.name),
+                    registry=harness_registry,
                     evidence_error=evidence_error,
                 ),
             )
