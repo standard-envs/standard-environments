@@ -589,6 +589,7 @@ async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
@@ -606,12 +607,14 @@ async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
 
-    def forbidden_curate(*args: object, **kwargs: object) -> None:
-        raise AssertionError((args, kwargs))
+    def recurate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(raw)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
+        return candidate
 
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.curate_dataset", forbidden_curate
-    )
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", recurate)
 
     result = await activities.curate(
         _workflow_input(run_id="run", definition_id="definition")
@@ -619,6 +622,56 @@ async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
 
     assert result.manifest_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"
     assert updates[-1]["stage"] == "curate"
+
+
+async def test_curate_rejects_replaced_complete_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    envelope_root = tmp_path / "envelopes" / "run-id"
+    envelope_root.mkdir(parents=True)
+    approved = b'{"conversion_failures":[],"tasks":[]}\n'
+    replacement = b'{"conversion_failures":[],"tasks":[{"source_task_id":"other"}]}\n'
+    (envelope_root / "harbor-dataset-manifest.v1.json").write_bytes(replacement)
+    (envelope_root / "admission-report.v1.json").write_bytes(report.report_bytes)
+    context = SimpleNamespace(
+        envelope_root=envelope_root,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def forbidden_update(run_id: str, **values: object) -> None:
+        raise AssertionError((run_id, values))
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(approved)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(approved)
+        return candidate
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", forbidden_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert caught.value.type == "admission_receipt:digest_mismatch"
 
 
 async def test_curate_retains_exact_admission_report_before_atomic_rename(
@@ -880,7 +933,10 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
     (envelope / "admission-report.v1.json").write_bytes(report.report_bytes)
     context = SimpleNamespace(
         envelope_root=envelope,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
@@ -897,6 +953,15 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
+
+    def recurate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(raw)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
+        return candidate
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", recurate)
 
     result = await activities.curate(
         _workflow_input(run_id="run", definition_id="definition")

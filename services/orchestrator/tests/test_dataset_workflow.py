@@ -3,18 +3,20 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from temporalio import activity
 from temporalio.client import WorkflowFailureError
-from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_orchestrator.dataset_activities import _pinned_definition
 from ge_orchestrator.dataset_workflow import (
     CurationResult,
     DatasetCancellationInput,
@@ -202,6 +204,50 @@ async def test_workflow_persists_activity_failure_before_failing() -> None:
         "curate",
         "publish",
         "mark_failed:publication_refused",
+    ]
+
+
+async def test_legacy_workflow_input_fails_closed_and_marks_run_failed() -> None:
+    class LegacyInputActivities(SuccessfulActivities):
+        @activity.defn(name="dataset_prepare")
+        async def prepare(self, request: DatasetWorkflowInput) -> int:
+            self.calls.append("prepare")
+            current = SimpleNamespace(
+                **_definition().model_dump(mode="json"),
+                active=True,
+            )
+            return _pinned_definition(request, current).task_count
+
+    activities = LegacyInputActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-legacy-input-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            with pytest.raises(WorkflowFailureError) as caught:
+                await asyncio.wait_for(
+                    env.client.execute_workflow(
+                        DatasetPublishWorkflow.run,
+                        {
+                            "run_id": str(uuid4()),
+                            "definition_id": str(uuid4()),
+                        },
+                        id=f"dataset-publish-{uuid4()}",
+                        task_queue=queue,
+                        execution_timeout=timedelta(minutes=5),
+                    ),
+                    timeout=5,
+                )
+
+    assert isinstance(caught.value.cause, ActivityError)
+    assert isinstance(caught.value.cause.cause, ApplicationError)
+    assert caught.value.cause.cause.type == "catalog_definition_snapshot_invalid"
+    assert activities.calls == [
+        "prepare",
+        "mark_failed:catalog_definition_snapshot_invalid",
     ]
 
 

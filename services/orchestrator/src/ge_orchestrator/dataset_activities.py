@@ -216,61 +216,91 @@ def _curated_task_tree_digests(envelope: CuratedEnvelope) -> dict[str, str]:
     return digests
 
 
+def _prepare_attempt_root(attempt_root: Path) -> None:
+    if not (attempt_root.exists() or attempt_root.is_symlink()):
+        return
+    if attempt_root.is_symlink() or not attempt_root.is_dir():
+        raise CurationRefused(
+            "incomplete_envelope_requires_operator", attempt_root.name
+        )
+    shutil.rmtree(attempt_root)
+
+
+def _curate_candidate(
+    context: _Context,
+    admission_report: AdmissionReport,
+    attempt_root: Path,
+) -> CuratedEnvelope:
+    metadata = admission_report.product_metadata
+    envelope = curate_dataset(
+        context.source_root,
+        attempt_root,
+        source_tasks_path=context.source_tasks_path,
+        source_upstream=source_upstream_url(context.definition.source_id),
+        source_published_at=_approved_source_published_at(
+            admission_report, context.run.source_published_at
+        ),
+        product_metadata=(
+            None
+            if metadata is None
+            else {
+                "title": metadata.title,
+                "summary": metadata.summary,
+                "domain": metadata.domain,
+                "category": metadata.category,
+            }
+        ),
+    )
+    expected_trees = {
+        task_tree.identity: task_tree.digest
+        for task_tree in admission_report.task_trees
+    }
+    source_revision = envelope.manifest.dataset.source_revision
+    curated_manifest_digest = (
+        f"sha256:{source_revision.value}" if source_revision.kind == "sha256" else None
+    )
+    if curated_manifest_digest != admission_report.source_manifest_digest:
+        raise CurationRefused(
+            "admission_receipt:digest_mismatch",
+            "curated dataset manifest differs from the admission report",
+        )
+    if _curated_task_tree_digests(envelope) != expected_trees:
+        raise CurationRefused(
+            "conversion_index:coverage_mismatch",
+            "curated task tree differs from the admission report",
+        )
+    return envelope
+
+
+def _expected_manifest_digest(
+    context: _Context, admission_report: AdmissionReport
+) -> str:
+    attempt_root = context.envelope_root.with_name(
+        f".{context.envelope_root.name}.revalidating"
+    )
+    _prepare_attempt_root(attempt_root)
+    try:
+        return _curate_candidate(
+            context, admission_report, attempt_root
+        ).manifest_digest
+    finally:
+        if (
+            not attempt_root.is_symlink()
+            and attempt_root.exists()
+            and attempt_root.is_dir()
+        ):
+            shutil.rmtree(attempt_root)
+
+
 def _curate_atomically(
     context: _Context, admission_report: AdmissionReport
 ) -> CuratedEnvelope:
     """Build outside the final path so a retry never adopts partial output."""
     final_root = context.envelope_root
     attempt_root = final_root.with_name(f".{final_root.name}.curating")
-    if attempt_root.exists() or attempt_root.is_symlink():
-        if attempt_root.is_symlink() or not attempt_root.is_dir():
-            raise CurationRefused(
-                "incomplete_envelope_requires_operator", attempt_root.name
-            )
-        # This UUID-scoped sibling is transaction scratch from an interrupted
-        # pre-promotion attempt; completed-envelope reclamation belongs elsewhere.
-        shutil.rmtree(attempt_root)
+    _prepare_attempt_root(attempt_root)
     try:
-        metadata = admission_report.product_metadata
-        envelope = curate_dataset(
-            context.source_root,
-            attempt_root,
-            source_tasks_path=context.source_tasks_path,
-            source_upstream=source_upstream_url(context.definition.source_id),
-            source_published_at=_approved_source_published_at(
-                admission_report, context.run.source_published_at
-            ),
-            product_metadata=(
-                None
-                if metadata is None
-                else {
-                    "title": metadata.title,
-                    "summary": metadata.summary,
-                    "domain": metadata.domain,
-                    "category": metadata.category,
-                }
-            ),
-        )
-        expected_trees = {
-            task_tree.identity: task_tree.digest
-            for task_tree in admission_report.task_trees
-        }
-        source_revision = envelope.manifest.dataset.source_revision
-        curated_manifest_digest = (
-            f"sha256:{source_revision.value}"
-            if source_revision.kind == "sha256"
-            else None
-        )
-        if curated_manifest_digest != admission_report.source_manifest_digest:
-            raise CurationRefused(
-                "admission_receipt:digest_mismatch",
-                "curated dataset manifest differs from the admission report",
-            )
-        if _curated_task_tree_digests(envelope) != expected_trees:
-            raise CurationRefused(
-                "conversion_index:coverage_mismatch",
-                "curated task tree differs from the admission report",
-            )
+        envelope = _curate_candidate(context, admission_report, attempt_root)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
         if final_root.exists() or final_root.is_symlink():
@@ -475,6 +505,14 @@ class DatasetActivities:
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         if manifest_path.is_file():
             await self._require_retained_report(context, admission_report)
+            try:
+                expected_digest = await asyncio.to_thread(
+                    _expected_manifest_digest, context, admission_report
+                )
+            except CurationRefused as exc:
+                raise ApplicationError(
+                    exc.code, type=exc.code, non_retryable=True
+                ) from exc
             raw = await asyncio.to_thread(manifest_path.read_bytes)
             try:
                 document = json.loads(raw)
@@ -489,6 +527,9 @@ class DatasetActivities:
                     non_retryable=True,
                 ) from exc
             manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+            if manifest_digest != expected_digest:
+                code = "admission_receipt:digest_mismatch"
+                raise ApplicationError(code, type=code, non_retryable=True)
             await self._update(
                 request.run_id,
                 stage="curate",

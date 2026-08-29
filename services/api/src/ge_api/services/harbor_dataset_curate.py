@@ -989,29 +989,7 @@ def curate_dataset(
     source_published_at: datetime | None = None,
     product_metadata: Mapping[str, str | None] | None = None,
 ) -> CuratedEnvelope:
-    """Turn a strict Harbor dataset tree into a V1 canonical envelope.
-
-    The order is fixed and each step is observable: read `tasks/dataset.toml`
-    for the ordinal order, walk each member's tree once descriptor-relative and
-    no-follow, hash every regular file once and store it under its digest, link
-    it into the envelope, then emit the layer manifest, the validation evidence,
-    and the canonical manifest over the whole thing.
-
-    The emitted manifest is validated against the importer's own schema and
-    invariant checks before it is written, so a curation run that produces
-    something M1 would refuse fails here, with the source tree still in hand.
-
-    `limit` takes the first N members in the descriptor's own order, which is
-    what makes a frozen sample reproducible: `--limit 5` twice is the same five
-    members with the same manifest digest on any machine. The dataset's source
-    revision still describes the whole corpus, because it is the digest of the
-    descriptor rather than of the subset.
-
-    The whole run is deterministic by construction, and the parts that make it
-    so are each load-bearing: `objects` and `conversion_failures` are sorted,
-    `tasks` keeps the descriptor's ordinal order, and no wall clock reaches the
-    emitted document. `walk_seconds` is a metric, never a manifest field.
-    """
+    """Turn a strict Harbor dataset tree into a deterministic V1 envelope."""
     limits = limits or ImportLimits()
     if source_tasks_path.is_absolute() or any(
         part in {"", ".", ".."} for part in source_tasks_path.parts

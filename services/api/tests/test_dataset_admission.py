@@ -419,6 +419,66 @@ def _rewrite_conversion_index(
     return _rewrite_receipt(catalog_root, definition, receipt)
 
 
+def _replace_source_with_parquet(
+    catalog_root: Path,
+    receipt: dict[str, object],
+    rows: list[dict[str, object]],
+) -> bytes:
+    import duckdb
+
+    source_path = catalog_root / "enterpriseops" / "source" / "tasks.parquet"
+    connection = duckdb.connect(":memory:")
+    try:
+        connection.execute(
+            "CREATE TABLE source_rows ("
+            "category VARCHAR, prompt VARCHAR, source_publication_date VARCHAR, "
+            "task_id VARCHAR)"
+        )
+        connection.executemany(
+            "INSERT INTO source_rows VALUES (?, ?, ?, ?)",
+            [
+                (
+                    row["category"],
+                    row["prompt"],
+                    row["source_publication_date"],
+                    row["task_id"],
+                )
+                for row in rows
+            ],
+        )
+        connection.execute(
+            "COPY source_rows TO ? (FORMAT PARQUET)",
+            [str(source_path)],
+        )
+    finally:
+        connection.close()
+    source_bytes = source_path.read_bytes()
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact.update(
+        {
+            "digest": _digest(source_bytes),
+            "media_type": "application/vnd.apache.parquet",
+            "path": "enterpriseops/source/tasks.parquet",
+            "size_bytes": len(source_bytes),
+            "tabular": {
+                "columns": [
+                    "category",
+                    "prompt",
+                    "source_publication_date",
+                    "task_id",
+                ],
+                "row_count": len(rows),
+            },
+        }
+    )
+    return source_bytes
+
+
 def _rewrite_task_toml(
     catalog_root: Path,
     definition: DatasetPipelineDefinition,
@@ -1181,11 +1241,13 @@ def test_parquet_reader_propagates_missing_duckdb_dependency(
         admission_module._close_regular(opened)
 
 
-@pytest.mark.parametrize("error_type", [MemoryError, OSError])
+@pytest.mark.parametrize(
+    "error_type", [MemoryError, OSError, KeyboardInterrupt, RuntimeError]
+)
 def test_parquet_reader_propagates_unexpected_runtime_failures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    error_type: type[Exception],
+    error_type: type[BaseException],
 ) -> None:
     import duckdb
 
@@ -1204,6 +1266,29 @@ def test_parquet_reader_propagates_unexpected_runtime_failures(
         admission_module._close_regular(opened)
 
 
+def test_full_validation_reports_duckdb_parquet_resource_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import duckdb
+
+    definition, receipt = _write_valid_catalog(tmp_path)
+    _replace_source_with_parquet(tmp_path, receipt, [_source_jsonl_row()])
+    row = _conversion_index_row()
+    row["source_artifact"] = "enterpriseops/source/tasks.parquet"
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    def exhaust_duckdb(*_args, **_kwargs):
+        raise duckdb.OutOfMemoryException("duckdb resource exhausted")
+
+    monkeypatch.setattr(duckdb, "connect", exhaust_duckdb)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "Parquet validation exceeded DuckDB resource limits" in _details(
+        report, "source_inventory:shape_mismatch"
+    )
+
+
 def test_parquet_reader_treats_invalid_parquet_data_as_unreadable(
     tmp_path: Path,
 ) -> None:
@@ -1214,6 +1299,117 @@ def test_parquet_reader_treats_invalid_parquet_data_as_unreadable(
         assert admission_module._parquet_rows(opened) is None
     finally:
         admission_module._close_regular(opened)
+
+
+def test_parquet_reader_streams_without_materializing_the_full_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import duckdb
+
+    source = tmp_path / "source.parquet"
+    writer = duckdb.connect(":memory:")
+    try:
+        writer.execute(
+            "COPY (SELECT value FROM (VALUES (1), (2)) AS rows(value)) "
+            "TO ? (FORMAT PARQUET)",
+            [str(source)],
+        )
+    finally:
+        writer.close()
+    real_connection = duckdb.connect(":memory:")
+    fetchone_calls = 0
+    queries: list[tuple[str, object]] = []
+
+    class GuardedCursor:
+        @property
+        def description(self):
+            return real_connection.description
+
+        def fetchone(self):
+            nonlocal fetchone_calls
+            fetchone_calls += 1
+            return real_connection.fetchone()
+
+        def fetchall(self):
+            raise AssertionError("Parquet admission must not call fetchall")
+
+    class GuardedConnection:
+        def execute(self, query, parameters):
+            queries.append((query, parameters))
+            real_connection.execute(query, parameters)
+            return GuardedCursor()
+
+        def close(self):
+            real_connection.close()
+
+    monkeypatch.setattr(
+        duckdb, "connect", lambda *_args, **_kwargs: GuardedConnection()
+    )
+    opened = _open_parquet_fixture(source)
+    try:
+        rows = admission_module._parquet_rows(opened)
+        iterator = iter(rows)
+
+        assert next(iterator) == {"value": 1}
+        assert fetchone_calls == 1
+        assert queries[0] == (
+            "SET memory_limit = ?",
+            [f"{ImportLimits().max_source_validation_bytes}B"],
+        )
+    finally:
+        close = getattr(locals().get("iterator"), "close", None)
+        if close is not None:
+            close()
+        admission_module._close_regular(opened)
+
+
+def test_full_validation_bounds_parquet_source_rows_by_max_tasks(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    _replace_source_with_parquet(
+        tmp_path,
+        receipt,
+        [_source_jsonl_row("incident-1"), _source_jsonl_row("incident-2")],
+    )
+    row = _conversion_index_row()
+    row["source_artifact"] = "enterpriseops/source/tasks.parquet"
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_tasks=1),
+    )
+
+    assert "source rows exceed max_tasks" in _details(
+        report, "source_inventory:shape_mismatch"
+    )
+
+
+def test_full_validation_bounds_decoded_parquet_source_bytes(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_row = {**_source_jsonl_row(), "prompt": "A" * 20_000}
+    source_bytes = _replace_source_with_parquet(tmp_path, receipt, [source_row])
+    decoded_bytes = len(_canonical_source_bytes(source_row))
+    assert len(source_bytes) < decoded_bytes
+    row = _conversion_index_row()
+    row["source_artifact"] = "enterpriseops/source/tasks.parquet"
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_source_validation_bytes=len(source_bytes) + 1),
+    )
+
+    assert "decoded source rows exceed max_source_validation_bytes" in _details(
+        report, "source_inventory:shape_mismatch"
+    )
 
 
 def test_full_validation_reads_wildcard_shaped_parquet_path_as_one_literal_file(

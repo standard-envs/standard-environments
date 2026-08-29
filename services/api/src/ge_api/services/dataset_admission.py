@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import tomllib
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -323,9 +324,16 @@ class _ValidationContext:
     receipt: AdmissionReceipt
     limits: ImportLimits
     source_fields: dict[str, str]
-    source_members: dict[tuple[PurePosixPath, str], dict[str, object] | None]
+    source_members: dict[tuple[PurePosixPath, str], _SourceMember | None]
     conversion_rows: list[_ConversionIndexRow]
     task_identities: set[str]
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceMember:
+    source_values_digest: str | None
+    task_file_fields: frozenset[str]
+    grader_only_fields: frozenset[str]
 
 
 def build_admission_report(
@@ -597,32 +605,67 @@ def _jsonl_rows(value: bytes) -> list[dict[str, object]] | None:
     return rows
 
 
-def _parquet_rows(opened: _OpenedRegular) -> list[dict[str, object]] | None:
+class _ParquetReadError(Exception):
+    pass
+
+
+class _ParquetResourceError(Exception):
+    pass
+
+
+def _parquet_rows(
+    opened: _OpenedRegular, *, max_decoded_bytes: int | None = None
+) -> Iterator[dict[str, object]] | None:
     try:
         import duckdb
     except ImportError:
         raise
 
+    connection = None
     try:
         connection = duckdb.connect(":memory:")
+        configured_memory = (
+            ImportLimits().max_source_validation_bytes
+            if max_decoded_bytes is None
+            else max_decoded_bytes
+        )
+        memory_limit = max(
+            16 * 1024 * 1024,
+            configured_memory,
+        )
+        connection.execute("SET memory_limit = ?", [f"{memory_limit}B"])
+        descriptor_path = f"/proc/self/fd/{opened.fd}"
+        cursor = connection.execute("SELECT * FROM read_parquet(?)", [descriptor_path])
+        columns = [description[0] for description in cursor.description]
+    except duckdb.OutOfMemoryException as exc:
+        if connection is not None:
+            connection.close()
+        raise _ParquetResourceError from exc
+    except (duckdb.DataError, duckdb.IOException, duckdb.InvalidInputException):
+        if connection is not None:
+            connection.close()
+        return None
+    except BaseException:
+        if connection is not None:
+            connection.close()
+        raise
+
+    def rows() -> Iterator[dict[str, object]]:
         try:
-            descriptor_path = f"/proc/self/fd/{opened.fd}"
-            cursor = connection.execute(
-                "SELECT * FROM read_parquet(?)", [descriptor_path]
-            )
-            columns = [description[0] for description in cursor.description]
-            rows = [
-                dict(zip(columns, values, strict=True)) for values in cursor.fetchall()
-            ]
+            while (values := cursor.fetchone()) is not None:
+                yield dict(zip(columns, values, strict=True))
+        except duckdb.OutOfMemoryException as exc:
+            raise _ParquetResourceError from exc
+        except (
+            duckdb.DataError,
+            duckdb.IOException,
+            duckdb.InvalidInputException,
+        ) as exc:
+            raise _ParquetReadError from exc
         finally:
             connection.close()
-    except (
-        duckdb.ConversionException,
-        duckdb.IOException,
-        duckdb.InvalidInputException,
-    ):
-        return None
-    return rows
+
+    return rows()
 
 
 def _typed_source_value(value: object) -> object:
@@ -685,11 +728,32 @@ def _source_member_identity(
         return None
 
 
+def _source_member_summary(
+    context: _ValidationContext, row: dict[str, object]
+) -> _SourceMember:
+    dispositions = context.receipt.conversion_contract.fields
+    return _SourceMember(
+        source_values_digest=_covered_source_digest(context, row),
+        task_file_fields=frozenset(
+            field.source
+            for field in dispositions
+            if field.disposition == "task_file" and field.source in row
+        ),
+        grader_only_fields=frozenset(
+            field.source
+            for field in dispositions
+            if field.disposition == "grader_only" and field.source in row
+        ),
+    )
+
+
 def _validate_source_inventory(
     context: _ValidationContext,
 ) -> list[AdmissionFinding]:
     findings: list[AdmissionFinding] = []
     source_bytes = 0
+    source_rows = 0
+    decoded_source_bytes = 0
     for artifact in context.receipt.source_inventory.artifacts:
         logical = artifact.path
         evidence_path = logical.as_posix()
@@ -751,21 +815,46 @@ def _validate_source_inventory(
         is_jsonl = isinstance(artifact, RowSourceArtifact) and (
             artifact.media_type in {"application/x-ndjson", "application/jsonl"}
         )
-        rows: list[dict[str, object]] | None = None
+        rows: Iterator[dict[str, object]] | list[dict[str, object]] | None = None
         if is_parquet:
-            rows = _parquet_rows(opened)
+            del artifact_bytes
+            try:
+                rows = _parquet_rows(
+                    opened,
+                    max_decoded_bytes=context.limits.max_source_validation_bytes,
+                )
+            except _ParquetResourceError:
+                findings.append(
+                    AdmissionFinding(
+                        code="source_inventory:shape_mismatch",
+                        detail="Parquet validation exceeded DuckDB resource limits",
+                        evidence_path=evidence_path,
+                    )
+                )
+                if not _close_regular(opened):
+                    findings.append(
+                        AdmissionFinding(
+                            code="source_inventory:missing",
+                            detail=(
+                                "declared source artifact changed during validation"
+                            ),
+                            evidence_path=evidence_path,
+                        )
+                    )
+                continue
         elif is_jsonl:
             rows = _jsonl_rows(artifact_bytes)
-        if not _close_regular(opened):
-            findings.append(
-                AdmissionFinding(
-                    code="source_inventory:missing",
-                    detail="declared source artifact changed during validation",
-                    evidence_path=evidence_path,
-                )
-            )
-            continue
         if isinstance(artifact, OpaqueSourceArtifact):
+            unchanged = _close_regular(opened)
+            if not unchanged:
+                findings.append(
+                    AdmissionFinding(
+                        code="source_inventory:missing",
+                        detail="declared source artifact changed during validation",
+                        evidence_path=evidence_path,
+                    )
+                )
+                continue
             member_key = (artifact.path, artifact.digest)
             if member_key in context.source_members:
                 findings.append(
@@ -779,6 +868,7 @@ def _validate_source_inventory(
                 context.source_members[member_key] = None
             continue
         if not (is_parquet or is_jsonl):
+            _close_regular(opened)
             findings.append(
                 AdmissionFinding(
                     code="source_inventory:shape_mismatch",
@@ -788,6 +878,7 @@ def _validate_source_inventory(
             )
             continue
         if rows is None:
+            _close_regular(opened)
             findings.append(
                 AdmissionFinding(
                     code="source_inventory:shape_mismatch",
@@ -796,16 +887,114 @@ def _validate_source_inventory(
                 )
             )
             continue
+        row_count = 0
+        actual_columns: tuple[str, ...] | None = None
+        consistent_columns = True
+        staged_fields: dict[str, str] = {}
+        staged_members: dict[tuple[PurePosixPath, str], _SourceMember] = {}
+        aborted = False
+        try:
+            for row in rows:
+                if is_parquet:
+                    source_rows += 1
+                    if source_rows > context.limits.max_tasks:
+                        findings.append(
+                            AdmissionFinding(
+                                code="source_inventory:shape_mismatch",
+                                detail="source rows exceed max_tasks",
+                                evidence_path=evidence_path,
+                            )
+                        )
+                        aborted = True
+                        break
+                    try:
+                        row_bytes = len(_canonical_source_bytes(row))
+                    except (TypeError, ValueError):
+                        row_bytes = context.limits.max_source_validation_bytes + 1
+                    decoded_source_bytes += row_bytes
+                    if (
+                        decoded_source_bytes
+                        > context.limits.max_source_validation_bytes
+                    ):
+                        findings.append(
+                            AdmissionFinding(
+                                code="source_inventory:shape_mismatch",
+                                detail=(
+                                    "decoded source rows exceed "
+                                    "max_source_validation_bytes"
+                                ),
+                                evidence_path=evidence_path,
+                            )
+                        )
+                        aborted = True
+                        break
+                row_count += 1
+                columns = tuple(row)
+                if actual_columns is None:
+                    actual_columns = columns
+                elif columns != actual_columns:
+                    consistent_columns = False
+                for source_field in row:
+                    staged_fields.setdefault(source_field, evidence_path)
+                member_identity = _source_member_identity(artifact, row)
+                if member_identity is None:
+                    findings.append(
+                        AdmissionFinding(
+                            code="source_inventory:shape_mismatch",
+                            detail="source member identity cannot be canonicalized",
+                            evidence_path=evidence_path,
+                        )
+                    )
+                    continue
+                member_key = (artifact.path, member_identity)
+                if member_key in context.source_members or member_key in staged_members:
+                    findings.append(
+                        AdmissionFinding(
+                            code="source_inventory:shape_mismatch",
+                            detail="source artifact has duplicate member identity",
+                            evidence_path=evidence_path,
+                        )
+                    )
+                    continue
+                staged_members[member_key] = _source_member_summary(context, row)
+        except _ParquetReadError:
+            findings.append(
+                AdmissionFinding(
+                    code="source_inventory:shape_mismatch",
+                    detail="source row format is unreadable",
+                    evidence_path=evidence_path,
+                )
+            )
+            aborted = True
+        except _ParquetResourceError:
+            findings.append(
+                AdmissionFinding(
+                    code="source_inventory:shape_mismatch",
+                    detail="Parquet validation exceeded DuckDB resource limits",
+                    evidence_path=evidence_path,
+                )
+            )
+            aborted = True
+        finally:
+            close_rows = getattr(rows, "close", None)
+            if close_rows is not None:
+                close_rows()
+        if not _close_regular(opened):
+            findings.append(
+                AdmissionFinding(
+                    code="source_inventory:missing",
+                    detail="declared source artifact changed during validation",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        if aborted:
+            continue
         if artifact.tabular is not None:
             expected_columns = artifact.tabular.columns
-            actual_columns = tuple(rows[0]) if rows else ()
-            consistent_columns = rows is not None and all(
-                tuple(row) == actual_columns for row in rows
-            )
             if (
-                rows is None
-                or len(rows) != artifact.tabular.row_count
-                or actual_columns != expected_columns
+                row_count != artifact.tabular.row_count
+                or (actual_columns or ()) != expected_columns
                 or not consistent_columns
             ):
                 findings.append(
@@ -815,30 +1004,8 @@ def _validate_source_inventory(
                         evidence_path=evidence_path,
                     )
                 )
-        for row in rows or []:
-            for source_field in row:
-                context.source_fields.setdefault(source_field, evidence_path)
-            member_identity = _source_member_identity(artifact, row)
-            if member_identity is None:
-                findings.append(
-                    AdmissionFinding(
-                        code="source_inventory:shape_mismatch",
-                        detail="source member identity cannot be canonicalized",
-                        evidence_path=evidence_path,
-                    )
-                )
-                continue
-            member_key = (artifact.path, member_identity)
-            if member_key in context.source_members:
-                findings.append(
-                    AdmissionFinding(
-                        code="source_inventory:shape_mismatch",
-                        detail="source artifact has duplicate member identity",
-                        evidence_path=evidence_path,
-                    )
-                )
-                continue
-            context.source_members[member_key] = row
+        context.source_fields.update(staged_fields)
+        context.source_members.update(staged_members)
     return findings
 
 
@@ -991,11 +1158,11 @@ def _validate_conversion_index(
                 )
             )
             continue
-        source_row = context.source_members[source_key]
+        source_member = context.source_members[source_key]
         expected_digest = (
             row.source_identity
-            if source_row is None
-            else _covered_source_digest(context, source_row)
+            if source_member is None
+            else source_member.source_values_digest
         )
         if expected_digest != row.source_values_digest:
             findings.append(
@@ -1008,13 +1175,11 @@ def _validate_conversion_index(
             ("task_file", row.task_files),
             ("grader_only", row.grader_only),
         ):
-            expected_fields = {
-                field.source
-                for field in context.receipt.conversion_contract.fields
-                if source_row is not None
-                and field.disposition == disposition
-                and field.source in source_row
-            }
+            expected_fields = (
+                set()
+                if source_member is None
+                else set(getattr(source_member, f"{disposition}_fields"))
+            )
             referenced_fields = {reference.source_field for reference in references}
             if expected_fields != referenced_fields:
                 findings.append(
