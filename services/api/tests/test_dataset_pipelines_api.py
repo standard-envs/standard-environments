@@ -15,6 +15,7 @@ import ge_api.routers.dataset_pipelines as dataset_pipelines_router
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_catalog import CatalogPipelineEntry, ParsedCatalogSnapshot
 from ge_api.services.dataset_pipelines import (
+    PipelineBlocked,
     PipelineCancellationDispatchFailed,
     PipelineRunNotFound,
     PipelineRunTerminal,
@@ -33,6 +34,7 @@ def _entry(
     *,
     manifest: str,
     blockers: tuple[str, ...] = (),
+    readiness: str = "runnable",
 ) -> CatalogPipelineEntry:
     manifest_path = PurePosixPath(manifest)
     return CatalogPipelineEntry(
@@ -44,7 +46,7 @@ def _entry(
             source_id="example/source",
             source_revision="a" * 40,
             family="test-family",
-            readiness="runnable",
+            readiness=readiness,
             task_count=2,
             adapter_name="catalog-adoption",
             adapter_version="1",
@@ -430,3 +432,30 @@ async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "pipeline_blocked"
     assert refused.json()["detail"]["reasons"] == ["resource_limit:max_tasks:25000"]
+
+
+async def test_start_run_refuses_generated_definition_without_persisted_blocker(
+    session, users
+) -> None:
+    generated = _entry(
+        "example/generated",
+        manifest="generated/tasks/dataset.toml",
+        readiness="generated",
+    )
+    await replace_catalog_snapshot(session, _snapshot(generated))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    definition.blocked_reasons = []
+    await session.commit()
+    workflow = RecordingWorkflowClient()
+
+    with pytest.raises(PipelineBlocked) as caught:
+        await start_run(
+            session,
+            workflow,
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert caught.value.reasons == ["catalog_readiness:generated"]
+    assert workflow.starts == []

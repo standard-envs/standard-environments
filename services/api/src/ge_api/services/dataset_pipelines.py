@@ -18,11 +18,12 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
 )
 from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
-from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
+from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blocker
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+_RUNNABLE_READINESS = frozenset({"runnable", "benchmark-faithful"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,8 +218,10 @@ async def start_run(
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
     reasons = list(definition.blocked_reasons)
-    if definition.readiness == "blocked":
-        reasons.insert(0, "catalog_readiness:blocked")
+    if definition.readiness not in _RUNNABLE_READINESS:
+        blocker = readiness_blocker(definition.readiness)
+        if blocker is not None:
+            reasons.insert(0, blocker)
     if reasons:
         raise PipelineBlocked(list(dict.fromkeys(reasons)))
 

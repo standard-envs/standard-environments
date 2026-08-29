@@ -131,7 +131,10 @@ def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
     snapshot = parse_catalog_snapshot(raw)
 
     assert len(snapshot.entries) == 1
-    assert snapshot.entries[0].blockers == ("resource_limit:max_tasks:25000",)
+    assert snapshot.entries[0].blockers == (
+        "admission_receipt:missing",
+        "resource_limit:max_tasks:25000",
+    )
 
 
 def test_catalog_readiness_blocked_is_an_actionable_pipeline_blocker() -> None:
@@ -147,6 +150,40 @@ def test_catalog_readiness_blocked_is_an_actionable_pipeline_blocker() -> None:
     )
 
     assert snapshot.entries[0].blockers == ("catalog_readiness:blocked",)
+
+
+def test_catalog_readiness_generated_is_an_actionable_pipeline_blocker() -> None:
+    snapshot = parse_catalog_snapshot(
+        _catalog_bytes(
+            _entry(
+                dataset_id="example/generated",
+                manifest_path="example/tasks/dataset.toml",
+                tasks_path="example/tasks",
+                readiness="generated",
+            )
+        )
+    )
+
+    assert snapshot.entries[0].blockers == ("catalog_readiness:generated",)
+
+
+@pytest.mark.parametrize("readiness", ["runnable", "benchmark-faithful"])
+def test_catalog_snapshot_keeps_publishable_rows_visible_pending_receipts(
+    readiness: str,
+) -> None:
+    snapshot = parse_catalog_snapshot(
+        _catalog_bytes(
+            _entry(
+                dataset_id=f"example/{readiness}",
+                manifest_path=f"example/{readiness}/dataset.toml",
+                tasks_path=f"example/{readiness}",
+                readiness=readiness,
+            )
+        )
+    )
+
+    assert snapshot.entries[0].definition.readiness == readiness
+    assert snapshot.entries[0].blockers == ("admission_receipt:missing",)
 
 
 def test_catalog_snapshot_reports_incoherent_paths_as_catalog_invalid() -> None:

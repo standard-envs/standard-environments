@@ -17,6 +17,14 @@ from ge_core.dataset_pipeline import (
 )
 
 MAX_PIPELINE_TASKS = 25_000
+READINESS_BLOCKERS = {
+    "blocked": "catalog_readiness:blocked",
+    "generated": "catalog_readiness:generated",
+}
+
+
+def readiness_blocker(readiness: str) -> str | None:
+    return READINESS_BLOCKERS.get(readiness)
 
 
 class CatalogCheckoutRefused(RuntimeError):
@@ -100,8 +108,10 @@ def _catalog_entry(dataset: _CatalogDataset) -> CatalogPipelineEntry:
     except ValidationError as exc:
         raise CatalogCheckoutRefused("catalog_invalid", f"{dataset.id}: {exc}") from exc
     blockers: list[str] = []
-    if definition.readiness == "blocked":
-        blockers.append("catalog_readiness:blocked")
+    if blocker := readiness_blocker(definition.readiness):
+        blockers.append(blocker)
+    else:
+        blockers.append("admission_receipt:missing")
     if definition.task_count > MAX_PIPELINE_TASKS:
         blockers.append(f"resource_limit:max_tasks:{MAX_PIPELINE_TASKS}")
     return CatalogPipelineEntry(definition, tuple(blockers))
@@ -136,4 +146,5 @@ __all__ = [
     "ParsedCatalogSnapshot",
     "load_catalog_snapshot",
     "parse_catalog_snapshot",
+    "readiness_blocker",
 ]
