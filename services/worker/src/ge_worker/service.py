@@ -1816,6 +1816,9 @@ class JobService:
                 current = await self._runner_for(job).status(handle)
             except Exception as exc:  # noqa: BLE001
                 logger.exception("status check failed for job %s", job.job_id)
+                # Visible on the row, not only in this process's log.
+                job.last_error = f"status check failed: {type(exc).__name__}: {exc}"
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,

@@ -649,3 +649,18 @@ async def test_a_stalled_placement_is_recreated_on_the_fallback_machine_type(
     h.now += timedelta(seconds=1200)
     await h.runner.status(handle)
     assert len(h.batch.requests) == 2
+
+
+def test_an_older_worker_reads_a_handle_with_newer_fields() -> None:
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    newer = GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="r",
+        bucket="b",
+        agent=PhaseRecord(job_name="projects/p/locations/r/jobs/x"),
+    ).model_dump()
+    newer["future_field"] = {"added": "later"}
+    handle = GcpBatchHandle.model_validate(newer)
+    assert handle.project == "p" and not hasattr(handle, "future_field")

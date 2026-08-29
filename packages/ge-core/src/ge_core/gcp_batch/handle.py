@@ -35,7 +35,8 @@ class PhaseRecord(BaseModel):
 
 
 class GcpBatchHandle(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Newer workers add fields; an older worker must degrade, not refuse the job.
+    model_config = ConfigDict(extra="ignore")
 
     schema_version: int = 1
     job_id: UUID
