@@ -887,6 +887,7 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     source.failure_reason = "runner_transport"
     source.failure_retryable = True
     source.last_error = "runner connection reset"
+    source.litellm_key = "plaintext-platform-key-must-not-be-replayed"
     source.finished_at = datetime.now(UTC)
     await session.flush()
 
@@ -906,6 +907,7 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     replacement = await session.get(JobSubmission, replacement_id)
     assert replacement is not None
     assert replacement.harbor_job_config == source.harbor_job_config
+    assert replacement.litellm_key is None
     source_read = await client.get(
         f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
     )
@@ -1486,6 +1488,7 @@ async def _failed_grading_source(
     assert source is not None
     source.status = RunStatus.SUCCEEDED
     source.finished_at = datetime.now(UTC)
+    source.litellm_key = "plaintext-platform-key-must-not-be-replayed"
     source_dir = tmp_path / f"grading-source-{suffix}"
     trial_name = f"widget__{suffix}"
     trial_dir = source_dir / trial_name
@@ -1603,6 +1606,7 @@ async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
     ]
     assert retry.harbor_job_config["n_attempts"] == 1
     assert retry.estimated_usd == 0.0
+    assert retry.litellm_key is None
     assert retry.credentials == []
     trial_read = await client.get(
         f"/trials/{trial_id}", headers=as_user("dev-contributor")
