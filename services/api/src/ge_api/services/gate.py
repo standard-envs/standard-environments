@@ -385,10 +385,8 @@ async def enqueue_gate_run_idempotent(
     the process that runs Harbor is the one that has to have Harbor's inputs on
     a filesystem it can see.
 
-    **The gate carries only its judge credential.** `nop` and `oracle` are
-    spendless Harbor agents, so attaching an agent credential to either gives
-    contributed code access it does not need. The optional check rung's agent
-    credential is retained separately on the gate run until that child exists.
+    **Gate jobs bind only the judge.** The quality credential remains on the
+    gate run until the check child exists.
 
     `env` matters more here than anywhere else. The oracle rung is the one
     that actually invokes the judge, so `REWARDKIT_JUDGE=codex` -- the selector
@@ -1071,9 +1069,8 @@ async def _enqueue_oracle_rung(
         environment=nop_job.environment,
         max_attempts=nop_job.max_attempts,
         rung=GateRung.ORACLE,
-        # The spendless agents receive no agent credential. The future check
-        # credential is carried on `ValidityGateRun`; only the explicit judge
-        # binding moves from the nop job to this oracle job.
+        # Spendless rungs bind only the judge. The quality credential remains
+        # on `ValidityGateRun` until the check child exists.
         credential_id=None,
         judge_credential_id=nop_job.credential_for(CredentialRole.JUDGE),
         # Carried too: a ladder whose oracle rung selects a different judge
