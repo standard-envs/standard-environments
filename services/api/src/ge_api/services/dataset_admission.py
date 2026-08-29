@@ -22,7 +22,7 @@ from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 NonNegative = Annotated[int, Field(ge=0)]
-_ABSOLUTE_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/[^/\s][^\s]*")
+_ABSOLUTE_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/+[^/\s][^\s]*")
 _ABSOLUTE_WINDOWS_PATH = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\{1,2}[^\\\s])"
 )

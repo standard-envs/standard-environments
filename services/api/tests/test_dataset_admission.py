@@ -370,3 +370,18 @@ def test_admission_report_keeps_stable_human_readable_detail() -> None:
     )
 
     assert b"expected 3 task identities; found 2" in report.report_bytes
+
+
+def test_admission_report_rejects_double_slash_absolute_detail() -> None:
+    with pytest.raises(ValueError, match="stable detail"):
+        build_admission_report(
+            decision="blocked",
+            receipt_path=None,
+            receipt_digest=None,
+            findings=(
+                AdmissionFinding(
+                    code="source:missing",
+                    detail="source missing at //server/share/source.jsonl",
+                ),
+            ),
+        )
