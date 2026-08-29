@@ -34,14 +34,17 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from harbor_fixtures import job_result, rung_trial
+from harbor_fixtures import job_result, rung_trial, trial_result
 
-from ge_api.db.tables import CostAttribution, JobSubmission, Trial
+from ge_api.db.tables import CostAttribution, DraftRevision, JobSubmission, Trial
+from ge_api.services.authored_runs import authored_revision_run_status
+from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import register_credential
 from ge_api.services.gate import bundle_path, digest_from_bundle_path
 from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
+    DraftRunSubject,
     JobSubmissionRefused,
     prepare_task_job,
     submit_task_job,
@@ -50,6 +53,7 @@ from ge_api.services.jobs import (
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.review import AuthoredRunStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -226,6 +230,71 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         ).scalars()
     )
     assert [t.agent_name for t in trials] == ["nop"]
+
+
+async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A draft ordinary run crosses the real queue/worker/ingest boundary."""
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        org="authoring",
+        name="worker-backed-revision",
+    )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    assert revision is not None
+    trial = trial_result(
+        task_name="authoring/worker-backed-revision",
+        _lock_task_digest=revision.harbor_digest,
+        agent_info={
+            "name": "codex",
+            "version": "1.0.0",
+            "model_info": {"name": "gpt-5.6-terra", "provider": "openai"},
+        },
+    )
+    data_dir = tmp_path / "draft-data"
+    runner = FakeRunner(job_result([trial]))
+    service = make_service(
+        session,
+        runner,
+        data_dir=data_dir,
+        storage=bundle_storage,
+    )
+    subject = DraftRunSubject(
+        task_id=None,
+        draft_id=draft.draft_id,
+        draft_revision_id=revision.revision_id,
+        archive_digest=revision.manifest_digest,
+        digest=revision.harbor_digest,
+        org=draft.org,
+    )
+    job = await submit_task_job(
+        session,
+        subject,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["codex"],
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.0,
+    )
+
+    await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    retained = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert job.status is RunStatus.SUCCEEDED
+    assert retained is not None
+    assert retained.task_id is None
+    assert retained.task_digest == revision.harbor_digest
+    assert retained.model_name == "gpt-5.6-terra"
+    assert (
+        await authored_revision_run_status(session, revision, CONTRIBUTOR.user_id)
+        is AuthoredRunStatus.COMPLETED
+    )
 
 
 async def test_materialising_twice_is_a_no_op(

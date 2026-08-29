@@ -17,6 +17,7 @@ from ge_api.db.tables.authoring import (
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
+    DraftRevisionRun,
     TaskDraft,
 )
 from ge_api.db.tables.canonical_datasets import (
@@ -164,6 +165,7 @@ __all__ = [
     "DatasetPipelineDefinition",
     "DatasetPipelineRun",
     "DraftRevision",
+    "DraftRevisionRun",
     "DraftRevisionGateResult",
     "DraftQualityCheckRun",
     "DiagnosticModelSet",

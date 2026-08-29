@@ -73,6 +73,7 @@ function forkSuccessPayload() {
     updated_at: "2026-08-22T12:00:00Z",
     state: "draft",
     submission_id: null,
+    author_run_status: "not_run",
   };
 }
 

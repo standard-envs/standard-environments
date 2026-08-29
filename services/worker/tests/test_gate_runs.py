@@ -56,6 +56,7 @@ from ge_api.db.tables import (
     GateHistory,
     GateHistoryRung,
     GateHistoryTrial,
+    Job,
     JobSubmission,
     Task,
     Trial,
@@ -74,6 +75,7 @@ from ge_api.services.gate import (
 )
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
+from ge_core.models.market import CredentialSource
 from ge_core.models.task import GateError, GateOutcome, GateRung
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
@@ -1916,6 +1918,32 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 await first_service.tick()
                 if await store.pending_count(setup, kinds=[GATE_KIND]) == 0:
                     break
+            author_job = JobSubmission(
+                kind="harbor_run",
+                task_id=task.task_id,
+                submitted_by=user_id,
+                status=RunStatus.SUCCEEDED,
+                harbor_job_config={},
+            )
+            setup.add(author_job)
+            await setup.flush()
+            setup.add(Job(job_id=author_job.job_id, harbor_payload={}))
+            setup.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=author_job.job_id,
+                    trial_name="author-smoke",
+                    task_id=task.task_id,
+                    task_name=f"{task.org}/{task.name}",
+                    task_digest=task.digest,
+                    agent_name="codex",
+                    model_name="openai/gpt-5.6-terra",
+                    submitted_by=user_id,
+                    credential_source=CredentialSource.UNKNOWN,
+                    finished_at=datetime.now(UTC),
+                    harbor_payload={},
+                )
+            )
             await setup.commit()
 
         async with factory() as prepare_regate:

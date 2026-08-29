@@ -39,6 +39,16 @@ class ReviewState(StrEnum):
         return self in (ReviewState.ACCEPTED, ReviewState.REJECTED)
 
 
+class AuthoredRunStatus(StrEnum):
+    """Whether the author exercised one exact revision before review."""
+
+    NOT_APPLICABLE = "not_applicable"
+    NOT_RUN = "not_run"
+    RUNNING = "running"
+    FAILED = "failed"
+    COMPLETED = "completed"
+
+
 #: Legal transitions. Kept as data next to the enum so a state machine change is
 #: one edit, and so an invalid transition is a caught error rather than a row
 #: that quietly ends up somewhere impossible.

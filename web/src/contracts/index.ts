@@ -266,6 +266,12 @@ export type TaskState =
  * fix/benchmarks-hierarchy).
  */
 export type TaskProvenance = "contributed" | "benchmark_reference";
+export type AuthorRunStatus =
+  | "not_applicable"
+  | "not_run"
+  | "running"
+  | "failed"
+  | "completed";
 
 /**
  * One fact about the validity gate (SPEC §3.4 — nop 0.0 / oracle 1.0, plus
@@ -367,6 +373,8 @@ export interface Task {
   readonly gateOutcome?: string | null;
   /** The server's `passed`, the same generated column Submit is gated on. */
   readonly gatePassed?: boolean;
+  /** Exact authored revision run state; original benchmark references are exempt. */
+  readonly authorRunStatus?: AuthorRunStatus | null;
   readonly provenance: TaskProvenance;
 }
 

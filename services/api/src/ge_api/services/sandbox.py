@@ -12,13 +12,12 @@ import re
 import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.catalog import EnvironmentImage
-from ge_api.db.tables.tasks import Task
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
@@ -32,6 +31,14 @@ from ge_core.ports.storage import ObjectStorage
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 #: Starts the dataset image publish workflow for a task org; returns its id.
 ImagePublishStarter = Callable[[str], Awaitable[str | None]]
+
+
+class StoredRunSubject(Protocol):
+    @property
+    def archive_digest(self) -> str | None: ...
+
+    @property
+    def org(self) -> str: ...
 
 
 _FROM = re.compile(
@@ -112,7 +119,7 @@ async def resolve_sandbox(
     *,
     settings: Settings,
     storage: ObjectStorage,
-    task: Task,
+    task: StoredRunSubject,
     bundle_root: Path,
     session: AsyncSession | None = None,
     image_publisher: ImagePublishStarter | None = None,

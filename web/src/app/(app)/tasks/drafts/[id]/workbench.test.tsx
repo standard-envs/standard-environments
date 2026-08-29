@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as api from "@/data/client";
+
 import { DraftWorkbench } from "./workbench";
 
 const DRAFT_ID = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
@@ -23,6 +25,9 @@ function workspaceResponse(
   isFork = true,
   appSlugs = ["clock"],
   schemaDigest = `sha256:${"9".repeat(64)}`,
+  authorRunStatus = "not_run",
+  validityGate: unknown = null,
+  state = "draft",
 ): Response {
   return new Response(
     JSON.stringify({
@@ -40,8 +45,9 @@ function workspaceResponse(
         },
         contributor_id: "dev-contributor",
         updated_at: "2026-08-22T12:00:00Z",
-        state: "draft",
+        state,
         submission_id: null,
+        author_run_status: authorRunStatus,
       },
       parent_task_id: isFork
         ? "138920ac-ccea-4887-b7f7-d8e53cd0d2f3"
@@ -76,7 +82,7 @@ function workspaceResponse(
       active_job_id: null,
       active_job_status: null,
       active_live_trial_ids: [],
-      validity_gate: null,
+      validity_gate: validityGate,
       config: {
         schema_version: "1.4",
         task: { name: "acme/my-private-fork", version: "1.0.0" },
@@ -104,6 +110,153 @@ afterEach(() => {
 });
 
 describe("DraftWorkbench", () => {
+  it("treats a cloned draft as authored and blocks submission until its exact revision runs", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(
+      await screen.findByText("authored revision: not run"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("agent")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit" })).toHaveAttribute(
+      "title",
+      "Run this exact authored revision before submitting",
+    );
+  });
+
+  it("keeps submission blocked after an authored run until the validity gate passes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        workspaceResponse(
+          "Edit this exact fork instruction.",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          "completed",
+        ),
+      ),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(
+      await screen.findByText("authored revision: run completed"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit" })).toHaveAttribute(
+      "title",
+      "Validity gate must pass first",
+    );
+  });
+
+  it("refetches the authored lifecycle when an exact-revision run becomes active", async () => {
+    const pendingJob: api.PlatformJob = {
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-29T12:00:00Z",
+      kind: "harbor_run",
+      status: "pending",
+      environment: "docker",
+      cancelRequestedAt: null,
+      estimatedUsd: 1,
+      trialIds: [],
+      liveTrialIds: [],
+    };
+    let revealActive: (job: api.PlatformJob) => void = () => undefined;
+    vi.spyOn(api, "fetchActiveJob").mockImplementation(
+      () => new Promise((resolve) => { revealActive = resolve; }),
+    );
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    let workspaceReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
+        workspaceReads += 1;
+        return workspaceResponse(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          workspaceReads === 1 ? "not_run" : "running",
+        );
+      }
+      return workspaceResponse();
+    }));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    expect(await screen.findByText("authored revision: not run")).toBeInTheDocument();
+
+    revealActive(pendingJob);
+
+    expect(
+      await screen.findByText("authored revision: run in progress"),
+    ).toBeInTheDocument();
+    expect(workspaceReads).toBeGreaterThanOrEqual(2);
+  });
+
+  it("refetches a successful submission and disables repeat submission", async () => {
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    const passingGate = {
+      nop_reward: 0,
+      oracle_reward: 1,
+      nop_exceptions: 0,
+      oracle_exceptions: 0,
+      gate_error: null,
+      canary_present: true,
+      schema_valid: true,
+      quality_check_passed: true,
+      checked_at: "2026-08-29T12:00:00Z",
+      passed: true,
+      outcome: "passing",
+    };
+    let submitted = false;
+    let workspaceReads = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/review/submissions") && init?.method === "POST") {
+        submitted = true;
+        return new Response("{}", {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
+        workspaceReads += 1;
+        return workspaceResponse(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          "completed",
+          passingGate,
+          submitted ? "submitted" : "draft",
+        );
+      }
+      return workspaceResponse();
+    });
+    vi.stubGlobal("fetch", fetch);
+    const user = (await import("@testing-library/user-event")).default.setup();
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    const submit = await screen.findByRole("button", { name: "Submit" });
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+
+    expect(await screen.findByRole("button", { name: "Submit" })).toHaveAttribute(
+      "title",
+      "This revision has already been submitted",
+    );
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(workspaceReads).toBeGreaterThanOrEqual(2);
+  });
+
   it("blocks preview and compile when the rendered schema differs from the draft", async () => {
     const currentDigest = `sha256:${"8".repeat(64)}`;
     const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {

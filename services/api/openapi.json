@@ -608,6 +608,18 @@
         "title": "AuthenticationErrorRead",
         "type": "object"
       },
+      "AuthoredRunStatus": {
+        "description": "Whether the author exercised one exact revision before review.",
+        "enum": [
+          "not_applicable",
+          "not_run",
+          "running",
+          "failed",
+          "completed"
+        ],
+        "title": "AuthoredRunStatus",
+        "type": "string"
+      },
       "AuthoringCompileRead": {
         "properties": {
           "changed": {
@@ -827,6 +839,9 @@
       },
       "AuthoringDraftDetailRead": {
         "properties": {
+          "author_run_status": {
+            "$ref": "#/components/schemas/AuthoredRunStatus"
+          },
           "base_task_id": {
             "anyOf": [
               {
@@ -899,7 +914,8 @@
           "current",
           "contributor_id",
           "updated_at",
-          "state"
+          "state",
+          "author_run_status"
         ],
         "title": "AuthoringDraftDetailRead",
         "type": "object"
@@ -5003,6 +5019,18 @@
             ],
             "title": "Cancel Requested At"
           },
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
+          },
           "env": {
             "$ref": "#/components/schemas/JobEnvSelectors"
           },
@@ -5272,6 +5300,18 @@
             ],
             "title": "Credential Id"
           },
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
           "env": {
             "$ref": "#/components/schemas/JobEnvSelectors"
           },
@@ -5286,6 +5326,18 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision Id"
           },
           "judge_credential_id": {
             "anyOf": [
@@ -5345,14 +5397,18 @@
             "title": "Targets"
           },
           "task_id": {
-            "format": "uuid",
-            "title": "Task Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           }
         },
-        "required": [
-          "task_id"
-        ],
         "title": "JobSubmitRequest",
         "type": "object"
       },
@@ -7483,6 +7539,16 @@
             ],
             "title": "Archive Digest"
           },
+          "author_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoredRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bundle_url": {
             "anyOf": [
               {
@@ -7922,6 +7988,16 @@
               }
             ],
             "title": "Archive Digest"
+          },
+          "author_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoredRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "category": {
             "anyOf": [
@@ -13236,11 +13312,35 @@
           {
             "in": "query",
             "name": "task_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Task Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Revision Id"
             }
           },
           {

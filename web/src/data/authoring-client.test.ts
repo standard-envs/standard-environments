@@ -59,6 +59,7 @@ function draftWorkspaceWire(overrides: Record<string, unknown> = {}) {
       updated_at: "2026-08-22T12:00:00Z",
       state: "draft",
       submission_id: null,
+      author_run_status: "not_run",
       secret_token: "nested-secret",
     },
     parent_task_id: TASK_ID,
@@ -145,6 +146,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
           app_slugs: [],
           created_at: "2026-08-28T23:34:32Z",
           validity_gate: null,
+          author_run_status: "not_applicable",
         },
         validity_gate: null,
         instruction: "Write a SOAP note.",
@@ -157,6 +159,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
   const workspace = await loadTaskPreviewWorkspace(TASK_ID, "dev-contributor");
 
   expect(workspace.task.domain).toBeNull();
+  expect(workspace.task.authorRunStatus).toBe("not_applicable");
 });
 
 it("shares only the narrow authoring document contract", () => {
@@ -182,6 +185,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
 
   expect(Object.keys(workspace).sort()).toEqual([
     "apps",
+    "authorRunStatus",
     "baseImageId",
     "config",
     "contributorId",
@@ -192,6 +196,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "draftId",
     "forkedFromDigest",
     "gate",
+    "gatePassed",
     "kind",
     "name",
     "org",

@@ -45,6 +45,7 @@ from ge_api.authoring_schemas import (
 from ge_api.db.tables import (
     CatalogApp,
     CatalogAppCredential,
+    DraftRevision,
     EnvironmentImage,
     EnvironmentImageContractCheck,
     ImageBuildSpec,
@@ -67,6 +68,10 @@ from ge_api.services.app_selection import (
     AppSelectionItem,
     plan_app_selection,
     restore_app_selection_base,
+)
+from ge_api.services.authored_runs import (
+    authored_revision_run_status,
+    authored_task_run_status,
 )
 from ge_api.services.authoring import (
     AuthoringActionRefused,
@@ -200,12 +205,18 @@ async def _draft_detail_response(
             Submission.draft_revision_id == draft.current_revision_id
         )
     )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    if revision is None:
+        raise RuntimeError(f"draft {draft.draft_id} has no current revision")
     return AuthoringDraftDetailRead(
         **_draft_response(draft).model_dump(),
         contributor_id=draft.contributor_id,
         updated_at=draft.updated_at,
         state=submission.state if submission is not None else ReviewState.DRAFT,
         submission_id=(submission.submission_id if submission is not None else None),
+        author_run_status=await authored_revision_run_status(
+            session, revision, draft.contributor_id
+        ),
     )
 
 
@@ -269,8 +280,12 @@ async def read_task_workspace(
         principal,
         task_id,
     )
+    task_read = TaskRead.model_validate(workspace.task)
+    task_read.author_run_status = await authored_task_run_status(
+        session, workspace.task
+    )
     return TaskWorkspaceRead(
-        task=TaskRead.model_validate(workspace.task),
+        task=task_read,
         validity_gate=await read_task_validity_gate(session, task_id),
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,

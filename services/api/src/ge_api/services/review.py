@@ -44,6 +44,10 @@ from ge_api.db.tables import (
     TaskDraft,
     ValidityGateResult,
 )
+from ge_api.services.authored_runs import (
+    authored_revision_run_status,
+    authored_task_run_status,
+)
 from ge_api.services.bundles import (
     BundleError,
     harbor_content_digest,
@@ -58,6 +62,7 @@ from ge_api.services.submission_eligibility import (
 )
 from ge_core.models.review import (
     ALLOWED_TRANSITIONS,
+    AuthoredRunStatus,
     ReviewDecision,
     ReviewState,
     SubmissionTarget,
@@ -98,6 +103,10 @@ class IllegalTransition(ValueError):
 
 class ReviewForbidden(PermissionError):
     """The caller may not act on this submission."""
+
+
+class AuthoredRunRequired(RuntimeError):
+    """The contributor has not completed an ordinary run of this exact version."""
 
 
 async def transition(
@@ -181,6 +190,15 @@ async def open_submission(
     gate = await session.get(ValidityGateResult, task_id)
     if gate is None or not gate.passed:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    run_status = await authored_task_run_status(session, task)
+    if run_status not in {
+        AuthoredRunStatus.COMPLETED,
+        AuthoredRunStatus.NOT_APPLICABLE,
+    }:
+        raise AuthoredRunRequired(
+            "run this authored task successfully before submitting "
+            f"({run_status.value})"
+        )
 
     submission_subject = Submission.task_id == task_id
     if task.source_draft_revision_id is not None:
@@ -298,6 +316,14 @@ async def _open_draft_submission(
         )
     ):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    run_status = await authored_revision_run_status(
+        session, revision, draft.contributor_id
+    )
+    if run_status is not AuthoredRunStatus.COMPLETED:
+        raise AuthoredRunRequired(
+            "run this authored task revision successfully before submitting "
+            f"({run_status.value})"
+        )
     if await session.scalar(
         sa.select(Submission.submission_id).where(
             Submission.draft_revision_id == revision.revision_id

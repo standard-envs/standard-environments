@@ -64,6 +64,7 @@ weight = 2.0
     ingested.task.visibility = TaskVisibility.PRIVATE
     await session.flush()
     expected_task = TaskRead.model_validate(ingested.task).model_dump(mode="json")
+    expected_task["author_run_status"] = "not_run"
     expected_gate = ValidityGateRead.model_validate(ingested.gate).model_dump(
         mode="json"
     )

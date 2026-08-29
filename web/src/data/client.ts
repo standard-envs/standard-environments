@@ -45,6 +45,7 @@ export type PlatformJobStatus =
 
 export interface PlatformJob {
   readonly id: string;
+  readonly draftRevisionId?: string;
   readonly submittedAt: string;
   readonly kind: string;
   readonly status: PlatformJobStatus;
@@ -57,8 +58,18 @@ export interface PlatformJob {
   readonly lastError?: string;
 }
 
-export interface StartRunInput {
-  readonly taskId: string;
+export type RunSubject =
+  | { readonly taskId: string }
+  | {
+      readonly draftId: string;
+      readonly expectedRevisionId: string;
+    };
+
+export type ActiveRunSubject =
+  | string
+  | { readonly draftRevisionId: string };
+
+export type StartRunInput = RunSubject & {
   /** Legacy single-agent path. */
   readonly agent?: string;
   readonly model?: string;
@@ -77,7 +88,7 @@ export interface StartRunInput {
   /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
   readonly devUserId: string;
-}
+};
 
 export type SandboxProvider = "docker" | "gcpbatch";
 
@@ -102,6 +113,7 @@ const jobWireSchema = z.object({
   trial_ids: z.array(z.string().uuid()).default([]),
   live_trial_ids: z.array(z.string().min(1)).default([]),
   last_error: z.string().nullable().optional(),
+  draft_revision_id: z.string().uuid().nullable().optional(),
 });
 
 const taskIdentityWireSchema = z.object({ task_id: z.string().uuid() });
@@ -389,6 +401,9 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
   const wire = jobWireSchema.parse(payload);
   return {
     id: wire.job_id,
+    ...(wire.draft_revision_id
+      ? { draftRevisionId: wire.draft_revision_id }
+      : {}),
     submittedAt: wire.submitted_at,
     kind: wire.kind,
     status: wire.status,
@@ -438,7 +453,15 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
   if (!hasTargets && !input.agent) {
     throw new Error("A legacy run requires one agent.");
   }
-  const taskId = await resolveLaunchTaskId(input.taskId, input.devUserId);
+  const subject =
+    "taskId" in input
+      ? {
+          task_id: await resolveLaunchTaskId(input.taskId, input.devUserId),
+        }
+      : {
+          draft_id: input.draftId,
+          expected_revision_id: input.expectedRevisionId,
+        };
   return jobRequest("/jobs", {
     method: "POST",
     headers: {
@@ -446,7 +469,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       "X-Dev-User": input.devUserId,
     },
     body: JSON.stringify({
-      task_id: taskId,
+      ...subject,
       ...(hasTargets
         ? {
             targets: input.targets?.map((target) => ({
@@ -480,12 +503,16 @@ export function fetchJob(jobId: string, devUserId: string): Promise<PlatformJob>
 
 /** Resolve the server-owned active job pointer for exactly one user/task scope. */
 export async function fetchActiveJob(
-  taskId: string,
+  subject: ActiveRunSubject,
   devUserId: string,
   signal?: AbortSignal,
 ): Promise<PlatformJob | null> {
+  const query =
+    typeof subject === "string"
+      ? `task_id=${encodeURIComponent(subject)}`
+      : `draft_revision_id=${encodeURIComponent(subject.draftRevisionId)}`;
   const response = await fetch(
-    `${API_BASE_URL}/jobs/active?task_id=${encodeURIComponent(taskId)}`,
+    `${API_BASE_URL}/jobs/active?${query}`,
     {
       method: "GET",
       headers: { "X-Dev-User": devUserId },

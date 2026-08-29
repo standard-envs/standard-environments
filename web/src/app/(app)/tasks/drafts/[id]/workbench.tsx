@@ -2,25 +2,47 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import type {
+  AuthorRunStatus,
+  Credential,
+  RunTargetSelection,
+} from "@/contracts";
+import type { JudgeSourceCatalog, SandboxProvider } from "@/data/client";
 import {
   AuthoringRequestError,
   loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
   replaceDraftAppSelection,
+  submitDraftForReview,
   writeDraftInstruction,
 } from "@/data/authoring-client";
-import { queryKeys } from "@/data/hooks";
+import {
+  queryKeys,
+  useAgentRoster,
+  useJudgeCatalog,
+  usePlatformRun,
+  useVault,
+} from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
 
 import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
+import {
+  resolveRunTargetRefusal,
+  resolveRunTargets,
+} from "../../[id]/workbench";
+import { EmptyRun } from "../../[id]/workbench";
+import {
+  selectPreferredCredential,
+  startConfiguredRun,
+} from "@/data/run-setup";
 
 const draftInstructionLayout: LayoutConfig = {
   id: "draft.instruction",
@@ -146,6 +168,7 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
         <span className="font-mono text-[11px] text-faint">
           revision {draft.revisionId.slice(0, 13)}…
         </span>
+        <AuthorRunChip status={draft.authorRunStatus} />
       </header>
       <main className="min-h-0 overflow-y-auto">
         {writeInstruction.error ? (
@@ -204,11 +227,217 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
               : `App selection failed: ${selectApps.error.message}`}
           </p>
         ) : null}
+        <DraftRunControls workspace={draft} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
         <span>{draft.gate.filter((check) => check.status !== "pass").length} checks pending</span>
       </footer>
     </div>
+  );
+}
+
+function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
+  const label: Record<AuthorRunStatus, string> = {
+    not_applicable: "run not required",
+    not_run: "not run",
+    running: "run in progress",
+    failed: "run failed",
+    completed: "run completed",
+  };
+  return <Chip>authored revision: {label[status]}</Chip>;
+}
+
+function DraftRunControls({
+  workspace,
+}: {
+  workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
+}) {
+  const { identity, capabilities } = useIdentity();
+  const queryClient = useQueryClient();
+  const refreshedJobState = useRef<string | null>(null);
+  const [chosenTargets, setChosenTargets] = useState<
+    readonly RunTargetSelection[] | null
+  >(null);
+  const [sandboxProvider, setSandboxProvider] =
+    useState<SandboxProvider>("docker");
+  const [judgeBackend, setJudgeBackend] = useState("");
+  const [judgeModel, setJudgeModel] = useState("");
+  const [judgeEffort, setJudgeEffort] = useState("");
+  const [judgeCredentialId, setJudgeCredentialId] = useState("");
+  const run = usePlatformRun(
+    { draftId: workspace.draftId, revisionId: workspace.revisionId },
+    identity.userId,
+  );
+  const agents = useAgentRoster(identity.userId);
+  const vault = useVault(identity.userId);
+  const judgeCatalog = useJudgeCatalog(identity.userId);
+  const roster = useMemo(() => agents.data ?? [], [agents.data]);
+  const judgeSources = useMemo(
+    () => judgeCatalog.data ?? [],
+    [judgeCatalog.data],
+  );
+  const selectedTargets = useMemo(
+    () => resolveRunTargets(roster, chosenTargets),
+    [chosenTargets, roster],
+  );
+  const targetRefusal = useMemo(
+    () => resolveRunTargetRefusal(roster, chosenTargets),
+    [chosenTargets, roster],
+  );
+  const providerByJudge = useMemo(
+    () =>
+      new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
+    [judgeSources],
+  );
+  const submit = useMutation({
+    mutationFn: () => submitDraftForReview(workspace, identity.userId),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
+      }),
+  });
+  const pickJudgeBackend = useCallback(
+    (backend: string) => {
+      setJudgeBackend(backend);
+      setJudgeModel("");
+      setJudgeEffort("");
+      const matches = (vault.resources.credentials ?? []).filter(
+        (credential) =>
+          !credential.revokedAt &&
+          credential.provider === providerByJudge.get(backend),
+      );
+      setJudgeCredentialId(selectPreferredCredential(matches)?.id ?? "");
+    },
+    [providerByJudge, vault.resources.credentials],
+  );
+  const start = useCallback(() => {
+    const request = startConfiguredRun({
+      roster,
+      selectedTargets,
+      judgeSources,
+      judgeBackend,
+      judgeModel,
+      judgeEffort,
+      judgeCredentialId,
+      sandboxProvider,
+      start: run.start,
+    });
+    void request?.catch(() => undefined);
+  }, [
+    judgeBackend,
+    judgeCredentialId,
+    judgeEffort,
+    judgeModel,
+    judgeSources,
+    roster,
+    run,
+    sandboxProvider,
+    selectedTargets,
+  ]);
+  const active = run.job?.status === "pending" || run.job?.status === "running";
+  useEffect(() => {
+    const job = run.job;
+    if (!job) {
+      return;
+    }
+    const observed = `${job.id}:${job.status}`;
+    if (refreshedJobState.current === observed) return;
+    refreshedJobState.current = observed;
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
+    });
+  }, [identity.userId, queryClient, run.job, workspace.draftId]);
+  const canSubmit =
+    capabilities.canWrite &&
+    workspace.state === "draft" &&
+    workspace.authorRunStatus === "completed" &&
+    workspace.gatePassed;
+
+  return (
+    <section className="border-t border-border">
+      <div className="flex items-center gap-2 px-3 pt-3">
+        <span className="section-label">Run authored revision</span>
+        <div className="flex-1" />
+        {active ? (
+          <Button
+            variant="danger"
+            disabled={run.isCancelling}
+            onClick={() => void run.cancel().catch(() => undefined)}
+          >
+            {run.isCancelling ? "Cancelling…" : "Cancel"}
+          </Button>
+        ) : null}
+        <Button
+          variant="primary"
+          disabled={!canSubmit || submit.isPending}
+          title={
+            workspace.state !== "draft"
+              ? "This revision has already been submitted"
+              : workspace.authorRunStatus !== "completed"
+              ? "Run this exact authored revision before submitting"
+              : canSubmit
+                ? "Submit this revision for review"
+                : "Validity gate must pass first"
+          }
+          onClick={() => void submit.mutateAsync().catch(() => undefined)}
+        >
+          {submit.isPending ? "Submitting…" : "Submit"}
+        </Button>
+      </div>
+      {submit.error ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          Submission failed: {submit.error.message}
+        </p>
+      ) : null}
+      <EmptyRun
+        agents={roster}
+        target={chosenTargets?.[0] ?? null}
+        onPickAgent={(name) => {
+          const agent = roster.find((candidate) => candidate.name === name);
+          if (!agent) return setChosenTargets([]);
+          setChosenTargets([
+            {
+              harness: agent.name,
+              providerModelId: undefined,
+              credentialId: agent.satisfyingCredentialId ?? undefined,
+              credentialSource: agent.satisfyingCredentialSource ?? undefined,
+            },
+          ]);
+        }}
+        onPickModel={(providerModelId) =>
+          setChosenTargets((current) =>
+            (current ?? selectedTargets).map((target, index) =>
+              index === 0 ? { ...target, providerModelId } : target,
+            ),
+          )
+        }
+        sandboxProvider={sandboxProvider}
+        onPickSandbox={setSandboxProvider}
+        judgeCredentialId={judgeCredentialId}
+        onPickJudgeCredential={setJudgeCredentialId}
+        judgeBackend={judgeBackend}
+        onPickJudgeBackend={pickJudgeBackend}
+        judgeModel={judgeModel}
+        onPickJudgeModel={(model) => {
+          setJudgeModel(model);
+          setJudgeEffort("");
+        }}
+        judgeEffort={judgeEffort}
+        onPickJudgeEffort={setJudgeEffort}
+        judgeChoices={(vault.resources.credentials ?? []) as readonly Credential[]}
+        judgeSources={judgeSources as readonly JudgeSourceCatalog[]}
+        onRun={start}
+        disabled={
+          selectedTargets.length === 0 ||
+          active ||
+          run.isStarting ||
+          !run.canStart
+        }
+        status={run.job?.status}
+        jobError={run.job?.lastError ?? null}
+        unavailableReason={targetRefusal ?? run.unavailableReason}
+      />
+    </section>
   );
 }

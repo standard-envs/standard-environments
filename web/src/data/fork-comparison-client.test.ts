@@ -81,6 +81,7 @@ function draftWorkspace(overrides: Record<string, unknown> = {}) {
       updated_at: "2026-08-21T12:00:00Z",
       state: "draft",
       submission_id: null,
+      author_run_status: "not_run",
     },
     parent_task_id: PARENT_ID,
     revision_id: REVISION_ID,

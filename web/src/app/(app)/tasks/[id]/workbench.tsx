@@ -10,9 +10,11 @@
  */
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { submitTaskForReview } from "@/data/authoring-client";
 import type { JudgeSourceCatalog, SandboxProvider } from "@/data/client";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -24,6 +26,7 @@ import type {
   RunTargetSelection,
 } from "@/contracts";
 import {
+  queryKeys,
   useAgentRoster,
   useJudgeCatalog,
   usePlatformRun,
@@ -31,12 +34,18 @@ import {
   useWorkspace,
 } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
+import {
+  selectPreferredCredential,
+  startConfiguredRun,
+} from "@/data/run-setup";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 
 export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const refreshedJobState = useRef<string | null>(null);
   const { capabilities, identity } = useIdentity();
   const [chosenTargets, setChosenTargets] = useState<
     readonly RunTargetSelection[] | null
@@ -126,6 +135,8 @@ export function Workbench({ taskId }: { taskId: string }) {
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
   const selectedTargets = useMemo(
     () => resolveRunTargets(roster, chosenTargets),
@@ -135,63 +146,22 @@ export function Workbench({ taskId }: { taskId: string }) {
     () => resolveRunTargetRefusal(roster, chosenTargets),
     [chosenTargets, roster],
   );
-  const selectedCredentialId = selectedTargets[0]?.credentialId;
-
   const task = resources.task;
   const startPlatformRun = run.start;
   const startRun = useCallback(() => {
-    const first = selectedTargets[0];
-    if (!first) return;
-    const firstAgent = roster.find((agent) => agent.name === first.harness);
-    /* The targets path is the openrouter ROUTE machinery; a CLI harness with
-       a live catalog is not routed — models-present was the wrong
-       discriminator and refused every CLI run (Devin, PR 103). */
-    const routed = Boolean(
-      firstAgent?.credentialProvider === "openrouter" &&
-        firstAgent.modelCatalog.models,
-    );
-    const cliModelName = firstAgent?.modelCatalog.models?.find(
-      (model) => model.providerModelId === first.providerModelId,
-    )?.harborModelName;
     setConfiguring(false);
-    const judge = judgeCredentialId || undefined;
-    /* Tiered agy slugs REQUIRE their measured effort; efforts[0] is safe
-       only while slugs are single-effort (multi-effort → 138.A). */
-    const agyEffort =
-      judgeBackend === "agy"
-        ? judgeSources
-            .find((source) => source.id === "agy")
-            ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
-        : undefined;
-    /* A provider judge is one selector: openrouter/<model> routes through
-       rewardkit's LLMJudge, so the route IS the model and REWARDKIT_MODEL
-       never accompanies it. Without a model picked there is no judge to
-       name -- the run goes out unjudged rather than half-specified. */
-    const judgeEnv = judgeEnvironment(
+    const request = startConfiguredRun({
+      roster,
+      selectedTargets,
+      judgeSources,
       judgeBackend,
       judgeModel,
-      agyEffort,
-      codexEffort,
-    );
-    const request = routed
-      ? startPlatformRun(
-          selectedTargets,
-          undefined,
-          selectedCredentialId,
-          judge,
-          judgeEnv,
-          sandboxProvider,
-        )
-      : startPlatformRun(
-          first.harness,
-          // Submit validates harbor-shaped names; a CLI pick is a bare slug.
-          cliModelName ?? first.providerModelId,
-          selectedCredentialId,
-          judge,
-          judgeEnv,
-          sandboxProvider,
-        );
-    void request.catch(() => undefined);
+      judgeEffort: codexEffort,
+      judgeCredentialId,
+      sandboxProvider,
+      start: startPlatformRun,
+    });
+    void request?.catch(() => undefined);
   }, [
     sandboxProvider,
     judgeBackend,
@@ -200,12 +170,23 @@ export function Workbench({ taskId }: { taskId: string }) {
     judgeModel,
     judgeSources,
     roster,
-    selectedCredentialId,
     selectedTargets,
     startPlatformRun,
   ]);
 
   const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
+  useEffect(() => {
+    const job = run.job;
+    if (!job) {
+      return;
+    }
+    const observed = `${job.id}:${job.status}`;
+    if (refreshedJobState.current === observed) return;
+    refreshedJobState.current = observed;
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+    });
+  }, [identity.userId, queryClient, run.job, taskId]);
 
   /* The server's `passed`, not a client-side recount of the chips. The
      database defines that column (all five checks, canary and schema
@@ -213,6 +194,10 @@ export function Workbench({ taskId }: { taskId: string }) {
      ticket 135 kept the derived verdict on the wire precisely so the UI
      would not have to invent a second one. */
   const gatePassed = task?.gatePassed ?? false;
+  const authorRunComplete =
+    task?.authorRunStatus === "completed" ||
+    task?.authorRunStatus === "not_applicable";
+  const taskIsSubmittable = task?.state === "draft";
 
   /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
      free rung. It is offered while any rung has never run (principal,
@@ -243,6 +228,9 @@ export function Workbench({ taskId }: { taskId: string }) {
         <StateChip state={task.state} provenance={task.provenance} />
 
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
+        {task.authorRunStatus ? (
+          <Chip>authored run: {task.authorRunStatus.replaceAll("_", " ")}</Chip>
+        ) : null}
         <div className="flex-1" />
         {/* Run configuration lives in the Set-up-a-run panel (principal,
             2026-08-26) -- the header shows a compact summary of the picks. */}
@@ -287,16 +275,42 @@ export function Workbench({ taskId }: { taskId: string }) {
         ) : null}
         <Button
           variant="primary"
-          disabled={!gatePassed || !capabilities.canWrite}
+          disabled={
+            !taskIsSubmittable ||
+            !gatePassed ||
+            !authorRunComplete ||
+            !capabilities.canWrite ||
+            submitting
+          }
           title={
             !capabilities.canWrite
               ? "Read-only identity"
-              : gatePassed
+              : !taskIsSubmittable
+                ? "This task has already been submitted"
+              : !authorRunComplete
+                ? "Run this exact authored task before submitting"
+                : gatePassed
                 ? "Ready to submit"
                 : "Validity gate must pass first"
           }
+          onClick={() => {
+            setSubmitting(true);
+            setSubmissionError(null);
+            void submitTaskForReview(task.id, identity.userId)
+              .then(() =>
+                queryClient.invalidateQueries({
+                  queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+                }),
+              )
+              .catch((cause: unknown) => {
+                setSubmissionError(
+                  cause instanceof Error ? cause.message : "Submission failed",
+                );
+              })
+              .finally(() => setSubmitting(false));
+          }}
         >
-          Submit
+          {submitting ? "Submitting…" : "Submit"}
         </Button>
       </div>
 
@@ -410,6 +424,11 @@ export function Workbench({ taskId }: { taskId: string }) {
         onRunGate={runGate}
         runError={run.error?.message ?? null}
       />
+      {submissionError ? (
+        <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
+          Submission failed: {submissionError}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -430,34 +449,7 @@ export function RunDataPending({ missing }: { missing: readonly string[] }) {
   );
 }
 
-export function selectPreferredCredential(
-  candidates: readonly Credential[],
-): Credential | undefined {
-  const defaults = candidates.filter((credential) => credential.isDefault);
-  if (defaults.length === 1) return defaults[0];
-  if (defaults.length === 0 && candidates.length === 1) return candidates[0];
-  return undefined;
-}
-
-export function judgeEnvironment(
-  backend: string,
-  model: string,
-  agyEffort?: string,
-  codexEffort?: string,
-): Record<string, string> | undefined {
-  if (!backend) return undefined;
-  if (backend === "openrouter") {
-    return model ? { REWARDKIT_JUDGE: `openrouter/${model}` } : undefined;
-  }
-  return {
-    REWARDKIT_JUDGE: backend,
-    ...(model ? { REWARDKIT_MODEL: model } : {}),
-    ...(model && agyEffort ? { AGY_MODEL_EFFORT: agyEffort } : {}),
-    ...(backend === "codex" && model && codexEffort
-      ? { CODEX_MODEL_EFFORT: codexEffort }
-      : {}),
-  };
-}
+export { judgeEnvironment, selectPreferredCredential } from "@/data/run-setup";
 
 /* Gate probes, not user harnesses: nop and oracle run through the gate
    button (ticket 135) — offering them here made "oracle" the silent default

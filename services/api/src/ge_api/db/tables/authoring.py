@@ -132,6 +132,30 @@ class DraftRevision(Base):
     created_at: Mapped[datetime] = created_at()
 
 
+class DraftRevisionRun(Base):
+    """One ordinary Harbor job bound to the exact draft bytes it exercises."""
+
+    __tablename__ = "draft_revision_runs"
+    __table_args__ = (
+        digest_check("digest"),
+        sa.ForeignKeyConstraint(
+            ("revision_id", "digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_draft_revision_runs_revision_digest",
+            ondelete="RESTRICT",
+        ),
+        sa.Index("ix_draft_revision_runs_revision_id", "revision_id"),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    revision_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
 class DraftRevisionGateResult(Base):
     """Mutable gate projection for one exact immutable draft revision."""
 
