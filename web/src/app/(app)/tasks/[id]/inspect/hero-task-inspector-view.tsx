@@ -358,15 +358,16 @@ function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
 }
 
 function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
+  const analysisModel = run.model ?? "runtime default";
   return (
     <div className={styles.runActions}>
-      {run.canAnalyze && run.model ? (
+      {run.canAnalyze ? (
         <TrialAnalysisControl
           trialId={run.trialId}
           devUserId={devUserId}
           agent={run.agent}
-          model={run.model}
-          title={`Requires a configured credential compatible with ${run.agent} and ${run.model}`}
+          model={analysisModel}
+          title={`Requires a configured credential compatible with ${run.agent} and ${analysisModel}`}
         />
       ) : null}
       <Link href={run.href} aria-label={`Open ${run.agent} run`}>

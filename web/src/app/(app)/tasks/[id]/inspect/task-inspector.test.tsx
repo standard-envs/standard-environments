@@ -584,6 +584,42 @@ describe("TaskInspector", () => {
     );
   });
 
+  it("offers Harbor analysis with the runtime default when no model was retained", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            agent: "codex",
+            model: null,
+            reward: 1,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: 14_000,
+            costUsd: null,
+            exceptionType: null,
+            startedAt: "2026-08-22T12:00:00Z",
+            finishedAt: "2026-08-22T12:00:14Z",
+            source: "api",
+            canAnalyze: true,
+            href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+
+    expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute(
+      "title",
+      "Requires a configured credential compatible with codex and runtime default",
+    );
+  });
+
   it("reports a load failure as an alert", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockRejectedValue(
       new Error("no task 138920ac"),
