@@ -975,3 +975,33 @@ def test_an_older_phase_record_schema_ignores_newer_fields() -> None:
         {"job_name": "projects/p/locations/r/jobs/x", "future_phase_field": 1}
     )
     assert record.job_name.endswith("/x") and not hasattr(record, "future_phase_field")
+
+
+async def test_a_grader_can_fall_back_even_after_the_agent_did(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    agent0 = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent0, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)  # agent fallback requested
+    h.batch.set_state(agent0, CANCELLED)
+    handle = await h.runner.status(handle)  # agent recreated as -r1
+    assert _typed(handle).placement_attempts == 1
+
+    agent1 = _typed(handle).agent.job_name
+    h.batch.set_state(agent1, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)  # grader created, attempts reset
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.GRADER and typed.placement_attempts == 0
+
+    grader0 = typed.grader.job_name  # type: ignore[union-attr]
+    h.batch.set_state(grader0, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)
+    assert grader0 in h.batch.cancelled  # the grader's own fallback fires
+    h.batch.set_state(grader0, CANCELLED)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).grader.job_name.endswith("-grader-r1")  # type: ignore[union-attr]

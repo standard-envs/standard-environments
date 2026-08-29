@@ -52,7 +52,7 @@ class GcpBatchHandle(BaseModel):
     machine_type: str | None = None
     boot_image: str | None = None
     provisioning_model: str | None = None
-    #: Batch jobs recreated on a fallback machine type after placement stalls.
+    #: Fallback recreations of the *live* phase; reset when the grader starts.
     placement_attempts: int = 0
     #: Cancellation of a stalled phase requested; recreate once it is CANCELLED.
     fallback_pending: bool = False

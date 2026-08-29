@@ -556,7 +556,15 @@ class GcpBatchRunner:
             boot_image=self._boot_image_of(typed),
             provisioning_model=self._provisioning_of(typed),
         )
-        return typed.model_copy(update={"phase": BatchPhase.GRADER, "grader": grader})
+        # Fallback state is per phase: the grader gets its own attempt.
+        return typed.model_copy(
+            update={
+                "phase": BatchPhase.GRADER,
+                "grader": grader,
+                "placement_attempts": 0,
+                "fallback_pending": False,
+            }
+        )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
         # Re-adding the same payload is refused by design: the payload is gone
