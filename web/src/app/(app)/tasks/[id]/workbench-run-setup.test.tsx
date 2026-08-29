@@ -63,7 +63,7 @@ describe("Codex judge effort", () => {
 });
 
 describe("execution lane", () => {
-  it("offers local docker by default and GCP Batch as the other lane", () => {
+  it("offers this worker by default and GCP Batch as the other lane", () => {
     const onPickSandbox = vi.fn();
     render(
       <EmptyRun

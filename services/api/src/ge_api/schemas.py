@@ -504,13 +504,8 @@ class ModelTargetRequest(BaseModel):
 
 
 class SandboxSelection(BaseModel):
-    """Where the trial runs (ticket 121). Names only; never credentials.
-
-    `docker` is the worker's own machine. `gcpbatch` runs the whole trial in
-    a private GCP Batch VM pair (agent job, then grader job) and is
-    platform-credentialed and platform-priced (229 ruling). `project_id` and
-    `region` default to the Terraform-declared estate the API is configured for.
-    """
+    """Where the trial runs (121): the worker's own lane, or `gcpbatch`.
+    Names only, never credentials; estate names default from configuration."""
 
     model_config = ConfigDict(extra="forbid")
 

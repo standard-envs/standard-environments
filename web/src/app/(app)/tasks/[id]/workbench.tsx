@@ -75,8 +75,7 @@ export function Workbench({ taskId }: { taskId: string }) {
      on a judge-graded task finishes NOT SCORED (it cost the principal his
      first two real trials, 2026-08-26). */
   const [judgeCredentialId, setJudgeCredentialId] = useState<string>("");
-  /* Execution lane (121): this worker's docker, or a private GCP Batch VM
-     pair (agent job, then grader job). Local is the narrow default. */
+  /* Execution lane (121): this worker's lane, or a GCP Batch VM pair. */
   const [sandboxProvider, setSandboxProvider] =
     useState<SandboxProvider>("docker");
   /* REWARDKIT_JUDGE is the approved per-job selector naming which judge
@@ -255,9 +254,7 @@ export function Workbench({ taskId }: { taskId: string }) {
             ) : null}
             <Chip>{judgeCredentialId ? "judged" : "unjudged"}</Chip>
             <Chip title="execution lane">
-              {(run.job?.environment ?? sandboxProvider) === "gcpbatch"
-                ? "gcp batch"
-                : "local"}
+              {laneLabel(run.job?.environment ?? sandboxProvider)}
             </Chip>
           </div>
         ) : null}
@@ -813,6 +810,13 @@ export function GatePanel({
    credential. Sources, labels, models, and disable reasons are ALL served
    from the provider table via GET /judges/models (138.A) — zero client data. */
 
+/** Every lane gets its own name; an unknown value shows as itself. */
+function laneLabel(environment: string): string {
+  if (environment === "gcpbatch") return "gcp batch";
+  if (environment === "docker") return "local docker";
+  return environment;
+}
+
 export function EmptyRun({
   agents,
   target,
@@ -1047,7 +1051,7 @@ export function EmptyRun({
                 onPickSandbox(event.target.value as SandboxProvider)
               }
             >
-              <option value="docker">local docker (this worker)</option>
+              <option value="docker">this worker (docker or gke)</option>
               <option value="gcpbatch">GCP Batch (private VM pair)</option>
             </select>
           </label>

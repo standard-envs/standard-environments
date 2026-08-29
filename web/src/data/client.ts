@@ -74,7 +74,7 @@ export interface StartRunInput {
   /** Approved per-job selectors only (REWARDKIT_JUDGE=…); the server refuses
       anything outside the reviewed set. */
   readonly env?: Record<string, string>;
-  /** Execution lane (121): the worker's docker, or a private GCP Batch VM pair. */
+  /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
   readonly devUserId: string;
 }
