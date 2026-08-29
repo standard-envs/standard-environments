@@ -17,7 +17,7 @@ from ge_api.services.cli_run_artifact_storage import (
 from ge_api.services.cli_run_import import attach_stored_cli_artifacts
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, list_artifacts
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import digest_from_bundle_path
+from ge_core.bundle import bundle_path, digest_from_bundle_path
 from ge_core.harbor.batch_evidence import strict_tree_digest
 
 
@@ -256,3 +256,29 @@ def test_attach_normalizes_the_legacy_outer_snapshot_digest(tmp_path: Path) -> N
     assert attach_stored_cli_artifacts(job, trial, stored) is True
     assert trial.artifacts_digest == trial_digest
     assert job.output_dir == str(stored.output_dir)
+
+
+def test_attach_rejects_changed_outer_snapshot_with_same_trial_tree(
+    tmp_path: Path,
+) -> None:
+    old_snapshot_digest = "sha256:" + "a" * 64
+    new_snapshot_digest = "sha256:" + "b" * 64
+    trial_digest = "sha256:" + "c" * 64
+    old = bundle_path(tmp_path, old_snapshot_digest)
+    new = bundle_path(tmp_path, new_snapshot_digest)
+    (old / "trial").mkdir(parents=True)
+    (new / "trial").mkdir(parents=True)
+    (old / "trial/result.json").write_text("{}\n")
+    (new / "trial/result.json").write_text("{}\n")
+    (old / "harbor.log").write_text("original\n")
+    (new / "harbor.log").write_text("changed\n")
+    job = type("Job", (), {"output_dir": str(old)})()
+    trial = type("Trial", (), {"artifacts_digest": trial_digest})()
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest=new_snapshot_digest,
+        trial_digest=trial_digest,
+        output_dir=new,
+    )
+
+    with pytest.raises(RuntimeError, match="artifact snapshot changed"):
+        attach_stored_cli_artifacts(job, trial, stored)

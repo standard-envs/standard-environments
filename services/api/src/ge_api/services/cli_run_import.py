@@ -39,6 +39,7 @@ from ge_api.services.cli_run_artifacts import (
 from ge_api.services.results import ingest_job_result
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
+from ge_core.bundle import digest_from_bundle_path
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -616,7 +617,14 @@ def attach_stored_cli_artifacts(
         trial.artifacts_digest is not None
         and trial.artifacts_digest != stored.trial_digest
     )
-    if digest_changed:
+    current_snapshot_digest = (
+        digest_from_bundle_path(job.output_dir) if job.output_dir else None
+    )
+    snapshot_changed = (
+        current_snapshot_digest is not None
+        and current_snapshot_digest != stored.snapshot_digest
+    )
+    if digest_changed or snapshot_changed:
         legacy_outer_digest = trial.artifacts_digest == stored.snapshot_digest
         aggregate_upgrade = _aggregate_details_only_upgrade(
             Path(job.output_dir) if job.output_dir else None,
