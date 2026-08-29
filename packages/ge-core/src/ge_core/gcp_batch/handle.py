@@ -17,7 +17,8 @@ from ge_core.gcp_batch.manifest import BatchPhase
 
 
 class PhaseRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Same forward tolerance as the handle: older workers ignore newer fields.
+    model_config = ConfigDict(extra="ignore")
 
     job_name: str
     uid: str | None = None
@@ -32,6 +33,11 @@ class PhaseRecord(BaseModel):
     harbor_exit_code: int | None = None
     error: str | None = None
     image_digests: dict[str, str] = Field(default_factory=dict)
+    #: The VM this phase actually asked for (reserve-then-run may pick the fallback).
+    machine_type: str | None = None
+    #: Reserve-then-run: the one-VM reservation this phase consumes, and where.
+    reservation: str | None = None
+    zone: str | None = None
 
 
 class GcpBatchHandle(BaseModel):
@@ -46,7 +52,7 @@ class GcpBatchHandle(BaseModel):
     machine_type: str | None = None
     boot_image: str | None = None
     provisioning_model: str | None = None
-    #: Batch jobs recreated on a fallback machine type after placement stalls.
+    #: Fallback recreations of the *live* phase; reset when the grader starts.
     placement_attempts: int = 0
     #: Cancellation of a stalled phase requested; recreate once it is CANCELLED.
     fallback_pending: bool = False

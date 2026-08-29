@@ -75,3 +75,14 @@ The runtime builds an inline instance policy per job from:
 
 Shielded-VM options lived on the template; the inline policy does not carry them (Batch
 `InstancePolicy` has no shielded config). Recorded as debt on ticket 121.
+
+## Reserve-then-run (placement without the blind wait)
+
+`GE_GCPBATCH__RESERVE_FIRST=true` with `GE_GCPBATCH__ZONES='["us-east1-b","us-east1-c","us-east1-d"]'`:
+before each phase the worker creates a one-VM on-demand reservation
+(`ge-<job>-<phase>[-rN]-res`) trying `[machine_type, fallback_machine_type]` x zones; each
+attempt answers in ~15 s with READY or `ZONE_RESOURCE_POOL_EXHAUSTED`. The Batch job is
+then pinned to that zone and consumes the reservation; it is released when the phase ends
+(or by the reconciler for terminal jobs). No capacity anywhere -> the job queues unpinned as
+before. Requires the `geBatchReserver` custom role on the worker SA (Terraform).
+Measured facts behind this: ticket 121 finding (m).

@@ -220,6 +220,10 @@ class GcpBatchSettings(BaseModel):
     #: (zone capacity exhausted); None disables the fallback.
     fallback_machine_type: str | None = None
     placement_timeout_seconds: int = 600
+    #: Reserve-then-run: probe capacity with a one-VM reservation (~15 s) across
+    #: `zones` x [machine_type, fallback] before creating the Batch job.
+    reserve_first: bool = False
+    zones: list[str] = []
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None
@@ -247,6 +251,12 @@ class GcpBatchSettings(BaseModel):
         "runner_image",
         "worker_credential_ref",
     )
+
+    def machine_type_candidates(self, first: str) -> list[str]:
+        out = [first]
+        if self.fallback_machine_type and self.fallback_machine_type != first:
+            out.append(self.fallback_machine_type)
+        return out
 
     def boot_image_for(self, dataset: str | None) -> str:
         if dataset and dataset in self.dataset_boot_images:
