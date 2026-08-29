@@ -23,6 +23,7 @@ from fastapi.responses import StreamingResponse
 
 from ge_api.db.tables import (
     JobSubmission,
+    Task,
     Trial,
     TrialAnalysis,
     TrialCriterionResult,
@@ -49,6 +50,10 @@ from ge_api.services.jobs import (
     grading_replacement_order,
     retry_grading_job,
 )
+from ge_api.services.regrade import (
+    stored_task_regrade_reasons,
+    task_regrade_refusal_reason,
+)
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -70,7 +75,7 @@ from ge_api.services.trial_stream import (
     may_continue_trial_stream,
     resolve_trial_stream,
 )
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -313,7 +318,10 @@ async def list_trials(
 
 @router.get("/{trial_id}", response_model=TrialDetail, summary="Trial detail")
 async def get_trial(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    trial_id: UUID,
 ) -> TrialDetail:
     """One trial, its rewards, and -- for its submitter -- the Harbor document.
 
@@ -388,7 +396,26 @@ async def get_trial(
             elif source.environment != "docker":
                 detail.grading_retry_reason = "remote evidence cannot be regraded here"
             else:
-                detail.grading_retryable = True
+                task = (
+                    await session.scalar(
+                        sa.select(Task).where(
+                            Task.task_id == trial.task_id, visible_to(principal)
+                        )
+                    )
+                    if trial.task_id is not None
+                    else None
+                )
+                if task is None or trial.task_digest != task.digest:
+                    detail.grading_retry_reason = "task evidence is unavailable"
+                else:
+                    detail.grading_retry_reason = task_regrade_refusal_reason(
+                        await stored_task_regrade_reasons(
+                            task,
+                            storage=services.storage,
+                            bundle_root=services.settings.bundle_root,
+                        )
+                    )
+                    detail.grading_retryable = detail.grading_retry_reason is None
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail
@@ -414,6 +441,8 @@ async def retry_trial_grading(
             trial_id,
             meter=services.meter,
             principal=principal,
+            storage=services.storage,
+            bundle_root=services.settings.bundle_root,
             judge_credential_id=request.judge_credential_id,
         )
     except SpendRefused as exc:

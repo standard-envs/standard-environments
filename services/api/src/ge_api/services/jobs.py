@@ -56,6 +56,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import (
+    CredentialSelectionAmbiguous,
     CredentialUnusable,
     credential_health,
     list_credentials,
@@ -68,6 +69,10 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.regrade import (
+    stored_task_regrade_reasons,
+    task_regrade_refusal_reason,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.visibility import visible_to
@@ -215,7 +220,7 @@ async def retry_agent_job(
                 agent_credential_id=selected_ids[CredentialRole.AGENT],
                 judge_credential_id=selected_ids[CredentialRole.JUDGE],
             )
-        except CredentialUnusable as exc:
+        except (CredentialSelectionAmbiguous, CredentialUnusable) as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         await _validate_models_for_selected_credential(
             models=models,
@@ -394,6 +399,8 @@ async def retry_grading_job(
     *,
     meter: CostMeter,
     principal: Principal,
+    storage: ObjectStorage,
+    bundle_root: Path,
     judge_credential_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence."""
@@ -449,6 +456,13 @@ async def retry_grading_job(
         raise JobSubmissionRefused(
             "grader-only retry is unavailable for remote evidence"
         )
+    refusal = task_regrade_refusal_reason(
+        await stored_task_regrade_reasons(
+            task, storage=storage, bundle_root=bundle_root
+        )
+    )
+    if refusal is not None:
+        raise JobSubmissionRefused(refusal)
     trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
     required_files = (
         trial_dir / "config.json",

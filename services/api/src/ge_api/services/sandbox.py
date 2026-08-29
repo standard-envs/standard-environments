@@ -20,6 +20,7 @@ from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.db.tables.tasks import Task
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.regrade import task_regrade_reasons
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.bundle import materialise_bundle
 from ge_core.config import RunnerEnvironment, Settings, StorageBackend
@@ -95,30 +96,6 @@ def _registry_digest_reference(reference: str) -> bool:
     head = reference.split("/", 1)[0]
     has_registry = "/" in reference and ("." in head or ":" in head)
     return has_registry and "@sha256:" in reference
-
-
-def task_regrade_reasons(task_toml: str) -> list[str]:
-    """Why this task cannot run as a Batch agent job + grader regrade."""
-    try:
-        config = tomllib.loads(task_toml)
-    except tomllib.TOMLDecodeError as exc:
-        return [f"task.toml is not valid TOML: {exc}"]
-    reasons: list[str] = []
-    if config.get("steps"):
-        reasons.append(
-            "task has [[steps]]; Harbor regrade does not support multi-step tasks"
-        )
-    verifier = config.get("verifier") or {}
-    mode = verifier.get("environment_mode")
-    if mode is None and verifier.get("environment") is not None:
-        mode = "separate"
-    if mode != "separate":
-        reasons.append(
-            "task verifier resolves to shared mode; the grader phase needs "
-            '[verifier] environment_mode = "separate" so it can grade from '
-            "recorded artifacts"
-        )
-    return reasons
 
 
 async def resolve_sandbox(

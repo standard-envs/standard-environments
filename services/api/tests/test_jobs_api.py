@@ -1174,6 +1174,68 @@ async def test_route_less_agent_retry_rejects_override_incompatible_with_harness
     assert "cannot run claude-code" in response.json()["detail"]
 
 
+async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    original = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "first claude key",
+            "secret": "sk-ant-api03-" + "Aa7Wm2p" * 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": original.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.credentials.clear()
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    second = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "second claude key",
+            "secret": "sk-ant-api03-" + "Bb8Xn3q" * 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert second.status_code == 201, second.text
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "more than one stored credential" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
 async def test_concurrent_agent_retries_return_one_replacement(
     engine, tmp_path
 ) -> None:
@@ -1258,11 +1320,17 @@ async def test_concurrent_agent_retries_return_one_replacement(
 async def test_concurrent_grading_retries_return_one_replacement(
     engine, tmp_path
 ) -> None:
+    from ge_core.adapters.local_storage import LocalFileStorage
+
     user_id = f"grading-retry-concurrency-{uuid4()}"
     task_id = uuid4()
     source_id = uuid4()
     trial_id = uuid4()
     digest = "sha256:" + "e" * 64
+    storage = LocalFileStorage(tmp_path / "concurrent-grading-blobs")
+    archive_digest = (
+        await storage.put_dir(write_bundle(tmp_path / "concurrent-grading-bundle"))
+    ).digest
     source_dir = tmp_path / "concurrent-grading-source"
     trial_name = "widget__grading-concurrent"
     trial_dir = source_dir / trial_name
@@ -1282,10 +1350,15 @@ async def test_concurrent_grading_retries_return_one_replacement(
             sa.text(
                 "INSERT INTO tasks (task_id, org, name, version, digest, "
                 "archive_digest, state, contributor_id, title, domain) VALUES "
-                "(:task, 'test', 'grading-retry-concurrent', 1, :digest, :digest, "
+                "(:task, 'test', 'grading-retry-concurrent', 1, :digest, :archive, "
                 "'draft'::review_state, :user, 'grading retry concurrent', 'test')"
             ),
-            {"task": task_id, "digest": digest, "user": user_id},
+            {
+                "task": task_id,
+                "digest": digest,
+                "archive": archive_digest,
+                "user": user_id,
+            },
         )
         await connection.execute(
             sa.text(
@@ -1345,6 +1418,8 @@ async def test_concurrent_grading_retries_return_one_replacement(
                 trial_id,
                 meter=meter,
                 principal=principal,
+                storage=storage,
+                bundle_root=tmp_path / "concurrent-grading-materialised",
             )
             await isolated.commit()
             return replacement.job_id
@@ -1535,6 +1610,45 @@ async def test_grading_retry_refuses_when_the_task_is_no_longer_visible(
 
     assert response.status_code == 404
     assert response.json()["detail"] == f"no task {task.task_id}"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_grading_retry_refuses_stored_multi_step_task_consistently(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    root = write_bundle(tmp_path / "multi-step-bundle")
+    task_toml = root / "task.toml"
+    task_toml.write_text(task_toml.read_text() + '\n[[steps]]\nname = "phase-one"\n')
+    task.archive_digest = (await bundle_storage.put_dir(root)).digest
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="multi-step"
+    )
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = (
+        "task cannot be regraded: task has [[steps]]; "
+        "Harbor regrade does not support multi-step tasks"
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
     assert (
         await session.scalar(
             sa.select(sa.func.count())

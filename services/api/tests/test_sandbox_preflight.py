@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ge_api.services.sandbox import task_regrade_reasons
+from ge_api.services.regrade import task_regrade_reasons
 
 BASE = """schema_version = "1.4"
 [task]
