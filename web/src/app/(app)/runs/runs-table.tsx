@@ -7,7 +7,7 @@ import { useState } from "react";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { useRuns } from "@/data/runs-hooks";
+import { useCancelRun, useRuns } from "@/data/runs-hooks";
 import {
   RUN_STATUSES,
   type Run,
@@ -115,6 +115,7 @@ export function RunsTable({
     limit: PAGE_SIZE,
     ...scope,
   });
+  const cancelRun = useCancelRun(devUserId);
 
   const page = runs.data;
   const shown = page ? page.items.length : 0;
@@ -242,6 +243,9 @@ export function RunsTable({
                   order={order}
                   onSort={toggleSort}
                 />
+                <th className="section-label px-3.5 py-2 font-semibold">
+                  Action
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -251,6 +255,15 @@ export function RunsTable({
                   run={run}
                   devUserId={devUserId}
                   onOpen={(href) => router.push(href)}
+                  onCancel={() => cancelRun.mutate(run.jobId)}
+                  cancelling={
+                    cancelRun.isPending && cancelRun.variables === run.jobId
+                  }
+                  cancelError={
+                    cancelRun.isError && cancelRun.variables === run.jobId
+                      ? cancelRun.error.message
+                      : null
+                  }
                 />
               ))}
             </tbody>
@@ -320,13 +333,21 @@ function RunRow({
   run,
   devUserId,
   onOpen,
+  onCancel,
+  cancelling,
+  cancelError,
 }: {
   run: Run;
   devUserId: string;
   onOpen: (href: string) => void;
+  onCancel: () => void;
+  cancelling: boolean;
+  cancelError: string | null;
 }) {
   const href = runHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
+  const active = run.status === "pending" || run.status === "running";
+  const rowError = cancelError ?? run.lastError;
 
   return (
     <>
@@ -334,7 +355,7 @@ function RunRow({
         className={cn(
           "border-b border-border-soft",
           href ? "cursor-pointer hover:bg-elev" : null,
-          run.lastError ? "border-b-0" : null,
+          rowError ? "border-b-0" : null,
         )}
         onClick={href ? () => onOpen(href) : undefined}
       >
@@ -387,20 +408,56 @@ function RunRow({
           {run.costUsd === null ? "—" : formatUsd(run.costUsd)}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
-          {run.submittedAt.slice(0, 16).replace("T", " ")}
+          <time dateTime={run.submittedAt} suppressHydrationWarning>
+            {formatRunTimestamp(run.submittedAt)}
+          </time>
+        </td>
+        <td className="px-3.5 py-2.5 text-right">
+          {own && active ? (
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={cancelling}
+              aria-label={`Cancel ${runTaskLabel(run)}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onCancel();
+              }}
+            >
+              {cancelling ? "Cancelling…" : "Cancel"}
+            </Button>
+          ) : (
+            <span className="text-faint">—</span>
+          )}
         </td>
       </tr>
-      {run.lastError ? (
+      {rowError ? (
         <tr className="border-b border-border-soft">
-          <td colSpan={7} className="px-3.5 pb-2.5">
+          <td colSpan={8} className="px-3.5 pb-2.5">
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-err bg-err-dim px-2 py-1.5 font-mono text-[11px] text-err">
-              {run.lastError}
+              {rowError}
             </pre>
           </td>
         </tr>
       ) : null}
     </>
   );
+}
+
+export function formatRunTimestamp(value: string, timeZone?: string): string {
+  const viewerTimeZone =
+    timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: viewerTimeZone,
+  })
+    .format(new Date(value))
+    .replace(",", "");
 }
 
 export function runTaskLabel(run: Run): string {

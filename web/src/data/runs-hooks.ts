@@ -7,8 +7,9 @@
  * means the streaming lane and this one do not edit the same file.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { cancelRun } from "./client";
 import {
   fetchActiveRuns,
   fetchRuns,
@@ -56,5 +57,13 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     // Unconditional: an empty active list is exactly the state a new run has
     // to interrupt, so it is the one case that must keep asking.
     refetchInterval: ACTIVE_POLL_INTERVAL_MS,
+  });
+}
+
+export function useCancelRun(devUserId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: string) => cancelRun(jobId, devUserId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["runs"] }),
   });
 }

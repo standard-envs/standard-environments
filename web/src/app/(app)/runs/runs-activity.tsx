@@ -8,7 +8,7 @@ import { useActiveRuns } from "@/data/runs-hooks";
 import type { Run, RunQuery } from "@/data/runs-client";
 
 import { runHref } from "./run-link";
-import { runTaskLabel } from "./runs-table";
+import { formatRunTimestamp, runTaskLabel } from "./runs-table";
 
 /**
  * Runs in flight, aggregated benchmark → task → runs.
@@ -166,7 +166,12 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
       </span>
       <div className="flex-1" />
       <span className="font-mono text-[11px] text-faint">
-        {(run.startedAt ?? run.submittedAt).slice(0, 16).replace("T", " ")}
+        <time
+          dateTime={run.startedAt ?? run.submittedAt}
+          suppressHydrationWarning
+        >
+          {formatRunTimestamp(run.startedAt ?? run.submittedAt)}
+        </time>
       </span>
     </>
   );
