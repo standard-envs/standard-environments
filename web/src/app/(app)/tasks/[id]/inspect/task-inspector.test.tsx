@@ -584,7 +584,7 @@ describe("TaskInspector", () => {
     );
   });
 
-  it("offers Harbor analysis with the runtime default when no model was retained", async () => {
+  it("does not offer Harbor analysis when no model was retained", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
@@ -614,10 +614,8 @@ describe("TaskInspector", () => {
     renderHeroInspector();
     await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
 
-    expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute(
-      "title",
-      "Requires a configured credential compatible with codex and runtime default",
-    );
+    expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Analyze" })).not.toBeInTheDocument();
   });
 
   it("reports a load failure as an alert", async () => {
