@@ -115,11 +115,15 @@ class TabularInventory(_ClosedModel):
     columns: tuple[NonEmpty, ...]
 
 
-class SourceArtifact(_ClosedModel):
+class _SourceArtifactBase(_ClosedModel):
     path: RelativePath
     media_type: NonEmpty
     digest: Digest
     size_bytes: NonNegative
+
+
+class RowSourceArtifact(_SourceArtifactBase):
+    member_mode: Literal["rows"]
     identity_fields: Annotated[tuple[NonEmpty, ...], Field(min_length=1)]
     tabular: TabularInventory | None = None
 
@@ -128,6 +132,16 @@ class SourceArtifact(_ClosedModel):
         if len(self.identity_fields) != len(set(self.identity_fields)):
             raise ValueError("source identity fields must be unique")
         return self
+
+
+class OpaqueSourceArtifact(_SourceArtifactBase):
+    member_mode: Literal["opaque"]
+
+
+SourceArtifact = Annotated[
+    RowSourceArtifact | OpaqueSourceArtifact,
+    Field(discriminator="member_mode"),
+]
 
 
 class SourceInventory(_ClosedModel):
@@ -285,7 +299,7 @@ class _ValidationContext:
     receipt: AdmissionReceipt
     limits: ImportLimits
     source_fields: dict[str, str]
-    source_members: dict[tuple[PurePosixPath, str], dict[str, object]]
+    source_members: dict[tuple[PurePosixPath, str], dict[str, object] | None]
     conversion_rows: list[_ConversionIndexRow]
     task_identities: set[str]
 
@@ -601,7 +615,7 @@ def _canonical_source_bytes(value: object) -> bytes:
 
 
 def _source_member_identity(
-    artifact: SourceArtifact, row: dict[str, object]
+    artifact: RowSourceArtifact, row: dict[str, object]
 ) -> str | None:
     if any(field not in row for field in artifact.identity_fields):
         return None
@@ -656,13 +670,12 @@ def _validate_source_inventory(
                 )
             )
         is_parquet = (
-            artifact.media_type == "application/vnd.apache.parquet"
-            or logical.suffix == ".parquet"
+            isinstance(artifact, RowSourceArtifact)
+            and artifact.media_type == "application/vnd.apache.parquet"
         )
-        is_jsonl = artifact.media_type in {
-            "application/x-ndjson",
-            "application/jsonl",
-        } or logical.suffix in {".jsonl", ".ndjson"}
+        is_jsonl = isinstance(artifact, RowSourceArtifact) and (
+            artifact.media_type in {"application/x-ndjson", "application/jsonl"}
+        )
         rows: list[dict[str, object]] | None = None
         if is_parquet:
             rows = _parquet_rows(opened)
@@ -677,7 +690,29 @@ def _validate_source_inventory(
                 )
             )
             continue
-        if (is_parquet or is_jsonl) and rows is None:
+        if isinstance(artifact, OpaqueSourceArtifact):
+            member_key = (artifact.path, artifact.digest)
+            if member_key in context.source_members:
+                findings.append(
+                    AdmissionFinding(
+                        code="source_inventory:shape_mismatch",
+                        detail="source artifact has duplicate member identity",
+                        evidence_path=evidence_path,
+                    )
+                )
+            else:
+                context.source_members[member_key] = None
+            continue
+        if not (is_parquet or is_jsonl):
+            findings.append(
+                AdmissionFinding(
+                    code="source_inventory:shape_mismatch",
+                    detail="declared row member format is unsupported",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        if rows is None:
             findings.append(
                 AdmissionFinding(
                     code="source_inventory:shape_mismatch",
@@ -872,41 +907,47 @@ def _validate_conversion_index(
             )
         )
     for row in rows:
-        source_row = context.source_members.get(
-            (row.source_artifact, row.source_identity)
-        )
-        if source_row is None:
+        source_key = (row.source_artifact, row.source_identity)
+        if source_key not in context.source_members:
             findings.append(
                 _conversion_finding(
                     "source identity is not inventoried",
                     index_path,
                 )
             )
-        elif _covered_source_digest(context, source_row) != row.source_values_digest:
+            continue
+        source_row = context.source_members[source_key]
+        expected_digest = (
+            row.source_identity
+            if source_row is None
+            else _covered_source_digest(context, source_row)
+        )
+        if expected_digest != row.source_values_digest:
             findings.append(
                 _conversion_finding(
                     "source values digest differs",
                     index_path,
                 )
             )
-        if source_row is not None:
-            for disposition, references in (
-                ("task_file", row.task_files),
-                ("grader_only", row.grader_only),
-            ):
-                expected_fields = {
-                    field.source
-                    for field in context.receipt.conversion_contract.fields
-                    if field.disposition == disposition and field.source in source_row
-                }
-                referenced_fields = {reference.source_field for reference in references}
-                if expected_fields != referenced_fields:
-                    findings.append(
-                        _conversion_finding(
-                            f"{disposition} field output mapping is incomplete",
-                            index_path,
-                        )
+        for disposition, references in (
+            ("task_file", row.task_files),
+            ("grader_only", row.grader_only),
+        ):
+            expected_fields = {
+                field.source
+                for field in context.receipt.conversion_contract.fields
+                if source_row is not None
+                and field.disposition == disposition
+                and field.source in source_row
+            }
+            referenced_fields = {reference.source_field for reference in references}
+            if expected_fields != referenced_fields:
+                findings.append(
+                    _conversion_finding(
+                        f"{disposition} field output mapping is incomplete",
+                        index_path,
                     )
+                )
     return findings
 
 

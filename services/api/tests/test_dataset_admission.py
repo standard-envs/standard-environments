@@ -163,6 +163,7 @@ def _receipt() -> dict[str, object]:
                 {
                     "digest": _digest(source_bytes),
                     "identity_fields": ["task_id"],
+                    "member_mode": "rows",
                     "media_type": "application/x-ndjson",
                     "path": "enterpriseops/source/tasks.jsonl",
                     "size_bytes": len(source_bytes),
@@ -398,6 +399,75 @@ def test_source_inventory_declares_explicit_member_identity_fields() -> None:
     parsed = _validate(receipt)
 
     assert parsed.source_inventory.artifacts[0].identity_fields == ("task_id",)
+
+
+def test_receipt_accepts_closed_opaque_source_member_mode() -> None:
+    receipt = _receipt()
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifacts[0] = {
+        "digest": "sha256:" + "1" * 64,
+        "member_mode": "opaque",
+        "media_type": "application/octet-stream",
+        "path": "enterpriseops/source/payload.bin",
+        "size_bytes": 7,
+    }
+
+    parsed = _validate(receipt)
+
+    assert parsed.source_inventory.artifacts[0].member_mode == "opaque"
+
+
+@pytest.mark.parametrize(
+    "mode,field,value,expected_error_field",
+    [
+        (None, "identity_fields", ["task_id"], "member_mode"),
+        ("rows", "identity_fields", None, "identity_fields"),
+        ("opaque", "identity_fields", ["task_id"], "identity_fields"),
+        (
+            "opaque",
+            "tabular",
+            {"columns": ["task_id"], "row_count": 1},
+            "tabular",
+        ),
+        ("unknown", "identity_fields", ["task_id"], "member_mode"),
+    ],
+)
+def test_receipt_rejects_malformed_or_ambiguous_source_member_modes(
+    mode: str | None,
+    field: str,
+    value: object,
+    expected_error_field: str,
+) -> None:
+    receipt = _receipt()
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    if mode is None:
+        artifact.pop("member_mode")
+    else:
+        artifact["member_mode"] = mode
+    if value is None:
+        artifact.pop(field)
+    else:
+        artifact[field] = value
+
+    with pytest.raises(ValidationError) as raised:
+        _validate(receipt)
+
+    errors = raised.value.errors()
+    if expected_error_field == "member_mode":
+        assert any(
+            error["type"] in {"union_tag_invalid", "union_tag_not_found"}
+            for error in errors
+        )
+    else:
+        assert any(error["loc"][-1] == expected_error_field for error in errors)
 
 
 @pytest.mark.parametrize("duplicate", ["identity_fields", "contract_source"])
@@ -1197,6 +1267,7 @@ def test_full_validation_requires_every_declared_source_artifact_member(
         {
             "digest": _digest(supplemental_bytes),
             "identity_fields": ["case_id"],
+            "member_mode": "rows",
             "media_type": "application/x-ndjson",
             "path": "enterpriseops/source/supplemental.jsonl",
             "size_bytes": len(supplemental_bytes),
@@ -1220,6 +1291,96 @@ def test_full_validation_requires_every_declared_source_artifact_member(
         "declared source member" in detail
         for detail in _details(report, "conversion_index:coverage_mismatch")
     )
+
+
+def test_full_validation_requires_conversion_index_for_opaque_artifact(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    payload = b"\x00\xffopaque-source"
+    payload_path = tmp_path / "enterpriseops" / "source" / "payload.bin"
+    payload_path.write_bytes(payload)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifacts.append(
+        {
+            "digest": _digest(payload),
+            "member_mode": "opaque",
+            "media_type": "application/octet-stream",
+            "path": "enterpriseops/source/payload.bin",
+            "size_bytes": len(payload),
+        }
+    )
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "declared source member" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_accepts_digest_indexed_opaque_artifact(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    payload = b"\x00\xffopaque-source"
+    payload_digest = _digest(payload)
+    payload_logical = "enterpriseops/source/payload.bin"
+    (tmp_path / payload_logical).write_bytes(payload)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifacts[:] = [
+        {
+            "digest": payload_digest,
+            "member_mode": "opaque",
+            "media_type": "application/octet-stream",
+            "path": payload_logical,
+            "size_bytes": len(payload),
+        }
+    ]
+    contract = receipt["conversion_contract"]
+    assert isinstance(contract, dict)
+    contract["fields"] = []
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    for field in ("category", "source_publication_date"):
+        value = metadata[field]
+        assert isinstance(value, dict)
+        value["evidence_path"] = payload_logical
+    row = _conversion_index_row()
+    row["source_artifact"] = payload_logical
+    row["source_identity"] = payload_digest
+    row["source_values_digest"] = payload_digest
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.findings == ()
+    assert report.decision == "pass"
+
+
+def test_full_validation_does_not_infer_row_format_from_filename(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["media_type"] = "application/octet-stream"
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "source_inventory:shape_mismatch" in _codes(report)
 
 
 def test_full_validation_uses_declared_multifield_nonstring_source_identity(
