@@ -155,7 +155,10 @@
 .reportHead strong { margin-top: 4px; font-size: 10.5px; }
 .reportCriteria { display: grid; gap: 8px; margin-top: 14px; }
 .reportCriteria > div { display: grid; grid-template-columns: auto 1fr; gap: 8px; padding-top: 8px; border-top: 1px solid var(--separator); }
-.reportCriteria > div > span { color: var(--success); font: 650 8.5px var(--font-mono); text-transform: uppercase; }
+.reportCriteria > div > span { font: 650 8.5px var(--font-mono); text-transform: uppercase; }
+.criterionPass { color: var(--success); }
+.criterionFail { color: var(--danger); }
+.criterionNotApplicable { color: var(--muted); }
 .reportCriteria strong { font-size: 10px; text-transform: capitalize; }
 .reportCriteria p { margin-top: 3px; color: var(--muted); font-size: 9.5px; }
 .qualityReport > a { display: flex; align-items: center; gap: 5px; margin-top: 14px; color: var(--accent); font-size: 10.5px; }

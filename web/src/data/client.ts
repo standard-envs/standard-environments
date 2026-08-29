@@ -125,6 +125,7 @@ export const trialWireSchema = z.object({
     .nullable()
     .default(null),
   redacted: z.boolean().default(false),
+  can_analyze: z.boolean().default(false),
   // The LIST endpoint (`GET /trials?task_id=`) omits rewards entirely; only
   // the detail serves them. Defaulting keeps one schema honest for both.
   rewards: z
@@ -825,7 +826,7 @@ export async function fetchTranscript(
       : trial.finished_at
         ? "complete"
         : "running",
-    canAnalyze: !trial.redacted,
+    canAnalyze: trial.can_analyze,
     startedAt: trial.started_at,
     durationMs: Math.max(0, finished - started),
     costUsd: trial.cost_usd,

@@ -8655,6 +8655,11 @@
             ],
             "title": "Artifacts Digest"
           },
+          "can_analyze": {
+            "default": false,
+            "title": "Can Analyze",
+            "type": "boolean"
+          },
           "cost_measurement_source": {
             "anyOf": [
               {
@@ -9049,6 +9054,11 @@
               }
             ],
             "title": "Artifacts Digest"
+          },
+          "can_analyze": {
+            "default": false,
+            "title": "Can Analyze",
+            "type": "boolean"
           },
           "cost_measurement_source": {
             "anyOf": [

@@ -319,6 +319,78 @@ describe("TaskInspector", () => {
     );
   });
 
+  it("keeps void rung errors visible instead of replacing them with targets", async () => {
+    const task = inspection();
+    const gate = task.gate!;
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({
+        gate: {
+          ...gate,
+          nopReward: null,
+          checks: gate.checks.map((check) =>
+            check.id === "nop"
+              ? { ...check, status: "void", detail: "Verifier reward is missing." }
+              : check,
+          ),
+        },
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    expect(screen.getByText("NOP").parentElement).toHaveTextContent(
+      "VoidVerifier reward is missing.",
+    );
+    expect(screen.getByText("NOP").parentElement).not.toHaveTextContent("Target 0.0");
+  });
+
+  it("marks retained analysis outcomes with their failure semantics", async () => {
+    const task = inspection();
+    const gate = task.gate!;
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({
+        gate: {
+          ...gate,
+          checks: gate.checks.map((check) =>
+            check.id === "check" && check.report
+              ? {
+                  ...check,
+                  report: {
+                    ...check.report,
+                    criteria: [
+                      {
+                        id: "retained_complete",
+                        outcome: "pass",
+                        explanation: "The retained evidence is complete.",
+                      },
+                      {
+                        id: "taskgen_quality",
+                        outcome: "fail",
+                        explanation: "The retained evidence is incomplete.",
+                      },
+                    ],
+                  },
+                }
+              : check,
+          ),
+        },
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    const passing = screen.getByText("pass");
+    const failing = screen.getByText("fail");
+    expect(failing).toHaveAttribute("data-outcome", "fail");
+    expect(failing.className).not.toBe("");
+    expect(failing.className).not.toBe(passing.className);
+    expect(screen.getByText("The retained evidence is incomplete.")).toBeInTheDocument();
+  });
+
   it("renders an absent import canary as provenance rather than a failed rung", async () => {
     const task = inspection();
     const gate = task.gate!;

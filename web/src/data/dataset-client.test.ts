@@ -627,6 +627,7 @@ describe("fetchTaskRuns", () => {
             started_at: "2026-08-22T12:00:00Z",
             finished_at: "2026-08-22T12:02:00Z",
             cost_usd: 0.36,
+            can_analyze: true,
             rewards: [{ dimension: "reward", value: 1, status: "scored", error: null }],
           },
         ]),
@@ -654,6 +655,32 @@ describe("fetchTaskRuns", () => {
       canAnalyze: true,
       href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
     });
+  });
+
+  it("uses the API's retained-artifact eligibility for Analyze", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            task_id: TASK_ID,
+            agent_name: "codex",
+            model_name: "gpt-5.4-mini",
+            exception_type: null,
+            started_at: "2026-08-22T12:00:00Z",
+            finished_at: "2026-08-22T12:02:00Z",
+            cost_usd: 0.36,
+            can_analyze: false,
+            rewards: [],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, null, "dev-contributor");
+
+    expect(runs.items.find((run) => run.source === "api")?.canAnalyze).toBe(false);
   });
 
   it("dedupes a trial the corpus already holds rather than listing it twice", async () => {

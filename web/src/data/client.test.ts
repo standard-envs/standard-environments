@@ -892,6 +892,7 @@ describe("fetchTranscript / fetchGrade", () => {
           cost_measurement_source: "harbor_context",
           submitted_by: "dev-contributor",
           redacted: false,
+          can_analyze: true,
           artifacts_digest: null,
           rewards: [
             { dimension: "mean_score", value: 0.125, status: "scored", error: null, attempts: 1, kind: null },

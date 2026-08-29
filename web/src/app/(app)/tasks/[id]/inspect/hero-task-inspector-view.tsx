@@ -31,7 +31,7 @@ import type { TaskInspectorViewProps } from "@/app/(app)/tasks/[id]/inspect/task
 import { FileTree } from "@/components/file-tree";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { UnavailablePanel } from "@/components/unavailable-panel";
-import type { GateCheck } from "@/contracts";
+import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { readTaskToml } from "@/lib/task-toml";
 import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
@@ -286,7 +286,10 @@ function QualityReport({ check }: { check: GateCheck | undefined }) {
       <div className={styles.reportCriteria}>
         {check.report.criteria.map((criterion) => (
           <div key={criterion.id}>
-            <span data-outcome={criterion.outcome}>
+            <span
+              className={criterionOutcomeClass(criterion.outcome)}
+              data-outcome={criterion.outcome}
+            >
               {criterion.outcome.replaceAll("_", " ")}
             </span>
             <div>
@@ -310,10 +313,17 @@ function gateFactName(check: GateCheck) {
 }
 
 function gateFactDetail(check: GateCheck, task: TaskInspection) {
+  if (check.status === "void" && check.detail) return check.detail;
   if (check.id === "nop") return rewardDetail(task.gate?.nopReward, 0);
   if (check.id === "oracle") return rewardDetail(task.gate?.oracleReward, 1);
   if (check.kind === "info") return check.detail ?? "Informational provenance";
   return check.detail;
+}
+
+function criterionOutcomeClass(outcome: QualityCheckCriterion["outcome"]) {
+  if (outcome === "pass") return styles.criterionPass;
+  if (outcome === "fail") return styles.criterionFail;
+  return styles.criterionNotApplicable;
 }
 
 function rewardDetail(reward: number | null | undefined, target: number) {

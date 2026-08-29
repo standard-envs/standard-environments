@@ -910,8 +910,7 @@ export async function fetchTaskRuns(
       startedAt: trial.started_at,
       finishedAt: trial.finished_at,
       source: "api" as const,
-      canAnalyze:
-        !trial.redacted && trial.finished_at !== null && trial.model_name !== null,
+      canAnalyze: trial.can_analyze,
       href: `/trials/${trial.trial_id}`,
     }));
 
