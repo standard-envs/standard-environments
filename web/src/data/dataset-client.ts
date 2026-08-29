@@ -142,6 +142,11 @@ export interface DatasetSummary {
   readonly derived: boolean;
 }
 
+export interface DatasetCollection {
+  readonly items: readonly DatasetSummary[];
+  readonly total: number;
+}
+
 export interface DatasetProvenance {
   readonly sourceUpstream: string;
   readonly sourceRevisionKind: string;
@@ -176,7 +181,11 @@ const datasetWireSchema = z.object({
 const datasetPageWireSchema = z.object({
   items: z.array(datasetWireSchema),
   total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
 });
+
+const DATASET_PAGE_SIZE = 50;
 
 const datasetDetailWireSchema = datasetWireSchema.extend({
   source_upstream: z.string().min(1),
@@ -218,29 +227,68 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
 export async function fetchDatasets(
   devUserId: string,
   signal?: AbortSignal,
-): Promise<readonly DatasetSummary[]> {
-  const payload = await proposedJson("/datasets", devUserId, signal);
+): Promise<DatasetCollection> {
+  const payload = await proposedJson(
+    `/datasets?limit=${DATASET_PAGE_SIZE}&offset=0`,
+    devUserId,
+    signal,
+  );
   if (payload !== undefined) {
-    return datasetPageWireSchema.parse(payload).items.map(datasetFromWire);
+    const first = datasetPageWireSchema.parse(payload);
+    const items = first.items.map(datasetFromWire);
+    const seen = new Set(items.map((item) => item.id));
+    while (items.length < first.total) {
+      const offset = items.length;
+      const next = datasetPageWireSchema.parse(
+        await datasetJson(
+          `/datasets?limit=${DATASET_PAGE_SIZE}&offset=${offset}`,
+          devUserId,
+          signal,
+        ),
+      );
+      if (
+        next.total !== first.total ||
+        next.limit !== DATASET_PAGE_SIZE ||
+        next.offset !== offset ||
+        next.items.length === 0
+      ) {
+        throw new DatasetRequestError("Dataset pagination changed during the read", 502);
+      }
+      for (const wire of next.items) {
+        const item = datasetFromWire(wire);
+        if (seen.has(item.id)) {
+          throw new DatasetRequestError("Dataset pagination returned a duplicate", 502);
+        }
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+    if (items.length !== first.total) {
+      throw new DatasetRequestError("Dataset pagination exceeded its total", 502);
+    }
+    return { items, total: first.total };
   }
 
   const corpus = await fetchCorpusTaskPage(devUserId, { limit: 1 }, signal);
-  if (corpus.total === 0) return [];
-  return [
-    {
-      id: DERIVED_CORPUS_ID,
-      org: corpus.items[0]?.org ?? "—",
-      name: "benchmark corpus",
-      version: null,
-      taskCount: corpus.total,
-      completedRunCount: 0,
-      licenseExpression: null,
-      sourceRevision: null,
-      description: null,
-      sourcePublishedAt: null,
-      derived: true,
-    },
-  ];
+  if (corpus.total === 0) return { items: [], total: 0 };
+  return {
+    items: [
+      {
+        id: DERIVED_CORPUS_ID,
+        org: corpus.items[0]?.org ?? "—",
+        name: "benchmark corpus",
+        version: null,
+        taskCount: corpus.total,
+        completedRunCount: 0,
+        licenseExpression: null,
+        sourceRevision: null,
+        description: null,
+        sourcePublishedAt: null,
+        derived: true,
+      },
+    ],
+    total: 1,
+  };
 }
 
 /** One publication's provenance, or `undefined` while the route is absent. */

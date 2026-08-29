@@ -95,6 +95,41 @@ afterEach(() => {
 });
 
 describe("fetchDatasets", () => {
+  it("returns all 73 publications across server pages without gaps or duplicates", async () => {
+    const row = (index: number) => ({
+      dataset_id: `dataset-${index.toString().padStart(2, "0")}`,
+      org: "harbor",
+      name: `benchmark-${index.toString().padStart(2, "0")}`,
+      version: "1.0.0",
+      task_count: index,
+      completed_run_count: 0,
+      license_expression: "Apache-2.0",
+      source_revision_value: `revision-${index}`,
+      description: null,
+      source_published_at: null,
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json({ items: Array.from({ length: 50 }, (_, index) => row(index)), total: 73, limit: 50, offset: 0 }),
+      )
+      .mockResolvedValueOnce(
+        json({ items: Array.from({ length: 23 }, (_, index) => row(index + 50)), total: 73, limit: 50, offset: 50 }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchDatasets("dev-contributor");
+
+    expect(result).toMatchObject({ total: 73 });
+    expect("items" in result && result.items.map((item) => item.id)).toEqual(
+      Array.from({ length: 73 }, (_, index) => `dataset-${index.toString().padStart(2, "0")}`),
+    );
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "http://localhost:8000/datasets?limit=50&offset=0",
+      "http://localhost:8000/datasets?limit=50&offset=50",
+    ]);
+  });
+
   it("maps published datasets when GET /datasets answers", async () => {
     vi.stubGlobal(
       "fetch",
@@ -115,25 +150,30 @@ describe("fetchDatasets", () => {
             },
           ],
           total: 1,
+          limit: 50,
+          offset: 0,
         }),
       ),
     );
 
-    await expect(fetchDatasets("dev-contributor")).resolves.toEqual([
-      {
-        id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-        org: "mercor",
-        name: "apex-agents",
-        version: "1.0.0",
-        taskCount: 480,
-        completedRunCount: 12,
-        licenseExpression: "CC-BY-4.0",
-        sourceRevision: "abc1234",
-        description: "A benchmark of long-horizon agent tasks.",
-        sourcePublishedAt: "2026-06-18T21:09:53Z",
-        derived: false,
-      },
-    ]);
+    await expect(fetchDatasets("dev-contributor")).resolves.toEqual({
+      items: [
+        {
+          id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+          org: "mercor",
+          name: "apex-agents",
+          version: "1.0.0",
+          taskCount: 480,
+          completedRunCount: 12,
+          licenseExpression: "CC-BY-4.0",
+          sourceRevision: "abc1234",
+          description: "A benchmark of long-horizon agent tasks.",
+          sourcePublishedAt: "2026-06-18T21:09:53Z",
+          derived: false,
+        },
+      ],
+      total: 1,
+    });
   });
 
   it("derives one corpus row with the real task total while the route is absent", async () => {
@@ -145,21 +185,24 @@ describe("fetchDatasets", () => {
 
     const datasets = await fetchDatasets("dev-contributor");
 
-    expect(datasets).toEqual([
-      {
-        id: DERIVED_CORPUS_ID,
-        org: "mercor",
-        name: "benchmark corpus",
-        version: null,
-        taskCount: 480,
-        completedRunCount: 0,
-        licenseExpression: null,
-        sourceRevision: null,
-        description: null,
-        sourcePublishedAt: null,
-        derived: true,
-      },
-    ]);
+    expect(datasets).toEqual({
+      items: [
+        {
+          id: DERIVED_CORPUS_ID,
+          org: "mercor",
+          name: "benchmark corpus",
+          version: null,
+          taskCount: 480,
+          completedRunCount: 0,
+          licenseExpression: null,
+          sourceRevision: null,
+          description: null,
+          sourcePublishedAt: null,
+          derived: true,
+        },
+      ],
+      total: 1,
+    });
     expect(fetch.mock.calls[1]?.[0]).toBe(
       "http://localhost:8000/tasks?provenance=benchmark_reference&limit=1&offset=0",
     );
@@ -174,7 +217,10 @@ describe("fetchDatasets", () => {
         .mockResolvedValueOnce(json(taskPageWire(0, [], 1, 0))),
     );
 
-    await expect(fetchDatasets("dev-contributor")).resolves.toEqual([]);
+    await expect(fetchDatasets("dev-contributor")).resolves.toEqual({
+      items: [],
+      total: 0,
+    });
   });
 
   it("propagates a permission failure instead of disguising it as a missing route", async () => {

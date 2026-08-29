@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
 
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
@@ -26,23 +25,8 @@ import { useIdentity } from "@/lib/identity";
 export function BenchmarksIndex() {
   const { identity } = useIdentity();
   const benchmarks = useDatasets(identity.userId);
-  const derived = benchmarks.data?.some((row) => row.derived) ?? false;
-  const rows = benchmarks.data;
-  const sortedRows = useMemo(() => {
-    if (!rows) return rows;
-    return [...rows].sort((left, right) => {
-      const completedOrder = right.completedRunCount - left.completedRunCount;
-      if (completedOrder !== 0) return completedOrder;
-      const leftPublished = left.sourcePublishedAt;
-      const rightPublished = right.sourcePublishedAt;
-      if (leftPublished !== rightPublished) {
-        if (leftPublished === null) return 1;
-        if (rightPublished === null) return -1;
-        return rightPublished.localeCompare(leftPublished);
-      }
-      return left.name.localeCompare(right.name);
-    });
-  }, [rows]);
+  const rows = benchmarks.data?.items;
+  const derived = rows?.some((row) => row.derived) ?? false;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -53,7 +37,7 @@ export function BenchmarksIndex() {
         spec="SPEC §8.4a"
         actions={
           <span className="font-mono text-[11px] text-faint">
-            {rows ? `${rows.length} benchmarks` : "—"}
+            {benchmarks.data ? `${benchmarks.data.total} benchmarks` : "—"}
           </span>
         }
       />
@@ -77,7 +61,7 @@ export function BenchmarksIndex() {
           </p>
         ) : (
           <div className="mt-5 flex flex-col gap-3">
-            {sortedRows?.map((benchmark) => (
+            {rows.map((benchmark) => (
               <BenchmarkCard key={benchmark.id} benchmark={benchmark} />
             ))}
           </div>

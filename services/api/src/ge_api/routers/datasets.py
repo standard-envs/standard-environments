@@ -74,7 +74,7 @@ async def list_datasets(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[DatasetRead]:
-    """Every canonical publication, newest first.
+    """Every canonical publication in benchmark-library order.
 
     Unfiltered by principal, and that is the rule rather than an omission: a
     publication is provenance for the curated corpus, which `visible_to` makes

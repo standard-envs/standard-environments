@@ -61,6 +61,10 @@ const DERIVED: DatasetSummary = {
   derived: true,
 };
 
+function collection(...items: DatasetSummary[]) {
+  return { items, total: items.length };
+}
+
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
@@ -71,10 +75,10 @@ afterEach(() => {
 
 describe("BenchmarksPage", () => {
   it("renders one card per benchmark, not grouped by sector", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       APEX_AGENTS,
       AGENCY_BENCH,
-    ]);
+    ));
 
     renderPage();
 
@@ -89,7 +93,7 @@ describe("BenchmarksPage", () => {
   });
 
   it("derives a pretty display name from the benchmark slug", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
 
     renderPage();
 
@@ -98,10 +102,10 @@ describe("BenchmarksPage", () => {
   });
 
   it("shows each benchmark's own total task count, never another's", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       APEX_AGENTS,
       AGENCY_BENCH,
-    ]);
+    ));
 
     renderPage();
 
@@ -119,10 +123,10 @@ describe("BenchmarksPage", () => {
   });
 
   it("shows each benchmark's completed platform-run count", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       { ...APEX_AGENTS, completedRunCount: 7 },
       { ...AGENCY_BENCH, completedRunCount: 0 },
-    ]);
+    ));
 
     renderPage();
 
@@ -130,17 +134,31 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("0 completed runs")).toBeInTheDocument();
   });
 
-  it("naturally sorts by completed activity, then newest publication", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
-      APEX_AGENTS,
+  it("shows the server total and makes the final publication reachable", async () => {
+    const items = Array.from({ length: 73 }, (_, index) => ({
+      ...APEX_AGENTS,
+      id: `dataset-${index.toString().padStart(2, "0")}`,
+      name: `benchmark-${index.toString().padStart(2, "0")}`,
+    }));
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue({ items, total: 73 });
+
+    renderPage();
+
+    expect(await screen.findByText("73 benchmarks")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Benchmark 72" })).toBeInTheDocument();
+  });
+
+  it("renders the server-provided activity and publication order", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       {
         ...AGENCY_BENCH,
         id: "8d3b6c4e-6c3f-6c1f-ab4d-4b2b2d8fbc33",
         name: "zebra-suite",
         completedRunCount: 8,
       },
+      APEX_AGENTS,
       AGENCY_BENCH,
-    ]);
+    ));
 
     renderPage();
     await screen.findByText("Zebra Suite");
@@ -156,21 +174,21 @@ describe("BenchmarksPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("uses newest publication first when benchmarks have no completed runs", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
-      {
-        ...AGENCY_BENCH,
-        name: "alpha-suite",
-        completedRunCount: 0,
-        sourcePublishedAt: "2026-01-19T10:43:31Z",
-      },
+  it("preserves newest-first server order when benchmarks have no completed runs", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       {
         ...APEX_AGENTS,
         name: "zebra-suite",
         completedRunCount: 0,
         sourcePublishedAt: "2026-06-18T21:09:53Z",
       },
-    ]);
+      {
+        ...AGENCY_BENCH,
+        name: "alpha-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: "2026-01-19T10:43:31Z",
+      },
+    ));
 
     renderPage();
     await screen.findByText("Zebra Suite");
@@ -180,21 +198,21 @@ describe("BenchmarksPage", () => {
     ).toEqual(["Zebra Suite", "Alpha Suite"]);
   });
 
-  it("orders undated zero-run benchmarks by name", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
-      {
-        ...APEX_AGENTS,
-        name: "zebra-suite",
-        completedRunCount: 0,
-        sourcePublishedAt: null,
-      },
+  it("preserves the server name order for undated zero-run benchmarks", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       {
         ...AGENCY_BENCH,
         name: "alpha-suite",
         completedRunCount: 0,
         sourcePublishedAt: null,
       },
-    ]);
+      {
+        ...APEX_AGENTS,
+        name: "zebra-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: null,
+      },
+    ));
 
     renderPage();
     await screen.findByText("Zebra Suite");
@@ -205,7 +223,7 @@ describe("BenchmarksPage", () => {
   });
 
   it("links each card straight to its own detail page, no sector query", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
 
     renderPage();
 
@@ -219,7 +237,7 @@ describe("BenchmarksPage", () => {
     // Live wire shape (`GET /datasets`, verified): `org` and `name` both
     // qualify the same benchmark — org: "gair", name: "gair/agencybench" —
     // so the slug line must show `name` as-is, not `${org}/${name}`.
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       {
         id: "3610d952-ff91-4008-8d96-d6517423aee7",
         org: "gair",
@@ -233,7 +251,7 @@ describe("BenchmarksPage", () => {
         sourcePublishedAt: null,
         derived: false,
       },
-    ]);
+    ));
 
     renderPage();
 
@@ -243,9 +261,9 @@ describe("BenchmarksPage", () => {
   });
 
   it("never uses Lite as the AgencyBench card title", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       { ...AGENCY_BENCH, org: "gair", name: "lite" },
-    ]);
+    ));
 
     renderPage();
 
@@ -254,13 +272,13 @@ describe("BenchmarksPage", () => {
   });
 
   it("keeps the benchmark family in qualified lite-edition titles", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       {
         ...APEX_AGENTS,
         org: "aa-briefcase",
         name: "aa-briefcase/lite",
       },
-    ]);
+    ));
 
     renderPage();
 
@@ -269,10 +287,10 @@ describe("BenchmarksPage", () => {
   });
 
   it("shows the publication date immediately above the description", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       APEX_AGENTS,
       AGENCY_BENCH,
-    ]);
+    ));
 
     renderPage();
 
@@ -296,7 +314,7 @@ describe("BenchmarksPage", () => {
   });
 
   it("names the gap when the benchmark row is derived from the task index", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([DERIVED]);
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(DERIVED));
 
     renderPage();
 
@@ -318,7 +336,7 @@ describe("BenchmarksPage", () => {
   });
 
   it("says nothing is visible rather than rendering an empty grid", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([]);
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
 
     renderPage();
 

@@ -37,6 +37,8 @@ from ge_api.db.tables import (
     Dataset,
     JobSubmission,
     Task,
+    Trial,
+    TrialReward,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.visibility import visible_to
@@ -88,7 +90,7 @@ def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]
 async def list_publications(
     session: AsyncSession, principal: Principal, *, limit: int, offset: int
 ) -> tuple[tuple[PublicationRow, ...], int]:
-    """Every canonical publication, newest first.
+    """Every canonical publication in the benchmark library's natural order.
 
     `dataset_id` breaks ties on `created_at`. Two imports in the same
     transaction share a timestamp, and ordering by a non-total order makes
@@ -123,8 +125,10 @@ async def list_publications(
         .join(ranked, ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id)
         .where(ranked.c.position == 1)
         .order_by(
-            CanonicalDatasetPublication.created_at.desc(),
-            CanonicalDatasetPublication.dataset_id.desc(),
+            completed_run_count.desc(),
+            CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
+            CanonicalDatasetPublication.name.asc(),
+            CanonicalDatasetPublication.dataset_id.asc(),
         )
         .limit(limit)
         .offset(offset)
@@ -170,7 +174,7 @@ async def get_publication(
 
 
 def _completed_run_count(principal: Principal) -> sa.ScalarSelect[int]:
-    """Caller-visible terminal platform runs in the current publication."""
+    """Caller-visible successful scored runs in the current publication."""
     exact_member = (
         sa.exists()
         .where(
@@ -182,12 +186,23 @@ def _completed_run_count(principal: Principal) -> sa.ScalarSelect[int]:
         )
         .correlate(CanonicalDatasetPublication, JobSubmission)
     )
+    scored_result = (
+        sa.exists()
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            TrialReward.trial_id == Trial.trial_id,
+            TrialReward.status == "scored",
+            TrialReward.value.is_not(None),
+        )
+        .correlate(JobSubmission)
+    )
     return (
         sa.select(sa.func.count(JobSubmission.job_id))
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.status.in_((RunStatus.SUCCEEDED, RunStatus.FAILED)),
+            JobSubmission.status == RunStatus.SUCCEEDED,
             exact_member,
+            scored_result,
             job_visible_to(principal),
         )
         .correlate(CanonicalDatasetPublication)
