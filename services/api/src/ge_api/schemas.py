@@ -503,6 +503,43 @@ class ModelTargetRequest(BaseModel):
     provider_model_id: str = Field(min_length=1, max_length=200)
 
 
+class SandboxSelection(BaseModel):
+    """Where the trial runs (ticket 121). Names only; never credentials.
+
+    `docker` is the worker's own machine. `gcpbatch` runs the whole trial in
+    a private GCP Batch VM pair (agent job, then grader job) and is
+    platform-credentialed and platform-priced (229 ruling): `project_id` and
+    `region` must name the Terraform-declared estate the worker serves.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["docker", "gcpbatch"] = "docker"
+    project_id: str | None = Field(default=None, max_length=64)
+    region: str | None = Field(default=None, max_length=32)
+    machine_type: str | None = Field(
+        default=None, max_length=64, pattern=r"^[a-z][a-z0-9-]{1,62}$"
+    )
+
+    @model_validator(mode="after")
+    def gcpbatch_names_its_estate(self) -> SandboxSelection:
+        if self.provider == "gcpbatch" and not (self.project_id and self.region):
+            raise ValueError("sandbox gcpbatch requires project_id and region")
+        if self.provider == "docker" and (
+            self.project_id or self.region or self.machine_type
+        ):
+            raise ValueError("sandbox docker takes no project, region, or machine")
+        return self
+
+    def kwargs(self) -> dict[str, str]:
+        if self.provider != "gcpbatch":
+            return {}
+        out = {"project_id": self.project_id or "", "region": self.region or ""}
+        if self.machine_type:
+            out["machine_type"] = self.machine_type
+        return out
+
+
 class JobSubmitRequest(BaseModel):
     """Ask for one Harbor run against one stored task version (SPEC 8.7).
 
@@ -544,6 +581,8 @@ class JobSubmitRequest(BaseModel):
     #: Reviewed per-job selectors. Only exact shared-registry name/value pairs
     #: are accepted; credentials and arbitrary strings belong elsewhere.
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+    #: Execution site. Omitted means the worker's own default lane.
+    sandbox: SandboxSelection | None = None
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:

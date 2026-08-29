@@ -49,6 +49,7 @@ from ge_api.services.jobs import (
     request_job_cancellation,
     submit_task_job,
 )
+from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.visibility import visible_to
 from ge_core.live_trajectory import list_live_streams
 from ge_core.models.job_env import (
@@ -148,6 +149,14 @@ async def create_job(
         )
 
     try:
+        environment, environment_kwargs = await resolve_sandbox(
+            body.sandbox,
+            settings=services.settings,
+            storage=services.storage,
+            task=task,
+            bundle_root=services.settings.bundle_root,
+            session=session,
+        )
         job = await submit_task_job(
             session,
             task,
@@ -176,7 +185,8 @@ async def create_job(
             blended_usd_per_million_tokens=(
                 settings.job_blended_usd_per_million_tokens
             ),
-            environment=services.settings.runner.environment.value,
+            environment=environment,
+            environment_kwargs=environment_kwargs,
         )
     except SpendRefused as exc:
         raise HTTPException(

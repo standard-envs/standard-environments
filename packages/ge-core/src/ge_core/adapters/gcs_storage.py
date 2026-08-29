@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import IO, Any, TypeVar, cast
 
 import google.auth
+import google.cloud.storage as storage
 from google.api_core.exceptions import (
     BadGateway,
     DeadlineExceeded,
@@ -31,7 +32,6 @@ from google.api_core.exceptions import (
 from google.auth.credentials import Credentials
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
-from google.cloud import storage
 
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
 from ge_core.layer_manifest import (

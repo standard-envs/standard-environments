@@ -28,7 +28,7 @@ pretending otherwise.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -36,7 +36,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobEnv, JobSubmission
+from ge_api.db.tables import JobCredential, JobEnv, JobSubmission, Task
 from ge_api.services.job_env import build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -104,12 +104,14 @@ async def claim(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     lease_seconds: int = 300,
 ) -> JobSubmission | None:
     """Lease the next available job, or None.
 
     Oldest-available first, so a job that has been waiting cannot be starved by
-    a steady arrival of new ones.
+    a steady arrival of new ones. `environments` names the execution lanes this
+    worker serves; a job for another lane is left for the worker that has it.
     """
     while True:
         now = datetime.now(UTC)
@@ -121,6 +123,8 @@ async def claim(
         ]
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
+        if environments is not None:
+            conditions.append(JobSubmission.environment.in_(list(environments)))
 
         candidate = await session.scalar(
             sa.select(JobSubmission)
@@ -252,6 +256,7 @@ async def claim_cancellation(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     exclude_job_ids: set[UUID] | None = None,
     lease_seconds: int = 300,
 ) -> JobSubmission | None:
@@ -285,6 +290,8 @@ async def claim_cancellation(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     if exclude_job_ids:
         conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     job = await session.scalar(
@@ -311,6 +318,7 @@ async def claim_terminalization(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     job_id: UUID | None = None,
     expected_lease_token: UUID | None = None,
     exclude_job_ids: set[UUID] | None = None,
@@ -345,6 +353,8 @@ async def claim_terminalization(
         conditions.append(JobSubmission.cancel_requested_at.is_(None))
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     if job_id is not None:
         conditions.append(JobSubmission.job_id == job_id)
     if exclude_job_ids:
@@ -500,6 +510,7 @@ async def adopt_running(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     exclude_job_ids: set[UUID] | None = None,
 ) -> list[JobSubmission]:
     """Jobs that were running when we last stopped, and have a live handle.
@@ -523,6 +534,8 @@ async def adopt_running(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     if exclude_job_ids:
         conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     rows = await session.scalars(
@@ -534,7 +547,10 @@ async def adopt_running(
 
 
 async def running_count(
-    session: AsyncSession, *, kinds: list[str] | None = None
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
 ) -> int:
     """Count launched and capacity-reserved RUNNING rows.
 
@@ -549,6 +565,8 @@ async def running_count(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     return int(
         await session.scalar(
             sa.select(sa.func.count())
@@ -565,7 +583,10 @@ async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
 
 
 async def pending_count(
-    session: AsyncSession, *, kinds: list[str] | None = None
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
 ) -> int:
     conditions = [
         JobSubmission.status == RunStatus.PENDING,
@@ -573,6 +594,8 @@ async def pending_count(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     return (
         await session.scalar(
             sa.select(sa.func.count())
@@ -587,3 +610,10 @@ def _require_lease(job: JobSubmission) -> None:
         raise StaleLease(
             f"job {job.job_id} holds no lease; another worker has taken it over"
         )
+
+
+async def task_org(session: AsyncSession, job: JobSubmission) -> str | None:
+    """The dataset org of a job's task: selects the baked template (121)."""
+    if job.task_id is None:
+        return None
+    return await session.scalar(sa.select(Task.org).where(Task.task_id == job.task_id))

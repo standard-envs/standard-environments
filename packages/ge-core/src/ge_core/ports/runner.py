@@ -76,6 +76,9 @@ class JobSpec(BaseModel):
     job_id: UUID
     harbor_job_config: dict[str, Any]
     environment: str = "docker"  # "docker" locally, "gke" in cloud (D12)
+    #: Provider selection carried per job (121): `{project_id, region,
+    #: machine_type?}` for `gcpbatch`; empty for the local docker lane.
+    environment_kwargs: dict[str, Any] = Field(default_factory=dict)
     submitted_by: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
     #: The reviewed per-job selectors (persisted as `job_env`). The API and

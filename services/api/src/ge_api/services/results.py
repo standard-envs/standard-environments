@@ -72,6 +72,11 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.harbor.batch_evidence import (
+    agent_phase_window,
+    batch_job_dir,
+    inspect_batch_runs,
+)
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
@@ -123,6 +128,7 @@ _JOB_STAT_COLUMNS = (
     "cost_usd",
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
+_GRADER_WINDOW = "_ge_grader_window"
 _EVIDENCE_REASON = "_ge_evidence_reason"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
@@ -138,6 +144,13 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "result_identity_mismatch",
         "lock_identity_mismatch",
         "harbor_job_identity_mismatch",
+        "batch_handle_missing",
+        "batch_phase_not_succeeded",
+        "batch_output_digest_mismatch",
+        "batch_shim_state_missing",
+        "batch_source_trial_mismatch",
+        "batch_task_digest_mismatch",
+        "batch_grader_incomplete",
         "platform_job_identity_mismatch",
         "output_identity_mismatch",
         "child_exit_unproven",
@@ -184,6 +197,8 @@ class _TrialEvidence:
     atif_final_metrics: Mapping[str, Any] | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
+    #: Batch regrade trial's own window; the row carries the agent trial's.
+    grader_window: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,7 +309,23 @@ def _read_trial_results(
         parsed.append((result_path, payload, _uuid(payload.get("id"))))
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
-    if _publish_receipt and expected_platform_job_id is not None:
+    grader_windows: dict[Path, dict[str, Any]] = {}
+    if batch_job_dir(root) is not None:
+        # A GCP Batch tree (121): its own conjunction, never the local one.
+        # The regrade trial's window is the grading; report the agent run's.
+        for result_path, payload, _ in parsed:
+            window = agent_phase_window(result_path.parent)
+            if window:
+                grader_windows[result_path] = {
+                    k: payload.get(k) for k in ("started_at", "finished_at")
+                }
+                payload.update(window)
+        evidence_by_trial_id = inspect_batch_runs(
+            root,
+            expected_platform_job_id=expected_platform_job_id,
+            trial_ids=trial_ids,
+        )
+    elif _publish_receipt and expected_platform_job_id is not None:
         evidence_by_trial_id = reconcile_completed_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,
@@ -339,6 +370,7 @@ def _read_trial_results(
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     receipt_digest=evidence.receipt_digest,
+                    grader_window=grader_windows.get(result_path),
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -753,13 +785,13 @@ async def ingest_job_result(
 
 def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     """Return the closed set of authority states ingest is allowed to persist."""
-    if evidence.authority == "host_attested":
+    if evidence.authority in ("host_attested", "batch_attested"):
         # Attestation is the absence of any refusal, so a reason alongside it is
         # a contradiction rather than extra detail: quarantine the trial instead
         # of persisting a trusted authority nobody can account for.
         if evidence.reason is not None:
             raise ValueError("unsupported attested evidence reason")
-        return {_EVIDENCE_AUTHORITY: "host_attested"}
+        return {_EVIDENCE_AUTHORITY: evidence.authority}
     if evidence.authority == "absent":
         if evidence.reason != "trial_cancelled":
             raise ValueError("unsupported absent evidence reason")
@@ -905,6 +937,8 @@ async def ingest_trial_result(
     )
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
+    if evidence.grader_window:
+        harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
@@ -965,7 +999,11 @@ async def ingest_trial_result(
     # what makes the END-hashed sidecars believable. Keep this guard at ingestion
     # as well as the filesystem reader so a typed internal candidate cannot
     # accidentally carry sidecars across the authority boundary.
-    sidecars_allowed = evidence.authority in ("host_attested", "legacy_unverified")
+    sidecars_allowed = evidence.authority in (
+        "host_attested",
+        "batch_attested",
+        "legacy_unverified",
+    )
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a
         # numeric aggregate, error document, or criterion document behind.

@@ -1,0 +1,107 @@
+"""Named (non content-addressed) objects in the batch bucket.
+
+`ObjectStorage` is a CAS and deliberately has no "put this at that name". The
+manifest and done files are addressed by job and phase, so they need a tiny
+named store: GCS in production, a directory in tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+import google.auth
+import google.cloud.storage as storage
+from google.api_core.exceptions import NotFound
+
+
+class NamedObjectMissing(FileNotFoundError):
+    pass
+
+
+@runtime_checkable
+class NamedObjectStore(Protocol):
+    async def read(self, name: str) -> bytes: ...
+
+    async def write(self, name: str, data: bytes) -> None: ...
+
+    async def exists(self, name: str) -> bool: ...
+
+    async def delete_prefix(self, prefix: str) -> int:
+        """Delete every object under `prefix`; return how many."""
+        ...
+
+
+class LocalNamedObjectStore:
+    def __init__(self, root: Path) -> None:
+        self._root = Path(root)
+        self._root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, name: str) -> Path:
+        if name.startswith("/") or ".." in Path(name).parts:
+            raise ValueError(f"unsafe object name: {name!r}")
+        return self._root / name
+
+    async def read(self, name: str) -> bytes:
+        path = self._path(name)
+        if not path.is_file():
+            raise NamedObjectMissing(name)
+        return path.read_bytes()
+
+    async def write(self, name: str, data: bytes) -> None:
+        path = self._path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+
+    async def exists(self, name: str) -> bool:
+        return self._path(name).is_file()
+
+    async def delete_prefix(self, prefix: str) -> int:
+        root = self._path(prefix)
+        count = 0
+        if root.is_dir():
+            for file in sorted(p for p in root.rglob("*") if p.is_file()):
+                file.unlink()
+                count += 1
+        return count
+
+
+class GcsNamedObjectStore:
+    def __init__(self, bucket: str, *, project: str, client: Any = None) -> None:
+        if client is None:
+            credentials, _ = google.auth.default(
+                scopes=("https://www.googleapis.com/auth/cloud-platform",),
+                quota_project_id=project,
+            )
+            client = storage.Client(credentials=credentials, project=project)
+        self._client: Any = client
+        self._bucket: Any = client.bucket(bucket)
+
+    async def read(self, name: str) -> bytes:
+        blob = self._bucket.blob(name)
+        try:
+            return await asyncio.to_thread(blob.download_as_bytes)
+        except NotFound as exc:
+            raise NamedObjectMissing(name) from exc
+
+    async def write(self, name: str, data: bytes) -> None:
+        blob = self._bucket.blob(name)
+        await asyncio.to_thread(
+            blob.upload_from_string, data, content_type="application/json"
+        )
+
+    async def exists(self, name: str) -> bool:
+        return bool(await asyncio.to_thread(self._bucket.blob(name).exists))
+
+    async def delete_prefix(self, prefix: str) -> int:
+        def _run() -> int:
+            count = 0
+            for blob in self._client.list_blobs(self._bucket, prefix=prefix):
+                blob.delete()
+                count += 1
+            return count
+
+        return await asyncio.to_thread(_run)

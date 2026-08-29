@@ -1,0 +1,323 @@
+"""The in-VM half of the GCP Batch lane.
+
+Runs as the Batch job's container: reads its `PhaseManifest`, materialises the
+task (and, for the grader, the agent phase's output tree), runs the very same
+`LocalHarborRunner` the worker uses locally, then ships the whole runner job
+dir back as one layered CAS tree and writes `PhaseDone`. The Batch task exits
+0 only once `done.json` is written; a job that ends without it is an
+infrastructure failure, never a graded result.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import json
+import logging
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from pydantic import TypeAdapter
+
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.bundle import bundle_path, materialise_bundle
+from ge_core.gcp_batch.client import WORK_DIR
+from ge_core.gcp_batch.manifest import (
+    SECRET_ENV_NAME,
+    SOURCE_PATH_PLACEHOLDER,
+    TASK_PATH_SCHEME,
+    BatchPhase,
+    CasLocation,
+    PhaseDone,
+    PhaseManifest,
+    SecretPayload,
+    done_object,
+    manifest_object,
+)
+from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.ports.model_gateway import ModelRoute
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
+
+_MODEL_ROUTE = TypeAdapter(ModelRoute)
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+class PhaseSetupError(RuntimeError):
+    """The manifest cannot be turned into a runnable Harbor job."""
+
+
+def resolve_job_config(
+    manifest: PhaseManifest, *, bundle_root: Path, source_root: Path
+) -> dict[str, Any]:
+    """Replace manifest placeholders with VM-local paths. Pure; no IO."""
+    config = copy.deepcopy(manifest.harbor_job_config)
+    for task in config.get("tasks") or []:
+        path = str(task.get("path", ""))
+        if path.startswith(TASK_PATH_SCHEME):
+            digest = path[len(TASK_PATH_SCHEME) :]
+            if digest not in manifest.task_archive_digests:
+                raise PhaseSetupError(f"task path names an undeclared digest: {digest}")
+            task["path"] = str(bundle_path(bundle_root, digest))
+    for source in config.get("source_jobs") or []:
+        if source.get("path") == SOURCE_PATH_PLACEHOLDER:
+            if manifest.phase is not BatchPhase.GRADER:
+                raise PhaseSetupError("only the grader phase regrades a source job")
+            source["path"] = str(source_root / LOCAL_JOBS_SUBDIR / str(manifest.job_id))
+    return config
+
+
+def _build_spec(
+    manifest: PhaseManifest, config: dict[str, Any], secret: SecretPayload | None
+) -> JobSpec:
+    payload = secret or SecretPayload()
+    if manifest.phase is BatchPhase.GRADER:
+        # The regrade runs no agent: only the judge's credential may enter, and
+        # an agent channel against an agent-less config is refused at launch.
+        payload = payload.model_copy(update={"credential": None})
+    route = (
+        _MODEL_ROUTE.validate_python(manifest.model_route)
+        if manifest.model_route is not None
+        else None
+    )
+    return JobSpec(
+        job_id=manifest.job_id,
+        harbor_job_config=config,
+        # The VM is the Docker host; Harbor runs its docker provider there.
+        environment="docker",
+        submitted_by=manifest.submitted_by,
+        litellm_key=payload.litellm_key,
+        extra_env=dict(manifest.extra_env),
+        credential=payload.credential,
+        judge_credential=payload.judge_credential,
+        model_route=route,
+    )
+
+
+def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
+    """Pull each registry digest and tag it under the local name the task uses."""
+    for local, remote in sorted(images.items()):
+        subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
+        subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
+        logger.info("staged image %s <- %s", local, remote)
+
+
+def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
+    """`docker image inspect` ids for the staged images and any a lock names."""
+    references: set[str] = set(staged)
+    for lock_path in job_dir.rglob("lock.json"):
+        try:
+            lock = json.loads(lock_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        env = lock.get("environment") if isinstance(lock, dict) else None
+        if isinstance(env, dict):
+            for key in ("docker_image", "image", "prebuilt_image"):
+                value = env.get(key)
+                if isinstance(value, str) and value:
+                    references.add(value)
+    digests: dict[str, str] = {}
+    for reference in sorted(references):
+        try:
+            out = subprocess.run(
+                ["docker", "image", "inspect", "--format", "{{.Id}}", reference],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if out.returncode == 0 and out.stdout.strip():
+            digests[reference] = out.stdout.strip()
+    return digests
+
+
+async def run_phase(
+    *,
+    job_id: UUID,
+    phase: BatchPhase,
+    named: NamedObjectStore,
+    batch_cas: ObjectStorage,
+    task_cas_for: Callable[[CasLocation], ObjectStorage],
+    work: Path,
+    secret: SecretPayload | None,
+    harbor_bin: str = "harbor",
+    poll_seconds: float = 5.0,
+    stop: asyncio.Event | None = None,
+    runner_image: str | None = None,
+    collect_image_digests: Callable[[Path, Iterable[str]], dict[str, str]] = (
+        image_digests
+    ),
+    stage: Callable[[dict[str, str]], None] = stage_images,
+) -> PhaseDone:
+    started_at = datetime.now(UTC)
+    raw = await named.read(manifest_object(job_id, phase))
+    manifest = PhaseManifest.model_validate_json(raw)
+    if manifest.job_id != job_id or manifest.phase is not phase:
+        raise PhaseSetupError("manifest does not describe this job and phase")
+
+    work = Path(work)
+    bundle_root = work / "bundles"
+    source_root = work / "source"
+    task_cas = task_cas_for(manifest.task_cas)
+    for digest in manifest.task_archive_digests:
+        await materialise_bundle(task_cas, digest, bundle_root)
+    if phase is BatchPhase.GRADER:
+        if manifest.source_output_digest is None:
+            raise PhaseSetupError("grader manifest names no source output digest")
+        await batch_cas.materialise_dir(manifest.source_output_digest, source_root)
+        source_job = source_root / LOCAL_JOBS_SUBDIR / str(job_id)
+        if not (source_job / "result.json").is_file():
+            raise PhaseSetupError(f"agent output has no job result at {source_job}")
+
+    config = resolve_job_config(
+        manifest, bundle_root=bundle_root, source_root=source_root
+    )
+    spec = _build_spec(manifest, config, secret)
+    # Local-only image names the task uses resolve to registry digests first.
+    await asyncio.to_thread(stage, manifest.images)
+
+    runner = LocalHarborRunner(
+        work / "runner",
+        harbor_bin=harbor_bin,
+        environment="docker",
+        n_concurrent_trials=manifest.n_concurrent_trials,
+    )
+    handle: RunHandle = await runner.submit(spec)
+    try:
+        while handle.status not in _TERMINAL:
+            if stop is not None and stop.is_set():
+                handle = await runner.cancel(handle)
+                if handle.status in _TERMINAL:
+                    break
+            await asyncio.sleep(poll_seconds)
+            handle = await runner.status(handle)
+    finally:
+        # Only the role-credential material goes; the evidence state dir is
+        # part of the receipt and must ship (`discard_secrets` would GC it).
+        shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
+
+    job_dir = runner.job_dir(job_id)
+    digests = collect_image_digests(job_dir, manifest.images)
+    stored = await batch_cas.put_dir_layered(job_dir)
+    code = _read_exit_code(job_dir / "exit_code")
+    done = PhaseDone(
+        job_id=job_id,
+        phase=phase,
+        status=handle.status,
+        harbor_exit_code=code,
+        error=handle.error,
+        output_digest=stored.digest,
+        started_at=started_at,
+        finished_at=datetime.now(UTC),
+        runner_image=runner_image,
+        image_digests=digests,
+    )
+    await named.write(done_object(job_id, phase), done.model_dump_json().encode())
+    return done
+
+
+def _read_exit_code(path: Path) -> int | None:
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _load_secret_from_env(environ: dict[str, str]) -> SecretPayload | None:
+    """Read and *remove* the Secret Manager payload from the process env."""
+    raw = environ.pop(SECRET_ENV_NAME, None)
+    if not raw:
+        return None
+    return SecretPayload.model_validate_json(raw)
+
+
+def _docker_login_artifact_registry(host: str) -> None:
+    """Authenticate the Docker CLI to Artifact Registry with the VM's token.
+
+    The VM service account is the identity; no key material is involved.
+    """
+    import urllib.request
+
+    req = urllib.request.Request(
+        "http://metadata/computeMetadata/v1/instance/service-accounts/default/token",
+        headers={"Metadata-Flavor": "Google"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 -- metadata server
+        token = json.load(resp)["access_token"]
+    subprocess.run(
+        ["docker", "login", "-u", "oauth2accesstoken", "--password-stdin", host],
+        input=token.encode(),
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ge-batch-runner")
+    parser.add_argument("--phase", required=True, choices=[p.value for p in BatchPhase])
+    parser.add_argument("--job-id", required=True, type=UUID)
+    parser.add_argument("--bucket", required=True, help="batch bucket")
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--work", type=Path, default=Path(WORK_DIR))
+    parser.add_argument("--harbor-bin", default="harbor")
+    parser.add_argument("--registry-host", default=None)
+    parser.add_argument("--runner-image", default=os.environ.get("GE_RUNNER_IMAGE"))
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+
+    from ge_core.adapters.gcs_storage import GcsStorage
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    secret = _load_secret_from_env(os.environ)  # type: ignore[arg-type]
+    if args.registry_host:
+        _docker_login_artifact_registry(args.registry_host)
+
+    named = GcsNamedObjectStore(args.bucket, project=args.project)
+    batch_cas = GcsStorage(args.bucket, project=args.project)
+
+    def task_cas_for(location: CasLocation) -> ObjectStorage:
+        return GcsStorage(location.bucket, project=location.project)
+
+    stop = asyncio.Event()
+
+    async def _run() -> PhaseDone:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, stop.set)
+        return await run_phase(
+            job_id=args.job_id,
+            phase=BatchPhase(args.phase),
+            named=named,
+            batch_cas=batch_cas,
+            task_cas_for=task_cas_for,
+            work=args.work,
+            secret=secret,
+            harbor_bin=args.harbor_bin,
+            stop=stop,
+            runner_image=args.runner_image,
+        )
+
+    done = asyncio.run(_run())
+    logger.info(
+        "phase %s finished: %s (%s)", done.phase, done.status, done.output_digest
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

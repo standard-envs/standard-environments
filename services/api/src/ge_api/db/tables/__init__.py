@@ -93,7 +93,13 @@ from ge_api.db.tables.identity import (
     User,
     UserCapability,
 )
-from ge_api.db.tables.jobs import JobCredential, JobEnv, JobSubmission
+from ge_api.db.tables.jobs import (
+    JobCredential,
+    JobEnv,
+    JobProviderPhase,
+    JobSandboxImage,
+    JobSubmission,
+)
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
@@ -186,6 +192,8 @@ __all__ = [
     "JobEnv",
     "JobModelRoute",
     "JobModelTarget",
+    "JobProviderPhase",
+    "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",
     "Listing",

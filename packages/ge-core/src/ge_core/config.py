@@ -61,6 +61,9 @@ class RunnerEnvironment(StrEnum):
 
     DOCKER = "docker"
     GKE = "gke"
+    #: Not a Harbor provider: the GE lane that runs the whole trial inside a
+    #: GCP Batch VM (ticket 121). Selected per job, never the worker default.
+    GCPBATCH = "gcpbatch"
 
 
 class QueueBackend(StrEnum):
@@ -194,6 +197,72 @@ class MeterSettings(BaseModel):
     litellm_master_key: str | None = None
 
 
+class GcpBatchSettings(BaseModel):
+    """Names of the Terraform-declared GCP Batch estate (`infra/gcpbatch`).
+
+    The runtime consumes names only; sizes and quotas live in Terraform. All
+    fields default to unset so a worker without the estate refuses `gcpbatch`
+    jobs at submit with the missing names spelled out, never at VM start.
+    """
+
+    project: str | None = None
+    region: str | None = None
+    #: Staging + output bucket (`jobs/<id>/<phase>/…` and a CAS of outputs).
+    bucket: str | None = None
+    instance_template: str | None = None
+    #: Dataset org -> instance template baked with that dataset's images
+    #: (`infra/gcpbatch` `datasets`). Unlisted datasets use `instance_template`.
+    dataset_instance_templates: dict[str, str] = {}
+    runner_service_account: str | None = None
+    #: The in-VM runner image, pinned by digest. A tag is refused.
+    runner_image: str | None = None
+    #: Artifact Registry host the VM authenticates to before pulling images.
+    registry_host: str | None = None
+    #: Set both to pin the job to the private subnet with no external IP,
+    #: independent of what the instance template says.
+    network: str | None = None
+    subnetwork: str | None = None
+    #: `SecretStore` reference of the platform worker service-account key.
+    #: Platform-owned (229 ruling): never a contributor credential row.
+    worker_credential_ref: str | None = None
+    machine_type: str = "e2-standard-4"
+    #: Batch `maxRunDuration` per phase: the hard floor under every cleanup path.
+    max_run_seconds: int = 4 * 3600
+    #: Batch jobs are kept this long after terminal state for evidence, then
+    #: the reconciler deletes them.
+    job_retention_seconds: int = 7 * 24 * 3600
+
+    _REQUIRED = (
+        "project",
+        "region",
+        "bucket",
+        "instance_template",
+        "runner_service_account",
+        "runner_image",
+        "worker_credential_ref",
+    )
+
+    def instance_template_for(self, dataset: str | None) -> str | None:
+        if dataset and dataset in self.dataset_instance_templates:
+            return self.dataset_instance_templates[dataset]
+        return self.instance_template
+
+    def missing(self) -> list[str]:
+        """Setting names still unset, spelled as their environment variables."""
+        return [
+            f"GE_GCPBATCH__{name.upper()}"
+            for name in self._REQUIRED
+            if not (getattr(self, name) or "").strip()
+        ]
+
+    @field_validator("runner_image")
+    @classmethod
+    def runner_image_is_digest_pinned(cls, value: str | None) -> str | None:
+        if value is not None and "@sha256:" not in value:
+            raise ValueError("gcpbatch runner_image must be pinned by @sha256 digest")
+        return value
+
+
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
     #: Unset means "under `data_dir`" -- read it through `Settings.secrets_root`
@@ -243,6 +312,7 @@ class Settings(BaseSettings):
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
+    gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None

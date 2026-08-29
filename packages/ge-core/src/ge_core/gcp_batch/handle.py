@@ -1,0 +1,76 @@
+"""The typed provider handle for a GCP Batch run.
+
+Serialised into `RunHandle.external_ref` and into `handle.json`, so a
+restarted worker rebuilds the exact same state machine from the database. A
+bare string with a prefix is what rl-studio did and never dispatched on; this
+is a model so every reader has to parse it.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_core.gcp_batch.manifest import BatchPhase
+
+
+class PhaseRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_name: str
+    uid: str | None = None
+    state: str | None = None
+    created_at: datetime | None = None
+    scheduled_at: datetime | None = None
+    running_at: datetime | None = None
+    ended_at: datetime | None = None
+    output_digest: str | None = None
+    #: The VM-reported run status of Harbor itself, once `done.json` exists.
+    harbor_status: str | None = None
+    harbor_exit_code: int | None = None
+    error: str | None = None
+    image_digests: dict[str, str] = Field(default_factory=dict)
+
+
+class GcpBatchHandle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int = 1
+    job_id: UUID
+    project: str
+    region: str
+    bucket: str
+    machine_type: str | None = None
+    instance_template: str | None = None
+    phase: BatchPhase = BatchPhase.AGENT
+    secret_id: str | None = None
+    secret_deleted: bool = False
+    cancel_requested: bool = False
+    agent: PhaseRecord
+    grader: PhaseRecord | None = None
+    #: Set once both phase trees are materialised on the worker.
+    materialised: bool = False
+
+    def live(self) -> PhaseRecord:
+        return (
+            self.grader
+            if self.phase is BatchPhase.GRADER and self.grader
+            else self.agent
+        )
+
+    @staticmethod
+    def job_name(project: str, region: str, job_id: UUID, phase: BatchPhase) -> str:
+        return (
+            f"projects/{project}/locations/{region}/jobs/{batch_job_id(job_id, phase)}"
+        )
+
+
+def batch_job_id(job_id: UUID, phase: BatchPhase) -> str:
+    """`ge-<uuid>-<phase>`: 45 chars, within Batch's 63-char id limit."""
+    return f"ge-{job_id}-{phase.value}"
+
+
+def secret_id_for(job_id: UUID) -> str:
+    return f"ge-job-{job_id}"

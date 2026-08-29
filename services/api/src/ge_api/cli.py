@@ -56,6 +56,7 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.schemas import SandboxSelection
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
     DatasetRunInventory,
@@ -139,6 +140,7 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -149,6 +151,7 @@ from ge_core.adapters.factory import (
     build_model_gateway,
     build_object_storage,
     build_secret_store,
+    build_services,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
@@ -637,6 +640,35 @@ def build_parser() -> argparse.ArgumentParser:
         "--as-user",
         default=DEFAULT_OWNER,
         help=f"user_id the run is metered against (default: {DEFAULT_OWNER}).",
+    )
+    submit.add_argument(
+        "--sandbox",
+        choices=("docker", "gcpbatch"),
+        default="docker",
+        help=(
+            "Where the trial runs (ticket 121). `gcpbatch` runs it as a private "
+            "GCP Batch VM pair (agent job, then grader job); needs --project "
+            "and --region naming the estate this worker serves."
+        ),
+    )
+    submit.add_argument("--project", default=None, help="GCP project (gcpbatch).")
+    submit.add_argument("--region", default=None, help="GCP region (gcpbatch).")
+    submit.add_argument(
+        "--machine-type", default=None, help="Batch VM machine type (gcpbatch)."
+    )
+
+    gcpbatch = sub.add_parser(
+        "gcpbatch",
+        help="Operate the GCP Batch execution lane (ticket 121).",
+    )
+    gcpbatch_sub = gcpbatch.add_subparsers(dest="gcpbatch_command", required=True)
+    gcpbatch_sub.add_parser(
+        "reconcile",
+        help=(
+            "Provider-first sweep: cancel live Batch jobs no queued/running GE "
+            "job explains, delete terminal ones past retention, and delete "
+            "orphaned per-job secrets."
+        ),
     )
 
     # Fork is here rather than in `ge` (the contributor's CLI) for the same
@@ -1934,6 +1966,19 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
         try:
+            environment, environment_kwargs = await resolve_sandbox(
+                SandboxSelection(
+                    provider=args.sandbox,
+                    project_id=args.project,
+                    region=args.region,
+                    machine_type=args.machine_type,
+                ),
+                settings=settings,
+                storage=build_object_storage(settings),
+                task=task,
+                bundle_root=settings.bundle_root,
+                session=session,
+            )
             job = await submit_task_job(
                 session,
                 task,
@@ -1957,7 +2002,8 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 n_attempts=args.n_attempts,
                 submitted_by=principal.user_id,
                 estimated_usd=args.estimated_usd,
-                environment=settings.runner.environment.value,
+                environment=environment,
+                environment_kwargs=environment_kwargs,
                 estimated_tokens_per_trial=api_settings.job_estimated_tokens_per_trial,
                 blended_usd_per_million_tokens=(
                     api_settings.job_blended_usd_per_million_tokens
@@ -2109,6 +2155,46 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
             raise ValueError("--env expects NAME=VALUE")
         parsed[name] = value
     return parsed
+
+
+async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
+    """Sweep the Batch estate against the queue. Names only, never values."""
+    services = build_services(get_settings())
+    runner = services.runners.get("gcpbatch")
+    if runner is None:
+        print(
+            "error: gcpbatch is not configured here: "
+            + ", ".join(get_settings().gcpbatch.missing()),
+            file=sys.stderr,
+        )
+        return 2
+    async with session_scope() as session:
+        active = list(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.environment == "gcpbatch",
+                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                )
+            )
+        )
+        known = list(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.environment == "gcpbatch"
+                )
+            )
+        )
+    report = await runner.reconcile(active, known)  # type: ignore[attr-defined]
+    print(f"active jobs       {len(active)}")
+    print(f"foreign jobs      {len(report.foreign_jobs)}")
+    print(f"kept jobs         {len(report.kept_jobs)}")
+    print(f"deleted jobs      {len(report.deleted_jobs)}")
+    for name in report.deleted_jobs:
+        print(f"  {name}")
+    print(f"deleted secrets   {len(report.deleted_secrets)}")
+    for name in report.deleted_secrets:
+        print(f"  {name}")
+    return 0
 
 
 async def _run_credentials_gc(args: argparse.Namespace) -> int:
@@ -2321,6 +2407,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_cost_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
+        if args.command == "gcpbatch":
+            return await _run_gcpbatch_reconcile(args)
         if args.command == "credentials":
             if args.credentials_command == "list":
                 return await _run_credentials_list(args)

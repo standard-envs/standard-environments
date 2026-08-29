@@ -5158,6 +5158,16 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "targets": {
             "anyOf": [
               {
@@ -6683,6 +6693,60 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "SandboxSelection": {
+        "additionalProperties": false,
+        "description": "Where the trial runs (ticket 121). Names only; never credentials.\n\n`docker` is the worker's own machine. `gcpbatch` runs the whole trial in\na private GCP Batch VM pair (agent job, then grader job) and is\nplatform-credentialed and platform-priced (229 ruling): `project_id` and\n`region` must name the Terraform-declared estate the worker serves.",
+        "properties": {
+          "machine_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9-]{1,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Type"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "provider": {
+            "default": "docker",
+            "enum": [
+              "docker",
+              "gcpbatch"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "title": "SandboxSelection",
+        "type": "object"
       },
       "SecurityReviewState": {
         "description": "The SPEC 5.4 two-stage intake.\n\n`task_scoped` is not an unreviewed backlog item -- it is a terminal, legal\nstate. A contributor-supplied MCP server pinned to a commit and built into\none task's image needs no review, because the blast radius is a task that\ncontributor already controls. Review is the price of becoming available to\neveryone else.",

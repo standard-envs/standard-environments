@@ -45,6 +45,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobModelRoute,
     JobModelTarget,
+    JobSandboxImage,
     JobSubmission,
     Task,
     UserCredential,
@@ -236,12 +237,15 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
+    environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
     if active.harbor_job_config != config:
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
+    if (active.environment_kwargs or {}) != (environment_kwargs or {}):
+        fields.append("sandbox")
     if active.estimated_usd != estimated_usd and (
         active.model_route is None or model_route is None
     ):
@@ -424,6 +428,7 @@ async def submit_task_job(
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
     environment: str = "docker",
+    environment_kwargs: dict[str, Any] | None = None,
     max_attempts: int = 3,
     litellm_key: str | None = None,
     credential_id: UUID | None = None,
@@ -641,6 +646,7 @@ async def submit_task_job(
             bindings=bindings,
             env_rows=env_rows,
             model_route=prepared_route,
+            environment_kwargs=environment_kwargs,
         )
         if prepared_route is not None:
             # Release the transaction-scoped advisory lock before adapter cleanup;
@@ -712,6 +718,15 @@ async def submit_task_job(
         task_id=task.task_id,
         status=RunStatus.PENDING,
         environment=environment,
+        sandbox_project_id=(environment_kwargs or {}).get("project_id"),
+        sandbox_region=(environment_kwargs or {}).get("region"),
+        sandbox_machine_type=(environment_kwargs or {}).get("machine_type"),
+        sandbox_images=[
+            JobSandboxImage(reference=reference, registry_reference=registry)
+            for reference, registry in sorted(
+                ((environment_kwargs or {}).get("images") or {}).items()
+            )
+        ],
         harbor_job_config=config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,

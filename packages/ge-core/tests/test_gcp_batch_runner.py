@@ -1,0 +1,611 @@
+"""`GcpBatchRunner` against in-memory Batch and Secret Manager fakes.
+
+No cloud credentials: the fakes record every request so the tests can assert
+on the exact job spec the estate would receive.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+
+from ge_core.adapters.gcp_batch_runner import (
+    JOB_LABEL,
+    MANAGED_LABEL,
+    PHASE_LABEL,
+    GcpBatchClients,
+    GcpBatchRefused,
+    GcpBatchRunner,
+    preflight_reasons,
+)
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import bundle_path
+from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.client import (
+    CANCELLATION_IN_PROGRESS,
+    CANCELLED,
+    FAILED,
+    QUEUED,
+    RUNNING,
+    SUCCEEDED,
+    BatchEvent,
+    BatchJobExists,
+    BatchJobMissing,
+    BatchJobRequest,
+    BatchJobView,
+)
+from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
+from ge_core.gcp_batch.manifest import (
+    SECRET_ENV_NAME,
+    SOURCE_PATH_PLACEHOLDER,
+    TASK_PATH_SCHEME,
+    BatchPhase,
+    CasLocation,
+    PhaseDone,
+    PhaseManifest,
+    SecretPayload,
+    done_object,
+    manifest_object,
+)
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.models.credential import CredentialMaterial
+from ge_core.models.market import CredentialSource
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+
+PROJECT = "proj"
+REGION = "us-east1"
+DIGEST = "sha256:" + "a" * 64
+
+
+class FakeBatch:
+    def __init__(self) -> None:
+        self.requests: list[BatchJobRequest] = []
+        self.jobs: dict[str, BatchJobView] = {}
+        self.cancelled: list[str] = []
+        self.deleted: list[str] = []
+        self.fail_get = False
+
+    def _name(self, job_id: str) -> str:
+        return f"projects/{PROJECT}/locations/{REGION}/jobs/{job_id}"
+
+    async def create_job(self, request: BatchJobRequest) -> BatchJobView:
+        name = self._name(request.job_id)
+        if name in self.jobs:
+            raise BatchJobExists(name)
+        self.requests.append(request)
+        view = BatchJobView(
+            name=name,
+            uid=f"uid-{len(self.jobs)}",
+            state=QUEUED,
+            labels=dict(request.labels),
+            create_time=datetime(2026, 8, 28, 12, 0, tzinfo=UTC),
+        )
+        self.jobs[name] = view
+        return view
+
+    async def get_job(self, name: str) -> BatchJobView:
+        if self.fail_get:
+            raise RuntimeError("api down")
+        if name not in self.jobs:
+            raise BatchJobMissing(name)
+        return self.jobs[name]
+
+    async def cancel_job(self, name: str) -> None:
+        self.cancelled.append(name)
+        self.set_state(name, CANCELLED)
+
+    async def delete_job(self, name: str) -> None:
+        self.deleted.append(name)
+        self.jobs.pop(name, None)
+
+    async def list_jobs(self, label_filter: str) -> list[BatchJobView]:
+        return list(self.jobs.values())
+
+    def set_state(self, name: str, state: str, *, at: datetime | None = None) -> None:
+        view = self.jobs[name]
+        when = at or datetime(2026, 8, 28, 12, 5, tzinfo=UTC)
+        events = (
+            *view.events,
+            BatchEvent(
+                type="STATUS_CHANGED",
+                time=when,
+                description=f"Job state is set from {view.state} to {state}",
+            ),
+        )
+        self.jobs[name] = BatchJobView(
+            name=view.name,
+            uid=view.uid,
+            state=state,
+            labels=view.labels,
+            create_time=view.create_time,
+            events=events,
+        )
+
+
+class FakeSecrets:
+    def __init__(self) -> None:
+        self.payloads: dict[str, bytes] = {}
+        self.accessors: dict[str, str] = {}
+        self.deleted: list[str] = []
+
+    async def create_secret(
+        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+    ) -> str:
+        self.payloads[secret_id] = payload
+        self.accessors[secret_id] = accessor
+        return f"projects/{PROJECT}/secrets/{secret_id}/versions/1"
+
+    async def delete_secret(self, secret_id: str) -> None:
+        self.deleted.append(secret_id)
+        self.payloads.pop(secret_id, None)
+
+    async def list_secret_ids(self, prefix: str) -> list[str]:
+        return [s for s in self.payloads if s.startswith(prefix)]
+
+
+def _settings(**overrides: object) -> GcpBatchSettings:
+    base = dict(
+        project=PROJECT,
+        region=REGION,
+        bucket="proj-batch",
+        instance_template="projects/proj/global/instanceTemplates/t",
+        runner_service_account="runner@proj.iam.gserviceaccount.com",
+        runner_image="us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "b" * 64,
+        registry_host="us-east1-docker.pkg.dev",
+        worker_credential_ref="ref-1",
+        network="ge-batch-vpc",
+        subnetwork="ge-batch-subnet",
+        job_retention_seconds=3600,
+    )
+    base.update(overrides)
+    return GcpBatchSettings(**base)  # type: ignore[arg-type]
+
+
+class Harness:
+    def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
+        self.batch = FakeBatch()
+        self.secrets = FakeSecrets()
+        self.named = LocalNamedObjectStore(tmp_path / "named")
+        self.cas = LocalFileStorage(tmp_path / "batch-cas")
+        self.now = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
+        self.settings = settings or _settings()
+        self.runner = GcpBatchRunner(
+            tmp_path / "runs",
+            settings=self.settings,
+            task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
+            clients=self._clients,
+            n_concurrent_trials=2,
+            clock=lambda: self.now,
+        )
+        self.bundle_root = tmp_path / "bundles"
+
+    async def _clients(self) -> GcpBatchClients:
+        return GcpBatchClients(
+            batch=self.batch, secrets=self.secrets, named=self.named, batch_cas=self.cas
+        )
+
+    def spec(self, job_id: UUID | None = None, **kwargs: object) -> JobSpec:
+        return JobSpec(
+            job_id=job_id or uuid4(),
+            harbor_job_config={
+                "tasks": [{"path": str(bundle_path(self.bundle_root, DIGEST))}],
+                "agents": [{"name": "oracle"}],
+                "n_attempts": 2,
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+            },
+            environment="gcpbatch",
+            environment_kwargs={"project_id": PROJECT, "region": REGION, **kwargs},
+            extra_env={"REWARDKIT_JUDGE": "codex"},
+            credential=CredentialMaterial(
+                env={"OPENAI_API_KEY": "sk-byo"}, source=CredentialSource.BYO_API_KEY
+            ),
+            litellm_key=None,
+        )
+
+    async def ship_done(
+        self,
+        job_id: UUID,
+        phase: BatchPhase,
+        *,
+        status: RunStatus = RunStatus.SUCCEEDED,
+    ) -> PhaseDone:
+        """Stage what the VM would: an output tree in CAS and a done.json."""
+        tree = self.runner.job_dir(job_id).parent / f"vm-{phase.value}-{job_id}"
+        out = tree / "jobs" / str(job_id)
+        out.mkdir(parents=True)
+        (out / "result.json").write_text(
+            json.dumps({"id": str(job_id), "phase": phase})
+        )
+        (tree / "hmac.key").write_text("k")
+        stored = await self.cas.put_dir_layered(tree)
+        done = PhaseDone(
+            job_id=job_id,
+            phase=phase,
+            status=status,
+            harbor_exit_code=0 if status is RunStatus.SUCCEEDED else 1,
+            output_digest=stored.digest,
+            started_at=self.now,
+            finished_at=self.now + timedelta(minutes=3),
+            image_digests={"img:1": "sha256:img"},
+        )
+        await self.named.write(
+            done_object(job_id, phase), done.model_dump_json().encode()
+        )
+        return done
+
+    def job_name(self, job_id: UUID, phase: BatchPhase) -> str:
+        return self.batch._name(batch_job_id(job_id, phase))
+
+
+def _typed(handle: RunHandle) -> GcpBatchHandle:
+    assert handle.external_ref is not None
+    return GcpBatchHandle.model_validate_json(handle.external_ref)
+
+
+async def test_submit_stages_manifests_secret_and_a_private_agent_job(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec(machine_type="e2-standard-8")
+    handle = await h.runner.submit(spec)
+
+    assert handle.status is RunStatus.RUNNING
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.AGENT
+    assert typed.machine_type == "e2-standard-8"
+    assert handle.output_dir == h.runner.job_dir(spec.job_id) / "grader" / "jobs" / str(
+        spec.job_id
+    )
+
+    [request] = h.batch.requests
+    assert request.job_id == batch_job_id(spec.job_id, BatchPhase.AGENT)
+    assert request.image == h.settings.runner_image
+    assert request.labels == {
+        MANAGED_LABEL: "true",
+        JOB_LABEL: str(spec.job_id),
+        PHASE_LABEL: "agent",
+    }
+    assert request.network == "ge-batch-vpc" and request.subnetwork == "ge-batch-subnet"
+    assert request.machine_type == "e2-standard-8"
+    assert request.max_run_seconds == h.settings.max_run_seconds
+    assert request.args[:4] == ["--phase", "agent", "--job-id", str(spec.job_id)]
+    # The only secret the VM receives is the role payload, by reference.
+    assert request.secret_env == {
+        SECRET_ENV_NAME: f"projects/{PROJECT}/secrets/ge-job-{spec.job_id}/versions/1"
+    }
+    assert "sk-byo" not in json.dumps(request.plain_env)
+    assert "ref-1" not in json.dumps(
+        [request.plain_env, request.secret_env, request.args]
+    )
+
+    secret_id = f"ge-job-{spec.job_id}"
+    payload = SecretPayload.model_validate_json(h.secrets.payloads[secret_id])
+    assert payload.credential is not None
+    assert payload.credential.env == {"OPENAI_API_KEY": "sk-byo"}
+    assert payload.credential.source is CredentialSource.BYO_API_KEY
+    assert h.secrets.accessors[secret_id] == h.settings.runner_service_account
+
+    agent = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+    )
+    assert agent.harbor_job_config["tasks"] == [{"path": f"{TASK_PATH_SCHEME}{DIGEST}"}]
+    assert agent.harbor_job_config["verifier"] == {
+        "env": {"REWARDKIT_JUDGE": "codex"},
+        "disable": True,
+    }
+    assert agent.task_archive_digests == [DIGEST]
+    assert agent.n_concurrent_trials == 2
+    assert agent.extra_env == {"REWARDKIT_JUDGE": "codex"}
+    assert "sk-byo" not in agent.model_dump_json()
+
+    grader = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    )
+    assert grader.harbor_job_config["verifier"] == {"env": {"REWARDKIT_JUDGE": "codex"}}
+    assert grader.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+    ]
+    assert "agents" not in grader.harbor_job_config
+    assert grader.source_output_digest is None
+    assert grader.model_route is None
+
+
+async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    first = await h.runner.submit(spec)
+    # Lose the local handle: a fresh worker retrying the same job.
+    h.runner._handle_path(spec.job_id).unlink()
+    second = await h.runner.submit(spec)
+    assert len(h.batch.requests) == 1
+    assert _typed(first).agent.job_name == _typed(second).agent.job_name
+    # And with the handle present, submit is a pure re-read.
+    third = await h.runner.submit(spec)
+    assert len(h.batch.requests) == 1
+    assert _typed(third).agent.job_name == _typed(first).agent.job_name
+
+
+async def test_state_machine_agent_then_grader_then_materialised_terminal(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    agent_name = h.job_name(spec.job_id, BatchPhase.AGENT)
+
+    h.batch.set_state(agent_name, RUNNING)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.running_at is not None
+
+    h.batch.set_state(agent_name, SUCCEEDED)
+    agent_done = await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.GRADER
+    assert typed.agent.output_digest == agent_done.output_digest
+    assert typed.agent.image_digests == {"img:1": "sha256:img"}
+    assert typed.grader is not None
+    assert len(h.batch.requests) == 2
+    assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.GRADER)
+    assert h.batch.requests[1].secret_env[SECRET_ENV_NAME].endswith("/versions/latest")
+    grader_manifest = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    )
+    assert grader_manifest.source_output_digest == agent_done.output_digest
+
+    grader_name = h.job_name(spec.job_id, BatchPhase.GRADER)
+    h.batch.set_state(grader_name, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert handle.finished_at is not None
+    typed = _typed(handle)
+    assert typed.materialised and typed.secret_deleted
+    assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
+    assert handle.output_dir is not None
+    result = json.loads((handle.output_dir / "result.json").read_text())
+    assert result["phase"] == "grader"
+    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
+    assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
+    assert await h.runner.collect(handle) == result
+    phases = json.loads(
+        (h.runner.job_dir(spec.job_id) / "batch-phases.json").read_text()
+    )
+    assert set(phases["phases"]) == {"agent", "grader"}
+    assert phases["phases"]["agent"]["running_at"] is not None
+    # Batch jobs are kept for evidence; nothing was deleted on the happy path.
+    assert h.batch.deleted == []
+
+
+async def test_a_restarted_worker_resumes_from_the_persisted_handle(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    # Only the database column survives the restart.
+    rebuilt = RunHandle(job_id=spec.job_id, external_ref=handle.external_ref)
+    h.runner._handle_path(spec.job_id).unlink()
+    current = await h.runner.status(rebuilt)
+    assert current.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 1
+
+
+async def test_batch_failure_and_missing_done_are_failed_with_reasons(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    name = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(name, FAILED)
+    current = await h.runner.status(handle)
+    assert current.status is RunStatus.FAILED
+    assert current.error is not None and "batch agent job failed" in current.error
+    assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
+
+    h2 = Harness(tmp_path / "two")
+    spec2 = h2.spec()
+    handle2 = await h2.runner.submit(spec2)
+    h2.batch.set_state(h2.job_name(spec2.job_id, BatchPhase.AGENT), SUCCEEDED)
+    current2 = await h2.runner.status(handle2)
+    assert current2.status is RunStatus.FAILED
+    assert current2.error is not None and "wrote no done.json" in current2.error
+
+
+async def test_harbor_failure_inside_the_vm_is_failed_and_still_materialised(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT, status=RunStatus.FAILED)
+    current = await h.runner.status(handle)
+    assert current.status is RunStatus.FAILED
+    assert len(h.batch.requests) == 1  # no grader for a failed agent phase
+    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
+    assert (agent_tree / "result.json").is_file()
+
+
+async def test_cancel_confirms_only_when_batch_reports_cancelled(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    name = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(name, RUNNING)
+    assert await h.runner.runtime_state(spec.job_id) is RuntimeState.ACTIVE
+
+    # First attempt: Batch acknowledges but has not converged.
+    original_cancel = h.batch.cancel_job
+
+    async def slow_cancel(job_name: str) -> None:
+        h.batch.cancelled.append(job_name)
+        h.batch.set_state(job_name, CANCELLATION_IN_PROGRESS)
+
+    h.batch.cancel_job = slow_cancel  # type: ignore[method-assign]
+    pending = await h.runner.cancel(handle)
+    assert pending.status is RunStatus.RUNNING
+    assert h.batch.cancelled == [name]
+    assert await h.runner.runtime_state(spec.job_id) is RuntimeState.ACTIVE
+
+    # Second attempt: converged. No second cancel call is issued.
+    h.batch.cancel_job = original_cancel  # type: ignore[method-assign]
+    h.batch.set_state(name, CANCELLED)
+    done = await h.runner.cancel(handle)
+    assert done.status is RunStatus.CANCELLED
+    assert h.batch.cancelled == [name]
+    assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
+    assert await h.runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+
+
+async def test_runtime_state_is_unknown_when_the_api_cannot_be_reached(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    spec = h.spec()
+    await h.runner.submit(spec)
+    h.batch.fail_get = True
+    assert await h.runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
+
+
+async def test_preflight_names_missing_kwargs_and_credentials() -> None:
+    reasons = preflight_reasons(
+        GcpBatchSettings(), task_cas=None, environment_kwargs={}
+    )
+    assert "GE_GCPBATCH__WORKER_CREDENTIAL_REF is unset" in reasons
+    assert "GE_GCPBATCH__PROJECT is unset" in reasons
+    assert "sandbox kwargs lack project_id" in reasons
+    assert "sandbox kwargs lack region" in reasons
+    assert any("not GCS" in r for r in reasons)
+    assert (
+        preflight_reasons(
+            _settings(),
+            task_cas=CasLocation(bucket="b", project=PROJECT),
+            environment_kwargs={"project_id": PROJECT, "region": REGION},
+        )
+        == []
+    )
+    mismatch = preflight_reasons(
+        _settings(),
+        task_cas=CasLocation(bucket="b", project=PROJECT),
+        environment_kwargs={"project_id": "other", "region": REGION},
+    )
+    assert mismatch == ["project_id 'other' is not the declared estate 'proj'"]
+
+
+async def test_submit_refuses_unconfigured_estate_and_non_bundle_tasks(
+    tmp_path: Path,
+) -> None:
+    bare = Harness(tmp_path / "bare", settings=GcpBatchSettings())
+    with pytest.raises(GcpBatchRefused) as refused:
+        await bare.runner.submit(bare.spec())
+    assert "GE_GCPBATCH__PROJECT is unset" in str(refused.value)
+    assert bare.batch.requests == [] and bare.secrets.payloads == {}
+
+    h = Harness(tmp_path / "paths")
+    spec = h.spec()
+    spec.harbor_job_config["tasks"] = [{"path": "/srv/corpus/some-task"}]
+    with pytest.raises(GcpBatchRefused, match="digest-materialised bundle"):
+        await h.runner.submit(spec)
+    assert h.secrets.payloads == {}
+
+
+async def test_reconcile_deletes_only_what_no_live_job_explains(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    live = h.spec()
+    await h.runner.submit(live)
+    live_name = h.job_name(live.job_id, BatchPhase.AGENT)
+
+    orphan = h.spec()
+    await h.runner.submit(orphan)
+    orphan_name = h.job_name(orphan.job_id, BatchPhase.AGENT)
+    old = h.now - timedelta(days=2)
+    h.batch.set_state(orphan_name, SUCCEEDED, at=old)
+
+    # Live on the estate but terminal in this database: the lease was lost.
+    ghost = h.spec()
+    await h.runner.submit(ghost)
+    ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
+    h.batch.set_state(ghost_name, RUNNING)
+
+    # Another deployment's job (no row here): reported, never touched.
+    foreign = h.spec()
+    await h.runner.submit(foreign)
+    foreign_name = h.job_name(foreign.job_id, BatchPhase.AGENT)
+    h.batch.set_state(foreign_name, RUNNING)
+
+    report = await h.runner.reconcile(
+        active_job_ids=[live.job_id],
+        known_job_ids=[live.job_id, orphan.job_id, ghost.job_id],
+    )
+    assert report.deleted_jobs == [orphan_name]
+    assert live_name in report.kept_jobs
+    assert ghost_name in h.batch.cancelled
+    assert report.foreign_jobs == [foreign_name]
+    assert foreign_name not in h.batch.cancelled
+    assert sorted(report.deleted_secrets) == sorted(
+        [f"ge-job-{orphan.job_id}", f"ge-job-{ghost.job_id}"]
+    )
+    assert f"ge-job-{live.job_id}" in h.secrets.payloads
+    assert f"ge-job-{foreign.job_id}" in h.secrets.payloads
+
+
+def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
+    from ge_core.gcp_batch.client import WORK_DIR, GoogleBatchClient
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    request = BatchJobRequest(
+        job_id="ge-x-agent",
+        image="host/ge/runner@sha256:" + "a" * 64,
+        args=["--phase", "agent"],
+        secret_env={},
+        plain_env={},
+        instance_template="t",
+        service_account="sa@p.iam.gserviceaccount.com",
+        machine_type="e2-standard-4",
+        max_run_seconds=60,
+        labels={},
+        network="n",
+        subnetwork="s",
+    )
+    job = client._build(request)
+    container = job.task_groups[0].task_spec.runnables[0].container
+    assert list(container.volumes) == [
+        "/var/run/docker.sock:/var/run/docker.sock",
+        f"{WORK_DIR}:{WORK_DIR}",
+    ]
+    interface = job.allocation_policy.network.network_interfaces[0]
+    assert interface.no_external_ip_address is True
+    assert job.allocation_policy.service_account.email == request.service_account
+
+
+async def test_dataset_selects_its_baked_instance_template_for_both_phases(
+    tmp_path: Path,
+) -> None:
+    baked = "projects/proj/global/instanceTemplates/ge-batch-runner-apex-agents"
+    h = Harness(
+        tmp_path,
+        settings=_settings(dataset_instance_templates={"apex-agents": baked}),
+    )
+    spec = h.spec(dataset="apex-agents")
+    handle = await h.runner.submit(spec)
+    assert h.batch.requests[0].instance_template == baked
+    assert _typed(handle).instance_template == baked
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+    assert h.batch.requests[1].instance_template == baked
+
+    other = await h.runner.submit(h.spec(dataset="unbaked"))
+    assert h.batch.requests[2].instance_template == h.settings.instance_template
+    assert _typed(other).instance_template == h.settings.instance_template
