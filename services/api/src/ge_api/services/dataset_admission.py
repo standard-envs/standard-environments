@@ -644,7 +644,7 @@ def _parquet_rows(
             configured_memory,
         )
         connection.execute("SET memory_limit = ?", [f"{memory_limit}B"])
-        descriptor_path = f"/proc/self/fd/{opened.fd}"
+        descriptor_path = f"/dev/fd/{opened.fd}"
         cursor = connection.execute("SELECT * FROM read_parquet(?)", [descriptor_path])
         columns = [description[0] for description in cursor.description]
     except duckdb.OutOfMemoryException as exc:

@@ -2673,6 +2673,43 @@
             "title": "Adapter Version",
             "type": "string"
           },
+          "admission_decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pass",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Decision"
+          },
+          "admission_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Digest"
+          },
+          "admission_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Path"
+          },
           "blocked_reasons": {
             "items": {
               "type": "string"
@@ -2725,12 +2762,17 @@
           "task_count": {
             "title": "Task Count",
             "type": "integer"
+          },
+          "task_index_path": {
+            "title": "Task Index Path",
+            "type": "string"
           }
         },
         "required": [
           "definition_id",
           "catalog_dataset_id",
           "manifest_path",
+          "task_index_path",
           "source_id",
           "source_revision",
           "family",
@@ -2739,6 +2781,9 @@
           "adapter_name",
           "adapter_version",
           "mapping_digest",
+          "admission_path",
+          "admission_digest",
+          "admission_decision",
           "catalog_digest",
           "blocked_reasons",
           "active",

@@ -96,11 +96,13 @@ def test_pipeline_git_evidence_nullability_round_trips(
                 sa.text(
                     "INSERT INTO dataset_pipeline_definitions "
                     "(definition_id, catalog_dataset_id, dataset_root, tasks_path, "
-                    "manifest_path, source_id, source_revision, family, readiness, "
-                    "task_count, adapter_name, adapter_version, mapping_digest, "
+                    "manifest_path, task_index_path, source_id, source_revision, "
+                    "family, readiness, task_count, adapter_name, adapter_version, "
+                    "mapping_digest, "
                     "catalog_commit, catalog_digest, plugin_commit, blocked_reasons) "
                     "VALUES (:definition_id, :catalog_dataset_id, 'example', "
-                    "'example/tasks', :manifest_path, 'example/source', "
+                    "'example/tasks', :manifest_path, :task_index_path, "
+                    "'example/source', "
                     "'release-1', 'example', 'runnable', 1, 'catalog-adoption', '1', "
                     ":mapping_digest, NULL, :catalog_digest, NULL, '{}')"
                 ),
@@ -108,6 +110,7 @@ def test_pipeline_git_evidence_nullability_round_trips(
                     "definition_id": definition_id,
                     "catalog_dataset_id": f"example/{definition_id}",
                     "manifest_path": f"example/{definition_id}/dataset.toml",
+                    "task_index_path": f"example/{definition_id}/task-index.json",
                     "mapping_digest": "sha256:" + "a" * 64,
                     "catalog_digest": "sha256:" + "b" * 64,
                 },
