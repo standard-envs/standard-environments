@@ -9809,6 +9809,17 @@
       "ValidityGateRungRead": {
         "description": "One gate rung's latest server-owned lifecycle and evidence state.",
         "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -9820,6 +9831,17 @@
               }
             ],
             "title": "Job Id"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
           },
           "rung": {
             "enum": [

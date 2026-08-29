@@ -68,9 +68,30 @@ weight = 2.0
         mode="json"
     )
     expected_gate["rungs"] = [
-        {"rung": "nop", "status": "not_run", "job_id": None, "trial_id": None},
-        {"rung": "oracle", "status": "not_run", "job_id": None, "trial_id": None},
-        {"rung": "check", "status": "not_run", "job_id": None, "trial_id": None},
+        {
+            "rung": "nop",
+            "status": "not_run",
+            "job_id": None,
+            "trial_id": None,
+            "environment": None,
+            "region": None,
+        },
+        {
+            "rung": "oracle",
+            "status": "not_run",
+            "job_id": None,
+            "trial_id": None,
+            "environment": None,
+            "region": None,
+        },
+        {
+            "rung": "check",
+            "status": "not_run",
+            "job_id": None,
+            "trial_id": None,
+            "environment": None,
+            "region": None,
+        },
     ]
 
     response = await client.get(

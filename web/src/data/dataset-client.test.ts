@@ -309,6 +309,38 @@ describe("fetchTaskInspection", () => {
                 checked_at: "2026-08-22T12:00:00Z",
                 passed: true,
                 outcome: "passing",
+                rungs: [
+                  {
+                    rung: "nop",
+                    status: "pass",
+                    job_id: "11111111-1111-4111-8111-111111111111",
+                    trial_id: null,
+                  },
+                  {
+                    rung: "oracle",
+                    status: "pass",
+                    job_id: "22222222-2222-4222-8222-222222222222",
+                    trial_id: null,
+                  },
+                  {
+                    rung: "check",
+                    status: "pass",
+                    job_id: "33333333-3333-4333-8333-333333333333",
+                    trial_id: "44444444-4444-4444-8444-444444444444",
+                  },
+                ],
+                quality_report: {
+                  trial_id: "44444444-4444-4444-8444-444444444444",
+                  agent: "claude-code",
+                  model: "claude-sonnet-4-6",
+                  criteria: [
+                    {
+                      id: "taskgen_quality",
+                      outcome: "pass",
+                      explanation: "The task is self-contained.",
+                    },
+                  ],
+                },
               },
               instruction: "Reconcile the ledger.",
               task_toml: '[environment]\ncpus = 2\n',
@@ -330,7 +362,32 @@ describe("fetchTaskInspection", () => {
       bundleUrl: "https://gcs/bundle",
       canEdit: false,
       criteria: { aggregation: "weighted_mean", criteria: [] },
-      gate: { outcome: "passing", passed: true, nopReward: 0, oracleReward: 1 },
+      gate: {
+        outcome: "passing",
+        passed: true,
+        nopReward: 0,
+        oracleReward: 1,
+        checks: [
+          { id: "schema", status: "pass" },
+          { id: "canary", kind: "info" },
+          { id: "nop", status: "pass", offerable: false },
+          { id: "oracle", status: "pass", offerable: false },
+          {
+            id: "check",
+            status: "pass",
+            trialId: "44444444-4444-4444-8444-444444444444",
+            report: {
+              criteria: [
+                {
+                  id: "taskgen_quality",
+                  outcome: "pass",
+                  explanation: "The task is self-contained.",
+                },
+              ],
+            },
+          },
+        ],
+      },
     });
   });
 
@@ -585,6 +642,7 @@ describe("fetchTaskRuns", () => {
     expect(runs.items[0]).toMatchObject({
       agent: "claude-code",
       source: "corpus",
+      canAnalyze: false,
       href: `/bench/${CORPUS_TRIAL_ID}`,
     });
     expect(runs.items[1]).toMatchObject({
@@ -593,6 +651,7 @@ describe("fetchTaskRuns", () => {
       durationMs: 120_000,
       costUsd: 0.36,
       source: "api",
+      canAnalyze: true,
       href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
     });
   });

@@ -171,6 +171,8 @@ class ValidityGateRungRead(BaseModel):
     status: GateRungStatus
     job_id: UUID | None = None
     trial_id: UUID | None = None
+    environment: str | None = None
+    region: str | None = None
 
 
 class QualityCheckCriterionRead(BaseModel):

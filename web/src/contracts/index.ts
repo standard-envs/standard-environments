@@ -316,6 +316,10 @@ export interface GateCheck {
   readonly offerable?: boolean;
   /** The retained trial backing a completed task quality report. */
   readonly trialId?: string;
+  /** The durable job backing this rung's latest lifecycle state. */
+  readonly jobId?: string;
+  /** Server-owned provider label, including a remote region when recorded. */
+  readonly executionLane?: string;
   /** Normalized criterion evidence; raw/private trial payloads stay elsewhere. */
   readonly report?: QualityCheckReport;
 }

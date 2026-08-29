@@ -162,6 +162,33 @@ describe("gateChecks", () => {
     ]);
   });
 
+  it.each([
+    ["docker", null, "Docker"],
+    ["gcpbatch", "us-east1", "GCP Batch · us-east1"],
+  ])("retains the active %s execution lane", (environment, region, label) => {
+    const jobId = crypto.randomUUID();
+    const checks = byId(
+      wire({
+        rungs: [
+          {
+            rung: "nop",
+            status: "running",
+            job_id: jobId,
+            trial_id: null,
+            environment,
+            region,
+          },
+        ],
+      }),
+    );
+
+    expect(checks.nop).toMatchObject({
+      status: "running",
+      jobId,
+      executionLane: label,
+    });
+  });
+
   it("keeps failure detail on server-owned rung lifecycle", () => {
     const checks = byId(
       wire({

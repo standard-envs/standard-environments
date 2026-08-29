@@ -129,14 +129,36 @@
 .gateIconOk { color: var(--success); background: color-mix(in oklch, var(--success) 12%, transparent); box-shadow: inset 0 0 22px color-mix(in oklch, var(--success) 7%, transparent); }
 .gateIconWarn { color: var(--warning); background: color-mix(in oklch, var(--warning) 12%, transparent); }
 .gateIconIdle { color: var(--accent); background: color-mix(in oklch, var(--accent) 11%, transparent); }
-.gateMetrics { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--lab-line); }
-.gateMetrics .metric { border-left: 1px solid var(--separator); background: var(--surface-secondary); }
-.gateMetrics .metric:first-child { border-left: 0; }
+.gateFacts { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--lab-line); }
+.gateFact { min-width: 0; padding: 12px 13px; border-left: 1px solid var(--separator); background: var(--surface-secondary); }
+.gateFact:first-child { border-left: 0; }
+.gateFact small, .gateFact strong, .gateFact span { display: block; }
+.gateFact small { color: var(--muted); font: 9px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
+.gateFact strong { margin-top: 5px; font-size: 12px; text-transform: capitalize; }
+.gateFact span { margin-top: 3px; color: var(--muted); font: 9px/1.35 var(--font-mono); }
+.gateFact .executionLane { color: var(--accent); }
+.gateFact > a { display: flex; align-items: center; gap: 3px; margin-top: 7px; color: var(--accent); font: 9px var(--font-mono); }
+.gateFact[data-status="pass"] strong { color: var(--success); }
+.gateFact[data-status="fail"] strong, .gateFact[data-status="void"] strong { color: var(--danger); }
+.gateFact[data-status="running"] strong { color: var(--accent); }
+.gateFact[data-kind="info"] strong { color: var(--muted); }
 .qualityRail { display: flex; align-items: center; gap: 12px; padding: 17px; border: 1px solid var(--lab-line); }
 .qualityRail > svg { color: var(--accent); }
 .qualityRail small, .qualityRail strong, .qualityRail span { display: block; }
 .qualityRail strong { margin-top: 5px; font-size: 13px; }
 .qualityRail span { margin-top: 3px; color: var(--muted); font-size: 9.5px; }
+.qualityReport { padding: 17px; border: 1px solid var(--lab-line); }
+.reportHead { display: flex; align-items: center; gap: 10px; }
+.reportHead svg { color: var(--accent); }
+.reportHead small, .reportHead strong { display: block; }
+.reportHead small { color: var(--accent); font: 650 9px var(--font-mono); letter-spacing: .1em; }
+.reportHead strong { margin-top: 4px; font-size: 10.5px; }
+.reportCriteria { display: grid; gap: 8px; margin-top: 14px; }
+.reportCriteria > div { display: grid; grid-template-columns: auto 1fr; gap: 8px; padding-top: 8px; border-top: 1px solid var(--separator); }
+.reportCriteria > div > span { color: var(--success); font: 650 8.5px var(--font-mono); text-transform: uppercase; }
+.reportCriteria strong { font-size: 10px; text-transform: capitalize; }
+.reportCriteria p { margin-top: 3px; color: var(--muted); font-size: 9.5px; }
+.qualityReport > a { display: flex; align-items: center; gap: 5px; margin-top: 14px; color: var(--accent); font-size: 10.5px; }
 .criteriaSection { margin-top: 17px; overflow: hidden; border: 1px solid var(--lab-line); border-radius: calc(var(--radius) * 1.35); background: var(--surface); }
 .criteriaHeading { display: flex; justify-content: space-between; align-items: end; min-height: 57px; padding: 11px 16px; border-bottom: 1px solid var(--lab-line); background: var(--surface-secondary); }
 .criteriaHeading h3 { margin-top: 3px; font-size: 14px; }
@@ -162,6 +184,7 @@
 .runTable td:nth-child(4) svg, .runTable td:nth-child(5) svg { display: inline; margin-right: 3px; color: var(--muted); vertical-align: -2px; }
 .runTable td:last-child { width: 46px; }
 .runTable td:last-child a { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 8px; color: var(--accent); background: color-mix(in oklch, var(--accent) 9%, transparent); }
+.runActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .runTable td strong, .runTable td code { display: block; }
 .runTable td strong { font-size: 11.5px; }
 .runTable td code { margin-top: 4px; color: var(--muted); font-size: 9.5px; }
@@ -210,7 +233,7 @@
   .workspaceHead { align-items: flex-start; flex-direction: column; }
   .fileStats { width: 100%; }
   .fileStats .metric { flex: 1; min-width: 0; }
-  .gateMetrics { grid-template-columns: repeat(2, 1fr); }
+  .gateFacts { grid-template-columns: repeat(2, 1fr); }
   .criterionRow { grid-template-columns: 30px minmax(0, 1fr); }
   .weight { grid-column: 2; text-align: left; }
   .weight > span { margin-left: 0; }

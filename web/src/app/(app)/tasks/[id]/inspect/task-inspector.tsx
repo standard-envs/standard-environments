@@ -19,6 +19,7 @@ import { HeroTaskInspectorView } from "./hero-task-inspector-view";
 
 export interface TaskInspectorViewProps {
   readonly task: TaskInspection;
+  readonly devUserId: string;
   readonly manifest: ReturnType<typeof useTaskManifest>;
   readonly runs: ReturnType<typeof useTaskRuns>;
   readonly capabilities: ModuleCapabilities;
@@ -73,6 +74,7 @@ export function TaskInspectorController({
   return (
     <View
       task={task}
+      devUserId={identity.userId}
       manifest={manifest}
       runs={runs}
       capabilities={capabilities}

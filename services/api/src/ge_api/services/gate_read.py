@@ -117,6 +117,8 @@ async def read_task_validity_gate(
                 rung="nop" if rung is GateRung.NOP else "oracle",
                 status=_scored_rung_status(run, job, gate),
                 job_id=job.job_id,
+                environment=job.environment,
+                region=job.sandbox_region,
             )
         )
 
@@ -160,6 +162,8 @@ async def read_task_validity_gate(
             status=quality_status,
             job_id=quality.job_id,
             trial_id=quality.trial_id,
+            environment=quality_job.environment,
+            region=quality_job.sandbox_region,
         )
     )
     read.rungs = rungs
