@@ -33,6 +33,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    ImagePublisher,
     ModelCatalogs,
 )
 from ge_api.schemas import JobEnvSelectors, JobSubmissionRead, JobSubmitRequest
@@ -116,6 +117,7 @@ async def create_job(
     settings: ApiConfig,
     catalogs: ModelCatalogs,
     body: JobSubmitRequest,
+    image_publisher: ImagePublisher,
 ) -> JobSubmissionRead:
     """Queue one job. It is durable the moment this returns.
 
@@ -157,6 +159,7 @@ async def create_job(
             task=task,
             bundle_root=services.settings.bundle_root,
             session=session,
+            image_publisher=image_publisher if principal.is_admin else None,
         )
         job = await submit_task_job(
             session,
