@@ -1,7 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { EmptyRun, RunDataPending } from "./workbench";
+import { EmptyRun } from "@/components/run-setup";
+
+import { RunDataPending } from "./workbench";
 
 describe("run ingestion", () => {
   it("names a missing grade as an expected ingestion state", () => {

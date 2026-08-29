@@ -246,9 +246,7 @@ async def test_draft_run_refuses_another_user_and_a_stale_revision(
     }
 
     hidden = await client.post("/jobs", headers=as_user(users["lab"]), json=body)
-    admin_hidden = await client.post(
-        "/jobs", headers=as_user(users["admin"]), json=body
-    )
+    admin = await client.post("/jobs", headers=as_user(users["admin"]), json=body)
     stale = await client.post(
         "/jobs",
         headers=as_user(users["contributor"]),
@@ -256,7 +254,8 @@ async def test_draft_run_refuses_another_user_and_a_stale_revision(
     )
 
     assert hidden.status_code == 404
-    assert admin_hidden.status_code == 404
+    assert admin.status_code == 404
+    assert admin.json()["detail"] == f"no draft {draft.draft_id}"
     assert stale.status_code == 409
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(DraftRevisionRun))

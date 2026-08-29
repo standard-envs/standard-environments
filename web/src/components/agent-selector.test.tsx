@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { selectAvailableTargets } from "@/app/(app)/tasks/[id]/workbench";
+import { selectAvailableTargets } from "@/components/run-setup";
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";

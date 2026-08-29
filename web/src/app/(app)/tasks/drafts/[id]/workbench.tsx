@@ -2,17 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
+import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type {
-  AuthorRunStatus,
-  Credential,
-  RunTargetSelection,
-} from "@/contracts";
-import type { JudgeSourceCatalog, SandboxProvider } from "@/data/client";
+import type { AuthorRunStatus } from "@/contracts";
 import {
   AuthoringRequestError,
   loadAppSelectionCatalog,
@@ -21,28 +17,13 @@ import {
   submitDraftForReview,
   writeDraftInstruction,
 } from "@/data/authoring-client";
-import {
-  queryKeys,
-  useAgentRoster,
-  useJudgeCatalog,
-  usePlatformRun,
-  useVault,
-} from "@/data/hooks";
+import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
 
 import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
-import {
-  resolveRunTargetRefusal,
-  resolveRunTargets,
-} from "../../[id]/workbench";
-import { EmptyRun } from "../../[id]/workbench";
-import {
-  selectPreferredCredential,
-  startConfiguredRun,
-} from "@/data/run-setup";
 
 const draftInstructionLayout: LayoutConfig = {
   id: "draft.instruction",
@@ -256,40 +237,32 @@ function DraftRunControls({
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
-  const [chosenTargets, setChosenTargets] = useState<
-    readonly RunTargetSelection[] | null
-  >(null);
-  const [sandboxProvider, setSandboxProvider] =
-    useState<SandboxProvider>("docker");
-  const [judgeBackend, setJudgeBackend] = useState("");
-  const [judgeModel, setJudgeModel] = useState("");
-  const [judgeEffort, setJudgeEffort] = useState("");
-  const [judgeCredentialId, setJudgeCredentialId] = useState("");
-  const run = usePlatformRun(
+  const setup = useRunSetupController(
     { draftId: workspace.draftId, revisionId: workspace.revisionId },
     identity.userId,
   );
-  const agents = useAgentRoster(identity.userId);
-  const vault = useVault(identity.userId);
-  const judgeCatalog = useJudgeCatalog(identity.userId);
-  const roster = useMemo(() => agents.data ?? [], [agents.data]);
-  const judgeSources = useMemo(
-    () => judgeCatalog.data ?? [],
-    [judgeCatalog.data],
-  );
-  const selectedTargets = useMemo(
-    () => resolveRunTargets(roster, chosenTargets),
-    [chosenTargets, roster],
-  );
-  const targetRefusal = useMemo(
-    () => resolveRunTargetRefusal(roster, chosenTargets),
-    [chosenTargets, roster],
-  );
-  const providerByJudge = useMemo(
-    () =>
-      new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
-    [judgeSources],
-  );
+  const {
+    run,
+    roster,
+    judgeChoices,
+    judgeSources,
+    chosenTargets,
+    selectedTargets,
+    targetRefusal,
+    sandboxProvider,
+    setSandboxProvider,
+    judgeBackend,
+    pickJudgeBackend,
+    judgeModel,
+    pickJudgeModel,
+    judgeEffort,
+    setJudgeEffort,
+    judgeCredentialId,
+    setJudgeCredentialId,
+    pickAgent,
+    pickModel,
+    start,
+  } = setup;
   const submit = useMutation({
     mutationFn: () => submitDraftForReview(workspace, identity.userId),
     onSuccess: () =>
@@ -297,44 +270,6 @@ function DraftRunControls({
         queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
       }),
   });
-  const pickJudgeBackend = useCallback(
-    (backend: string) => {
-      setJudgeBackend(backend);
-      setJudgeModel("");
-      setJudgeEffort("");
-      const matches = (vault.resources.credentials ?? []).filter(
-        (credential) =>
-          !credential.revokedAt &&
-          credential.provider === providerByJudge.get(backend),
-      );
-      setJudgeCredentialId(selectPreferredCredential(matches)?.id ?? "");
-    },
-    [providerByJudge, vault.resources.credentials],
-  );
-  const start = useCallback(() => {
-    const request = startConfiguredRun({
-      roster,
-      selectedTargets,
-      judgeSources,
-      judgeBackend,
-      judgeModel,
-      judgeEffort,
-      judgeCredentialId,
-      sandboxProvider,
-      start: run.start,
-    });
-    void request?.catch(() => undefined);
-  }, [
-    judgeBackend,
-    judgeCredentialId,
-    judgeEffort,
-    judgeModel,
-    judgeSources,
-    roster,
-    run,
-    sandboxProvider,
-    selectedTargets,
-  ]);
   const active = run.job?.status === "pending" || run.job?.status === "running";
   useEffect(() => {
     const job = run.job;
@@ -393,25 +328,8 @@ function DraftRunControls({
       <EmptyRun
         agents={roster}
         target={chosenTargets?.[0] ?? null}
-        onPickAgent={(name) => {
-          const agent = roster.find((candidate) => candidate.name === name);
-          if (!agent) return setChosenTargets([]);
-          setChosenTargets([
-            {
-              harness: agent.name,
-              providerModelId: undefined,
-              credentialId: agent.satisfyingCredentialId ?? undefined,
-              credentialSource: agent.satisfyingCredentialSource ?? undefined,
-            },
-          ]);
-        }}
-        onPickModel={(providerModelId) =>
-          setChosenTargets((current) =>
-            (current ?? selectedTargets).map((target, index) =>
-              index === 0 ? { ...target, providerModelId } : target,
-            ),
-          )
-        }
+        onPickAgent={pickAgent}
+        onPickModel={pickModel}
         sandboxProvider={sandboxProvider}
         onPickSandbox={setSandboxProvider}
         judgeCredentialId={judgeCredentialId}
@@ -419,14 +337,11 @@ function DraftRunControls({
         judgeBackend={judgeBackend}
         onPickJudgeBackend={pickJudgeBackend}
         judgeModel={judgeModel}
-        onPickJudgeModel={(model) => {
-          setJudgeModel(model);
-          setJudgeEffort("");
-        }}
+        onPickJudgeModel={pickJudgeModel}
         judgeEffort={judgeEffort}
         onPickJudgeEffort={setJudgeEffort}
-        judgeChoices={(vault.resources.credentials ?? []) as readonly Credential[]}
-        judgeSources={judgeSources as readonly JudgeSourceCatalog[]}
+        judgeChoices={judgeChoices}
+        judgeSources={judgeSources}
         onRun={start}
         disabled={
           selectedTargets.length === 0 ||

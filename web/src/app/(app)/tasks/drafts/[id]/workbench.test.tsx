@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -105,6 +105,7 @@ function workspaceResponse(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -197,6 +198,67 @@ describe("DraftWorkbench", () => {
       await screen.findByText("authored revision: run in progress"),
     ).toBeInTheDocument();
     expect(workspaceReads).toBeGreaterThanOrEqual(2);
+  });
+
+  it("enables submission when the tracked authored run completes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pendingJob: api.PlatformJob = {
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-29T12:00:00Z",
+      kind: "harbor_run",
+      status: "pending",
+      environment: "docker",
+      cancelRequestedAt: null,
+      estimatedUsd: 1,
+      trialIds: [],
+      liveTrialIds: [],
+    };
+    const completedJob = { ...pendingJob, status: "succeeded" as const };
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(pendingJob);
+    vi.spyOn(api, "fetchJob")
+      .mockResolvedValueOnce(pendingJob)
+      .mockResolvedValue(completedJob);
+    let workspaceReads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
+        workspaceReads += 1;
+        return workspaceResponse(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          workspaceReads > 2 ? "completed" : "running",
+          {
+            nop_reward: 0,
+            oracle_reward: 1,
+            nop_exceptions: 0,
+            oracle_exceptions: 0,
+            gate_error: null,
+            canary_present: true,
+            schema_valid: true,
+            quality_check_passed: true,
+            checked_at: "2026-08-29T12:00:00Z",
+            passed: true,
+            outcome: "passing",
+          },
+        );
+      }
+      return workspaceResponse();
+    }));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    expect(await screen.findByText("authored revision: run in progress"))
+      .toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+
+    expect(await screen.findByText("authored revision: run completed"))
+      .toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
   });
 
   it("refetches a successful submission and disables repeat submission", async () => {
