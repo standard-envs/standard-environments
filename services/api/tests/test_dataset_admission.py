@@ -3,11 +3,16 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
+import os
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 
 import pytest
 from pydantic import ValidationError
 
+from ge_api.services import dataset_admission as admission_module
 from ge_api.services.dataset_admission import (
     AdmissionFinding,
     AdmissionReceipt,
@@ -31,43 +36,97 @@ def _digest(value: bytes) -> str:
     return f"sha256:{hashlib.sha256(value).hexdigest()}"
 
 
-def _source_jsonl_row() -> dict[str, object]:
+def _typed_source_value(value: object) -> object:
+    if value is None:
+        return ["null"]
+    if isinstance(value, bool):
+        return ["boolean", value]
+    if isinstance(value, int):
+        return ["integer", str(value)]
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("non-finite source value")
+        return ["float", value.hex()]
+    if isinstance(value, str):
+        return ["string", value]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("non-finite source value")
+        return ["decimal", str(value)]
+    if isinstance(value, datetime):
+        return ["datetime", value.isoformat()]
+    if isinstance(value, date):
+        return ["date", value.isoformat()]
+    if isinstance(value, bytes):
+        return ["binary", value.hex()]
+    if isinstance(value, (list, tuple)):
+        return ["array", [_typed_source_value(item) for item in value]]
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return [
+            "object",
+            [[key, _typed_source_value(value[key])] for key in sorted(value)],
+        ]
+    raise TypeError("unsupported source value")
+
+
+def _canonical_source_bytes(value: object) -> bytes:
+    return _canonical_bytes(_typed_source_value(value))
+
+
+def _source_member_identity(row: dict[str, object], *identity_fields: str) -> str:
+    identity = {
+        "fields": [[field, row[field]] for field in identity_fields],
+    }
+    return _digest(_canonical_source_bytes(identity))
+
+
+def _source_jsonl_row(task_id: str = "incident-1") -> dict[str, object]:
     return {
         "category": "service-management",
         "prompt": "Resolve the assigned incident.",
-        "task_id": "incident-1",
+        "task_id": task_id,
     }
 
 
-def _harbor_task() -> dict[str, object]:
+def _harbor_task(task_id: str = "incident-1") -> dict[str, object]:
     return {
         "environment_subtype": "browser",
         "instruction": "Resolve the assigned incident.",
-        "name": "incident-1",
-        "source_task_id": "incident-1",
+        "name": f"enterpriseops/{task_id}",
+        "source_task_id": task_id,
     }
 
 
-def _conversion_index_row() -> dict[str, object]:
-    task = _harbor_task()
+def _conversion_index_row(task_id: str = "incident-1") -> dict[str, object]:
+    task = _harbor_task(task_id)
+    source_row = _source_jsonl_row(task_id)
     instruction = str(task["instruction"]).encode("utf-8")
     return {
         "grader_only": [],
         "harbor_name": task["name"],
         "instruction_digest": _digest(instruction),
-        "source_identity": "incident-1",
+        "source_artifact": "enterpriseops/source/tasks.jsonl",
+        "source_identity": _source_member_identity(source_row, "task_id"),
         "source_task_id": task["source_task_id"],
-        "source_values_digest": _digest(_canonical_bytes(_source_jsonl_row())),
+        "source_values_digest": _digest(_canonical_source_bytes(source_row)),
         "task_files": [],
     }
 
 
 def _nop_summary() -> dict[str, object]:
-    return {"kind": "nop", "status": "passed", "task_ids": ["incident-1"]}
+    return {
+        "kind": "nop",
+        "status": "passed",
+        "task_ids": ["enterpriseops/incident-1"],
+    }
 
 
 def _oracle_summary() -> dict[str, object]:
-    return {"kind": "oracle", "status": "passed", "task_ids": ["incident-1"]}
+    return {
+        "kind": "oracle",
+        "status": "passed",
+        "task_ids": ["enterpriseops/incident-1"],
+    }
 
 
 def _real_agent_summaries() -> list[dict[str, object]]:
@@ -76,7 +135,7 @@ def _real_agent_summaries() -> list[dict[str, object]]:
             "agent": agent,
             "environment_subtype": "browser",
             "kind": "real_agent",
-            "task_id": "incident-1",
+            "task_id": "enterpriseops/incident-1",
         }
         for agent in ("agent-a", "agent-b", "agent-c")
     ]
@@ -103,6 +162,7 @@ def _receipt() -> dict[str, object]:
             "artifacts": [
                 {
                     "digest": _digest(source_bytes),
+                    "identity_fields": ["task_id"],
                     "media_type": "application/x-ndjson",
                     "path": "enterpriseops/source/tasks.jsonl",
                     "size_bytes": len(source_bytes),
@@ -133,7 +193,7 @@ def _receipt() -> dict[str, object]:
             "manifest_digest": "sha256:" + "c" * 64,
             "required_task_files": ["task.toml"],
             "task_count": 1,
-            "task_identity_digest": "sha256:" + "d" * 64,
+            "task_identity_digest": _task_identity_digest("enterpriseops/incident-1"),
             "task_index_digest": "sha256:" + "e" * 64,
             "verifier_modes": ["separate"],
         },
@@ -148,7 +208,7 @@ def _receipt() -> dict[str, object]:
                 "reason": "The upstream benchmark does not define a domain.",
             },
             "source_publication_date": {
-                "evidence_path": "enterpriseops/README.md",
+                "evidence_path": "enterpriseops/source/tasks.jsonl",
                 "kind": "value",
                 "value": "2025-04-01",
             },
@@ -255,7 +315,7 @@ def _write_valid_catalog(
     assert isinstance(output, dict)
     output["manifest_digest"] = _digest(manifest_bytes)
     output["task_index_digest"] = _digest(task_index_bytes)
-    output["task_identity_digest"] = _task_identity_digest("incident-1")
+    output["task_identity_digest"] = _task_identity_digest("enterpriseops/incident-1")
     receipt_bytes = _canonical_bytes(receipt)
     (dataset_root / "admission.json").write_bytes(receipt_bytes)
     definition = DatasetPipelineDefinition(
@@ -323,6 +383,45 @@ def test_receipt_accepts_every_approved_section_and_is_closed() -> None:
     assert receipt.source_inventory.artifacts[0].tabular is not None
     with pytest.raises(ValidationError, match="extra_forbidden"):
         _validate(extra)
+
+
+def test_source_inventory_declares_explicit_member_identity_fields() -> None:
+    receipt = _receipt()
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["identity_fields"] = ["task_id"]
+
+    parsed = _validate(receipt)
+
+    assert parsed.source_inventory.artifacts[0].identity_fields == ("task_id",)
+
+
+@pytest.mark.parametrize("duplicate", ["identity_fields", "contract_source"])
+def test_receipt_rejects_ambiguous_source_field_declarations(
+    duplicate: str,
+) -> None:
+    receipt = _receipt()
+    if duplicate == "identity_fields":
+        source_inventory = receipt["source_inventory"]
+        assert isinstance(source_inventory, dict)
+        artifacts = source_inventory["artifacts"]
+        assert isinstance(artifacts, list)
+        artifact = artifacts[0]
+        assert isinstance(artifact, dict)
+        artifact["identity_fields"] = ["task_id", "task_id"]
+    else:
+        contract = receipt["conversion_contract"]
+        assert isinstance(contract, dict)
+        fields = contract["fields"]
+        assert isinstance(fields, list)
+        fields.append(copy.deepcopy(fields[0]))
+
+    with pytest.raises(ValidationError):
+        _validate(receipt)
 
 
 @pytest.mark.parametrize(
@@ -525,8 +624,8 @@ def test_sync_validation_accepts_exact_passing_receipt(tmp_path: Path) -> None:
 
     report = validate_dataset_admission(tmp_path, definition, mode="sync")
 
-    assert report.decision == "pass"
     assert report.findings == ()
+    assert report.decision == "pass"
     assert report.receipt_digest == definition.admission_digest
 
 
@@ -560,6 +659,53 @@ def test_sync_validation_rejects_symlinked_receipt_parent(tmp_path: Path) -> Non
 
     report = validate_dataset_admission(tmp_path, definition, mode="sync")
 
+    assert _codes(report) == ["admission_receipt:missing"]
+
+
+def test_sync_validation_rejects_symlinked_catalog_root_ancestor(
+    tmp_path: Path,
+) -> None:
+    real_parent = tmp_path / "real-parent"
+    catalog_root = real_parent / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    linked_parent = tmp_path / "linked-parent"
+    linked_parent.symlink_to(real_parent, target_is_directory=True)
+
+    report = validate_dataset_admission(
+        linked_parent / "catalog", definition, mode="sync"
+    )
+
+    assert _codes(report) == ["admission_receipt:missing"]
+
+
+def test_sync_validation_does_not_follow_receipt_swapped_during_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    receipt_path = tmp_path / "enterpriseops" / "admission.json"
+    outside_path = tmp_path / "outside.json"
+    real_open = os.open
+    swapped = False
+
+    def racing_open(
+        path: str | bytes,
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        nonlocal swapped
+        if path == "admission.json" and dir_fd is not None and not swapped:
+            swapped = True
+            receipt_path.rename(outside_path)
+            receipt_path.symlink_to(outside_path)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", racing_open)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="sync")
+
+    assert swapped
     assert _codes(report) == ["admission_receipt:missing"]
 
 
@@ -704,7 +850,16 @@ def test_full_validation_rejects_jsonl_row_or_column_shape_drift(
     assert "source_inventory:shape_mismatch" in _codes(report)
 
 
-def test_full_validation_inspects_referenced_parquet_shape(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "tabular",
+    [
+        {"columns": ["category", "prompt", "task_id"], "row_count": 2},
+        {"columns": ["category", "task_id"], "row_count": 1},
+    ],
+)
+def test_full_validation_inspects_referenced_parquet_shape(
+    tmp_path: Path, tabular: dict[str, object]
+) -> None:
     import duckdb
 
     definition, receipt = _write_valid_catalog(tmp_path)
@@ -737,10 +892,7 @@ def test_full_validation_inspects_referenced_parquet_shape(tmp_path: Path) -> No
             "media_type": "application/vnd.apache.parquet",
             "path": "enterpriseops/source/tasks.parquet",
             "size_bytes": len(source_bytes),
-            "tabular": {
-                "columns": ["category", "prompt", "task_id"],
-                "row_count": 2,
-            },
+            "tabular": tabular,
         }
     )
     definition = _rewrite_receipt(tmp_path, definition, receipt)
@@ -748,6 +900,256 @@ def test_full_validation_inspects_referenced_parquet_shape(tmp_path: Path) -> No
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert "source_inventory:shape_mismatch" in _codes(report)
+
+
+def test_full_validation_reads_wildcard_shaped_parquet_path_as_one_literal_file(
+    tmp_path: Path,
+) -> None:
+    import duckdb
+
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_directory = tmp_path / "enterpriseops" / "source"
+    literal_path = source_directory / "tasks[12].parquet"
+    temporary_path = source_directory / "literal.parquet"
+    connection = duckdb.connect(":memory:")
+    try:
+        connection.execute(
+            """
+            COPY (
+                SELECT
+                    'service-management' AS category,
+                    'Resolve the assigned incident.' AS prompt,
+                    'incident-1' AS task_id
+            ) TO ? (FORMAT PARQUET)
+            """,
+            [str(temporary_path)],
+        )
+        temporary_path.rename(literal_path)
+        for name in ("tasks1.parquet", "tasks2.parquet"):
+            connection.execute(
+                "COPY (SELECT * FROM range(3)) TO ? (FORMAT PARQUET)",
+                [str(source_directory / name)],
+            )
+    finally:
+        connection.close()
+    literal_bytes = literal_path.read_bytes()
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact.update(
+        {
+            "digest": _digest(literal_bytes),
+            "media_type": "application/vnd.apache.parquet",
+            "path": "enterpriseops/source/tasks[12].parquet",
+            "size_bytes": len(literal_bytes),
+        }
+    )
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    for field in ("category", "source_publication_date"):
+        value = metadata[field]
+        assert isinstance(value, dict)
+        value["evidence_path"] = "enterpriseops/source/tasks[12].parquet"
+    row = _conversion_index_row()
+    row["source_artifact"] = "enterpriseops/source/tasks[12].parquet"
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+    assert report.findings == ()
+
+
+def test_full_validation_canonicalizes_supported_typed_parquet_values(
+    tmp_path: Path,
+) -> None:
+    import duckdb
+
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_path = tmp_path / "enterpriseops" / "source" / "typed.parquet"
+    connection = duckdb.connect(":memory:")
+    try:
+        connection.execute(
+            """
+            COPY (
+                SELECT
+                    'service-management' AS category,
+                    'Resolve the assigned incident.' AS prompt,
+                    'incident-1' AS task_id,
+                    12.340::DECIMAL(6, 3) AS amount,
+                    DATE '2026-08-29' AS event_date,
+                    TIMESTAMP '2026-08-29 12:34:56' AS event_time,
+                    BLOB '\\x00\\xFF' AS payload
+            ) TO ? (FORMAT PARQUET)
+            """,
+            [str(source_path)],
+        )
+    finally:
+        connection.close()
+    source_bytes = source_path.read_bytes()
+    source_row = {
+        **_source_jsonl_row(),
+        "amount": Decimal("12.340"),
+        "event_date": date(2026, 8, 29),
+        "event_time": datetime(2026, 8, 29, 12, 34, 56),
+        "payload": b"\x00\xff",
+    }
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact.update(
+        {
+            "digest": _digest(source_bytes),
+            "media_type": "application/vnd.apache.parquet",
+            "path": "enterpriseops/source/typed.parquet",
+            "size_bytes": len(source_bytes),
+            "tabular": {
+                "columns": [
+                    "category",
+                    "prompt",
+                    "task_id",
+                    "amount",
+                    "event_date",
+                    "event_time",
+                    "payload",
+                ],
+                "row_count": 1,
+            },
+        }
+    )
+    contract = receipt["conversion_contract"]
+    assert isinstance(contract, dict)
+    fields = contract["fields"]
+    assert isinstance(fields, list)
+    fields.extend(
+        {"disposition": "metadata", "source": field}
+        for field in ("amount", "event_date", "event_time", "payload")
+    )
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    for field in ("category", "source_publication_date"):
+        value = metadata[field]
+        assert isinstance(value, dict)
+        value["evidence_path"] = "enterpriseops/source/typed.parquet"
+    row = _conversion_index_row()
+    row["source_artifact"] = "enterpriseops/source/typed.parquet"
+    row["source_values_digest"] = _digest(_canonical_source_bytes(source_row))
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.findings == ()
+    assert report.decision == "pass"
+
+
+def test_full_validation_uses_one_descriptor_for_parquet_bytes_and_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import duckdb
+
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_directory = tmp_path / "enterpriseops" / "source"
+    source_path = source_directory / "race.parquet"
+    replacement_path = source_directory / "replacement.parquet"
+    connection = duckdb.connect(":memory:")
+    query = """
+        SELECT
+            'service-management' AS category,
+            'Resolve the assigned incident.' AS prompt,
+            'incident-1' AS task_id
+    """
+    try:
+        connection.execute(
+            f"COPY ({query}) TO ? (FORMAT PARQUET, COMPRESSION SNAPPY)",
+            [str(source_path)],
+        )
+        connection.execute(
+            f"COPY ({query}) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
+            [str(replacement_path)],
+        )
+    finally:
+        connection.close()
+    source_bytes = source_path.read_bytes()
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact.update(
+        {
+            "digest": _digest(source_bytes),
+            "media_type": "application/vnd.apache.parquet",
+            "path": "enterpriseops/source/race.parquet",
+            "size_bytes": len(source_bytes),
+        }
+    )
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    for field in ("category", "source_publication_date"):
+        value = metadata[field]
+        assert isinstance(value, dict)
+        value["evidence_path"] = "enterpriseops/source/race.parquet"
+    row = _conversion_index_row()
+    row["source_artifact"] = "enterpriseops/source/race.parquet"
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+    real_close = admission_module._close_regular
+    close_count = 0
+    original_path = source_directory / "original.parquet"
+    changed_path = source_directory / "changed.parquet"
+
+    def racing_close(opened: admission_module._OpenedRegular) -> bool:
+        nonlocal close_count
+        unchanged = real_close(opened)
+        if opened.name == "race.parquet":
+            close_count += 1
+            if close_count == 1:
+                source_path.rename(original_path)
+                replacement_path.rename(source_path)
+            elif close_count == 2:
+                source_path.rename(changed_path)
+                original_path.rename(source_path)
+        return unchanged
+
+    monkeypatch.setattr(admission_module, "_close_regular", racing_close)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "metadata:category_missing" in _codes(report)
+
+
+def test_full_validation_reports_nonfinite_source_value_and_later_evidence(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_row = {**_source_jsonl_row(), "prompt": float("nan")}
+    source_bytes = _canonical_bytes(source_row)
+    source_path = tmp_path / "enterpriseops" / "source" / "tasks.jsonl"
+    source_path.write_bytes(source_bytes)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["digest"] = _digest(source_bytes)
+    artifact["size_bytes"] = len(source_bytes)
+    nop_path = tmp_path / "enterpriseops" / "evidence" / "nop.json"
+    nop_path.write_bytes(nop_path.read_bytes() + b" ")
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert {
+        "conversion_index:coverage_mismatch",
+        "execution_evidence:nop_incomplete",
+    }.issubset(_codes(report))
 
 
 def test_full_validation_rejects_unaccounted_source_fields(tmp_path: Path) -> None:
@@ -777,6 +1179,104 @@ def test_full_validation_rejects_unaccounted_source_fields(tmp_path: Path) -> No
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert "conversion_contract:unaccounted_field" in _codes(report)
+
+
+def test_full_validation_requires_every_declared_source_artifact_member(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    supplemental_row = {"case_id": 7, "note": "retained metadata"}
+    supplemental_bytes = _canonical_bytes(supplemental_row)
+    supplemental_path = tmp_path / "enterpriseops" / "source" / "supplemental.jsonl"
+    supplemental_path.write_bytes(supplemental_bytes)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifacts.append(
+        {
+            "digest": _digest(supplemental_bytes),
+            "identity_fields": ["case_id"],
+            "media_type": "application/x-ndjson",
+            "path": "enterpriseops/source/supplemental.jsonl",
+            "size_bytes": len(supplemental_bytes),
+        }
+    )
+    contract = receipt["conversion_contract"]
+    assert isinstance(contract, dict)
+    fields = contract["fields"]
+    assert isinstance(fields, list)
+    fields.extend(
+        [
+            {"disposition": "metadata", "source": "case_id"},
+            {"disposition": "metadata", "source": "note"},
+        ]
+    )
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "declared source member" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_uses_declared_multifield_nonstring_source_identity(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_row = {
+        "active": True,
+        "category": "service-management",
+        "partition": 7,
+        "prompt": "Resolve the assigned incident.",
+    }
+    source_bytes = _canonical_bytes(source_row)
+    source_path = tmp_path / "enterpriseops" / "source" / "tasks.jsonl"
+    source_path.write_bytes(source_bytes)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact.update(
+        {
+            "digest": _digest(source_bytes),
+            "identity_fields": ["partition", "active"],
+            "size_bytes": len(source_bytes),
+            "tabular": {
+                "columns": ["active", "category", "partition", "prompt"],
+                "row_count": 1,
+            },
+        }
+    )
+    contract = receipt["conversion_contract"]
+    assert isinstance(contract, dict)
+    fields = contract["fields"]
+    assert isinstance(fields, list)
+    fields.extend(
+        [
+            {"disposition": "metadata", "source": "active"},
+            {"disposition": "metadata", "source": "partition"},
+        ]
+    )
+    row = _conversion_index_row()
+    row.update(
+        {
+            "source_artifact": "enterpriseops/source/tasks.jsonl",
+            "source_identity": _source_member_identity(
+                source_row, "partition", "active"
+            ),
+            "source_values_digest": _digest(_canonical_source_bytes(source_row)),
+        }
+    )
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
 
 
 def test_full_validation_keeps_untrusted_source_fields_out_of_detail(
@@ -830,11 +1330,29 @@ def test_full_validation_rejects_malformed_conversion_index_jsonl(
     )
 
 
+def test_full_validation_requires_digest_source_member_identity(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    row = {**_conversion_index_row(), "source_identity": "incident-1"}
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "malformed" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
 def test_full_validation_rejects_unsorted_conversion_index_rows(
     tmp_path: Path,
 ) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
-    later = {**_conversion_index_row(), "source_identity": "incident-2"}
+    later = {
+        **_conversion_index_row(),
+        "source_identity": "sha256:" + "f" * 64,
+    }
     earlier = _conversion_index_row()
     conversion_index = receipt["conversion_index"]
     assert isinstance(conversion_index, dict)
@@ -914,7 +1432,13 @@ def test_full_validation_rejects_conversion_file_digest_mismatch(
     logical_path = f"enterpriseops/tasks/incident-1/{reference_field}.txt"
     (tmp_path / logical_path).write_text("reviewed bytes", encoding="utf-8")
     row = _conversion_index_row()
-    row[reference_field] = [{"digest": "sha256:" + "0" * 64, "path": logical_path}]
+    row[reference_field] = [
+        {
+            "digest": "sha256:" + "0" * 64,
+            "path": logical_path,
+            "source_field": "category",
+        }
+    ]
     definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
@@ -955,7 +1479,43 @@ def test_full_validation_requires_conversion_files_for_declared_dispositions(
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert any(
-        "task_file disposition" in detail
+        "task_file field output mapping" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+@pytest.mark.parametrize(
+    "disposition,reference_field",
+    [("task_file", "task_files"), ("grader_only", "grader_only")],
+)
+def test_full_validation_requires_each_field_output_mapping(
+    tmp_path: Path, disposition: str, reference_field: str
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    contract = receipt["conversion_contract"]
+    assert isinstance(contract, dict)
+    fields = contract["fields"]
+    assert isinstance(fields, list)
+    for field in fields[:2]:
+        assert isinstance(field, dict)
+        field["disposition"] = disposition
+    logical_path = f"enterpriseops/tasks/incident-1/{reference_field}.txt"
+    reference_bytes = b"one mapped field"
+    (tmp_path / logical_path).write_bytes(reference_bytes)
+    row = _conversion_index_row()
+    row[reference_field] = [
+        {
+            "digest": _digest(reference_bytes),
+            "path": logical_path,
+            "source_field": "category",
+        }
+    ]
+    definition = _rewrite_conversion_index(tmp_path, definition, receipt, [row])
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "field output mapping" in detail
         for detail in _details(report, "conversion_index:coverage_mismatch")
     )
 
@@ -1008,6 +1568,57 @@ def test_full_validation_rejects_task_identity_set_mismatch(tmp_path: Path) -> N
 
     assert any(
         "identity set" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
+    )
+
+
+def test_full_validation_compares_full_task_identities_not_basenames(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task = {**_harbor_task(), "name": "otherorg/incident-1"}
+    task_index_bytes = _canonical_bytes([task])
+    (tmp_path / "enterpriseops" / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["task_index_digest"] = _digest(task_index_bytes)
+    output["task_identity_digest"] = _task_identity_digest("incident-1")
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "identity set" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
+    )
+
+
+def test_full_validation_requires_task_identity_namespace_mapping(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    manifest_bytes = _manifest_bytes("incident-1").replace(
+        b"enterpriseops/incident-1", b"otherorg/incident-1"
+    )
+    (tmp_path / "enterpriseops" / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    task = {**_harbor_task(), "name": "otherorg/incident-1"}
+    task_index_bytes = _canonical_bytes([task])
+    (tmp_path / "enterpriseops" / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["manifest_digest"] = _digest(manifest_bytes)
+    output["task_index_digest"] = _digest(task_index_bytes)
+    output["task_identity_digest"] = _task_identity_digest("otherorg/incident-1")
+    conversion_row = _conversion_index_row()
+    conversion_row["harbor_name"] = "otherorg/incident-1"
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "one-to-one" in detail
         for detail in _details(report, "output_inventory:task_count_mismatch")
     )
 
@@ -1069,6 +1680,97 @@ def test_full_validation_enforces_harbor_import_limits(
     assert any(
         detail in finding_detail
         for finding_detail in _details(report, "output_inventory:task_count_mismatch")
+    )
+
+
+def test_full_validation_applies_max_job_bytes_across_multiple_tasks(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    dataset_root = tmp_path / "enterpriseops"
+    second_root = dataset_root / "tasks" / "incident-2"
+    (second_root / "tests").mkdir(parents=True)
+    (second_root / "instruction.md").write_text(
+        str(_harbor_task("incident-2")["instruction"]), encoding="utf-8"
+    )
+    (second_root / "task.toml").write_text('name = "incident-2"\n', encoding="utf-8")
+    (second_root / "tests" / "test.sh").write_text(
+        "#!/bin/sh\nexit 0\n", encoding="utf-8"
+    )
+    source_rows = [_source_jsonl_row("incident-1"), _source_jsonl_row("incident-2")]
+    source_bytes = b"".join(_canonical_bytes(row) for row in source_rows)
+    (dataset_root / "source" / "tasks.jsonl").write_bytes(source_bytes)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["digest"] = _digest(source_bytes)
+    artifact["size_bytes"] = len(source_bytes)
+    tabular = artifact["tabular"]
+    assert isinstance(tabular, dict)
+    tabular["row_count"] = 2
+    manifest_bytes = _manifest_bytes("incident-1", "incident-2")
+    (dataset_root / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    task_index_bytes = _canonical_bytes(
+        [_harbor_task("incident-1"), _harbor_task("incident-2")]
+    )
+    (dataset_root / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["manifest_digest"] = _digest(manifest_bytes)
+    output["task_index_digest"] = _digest(task_index_bytes)
+    output["task_count"] = 2
+    output["task_identity_digest"] = _task_identity_digest(
+        "enterpriseops/incident-1", "enterpriseops/incident-2"
+    )
+    conversion = receipt["conversion_index"]
+    assert isinstance(conversion, dict)
+    conversion["source_identity_count"] = 2
+    conversion["task_identity_count"] = 2
+    for kind in ("nop", "oracle"):
+        summary = {
+            "kind": kind,
+            "status": "passed",
+            "task_ids": [
+                "enterpriseops/incident-1",
+                "enterpriseops/incident-2",
+            ],
+        }
+        summary_bytes = _canonical_bytes(summary)
+        (dataset_root / "evidence" / f"{kind}.json").write_bytes(summary_bytes)
+        execution = receipt["execution_evidence"]
+        assert isinstance(execution, dict)
+        reference = execution[kind]
+        assert isinstance(reference, dict)
+        reference["digest"] = _digest(summary_bytes)
+    definition = definition.model_copy(update={"task_count": 2})
+    definition = _rewrite_conversion_index(
+        tmp_path,
+        definition,
+        receipt,
+        [_conversion_index_row("incident-1"), _conversion_index_row("incident-2")],
+    )
+    first_root = dataset_root / "tasks" / "incident-1"
+    first_task_bytes = sum(
+        path.stat().st_size for path in first_root.rglob("*") if path.is_file()
+    )
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(
+            max_file_bytes=1024,
+            max_task_bytes=1024,
+            max_job_bytes=first_task_bytes + 1,
+        ),
+    )
+
+    assert any(
+        "max_job_bytes" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
     )
 
 
@@ -1188,6 +1890,69 @@ def test_full_validation_requires_all_declared_environment_subtypes(
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert "execution_evidence:real_agent_incomplete" in _codes(report)
+
+
+def test_full_validation_rejects_task_index_subtype_outside_declared_set(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_index_path = tmp_path / "enterpriseops" / "task-index.json"
+    rows = json.loads(task_index_path.read_bytes())
+    assert isinstance(rows, list)
+    row = rows[0]
+    assert isinstance(row, dict)
+    row["environment_subtype"] = "terminal"
+    task_index_bytes = _canonical_bytes(rows)
+    task_index_path.write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["task_index_digest"] = _digest(task_index_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "output_inventory:task_count_mismatch" in _codes(report)
+
+
+def test_full_validation_rejects_valid_diagnostic_subtype_outside_declared_set(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    summary = _real_agent_summaries()[0]
+    summary["environment_subtype"] = "terminal"
+    summary_bytes = _canonical_bytes(summary)
+    (tmp_path / "enterpriseops" / "evidence" / "agent-a.json").write_bytes(
+        summary_bytes
+    )
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    references = execution["real_agents"]
+    assert isinstance(references, list)
+    reference = references[0]
+    assert isinstance(reference, dict)
+    reference["digest"] = _digest(summary_bytes)
+    reference["environment_subtype"] = "terminal"
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "execution_evidence:real_agent_incomplete" in _codes(report)
+
+
+def test_full_validation_requires_metadata_evidence_from_source_inventory(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    category = metadata["category"]
+    assert isinstance(category, dict)
+    category["evidence_path"] = "enterpriseops/README.md"
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "metadata:category_missing" in _codes(report)
 
 
 @pytest.mark.parametrize(

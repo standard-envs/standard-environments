@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import re
 import stat
 import tomllib
 from dataclasses import asdict, dataclass
+from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, Self
 
@@ -116,7 +120,14 @@ class SourceArtifact(_ClosedModel):
     media_type: NonEmpty
     digest: Digest
     size_bytes: NonNegative
+    identity_fields: Annotated[tuple[NonEmpty, ...], Field(min_length=1)]
     tabular: TabularInventory | None = None
+
+    @model_validator(mode="after")
+    def unique_identity_fields(self) -> Self:
+        if len(self.identity_fields) != len(set(self.identity_fields)):
+            raise ValueError("source identity fields must be unique")
+        return self
 
 
 class SourceInventory(_ClosedModel):
@@ -143,6 +154,12 @@ class ConversionContract(_ClosedModel):
     generator_id: NonEmpty
     generator_digest: Digest
     fields: tuple[ConversionDisposition, ...]
+
+    @model_validator(mode="after")
+    def unique_source_fields(self) -> Self:
+        if len(self.fields) != len({field.source for field in self.fields}):
+            raise ValueError("conversion contract source fields must be unique")
+        return self
 
 
 class ConversionIndex(_ClosedModel):
@@ -196,14 +213,19 @@ class RealAgentEvidence(EvidenceReference):
     environment_subtype: NonEmpty
 
 
+class _ConversionOutputReference(EvidenceReference):
+    source_field: NonEmpty
+
+
 class _ConversionIndexRow(_ClosedModel):
-    source_identity: NonEmpty
+    source_artifact: RelativePath
+    source_identity: Digest
     source_values_digest: Digest
     source_task_id: NonEmpty
     harbor_name: NonEmpty
     instruction_digest: Digest
-    task_files: tuple[EvidenceReference, ...]
-    grader_only: tuple[EvidenceReference, ...]
+    task_files: tuple[_ConversionOutputReference, ...]
+    grader_only: tuple[_ConversionOutputReference, ...]
 
 
 class ExecutionEvidence(_ClosedModel):
@@ -258,14 +280,13 @@ class AdmissionReport:
 
 @dataclass(slots=True)
 class _ValidationContext:
-    root: Path
+    root_fd: int
     definition: DatasetPipelineDefinition
     receipt: AdmissionReceipt
     limits: ImportLimits
     source_fields: dict[str, str]
-    source_rows: list[dict[str, object]]
+    source_members: dict[tuple[PurePosixPath, str], dict[str, object]]
     conversion_rows: list[_ConversionIndexRow]
-    task_index_rows: list[dict[str, object]]
     task_identities: set[str]
 
 
@@ -332,62 +353,132 @@ def _digest_bytes(value: bytes) -> str:
     return f"sha256:{hashlib.sha256(value).hexdigest()}"
 
 
-def _confined_regular_file(root: Path, logical_path: PurePosixPath) -> Path | None:
-    if (
-        logical_path.is_absolute()
-        or not logical_path.parts
-        or ".." in logical_path.parts
-    ):
-        return None
-    try:
-        root_stat = root.lstat()
-        if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
-            return None
-        resolved_root = root.resolve(strict=True)
-        candidate = root
-        for index, part in enumerate(logical_path.parts):
-            candidate /= part
-            candidate_stat = candidate.lstat()
-            if stat.S_ISLNK(candidate_stat.st_mode):
-                return None
-            if index < len(logical_path.parts) - 1 and not stat.S_ISDIR(
-                candidate_stat.st_mode
-            ):
-                return None
-        if not stat.S_ISREG(candidate_stat.st_mode):
-            return None
-        if not candidate.resolve(strict=True).is_relative_to(resolved_root):
-            return None
-    except (OSError, RuntimeError):
-        return None
-    return candidate
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def _confined_directory(root: Path, logical_path: PurePosixPath) -> Path | None:
-    if (
-        logical_path.is_absolute()
-        or not logical_path.parts
-        or ".." in logical_path.parts
-    ):
-        return None
+@dataclass(slots=True)
+class _OpenedRegular:
+    parent_fd: int
+    fd: int
+    name: str
+    initial: os.stat_result
+
+
+def _stat_identity(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+def _open_root_fd(root: Path) -> int | None:
+    absolute = root.absolute()
     try:
-        root_stat = root.lstat()
-        if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
-            return None
-        resolved_root = root.resolve(strict=True)
-        candidate = root
-        for part in logical_path.parts:
-            candidate /= part
-            candidate_stat = candidate.lstat()
-            if stat.S_ISLNK(candidate_stat.st_mode) or not stat.S_ISDIR(
-                candidate_stat.st_mode
-            ):
-                return None
-        if not candidate.resolve(strict=True).is_relative_to(resolved_root):
-            return None
-    except (OSError, RuntimeError):
+        current = os.open(os.sep, _DIRECTORY_FLAGS)
+        for part in absolute.parts[1:]:
+            next_fd = os.open(part, _DIRECTORY_FLAGS, dir_fd=current)
+            os.close(current)
+            current = next_fd
+        return current
+    except OSError:
+        if "current" in locals():
+            os.close(current)
         return None
-    return candidate
+
+
+def _open_directory_at(root_fd: int, logical: PurePosixPath) -> int | None:
+    if logical.is_absolute() or not logical.parts or ".." in logical.parts:
+        return None
+    current = os.dup(root_fd)
+    try:
+        for part in logical.parts:
+            next_fd = os.open(part, _DIRECTORY_FLAGS, dir_fd=current)
+            os.close(current)
+            current = next_fd
+        return current
+    except OSError:
+        os.close(current)
+        return None
+
+
+def _open_regular_at(root_fd: int, logical: PurePosixPath) -> _OpenedRegular | None:
+    if logical.is_absolute() or not logical.parts or ".." in logical.parts:
+        return None
+    parent = PurePosixPath(*logical.parts[:-1])
+    parent_fd = (
+        os.dup(root_fd) if not parent.parts else _open_directory_at(root_fd, parent)
+    )
+    if parent_fd is None:
+        return None
+    name = logical.name
+    file_fd: int | None = None
+    try:
+        initial = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if not stat.S_ISREG(initial.st_mode):
+            os.close(parent_fd)
+            return None
+        file_fd = os.open(name, _FILE_FLAGS, dir_fd=parent_fd)
+        opened = os.fstat(file_fd)
+        if _stat_identity(initial) != _stat_identity(opened):
+            raise OSError
+        return _OpenedRegular(parent_fd, file_fd, name, initial)
+    except OSError:
+        if file_fd is not None:
+            os.close(file_fd)
+        os.close(parent_fd)
+        return None
+
+
+def _close_regular(opened: _OpenedRegular) -> bool:
+    unchanged = False
+    try:
+        final_fd = os.fstat(opened.fd)
+        final_path = os.stat(
+            opened.name,
+            dir_fd=opened.parent_fd,
+            follow_symlinks=False,
+        )
+        unchanged = (
+            _stat_identity(opened.initial)
+            == _stat_identity(final_fd)
+            == _stat_identity(final_path)
+        )
+    except OSError:
+        pass
+    finally:
+        os.close(opened.fd)
+        os.close(opened.parent_fd)
+    return unchanged
+
+
+def _read_regular(root_fd: int, logical: PurePosixPath) -> bytes | None:
+    opened = _open_regular_at(root_fd, logical)
+    if opened is None:
+        return None
+    value = _read_opened(opened)
+    unchanged = _close_regular(opened)
+    return value if value is not None and unchanged else None
+
+
+def _read_opened(opened: _OpenedRegular) -> bytes | None:
+    chunks: list[bytes] = []
+    try:
+        os.lseek(opened.fd, 0, os.SEEK_SET)
+        while chunk := os.read(opened.fd, 1024 * 1024):
+            chunks.append(chunk)
+    except OSError:
+        return None
+    return b"".join(chunks)
+
+
+def _regular_exists(root_fd: int, logical: PurePosixPath) -> bool:
+    opened = _open_regular_at(root_fd, logical)
+    return opened is not None and _close_regular(opened)
 
 
 def _blocked_report(
@@ -439,20 +530,85 @@ def _jsonl_rows(value: bytes) -> list[dict[str, object]] | None:
     return rows
 
 
-def _parquet_rows(path: Path) -> list[dict[str, object]] | None:
+def _parquet_rows(opened: _OpenedRegular) -> list[dict[str, object]] | None:
+    rows: list[dict[str, object]] | None = None
     try:
         import duckdb
 
         connection = duckdb.connect(":memory:")
         try:
-            cursor = connection.execute("SELECT * FROM read_parquet(?)", [str(path)])
+            descriptor_path = f"/proc/self/fd/{opened.fd}"
+            cursor = connection.execute(
+                "SELECT * FROM read_parquet(?)", [descriptor_path]
+            )
             columns = [description[0] for description in cursor.description]
-            return [
+            rows = [
                 dict(zip(columns, values, strict=True)) for values in cursor.fetchall()
             ]
         finally:
             connection.close()
     except Exception:
+        pass
+    return rows
+
+
+def _typed_source_value(value: object) -> object:
+    if value is None:
+        return ["null"]
+    if isinstance(value, bool):
+        return ["boolean", value]
+    if isinstance(value, int):
+        return ["integer", str(value)]
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("non-finite source value")
+        return ["float", value.hex()]
+    if isinstance(value, str):
+        return ["string", value]
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("non-finite source value")
+        return ["decimal", str(value)]
+    if isinstance(value, datetime):
+        return ["datetime", value.isoformat()]
+    if isinstance(value, date):
+        return ["date", value.isoformat()]
+    if isinstance(value, time):
+        return ["time", value.isoformat()]
+    if isinstance(value, bytes):
+        return ["binary", value.hex()]
+    if isinstance(value, (list, tuple)):
+        return ["array", [_typed_source_value(item) for item in value]]
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return [
+            "object",
+            [[key, _typed_source_value(value[key])] for key in sorted(value)],
+        ]
+    raise TypeError("unsupported source value")
+
+
+def _canonical_source_bytes(value: object) -> bytes:
+    return (
+        json.dumps(
+            _typed_source_value(value),
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+
+
+def _source_member_identity(
+    artifact: SourceArtifact, row: dict[str, object]
+) -> str | None:
+    if any(field not in row for field in artifact.identity_fields):
+        return None
+    identity = {"fields": [[field, row[field]] for field in artifact.identity_fields]}
+    try:
+        return _digest_bytes(_canonical_source_bytes(identity))
+    except (TypeError, ValueError):
         return None
 
 
@@ -463,12 +619,12 @@ def _validate_source_inventory(
     for artifact in context.receipt.source_inventory.artifacts:
         logical = artifact.path
         evidence_path = logical.as_posix()
-        candidate = (
-            _confined_regular_file(context.root, logical)
+        opened = (
+            _open_regular_at(context.root_fd, logical)
             if logical.is_relative_to(context.definition.dataset_root)
             else None
         )
-        if candidate is None:
+        if opened is None:
             findings.append(
                 AdmissionFinding(
                     code="source_inventory:missing",
@@ -477,9 +633,9 @@ def _validate_source_inventory(
                 )
             )
             continue
-        try:
-            artifact_bytes = candidate.read_bytes()
-        except OSError:
+        artifact_bytes = _read_opened(opened)
+        if artifact_bytes is None:
+            _close_regular(opened)
             findings.append(
                 AdmissionFinding(
                     code="source_inventory:missing",
@@ -499,38 +655,80 @@ def _validate_source_inventory(
                     evidence_path=evidence_path,
                 )
             )
-        if artifact.tabular is None:
-            continue
-        if (
+        is_parquet = (
             artifact.media_type == "application/vnd.apache.parquet"
             or logical.suffix == ".parquet"
-        ):
-            rows = _parquet_rows(candidate)
-        else:
-            rows = _jsonl_rows(artifact_bytes)
-        expected_columns = artifact.tabular.columns
-        actual_columns = tuple(rows[0]) if rows else ()
-        consistent_columns = rows is not None and all(
-            tuple(row) == actual_columns for row in rows
         )
-        if (
-            rows is None
-            or len(rows) != artifact.tabular.row_count
-            or actual_columns != expected_columns
-            or not consistent_columns
-        ):
+        is_jsonl = artifact.media_type in {
+            "application/x-ndjson",
+            "application/jsonl",
+        } or logical.suffix in {".jsonl", ".ndjson"}
+        rows: list[dict[str, object]] | None = None
+        if is_parquet:
+            rows = _parquet_rows(opened)
+        elif is_jsonl:
+            rows = _jsonl_rows(artifact_bytes)
+        if not _close_regular(opened):
             findings.append(
                 AdmissionFinding(
-                    code="source_inventory:shape_mismatch",
-                    detail="source row or column shape differs from the receipt",
+                    code="source_inventory:missing",
+                    detail="declared source artifact changed during validation",
                     evidence_path=evidence_path,
                 )
             )
-        if rows is not None:
-            context.source_rows.extend(rows)
-            for row in rows:
-                for source_field in row:
-                    context.source_fields.setdefault(source_field, evidence_path)
+            continue
+        if (is_parquet or is_jsonl) and rows is None:
+            findings.append(
+                AdmissionFinding(
+                    code="source_inventory:shape_mismatch",
+                    detail="source row format is unreadable",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        if artifact.tabular is not None:
+            expected_columns = artifact.tabular.columns
+            actual_columns = tuple(rows[0]) if rows else ()
+            consistent_columns = rows is not None and all(
+                tuple(row) == actual_columns for row in rows
+            )
+            if (
+                rows is None
+                or len(rows) != artifact.tabular.row_count
+                or actual_columns != expected_columns
+                or not consistent_columns
+            ):
+                findings.append(
+                    AdmissionFinding(
+                        code="source_inventory:shape_mismatch",
+                        detail="source row or column shape differs from the receipt",
+                        evidence_path=evidence_path,
+                    )
+                )
+        for row in rows or []:
+            for source_field in row:
+                context.source_fields.setdefault(source_field, evidence_path)
+            member_identity = _source_member_identity(artifact, row)
+            if member_identity is None:
+                findings.append(
+                    AdmissionFinding(
+                        code="source_inventory:shape_mismatch",
+                        detail="source member identity cannot be canonicalized",
+                        evidence_path=evidence_path,
+                    )
+                )
+                continue
+            member_key = (artifact.path, member_identity)
+            if member_key in context.source_members:
+                findings.append(
+                    AdmissionFinding(
+                        code="source_inventory:shape_mismatch",
+                        detail="source artifact has duplicate member identity",
+                        evidence_path=evidence_path,
+                    )
+                )
+                continue
+            context.source_members[member_key] = row
     return findings
 
 
@@ -559,54 +757,33 @@ def _conversion_finding(detail: str, evidence_path: str) -> AdmissionFinding:
     )
 
 
-def _source_row_identity(row: dict[str, object]) -> str | None:
-    for key in ("source_identity", "source_task_id", "task_id", "id"):
-        value = row.get(key)
-        if isinstance(value, str):
-            return value
-    return None
-
-
-def _covered_source_digest(context: _ValidationContext, row: dict[str, object]) -> str:
+def _covered_source_digest(
+    context: _ValidationContext, row: dict[str, object]
+) -> str | None:
     covered = {
         disposition.source: row[disposition.source]
         for disposition in context.receipt.conversion_contract.fields
         if disposition.disposition != "omitted" and disposition.source in row
     }
-    encoded = (
-        json.dumps(
-            covered,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-        + b"\n"
-    )
-    return _digest_bytes(encoded)
+    try:
+        return _digest_bytes(_canonical_source_bytes(covered))
+    except (TypeError, ValueError):
+        return None
 
 
 def _validate_conversion_reference(
     context: _ValidationContext,
-    row: _ConversionIndexRow,
-    reference: EvidenceReference,
+    task_root: PurePosixPath,
+    reference: _ConversionOutputReference,
     kind: str,
     index_path: str,
 ) -> AdmissionFinding | None:
-    short_name = row.harbor_name.rpartition("/")[2]
-    task_root = context.definition.tasks_path / short_name
     candidate = (
-        _confined_regular_file(context.root, reference.path)
+        _read_regular(context.root_fd, reference.path)
         if reference.path.is_relative_to(task_root)
         else None
     )
-    try:
-        matches = (
-            candidate is not None
-            and _digest_bytes(candidate.read_bytes()) == reference.digest
-        )
-    except OSError:
-        matches = False
+    matches = candidate is not None and _digest_bytes(candidate) == reference.digest
     if matches:
         return None
     return _conversion_finding(
@@ -620,17 +797,13 @@ def _validate_conversion_index(
 ) -> list[AdmissionFinding]:
     logical = context.receipt.conversion_index.path
     index_path = logical.as_posix()
-    candidate = (
-        _confined_regular_file(context.root, logical)
+    index_bytes = (
+        _read_regular(context.root_fd, logical)
         if logical.is_relative_to(context.definition.dataset_root)
         else None
     )
-    if candidate is None:
+    if index_bytes is None:
         return [_conversion_finding("conversion index is unavailable", index_path)]
-    try:
-        index_bytes = candidate.read_bytes()
-    except OSError:
-        return [_conversion_finding("conversion index is unreadable", index_path)]
     findings: list[AdmissionFinding] = []
     if _digest_bytes(index_bytes) != context.receipt.conversion_index.digest:
         findings.append(
@@ -651,7 +824,14 @@ def _validate_conversion_index(
             _conversion_finding("conversion index has malformed JSONL", index_path)
         )
     context.conversion_rows.extend(rows)
-    sort_keys = [(row.source_identity, row.harbor_name) for row in rows]
+    sort_keys = [
+        (
+            row.source_artifact.as_posix(),
+            row.source_identity,
+            row.harbor_name,
+        )
+        for row in rows
+    ]
     if sort_keys != sorted(sort_keys):
         findings.append(
             _conversion_finding("conversion index rows are not sorted", index_path)
@@ -669,15 +849,17 @@ def _validate_conversion_index(
                 "conversion index has a duplicate task identity", index_path
             )
         )
-    source_identities = {row.source_identity for row in rows}
-    if len(
-        source_identities
-    ) != context.receipt.conversion_index.source_identity_count or len(
-        source_identities
-    ) != len(context.source_rows):
+    source_identities = {(row.source_artifact, row.source_identity) for row in rows}
+    if len(source_identities) != context.receipt.conversion_index.source_identity_count:
         findings.append(
             _conversion_finding(
                 "conversion index source identity count differs", index_path
+            )
+        )
+    if source_identities != set(context.source_members):
+        findings.append(
+            _conversion_finding(
+                "conversion index omits a declared source member", index_path
             )
         )
     if (
@@ -689,21 +871,10 @@ def _validate_conversion_index(
                 "conversion index task identity count differs", index_path
             )
         )
-    source_by_identity = {
-        identity: row
-        for row in context.source_rows
-        if (identity := _source_row_identity(row)) is not None
-    }
-    requires_task_files = any(
-        field.disposition == "task_file"
-        for field in context.receipt.conversion_contract.fields
-    )
-    requires_grader_only = any(
-        field.disposition == "grader_only"
-        for field in context.receipt.conversion_contract.fields
-    )
     for row in rows:
-        source_row = source_by_identity.get(row.source_identity)
+        source_row = context.source_members.get(
+            (row.source_artifact, row.source_identity)
+        )
         if source_row is None:
             findings.append(
                 _conversion_finding(
@@ -718,51 +889,24 @@ def _validate_conversion_index(
                     index_path,
                 )
             )
-        short_name = row.harbor_name.rpartition("/")[2]
-        instruction_path = context.definition.tasks_path / short_name / "instruction.md"
-        instruction = _confined_regular_file(context.root, instruction_path)
-        try:
-            instruction_matches = (
-                instruction is not None
-                and _digest_bytes(instruction.read_bytes()) == row.instruction_digest
-            )
-        except OSError:
-            instruction_matches = False
-        if not instruction_matches:
-            findings.append(
-                _conversion_finding(
-                    "instruction digest differs",
-                    index_path,
-                )
-            )
-        if requires_task_files and not row.task_files:
-            findings.append(
-                _conversion_finding(
-                    "task_file disposition has no task mapping",
-                    index_path,
-                )
-            )
-        if requires_grader_only and not row.grader_only:
-            findings.append(
-                _conversion_finding(
-                    "grader_only disposition has no task mapping",
-                    index_path,
-                )
-            )
-        for kind, references in (
-            ("task_files", row.task_files),
-            ("grader_only", row.grader_only),
-        ):
-            findings.extend(
-                finding
-                for reference in references
-                if (
-                    finding := _validate_conversion_reference(
-                        context, row, reference, kind, index_path
+        if source_row is not None:
+            for disposition, references in (
+                ("task_file", row.task_files),
+                ("grader_only", row.grader_only),
+            ):
+                expected_fields = {
+                    field.source
+                    for field in context.receipt.conversion_contract.fields
+                    if field.disposition == disposition and field.source in source_row
+                }
+                referenced_fields = {reference.source_field for reference in references}
+                if expected_fields != referenced_fields:
+                    findings.append(
+                        _conversion_finding(
+                            f"{disposition} field output mapping is incomplete",
+                            index_path,
+                        )
                     )
-                )
-                is not None
-            )
     return findings
 
 
@@ -809,8 +953,29 @@ def _manifest_task_identities(
         name = task.get("name") if isinstance(task, dict) else None
         if not isinstance(name, str) or not name:
             return [], False
-        identities.append(name.rpartition("/")[2])
+        identities.append(name)
     return identities, True
+
+
+def _task_directory_map(
+    task_identities: set[str], expected_namespace: str
+) -> dict[str, str] | None:
+    mapping: dict[str, str] = {}
+    directories: set[str] = set()
+    for identity in task_identities:
+        parts = PurePosixPath(identity).parts
+        if (
+            len(parts) != 2
+            or parts[0] != expected_namespace
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            return None
+        directory = parts[1]
+        if directory in directories:
+            return None
+        directories.add(directory)
+        mapping[identity] = directory
+    return mapping
 
 
 def _task_index_records(
@@ -846,26 +1011,86 @@ def _task_index_records(
     return rows, True
 
 
-def _directory_resources(path: Path) -> tuple[int, int] | None:
-    logical_bytes = 0
-    max_file_bytes = 0
-    pending = [path]
+def _directory_names(
+    root_fd: int, logical: PurePosixPath
+) -> tuple[set[str], bool] | None:
+    directory_fd = _open_directory_at(root_fd, logical)
+    if directory_fd is None:
+        return None
+    names: set[str] = set()
+    unsafe = False
     try:
-        while pending:
-            directory = pending.pop()
-            for child in directory.iterdir():
-                child_stat = child.lstat()
-                if stat.S_ISLNK(child_stat.st_mode):
-                    return None
-                if stat.S_ISDIR(child_stat.st_mode):
-                    pending.append(child)
-                elif stat.S_ISREG(child_stat.st_mode):
-                    logical_bytes += child_stat.st_size
-                    max_file_bytes = max(max_file_bytes, child_stat.st_size)
-                else:
-                    return None
+        for name in os.listdir(directory_fd):
+            entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if stat.S_ISLNK(entry.st_mode):
+                unsafe = True
+            elif stat.S_ISDIR(entry.st_mode):
+                names.add(name)
+            elif not stat.S_ISREG(entry.st_mode):
+                unsafe = True
     except OSError:
         return None
+    finally:
+        os.close(directory_fd)
+    return names, unsafe
+
+
+def _directory_resources(
+    root_fd: int, logical: PurePosixPath
+) -> tuple[int, int] | None:
+    initial_fd = _open_directory_at(root_fd, logical)
+    if initial_fd is None:
+        return None
+    logical_bytes = 0
+    max_file_bytes = 0
+    pending = [initial_fd]
+    try:
+        while pending:
+            directory_fd = pending.pop()
+            try:
+                for name in os.listdir(directory_fd):
+                    entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                    if stat.S_ISLNK(entry.st_mode):
+                        return None
+                    if stat.S_ISDIR(entry.st_mode):
+                        child_fd = os.open(name, _DIRECTORY_FLAGS, dir_fd=directory_fd)
+                        try:
+                            child_stat = os.fstat(child_fd)
+                        except OSError:
+                            os.close(child_fd)
+                            raise
+                        if _stat_identity(entry) != _stat_identity(child_stat):
+                            os.close(child_fd)
+                            return None
+                        pending.append(child_fd)
+                    elif stat.S_ISREG(entry.st_mode):
+                        file_fd = os.open(name, _FILE_FLAGS, dir_fd=directory_fd)
+                        try:
+                            opened = os.fstat(file_fd)
+                            final = os.stat(
+                                name,
+                                dir_fd=directory_fd,
+                                follow_symlinks=False,
+                            )
+                        finally:
+                            os.close(file_fd)
+                        if not (
+                            _stat_identity(entry)
+                            == _stat_identity(opened)
+                            == _stat_identity(final)
+                        ):
+                            return None
+                        logical_bytes += entry.st_size
+                        max_file_bytes = max(max_file_bytes, entry.st_size)
+                    else:
+                        return None
+            finally:
+                os.close(directory_fd)
+    except OSError:
+        return None
+    finally:
+        for directory_fd in pending:
+            os.close(directory_fd)
     return logical_bytes, max_file_bytes
 
 
@@ -877,16 +1102,8 @@ def _validate_output_inventory(
     task_index_logical = context.receipt.identity.task_index_path
     manifest_path = manifest_logical.as_posix()
     task_index_path = task_index_logical.as_posix()
-    manifest = _confined_regular_file(context.root, manifest_logical)
-    task_index = _confined_regular_file(context.root, task_index_logical)
-    try:
-        manifest_bytes = None if manifest is None else manifest.read_bytes()
-    except OSError:
-        manifest_bytes = None
-    try:
-        task_index_bytes = None if task_index is None else task_index.read_bytes()
-    except OSError:
-        task_index_bytes = None
+    manifest_bytes = _read_regular(context.root_fd, manifest_logical)
+    task_index_bytes = _read_regular(context.root_fd, task_index_logical)
     manifest_identities: list[str] = []
     if manifest_bytes is None:
         findings.append(_output_finding("manifest is unavailable", manifest_path))
@@ -919,38 +1136,52 @@ def _validate_output_inventory(
                     "task_index task inventory is malformed", task_index_path
                 )
             )
-    context.task_index_rows.extend(task_index_rows)
-    indexed_identities = {
-        str(row["name"]).rpartition("/")[2] for row in task_index_rows
-    }
+    indexed_identities = {str(row["name"]) for row in task_index_rows}
     context.task_identities.update(indexed_identities)
-    converted_identities = {
-        row.harbor_name.rpartition("/")[2] for row in context.conversion_rows
-    }
+    indexed_subtypes = {str(row["environment_subtype"]) for row in task_index_rows}
+    declared_subtypes = set(context.receipt.output_inventory.environment_subtypes)
+    if indexed_subtypes != declared_subtypes or len(declared_subtypes) != len(
+        context.receipt.output_inventory.environment_subtypes
+    ):
+        findings.append(
+            _output_finding(
+                "task_index subtype set differs from the receipt",
+                task_index_path,
+            )
+        )
+    converted_identities = {row.harbor_name for row in context.conversion_rows}
     manifested_identities = set(manifest_identities)
-    if not (manifested_identities == indexed_identities == converted_identities):
+    exact_identity_sets = (
+        manifested_identities == indexed_identities == converted_identities
+    )
+    if not exact_identity_sets:
         findings.append(
             _output_finding(
                 "manifest, task_index, and conversion identity sets differ",
                 task_index_path,
             )
         )
-    tasks_root = _confined_directory(context.root, context.definition.tasks_path)
+    directory_map = _task_directory_map(
+        manifested_identities, context.definition.dataset_root.name
+    )
+    if directory_map is None:
+        findings.append(
+            _output_finding(
+                "task identities do not map one-to-one to directories",
+                manifest_path,
+            )
+        )
     directory_identities: set[str] = set()
     unsafe_directory_entry = False
-    if tasks_root is not None:
-        try:
-            for child in tasks_root.iterdir():
-                child_stat = child.lstat()
-                if stat.S_ISLNK(child_stat.st_mode):
-                    unsafe_directory_entry = True
-                elif stat.S_ISDIR(child_stat.st_mode):
-                    directory_identities.add(child.name)
-        except OSError:
-            unsafe_directory_entry = True
-    else:
+    directory_names = _directory_names(context.root_fd, context.definition.tasks_path)
+    if directory_names is None:
         unsafe_directory_entry = True
-    if unsafe_directory_entry or directory_identities != manifested_identities:
+    else:
+        directory_identities, unsafe_directory_entry = directory_names
+    expected_directories = (
+        set() if directory_map is None else set(directory_map.values())
+    )
+    if unsafe_directory_entry or directory_identities != expected_directories:
         findings.append(
             _output_finding(
                 "task directory identity set differs from the manifest",
@@ -975,12 +1206,9 @@ def _validate_output_inventory(
         )
     if len(manifest_identities) > context.limits.max_tasks:
         findings.append(_output_finding("output exceeds max_tasks", manifest_path))
-    index_by_name = {
-        str(row["name"]).rpartition("/")[2]: row for row in task_index_rows
-    }
+    index_by_name = {str(row["name"]): row for row in task_index_rows}
     for conversion_row in context.conversion_rows:
-        short_name = conversion_row.harbor_name.rpartition("/")[2]
-        indexed = index_by_name.get(short_name)
+        indexed = index_by_name.get(conversion_row.harbor_name)
         if indexed is None:
             continue
         instruction = str(indexed["instruction"]).encode("utf-8")
@@ -994,11 +1222,53 @@ def _validate_output_inventory(
                     task_index_path,
                 )
             )
+        task_directory = (
+            None
+            if not exact_identity_sets or directory_map is None
+            else directory_map.get(conversion_row.harbor_name)
+        )
+        if task_directory is None:
+            continue
+        task_root = context.definition.tasks_path / task_directory
+        instruction_file = _read_regular(context.root_fd, task_root / "instruction.md")
+        if (
+            instruction_file is None
+            or _digest_bytes(instruction_file) != conversion_row.instruction_digest
+        ):
+            findings.append(
+                _conversion_finding(
+                    "instruction digest differs",
+                    context.receipt.conversion_index.path.as_posix(),
+                )
+            )
+        for kind, references in (
+            ("task_files", conversion_row.task_files),
+            ("grader_only", conversion_row.grader_only),
+        ):
+            findings.extend(
+                finding
+                for reference in references
+                if (
+                    finding := _validate_conversion_reference(
+                        context,
+                        task_root,
+                        reference,
+                        kind,
+                        context.receipt.conversion_index.path.as_posix(),
+                    )
+                )
+                is not None
+            )
     job_bytes = 0
     for task_identity in sorted(manifested_identities | indexed_identities):
-        task_logical = context.definition.tasks_path / task_identity
-        task_path = _confined_directory(context.root, task_logical)
-        if task_path is None:
+        task_directory = (
+            None if directory_map is None else directory_map.get(task_identity)
+        )
+        if task_directory is None:
+            continue
+        task_logical = context.definition.tasks_path / task_directory
+        task_fd = _open_directory_at(context.root_fd, task_logical)
+        if task_fd is None:
             findings.append(
                 _output_finding(
                     "task directory is unavailable",
@@ -1006,9 +1276,10 @@ def _validate_output_inventory(
                 )
             )
             continue
+        os.close(task_fd)
         for required in context.receipt.output_inventory.required_task_files:
             required_logical = task_logical / required
-            if _confined_regular_file(context.root, required_logical) is None:
+            if not _regular_exists(context.root_fd, required_logical):
                 findings.append(
                     _output_finding(
                         "required task file is unavailable",
@@ -1016,7 +1287,7 @@ def _validate_output_inventory(
                         required=True,
                     )
                 )
-        resources = _directory_resources(task_path)
+        resources = _directory_resources(context.root_fd, task_logical)
         if resources is None:
             findings.append(
                 _output_finding(
@@ -1069,12 +1340,26 @@ def _validate_product_metadata(
         if not isinstance(disposition, MetadataValue):
             continue
         logical = disposition.evidence_path
-        candidate = (
-            _confined_regular_file(context.root, logical)
-            if logical.is_relative_to(context.definition.dataset_root)
+        source_artifact = next(
+            (
+                artifact
+                for artifact in context.receipt.source_inventory.artifacts
+                if artifact.path == logical
+            ),
+            None,
+        )
+        evidence_bytes = (
+            _read_regular(context.root_fd, logical)
+            if source_artifact is not None
+            and logical.is_relative_to(context.definition.dataset_root)
             else None
         )
-        if candidate is None:
+        available = (
+            source_artifact is not None
+            and evidence_bytes is not None
+            and _digest_bytes(evidence_bytes) == source_artifact.digest
+        )
+        if not available:
             findings.append(
                 AdmissionFinding(
                     code=code,
@@ -1097,17 +1382,16 @@ def _read_evidence(
     context: _ValidationContext, reference: EvidenceReference
 ) -> tuple[dict[str, object] | None, bool]:
     logical = reference.path
-    candidate = (
-        _confined_regular_file(context.root, logical)
+    evidence_bytes = (
+        _read_regular(context.root_fd, logical)
         if logical.is_relative_to(context.definition.dataset_root)
         else None
     )
-    if candidate is None:
+    if evidence_bytes is None:
         return None, False
     try:
-        evidence_bytes = candidate.read_bytes()
         document = json.loads(evidence_bytes)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return None, False
     if not isinstance(document, dict):
         return None, False
@@ -1190,7 +1474,7 @@ def _validate_execution_evidence(
             observed_subtypes.add(reference.environment_subtype)
             observed_agents.add(agent)
     declared_subtypes = set(context.receipt.output_inventory.environment_subtypes)
-    if not declared_subtypes.issubset(observed_subtypes):
+    if declared_subtypes != observed_subtypes:
         complete = False
     if not complete:
         findings.append(
@@ -1225,8 +1509,8 @@ def validate_dataset_admission(
                 )
             ],
         )
-    candidate = _confined_regular_file(Path(catalog_root), receipt_path)
-    if candidate is None:
+    root_fd = _open_root_fd(Path(catalog_root))
+    if root_fd is None:
         return _blocked_report(
             receipt_path,
             None,
@@ -1239,19 +1523,34 @@ def validate_dataset_admission(
             ],
         )
     try:
-        receipt_bytes = candidate.read_bytes()
-    except OSError:
-        return _blocked_report(
-            receipt_path,
-            None,
-            [
-                AdmissionFinding(
-                    code="admission_receipt:missing",
-                    detail="receipt is unreadable",
-                    evidence_path=receipt_path.as_posix(),
-                )
-            ],
+        receipt_bytes = _read_regular(root_fd, receipt_path)
+        if receipt_bytes is None:
+            return _blocked_report(
+                receipt_path,
+                None,
+                [
+                    AdmissionFinding(
+                        code="admission_receipt:missing",
+                        detail="receipt is unreadable",
+                        evidence_path=receipt_path.as_posix(),
+                    )
+                ],
+            )
+        return _validate_receipt_bytes(
+            root_fd, receipt_path, receipt_bytes, definition, mode, limits
         )
+    finally:
+        os.close(root_fd)
+
+
+def _validate_receipt_bytes(
+    root_fd: int,
+    receipt_path: PurePosixPath,
+    receipt_bytes: bytes,
+    definition: DatasetPipelineDefinition,
+    mode: Literal["sync", "full"],
+    limits: ImportLimits,
+) -> AdmissionReport:
     receipt_digest = _digest_bytes(receipt_bytes)
     findings: list[AdmissionFinding] = []
     if receipt_digest != definition.admission_digest:
@@ -1272,7 +1571,11 @@ def validate_dataset_admission(
                 evidence_path=receipt_path.as_posix(),
             )
         )
-        return _blocked_report(receipt_path, receipt_digest, findings)
+        return _blocked_report(
+            receipt_path,
+            receipt_digest,
+            findings,
+        )
     mismatches = _identity_mismatches(receipt, definition)
     if mismatches or receipt.decision.status != definition.admission_decision:
         detail = (
@@ -1308,14 +1611,13 @@ def validate_dataset_admission(
         )
     if mode == "full":
         context = _ValidationContext(
-            root=Path(catalog_root),
+            root_fd=root_fd,
             definition=definition,
             receipt=receipt,
             limits=limits,
             source_fields={},
-            source_rows=[],
+            source_members={},
             conversion_rows=[],
-            task_index_rows=[],
             task_identities=set(),
         )
         for validator in (
