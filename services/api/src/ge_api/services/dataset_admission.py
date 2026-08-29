@@ -313,6 +313,7 @@ class AdmissionReport:
     report_bytes: bytes
     product_metadata: ResolvedProductMetadata | None = None
     task_trees: tuple[AdmissionTaskTree, ...] = ()
+    source_manifest_digest: str | None = None
 
 
 @dataclass(slots=True)
@@ -335,6 +336,7 @@ def build_admission_report(
     findings: tuple[AdmissionFinding, ...],
     product_metadata: ResolvedProductMetadata | None = None,
     task_trees: tuple[AdmissionTaskTree, ...] = (),
+    source_manifest_digest: str | None = None,
 ) -> AdmissionReport:
     if (decision == "pass" and findings) or (decision == "blocked" and not findings):
         raise ValueError("report decision and findings must agree")
@@ -375,6 +377,9 @@ def build_admission_report(
         document["product_metadata"] = asdict(product_metadata)
     if task_trees:
         document["task_trees"] = [asdict(task_tree) for task_tree in task_trees]
+    if source_manifest_digest is not None:
+        TypeAdapter(Digest).validate_python(source_manifest_digest, strict=True)
+        document["source_manifest_digest"] = source_manifest_digest
     report_bytes = (
         json.dumps(
             document,
@@ -393,6 +398,7 @@ def build_admission_report(
         report_bytes=report_bytes,
         product_metadata=product_metadata,
         task_trees=task_trees,
+        source_manifest_digest=source_manifest_digest,
     )
 
 
@@ -1846,6 +1852,9 @@ def _validate_receipt_bytes(
             )
             if mode == "full"
             else ()
+        ),
+        source_manifest_digest=(
+            receipt.output_inventory.manifest_digest if mode == "full" else None
         ),
     )
 

@@ -10,6 +10,7 @@ from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from ge_core.config import TemporalSettings
+from ge_core.dataset_pipeline import DatasetPipelineDefinition
 
 
 class TemporalDatasetWorkflowClient:
@@ -31,12 +32,22 @@ class TemporalDatasetWorkflowClient:
                 )
         return self._connected
 
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: DatasetPipelineDefinition,
+    ) -> str:
         workflow_id = f"dataset-publish-{run_id}"
         client = await self._client()
         await client.start_workflow(
             "DatasetPublishWorkflow",
-            {"run_id": str(run_id), "definition_id": str(definition_id)},
+            {
+                "run_id": str(run_id),
+                "definition_id": str(definition_id),
+                "definition": definition.model_dump(mode="json"),
+            },
             id=workflow_id,
             task_queue=self._settings.dataset_task_queue,
         )

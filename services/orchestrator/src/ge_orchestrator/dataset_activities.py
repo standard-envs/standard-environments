@@ -72,7 +72,7 @@ from .dataset_workflow import (
 @dataclass(frozen=True, slots=True)
 class _Context:
     request: DatasetWorkflowInput
-    definition: DatasetPipelineDefinition
+    definition: DatasetPipelineContract
     run: DatasetPipelineRun
     source_root: Path
     source_tasks_path: PurePosixPath
@@ -80,8 +80,10 @@ class _Context:
 
 
 def _admission_contract(
-    definition: DatasetPipelineDefinition,
+    definition: DatasetPipelineDefinition | DatasetPipelineContract,
 ) -> DatasetPipelineContract:
+    if isinstance(definition, DatasetPipelineContract):
+        return definition
     values = {
         name: getattr(definition, name) for name in DatasetPipelineContract.model_fields
     }
@@ -95,6 +97,29 @@ def _admission_contract(
         value = values[name]
         values[name] = None if value is None else PurePosixPath(str(value))
     return DatasetPipelineContract.model_validate(values)
+
+
+def _pinned_definition(
+    request: DatasetWorkflowInput,
+    current: DatasetPipelineDefinition,
+) -> DatasetPipelineContract:
+    try:
+        pinned = DatasetPipelineContract.model_validate_json(
+            json.dumps(request.definition, separators=(",", ":"), sort_keys=True)
+        )
+    except (TypeError, ValueError) as exc:
+        raise ApplicationError(
+            "catalog_definition_snapshot_invalid",
+            type="catalog_definition_snapshot_invalid",
+            non_retryable=True,
+        ) from exc
+    if not current.active or _admission_contract(current) != pinned:
+        raise ApplicationError(
+            "catalog_definition_drift",
+            type="catalog_definition_drift",
+            non_retryable=True,
+        )
+    return pinned
 
 
 def _retained_report_is_authoritative(
@@ -230,6 +255,17 @@ def _curate_atomically(
             task_tree.identity: task_tree.digest
             for task_tree in admission_report.task_trees
         }
+        source_revision = envelope.manifest.dataset.source_revision
+        curated_manifest_digest = (
+            f"sha256:{source_revision.value}"
+            if source_revision.kind == "sha256"
+            else None
+        )
+        if curated_manifest_digest != admission_report.source_manifest_digest:
+            raise CurationRefused(
+                "admission_receipt:digest_mismatch",
+                "curated dataset manifest differs from the admission report",
+            )
         if _curated_task_tree_digests(envelope) != expected_trees:
             raise CurationRefused(
                 "conversion_index:coverage_mismatch",
@@ -316,11 +352,12 @@ class DatasetActivities:
                     type="pipeline_registration_missing",
                     non_retryable=True,
                 )
+            pinned_definition = _pinned_definition(request, definition)
             session.expunge(definition)
             session.expunge(run)
 
-        dataset_root = PurePosixPath(definition.dataset_root)
-        tasks_path = PurePosixPath(definition.tasks_path)
+        dataset_root = pinned_definition.dataset_root
+        tasks_path = pinned_definition.tasks_path
         try:
             source_tasks_path = tasks_path.relative_to(dataset_root)
         except ValueError as exc:
@@ -331,7 +368,7 @@ class DatasetActivities:
             ) from exc
         return _Context(
             request=request,
-            definition=definition,
+            definition=pinned_definition,
             run=run,
             source_root=_contained(self._settings.dataset_catalog_root, dataset_root),
             source_tasks_path=source_tasks_path,

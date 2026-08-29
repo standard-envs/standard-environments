@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from pathlib import PurePosixPath
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from temporalio.worker import Worker
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
+from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_orchestrator.dataset_workflow import (
     CurationResult,
     DatasetCancellationInput,
@@ -22,6 +24,35 @@ from ge_orchestrator.dataset_workflow import (
     DatasetWorkflowResult,
     PublishResult,
 )
+
+
+def _definition() -> DatasetPipelineDefinition:
+    return DatasetPipelineDefinition(
+        catalog_dataset_id="example/ready",
+        dataset_root=PurePosixPath("ready"),
+        tasks_path=PurePosixPath("ready/tasks"),
+        manifest_path=PurePosixPath("ready/tasks/dataset.toml"),
+        task_index_path=PurePosixPath("ready/task-index.json"),
+        source_id="example/source",
+        source_revision="a" * 40,
+        family="test-family",
+        readiness="runnable",
+        task_count=4,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest="sha256:" + "c" * 64,
+        admission_path=PurePosixPath("ready/admission.json"),
+        admission_digest="sha256:" + "d" * 64,
+        admission_decision="pass",
+    )
+
+
+def _workflow_input() -> DatasetWorkflowInput:
+    return DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        definition=_definition().model_dump(mode="json"),
+    )
 
 
 class SuccessfulActivities:
@@ -97,10 +128,7 @@ async def _run_workflow(activities: SuccessfulActivities) -> DatasetWorkflowResu
         ):
             return await env.client.execute_workflow(
                 DatasetPublishWorkflow.run,
-                DatasetWorkflowInput(
-                    run_id=str(uuid4()),
-                    definition_id=str(uuid4()),
-                ),
+                _workflow_input(),
                 id=f"dataset-publish-{uuid4()}",
                 task_queue=task_queue,
                 execution_timeout=timedelta(minutes=5),
@@ -177,8 +205,19 @@ async def test_workflow_persists_activity_failure_before_failing() -> None:
     ]
 
 
-async def test_api_control_dispatches_json_safe_ids_into_typed_workflow() -> None:
-    activities = SuccessfulActivities()
+async def test_api_control_dispatches_pinned_definition_into_typed_workflow() -> None:
+    class InspectingActivities(SuccessfulActivities):
+        def __init__(self) -> None:
+            super().__init__()
+            self.requests: list[DatasetWorkflowInput] = []
+
+        @activity.defn(name="dataset_prepare")
+        async def prepare(self, request: DatasetWorkflowInput) -> int:
+            self.requests.append(request)
+            return await super().prepare(request)
+
+    activities = InspectingActivities()
+    definition = _definition()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"dataset-control-test-{uuid4()}"
         control = TemporalDatasetWorkflowClient(
@@ -191,11 +230,21 @@ async def test_api_control_dispatches_json_safe_ids_into_typed_workflow() -> Non
             activities=activities.all(),
         ):
             run_id = uuid4()
-            workflow_id = await control.start(run_id=run_id, definition_id=uuid4())
+            workflow_id = await control.start(
+                run_id=run_id,
+                definition_id=uuid4(),
+                definition=definition,
+            )
             result = await env.client.get_workflow_handle(workflow_id).result()
 
     assert result["status"] == "succeeded"
     assert workflow_id == f"dataset-publish-{run_id}"
+    assert activities.requests[0].definition == definition.model_dump(mode="json")
+    assert activities.requests[0].definition["readiness"] == "runnable"
+    assert activities.requests[0].definition["admission_digest"] == (
+        "sha256:" + "d" * 64
+    )
+    assert activities.requests[0].definition["source_revision"] == "a" * 40
 
 
 class BlockingActivities(SuccessfulActivities):
@@ -223,10 +272,7 @@ async def test_workflow_finalizes_projection_and_preserves_cancelled_outcome() -
         ):
             handle = await env.client.start_workflow(
                 DatasetPublishWorkflow.run,
-                DatasetWorkflowInput(
-                    run_id=str(uuid4()),
-                    definition_id=str(uuid4()),
-                ),
+                _workflow_input(),
                 id=f"dataset-publish-{uuid4()}",
                 task_queue=queue,
             )

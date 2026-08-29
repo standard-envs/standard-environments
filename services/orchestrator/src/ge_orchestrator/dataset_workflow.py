@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -29,6 +29,7 @@ _RETRY_POLICY = RetryPolicy(
 class DatasetWorkflowInput:
     run_id: str
     definition_id: str
+    definition: dict[str, Any]
 
 
 @dataclass(frozen=True)

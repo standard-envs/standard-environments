@@ -212,12 +212,65 @@ async def test_definition_pages_are_stable_across_logical_variants(session) -> N
 class RecordingWorkflowClient:
     starts: list[tuple[UUID, UUID]] = field(default_factory=list)
 
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str:
+        del definition
         self.starts.append((run_id, definition_id))
         return f"dataset-publish-{run_id}"
 
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+
+async def test_start_run_dispatches_exact_admitted_definition_snapshot(
+    session, users
+) -> None:
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+
+    snapshots: list[PipelineContract] = []
+
+    class CatalogChangingWorkflowClient:
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            snapshots.append(definition)
+            changed = CatalogPipelineEntry(
+                definition=entry.definition.model_copy(
+                    update={"source_revision": "b" * 40}
+                ),
+                blockers=(),
+            )
+            await replace_catalog_snapshot(session, _snapshot(changed))
+            await session.commit()
+            return f"dataset-publish-{run_id}"
+
+        async def cancel(self, *, workflow_id: str) -> None:
+            raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+    await start_run(
+        session,
+        CatalogChangingWorkflowClient(),
+        definition_id=definition.definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert snapshots == [entry.definition]
+    assert snapshots[0].readiness == "runnable"
+    assert snapshots[0].admission_path == PurePosixPath("ready/admission.json")
+    assert snapshots[0].admission_digest == "sha256:" + "d" * 64
+    assert snapshots[0].source_revision == "a" * 40
 
 
 async def _started_run(session: AsyncSession, requested_by: str) -> DatasetPipelineRun:
@@ -239,8 +292,14 @@ class CancellingWorkflowClient:
     cancelled: list[str] = field(default_factory=list)
     fail_cancel: bool = False
 
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
-        del definition_id
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str:
+        del definition_id, definition
         return f"dataset-publish-{run_id}"
 
     async def cancel(self, *, workflow_id: str) -> None:
@@ -384,8 +443,14 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
     class MismatchedWorkflowClient:
         cancelled: list[str] = []
 
-        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
-            del run_id, definition_id
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            del run_id, definition_id, definition
             return "unexpected-workflow"
 
         async def cancel(self, *, workflow_id: str) -> None:
@@ -416,8 +481,14 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
     assert definition is not None
 
     class FailingWorkflowClient:
-        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
-            del run_id, definition_id
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
+            del run_id, definition_id, definition
             raise RuntimeError("temporal unavailable")
 
         async def cancel(self, *, workflow_id: str) -> None:
@@ -449,12 +520,22 @@ async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch
     await session.flush()
 
     class InspectingWorkflowClient(RecordingWorkflowClient):
-        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+        async def start(
+            self,
+            *,
+            run_id: UUID,
+            definition_id: UUID,
+            definition: PipelineContract,
+        ) -> str:
             persisted = await session.get(DatasetPipelineRun, run_id)
             assert persisted is not None
             assert persisted.status == "queued"
             assert persisted.workflow_id == f"dataset-publish-{run_id}"
-            return await super().start(run_id=run_id, definition_id=definition_id)
+            return await super().start(
+                run_id=run_id,
+                definition_id=definition_id,
+                definition=definition,
+            )
 
     workflow = InspectingWorkflowClient()
     api_app.state.dataset_workflow_client = workflow

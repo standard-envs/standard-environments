@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Literal, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -19,6 +20,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blocker
+from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -33,7 +35,13 @@ class CatalogSyncReport:
 
 
 class DatasetWorkflowClient(Protocol):
-    async def start(self, *, run_id: UUID, definition_id: UUID) -> str: ...
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str: ...
 
     async def cancel(self, *, workflow_id: str) -> None: ...
 
@@ -71,6 +79,22 @@ def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
         NAMESPACE_URL,
         f"ge:dataset-pipeline:{catalog_dataset_id}:{manifest_path}",
     )
+
+
+def _definition_contract(
+    definition: DatasetPipelineDefinition,
+) -> PipelineContract:
+    values = {name: getattr(definition, name) for name in PipelineContract.model_fields}
+    for name in (
+        "dataset_root",
+        "tasks_path",
+        "manifest_path",
+        "task_index_path",
+        "admission_path",
+    ):
+        value = values[name]
+        values[name] = None if value is None else PurePosixPath(str(value))
+    return PipelineContract.model_validate(values)
 
 
 async def replace_catalog_snapshot(
@@ -237,6 +261,8 @@ async def start_run(
     if reasons:
         raise PipelineBlocked(list(dict.fromkeys(reasons)))
 
+    definition_snapshot = _definition_contract(definition)
+
     source_kind: Literal["git_commit", "opaque"] = (
         "git_commit" if _GIT_COMMIT.fullmatch(definition.source_revision) else "opaque"
     )
@@ -267,7 +293,9 @@ async def start_run(
     await session.commit()
     try:
         started_workflow_id = await workflow.start(
-            run_id=run.run_id, definition_id=definition.definition_id
+            run_id=run.run_id,
+            definition_id=definition.definition_id,
+            definition=definition_snapshot,
         )
         if started_workflow_id != workflow_id:
             await workflow.cancel(workflow_id=started_workflow_id)

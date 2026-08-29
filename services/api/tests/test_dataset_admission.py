@@ -795,11 +795,15 @@ def test_full_admission_report_projects_approved_metadata_and_task_trees(
     assert report.product_metadata.domain is None
     assert report.product_metadata.category == "service-management"
     assert report.product_metadata.source_publication_date == "2025-04-01"
+    assert report.source_manifest_digest == _digest(
+        (tmp_path / "enterpriseops/tasks/dataset.toml").read_bytes()
+    )
     assert [(tree.identity, tree.digest) for tree in report.task_trees] == [
         ("enterpriseops/incident-1", _conversion_index_row()["task_tree_digest"])
     ]
     document = json.loads(report.report_bytes)
     assert document["product_metadata"]["domain"] is None
+    assert document["source_manifest_digest"] == report.source_manifest_digest
     assert document["task_trees"][0]["identity"] == "enterpriseops/incident-1"
 
 
