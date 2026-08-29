@@ -73,6 +73,7 @@ def test_pipeline_identity_includes_manifest_path_not_only_physical_root() -> No
         "dataset_root": PurePosixPath("enterpriseops"),
         "tasks_path": PurePosixPath("enterpriseops/tasks"),
         "manifest_path": PurePosixPath("enterpriseops/tasks/dataset.toml"),
+        "task_index_path": PurePosixPath("enterpriseops/task-index.json"),
         "source_id": "ServiceNow/BrowserGym",
         "source_revision": "a" * 40,
         "family": "compose-gym",
@@ -90,6 +91,9 @@ def test_pipeline_identity_includes_manifest_path_not_only_physical_root() -> No
             "tasks_path": PurePosixPath("enterpriseops/tasks-plus_5_tools"),
             "manifest_path": PurePosixPath(
                 "enterpriseops/tasks-plus_5_tools/dataset.toml"
+            ),
+            "task_index_path": PurePosixPath(
+                "enterpriseops/task-index-plus_5_tools.json"
             ),
             "task_count": 637,
         }
@@ -112,6 +116,7 @@ def _pipeline_definition_values() -> dict[str, object]:
         "dataset_root": PurePosixPath("enterpriseops"),
         "tasks_path": PurePosixPath("enterpriseops/tasks"),
         "manifest_path": PurePosixPath("enterpriseops/tasks/dataset.toml"),
+        "task_index_path": PurePosixPath("enterpriseops/indexes/tasks.json"),
         "source_id": "ServiceNow/BrowserGym",
         "source_revision": "a" * 40,
         "family": "compose-gym",
@@ -121,6 +126,32 @@ def _pipeline_definition_values() -> dict[str, object]:
         "adapter_version": "1",
         "mapping_digest": "sha256:" + "b" * 64,
     }
+
+
+def test_pipeline_definition_keeps_explicit_task_index_identity() -> None:
+    definition = DatasetPipelineDefinition(**_pipeline_definition_values())
+
+    assert definition.task_index_path == PurePosixPath(
+        "enterpriseops/indexes/tasks.json"
+    )
+
+
+@pytest.mark.parametrize(
+    "task_index_path",
+    [
+        PurePosixPath("outside/task-index.json"),
+        PurePosixPath("enterpriseops/../task-index.json"),
+        PurePosixPath("/mnt/datasets/task-index.json"),
+    ],
+)
+def test_pipeline_definition_confines_task_index_below_dataset_root(
+    task_index_path: PurePosixPath,
+) -> None:
+    values = _pipeline_definition_values()
+    values["task_index_path"] = task_index_path
+
+    with pytest.raises(ValidationError):
+        DatasetPipelineDefinition(**values)
 
 
 def test_pipeline_definition_keeps_schema_1_0_admission_identity_nullable() -> None:

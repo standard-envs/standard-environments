@@ -84,6 +84,7 @@ class DatasetPipelineDefinition(_ClosedModel):
     dataset_root: PurePosixPath
     tasks_path: PurePosixPath
     manifest_path: PurePosixPath
+    task_index_path: PurePosixPath
     source_id: NonEmpty
     source_revision: NonEmpty
     family: NonEmpty
@@ -96,7 +97,7 @@ class DatasetPipelineDefinition(_ClosedModel):
     admission_digest: Digest | None = None
     admission_decision: Literal["pass", "blocked"] | None = None
 
-    @field_validator("dataset_root", "tasks_path", "manifest_path")
+    @field_validator("dataset_root", "tasks_path", "manifest_path", "task_index_path")
     @classmethod
     def relative_paths_only(cls, value: PurePosixPath) -> PurePosixPath:
         return _relative_catalog_path(value)
@@ -118,6 +119,8 @@ class DatasetPipelineDefinition(_ClosedModel):
     @model_validator(mode="after")
     def coherent_layout(self) -> DatasetPipelineDefinition:
         _validate_layout(self.dataset_root, self.tasks_path, self.manifest_path)
+        if not self.task_index_path.is_relative_to(self.dataset_root):
+            raise ValueError("task_index_path must be below dataset_root")
         admission_fields = (
             self.admission_path,
             self.admission_digest,

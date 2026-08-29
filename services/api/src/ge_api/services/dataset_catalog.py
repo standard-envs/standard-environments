@@ -96,6 +96,7 @@ def _catalog_entry(dataset: _CatalogDataset) -> CatalogPipelineEntry:
             dataset_root=PurePosixPath(dataset.path),
             tasks_path=PurePosixPath(dataset.tasks_path),
             manifest_path=PurePosixPath(dataset.manifest_path),
+            task_index_path=PurePosixPath(dataset.task_index),
             source_id=dataset.source.id,
             source_revision=dataset.source.revision,
             family=dataset.family,

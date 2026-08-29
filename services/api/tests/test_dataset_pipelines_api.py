@@ -43,6 +43,7 @@ def _entry(
             dataset_root=PurePosixPath(manifest_path.parts[0]),
             tasks_path=manifest_path.parent,
             manifest_path=manifest_path,
+            task_index_path=PurePosixPath(manifest_path.parts[0], "task-index.json"),
             source_id="example/source",
             source_revision="a" * 40,
             family="test-family",

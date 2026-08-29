@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -37,17 +37,18 @@ def _entry(
     task_count: int = 4,
     readiness: str = "runnable",
 ) -> dict[str, object]:
+    dataset_root = tasks_path.split("/", 1)[0]
     return {
         "apps": [],
         "family": "compose-gym",
         "id": dataset_id,
         "images": [],
         "manifest_path": manifest_path,
-        "path": tasks_path.split("/", 1)[0],
+        "path": dataset_root,
         "readiness": readiness,
         "source": {"id": "ServiceNow/BrowserGym", "revision": "a" * 40},
         "task_count": task_count,
-        "task_index": "enterpriseops/task-index.json",
+        "task_index": f"{dataset_root}/task-index.json",
         "tasks_path": tasks_path,
     }
 
@@ -80,6 +81,9 @@ def test_catalog_snapshot_preserves_logical_entries_sharing_a_root() -> None:
         ),
     }
     assert snapshot.catalog_digest.startswith("sha256:")
+    assert snapshot.entries[0].definition.task_index_path == PurePosixPath(
+        "enterpriseops/task-index.json"
+    )
     assert {entry.definition.adapter_name for entry in snapshot.entries} == {
         "catalog-adoption"
     }
