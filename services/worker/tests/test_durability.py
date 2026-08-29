@@ -56,7 +56,7 @@ from ge_api.services.jobs import (
     request_job_cancellation,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
-from ge_core.config import Settings
+from ge_core.config import GcpBatchSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
@@ -293,7 +293,7 @@ def make_service(
     """
     from ge_core.adapters.factory import build_services
 
-    real = build_services(Settings())
+    real = build_services(Settings(gcpbatch=GcpBatchSettings()))
     # `replace` rather than a field-by-field `Services(...)`: the container gains
     # ports over time, and a literal constructor here goes red the day someone
     # adds one, for reasons that have nothing to do with durability.
@@ -1174,7 +1174,9 @@ async def test_concurrent_workers_serialize_running_capacity(engine, runner) -> 
 
     settings = WorkerSettings(max_launches_per_tick=4, max_running_jobs=2)
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     workers = [JobService(factory, services, settings) for _ in range(2)]
     job_ids = []
     async with factory() as session:
@@ -1219,7 +1221,9 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
         max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
     )
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     first = JobService(factory, services, settings)
     second = JobService(factory, services, settings)
     async with factory() as session:
@@ -1270,7 +1274,9 @@ async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) ->
         max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
     )
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     worker = JobService(factory, services, settings)
     async with factory() as session:
         jobs = [
@@ -1325,7 +1331,9 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
 
     runner = BlockingRunner()
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     worker = JobService(factory, services, WorkerSettings())
     async with factory() as session:
         job = await store.enqueue(session, harbor_job_config={"jobs": []})
@@ -1390,7 +1398,9 @@ async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
 
     runner = BlockingCancelRunner()
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     settings = WorkerSettings(max_running_jobs=4)
     workers = [JobService(factory, services, settings) for _ in range(2)]
     job_id = uuid4()
@@ -2078,7 +2088,9 @@ async def test_running_poll_commits_each_job_before_a_later_database_failure(
 
     runner = PerJobRunner(result=job_result([trial_result()]))
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     worker = JobService(factory, services, WorkerSettings())
     async with factory() as setup:
         existing_agent_ids = set(await setup.scalars(sa.select(Agent.agent_id)))
@@ -2159,7 +2171,9 @@ async def test_live_terminal_retry_lease_preserves_attempt_budget_across_workers
 
     runner = CountingFailingRunner()
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(build_services(Settings()), runner=runner)
+    services = replace(
+        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
+    )
     settings = WorkerSettings(lease_seconds=60, max_attempts=2)
     workers = [JobService(factory, services, settings) for _ in range(2)]
     async with factory() as setup:
