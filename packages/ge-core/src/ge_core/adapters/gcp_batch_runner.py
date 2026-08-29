@@ -508,17 +508,23 @@ class GcpBatchRunner:
     def _provisioning_of(self, typed: GcpBatchHandle) -> str:
         return typed.provisioning_model or self._settings.provisioning_model
 
-    def _placement_stalled(self, typed: GcpBatchHandle) -> bool:
+    def _placement_stalled(self, typed: GcpBatchHandle, view: BatchJobView) -> bool:
+        """Zone capacity exhausted (Batch says so) or SCHEDULED past the timeout."""
         s = self._settings
         record = typed.live()
         since = record.scheduled_at or record.created_at
-        return bool(
+        if not (
             s.fallback_machine_type
             and typed.placement_attempts == 0
             and not typed.fallback_pending
             and record.state == SCHEDULED
-            and since is not None
             and self._machine_type_of(typed) != s.fallback_machine_type
+        ):
+            return False
+        if any(RESOURCE_EXHAUSTED_MARK in e.description for e in view.events):
+            return True
+        return (
+            since is not None
             and (self._clock() - since).total_seconds() >= s.placement_timeout_seconds
         )
 
@@ -629,7 +635,7 @@ class GcpBatchRunner:
         typed = _with_record(typed, record)
 
         if view.state in LIVE_STATES:
-            if self._placement_stalled(typed):
+            if self._placement_stalled(typed, view):
                 typed = await self._request_fallback(typed)
             elif typed.fallback_pending and view.state != CANCELLATION_IN_PROGRESS:
                 # Intent is durable; a cancel that never reached Batch is retried.
@@ -816,6 +822,10 @@ class GcpBatchRunner:
             await clients.secrets.delete_secret(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+#: Batch's placement error for a zone with no capacity for the machine type.
+RESOURCE_EXHAUSTED_MARK = "RESOURCE_POOL_EXHAUSTED"
 
 
 def _network_path(name: str | None) -> str | None:

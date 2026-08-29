@@ -116,7 +116,14 @@ class FakeBatch:
     async def list_jobs(self, label_filter: str) -> list[BatchJobView]:
         return list(self.jobs.values())
 
-    def set_state(self, name: str, state: str, *, at: datetime | None = None) -> None:
+    def set_state(
+        self,
+        name: str,
+        state: str,
+        *,
+        at: datetime | None = None,
+        description: str | None = None,
+    ) -> None:
         view = self.jobs[name]
         when = at or datetime(2026, 8, 28, 12, 5, tzinfo=UTC)
         events = (
@@ -124,7 +131,8 @@ class FakeBatch:
             BatchEvent(
                 type="STATUS_CHANGED",
                 time=when,
-                description=f"Job state is set from {view.state} to {state}",
+                description=description
+                or f"Job state is set from {view.state} to {state}",
             ),
         )
         self.jobs[name] = BatchJobView(
@@ -758,3 +766,27 @@ async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
     h.batch.set_state(first, CANCELLED)
     await h.runner.status(handle)
     assert len(h.batch.requests) == 2
+
+
+async def test_a_capacity_exhausted_event_triggers_fallback_before_the_timeout(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
+    h.batch.set_state(
+        first,
+        "SCHEDULED",
+        at=h.now,
+        description=(
+            "VM in Managed Instance Group meets error: Batch Error: code - "
+            "CODE_GCE_ZONE_RESOURCE_POOL_EXHAUSTED, description - error count is 1"
+        ),
+    )
+    h.now += timedelta(seconds=60)  # well under placement_timeout_seconds
+    handle = await h.runner.status(handle)
+    assert h.batch.cancelled == [first]
+    assert _typed(handle).fallback_pending is True
