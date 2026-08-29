@@ -5,10 +5,12 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Run, RunPage } from "@/data/runs-client";
+import * as jobsApi from "@/data/client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
 import RunsPage from "./page";
+import { formatRunTimestamp } from "./runs-table";
 
 const routerPush = vi.hoisted(() => vi.fn());
 
@@ -32,6 +34,7 @@ function run(overrides: Partial<Run> = {}): Run {
     agent: "codex",
     model: "gpt-5.4",
     status: "succeeded",
+    cancelRequestedAt: null,
     reward: 1,
     costUsd: 0.36,
     lastError: null,
@@ -160,6 +163,146 @@ describe("RunsSurface in-progress aggregation", () => {
 });
 
 describe("RunsSurface table", () => {
+  it("formats run times in the viewer's timezone", () => {
+    expect(
+      formatRunTimestamp("2026-08-27T02:15:00Z", "America/New_York"),
+    ).toBe("2026-08-26 22:15");
+  });
+
+  it("uses hour zero rather than hour 24 at local midnight", () => {
+    expect(
+      formatRunTimestamp("2026-08-27T04:15:00Z", "America/New_York"),
+    ).toBe("2026-08-27 00:15");
+  });
+
+  it("lets the owner cancel an active run from the table", async () => {
+    const cancel = vi.spyOn(jobsApi, "cancelRun").mockResolvedValue({} as never);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([run({ status: "running", trialIds: [] })]),
+    );
+
+    renderRuns();
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Cancel apex-agents/world131-ib-05",
+      }),
+    );
+    expect(cancel).toHaveBeenCalledWith(
+      "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      VIEWER,
+    );
+  });
+
+  it("keeps concurrent cancellation requests disabled per run", async () => {
+    const cancel = vi
+      .spyOn(jobsApi, "cancelRun")
+      .mockImplementation(() => new Promise(() => undefined));
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({ status: "running", trialIds: [] }),
+        run({
+          jobId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          taskName: "world226-rm-07",
+          status: "running",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    const first = await screen.findByRole("button", {
+      name: "Cancel apex-agents/world131-ib-05",
+    });
+    const second = screen.getByRole("button", {
+      name: "Cancel apex-agents/world226-rm-07",
+    });
+    await userEvent.click(first);
+    await userEvent.click(second);
+
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(first).toBeDisabled();
+    expect(second).toBeDisabled();
+  });
+
+  it("shows an accepted cancellation instead of another action", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "running",
+          cancelRequestedAt: "2026-08-27T02:16:00Z",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(await screen.findByText("cancel requested")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Cancel / }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the run diagnostic visible when cancellation fails", async () => {
+    vi.spyOn(jobsApi, "cancelRun").mockRejectedValue(
+      new Error("cancel endpoint unavailable"),
+    );
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "running",
+          lastError: "worker disconnected",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Cancel apex-agents/world131-ib-05",
+      }),
+    );
+
+    expect(await screen.findByText("cancel endpoint unavailable")).toBeInTheDocument();
+    expect(screen.getByText("worker disconnected")).toBeInTheDocument();
+  });
+
+  it("does not add a diagnostic row for an empty error string", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([run({ lastError: "" })]),
+    );
+
+    renderRuns();
+
+    const taskLink = await screen.findByRole("link", {
+      name: "apex-agents/world131-ib-05",
+    });
+    expect(taskLink.closest("tbody")?.querySelectorAll("tr")).toHaveLength(1);
+  });
+
+  it("does not offer cancellation for terminal or other users' runs", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run(),
+        run({
+          jobId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          status: "running",
+          submittedBy: "someone-else",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    await screen.findAllByText("1.00");
+    expect(screen.queryByRole("button", { name: /^Cancel / })).not.toBeInTheDocument();
+  });
+
   it("lists a run with its task, benchmark, agent, reward, and cost", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
 

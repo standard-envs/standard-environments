@@ -7,8 +7,10 @@
  * means the streaming lane and this one do not edit the same file.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
+import { cancelRun } from "./client";
 import {
   fetchActiveRuns,
   fetchRuns,
@@ -57,4 +59,42 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     // to interrupt, so it is the one case that must keep asking.
     refetchInterval: ACTIVE_POLL_INTERVAL_MS,
   });
+}
+
+export function useCancelRun(devUserId: string) {
+  const queryClient = useQueryClient();
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+
+  const cancel = useCallback(
+    async (jobId: string) => {
+      setPendingIds((current) => new Set(current).add(jobId));
+      setErrors((current) => {
+        const next = new Map(current);
+        next.delete(jobId);
+        return next;
+      });
+
+      try {
+        await cancelRun(jobId, devUserId);
+        await queryClient.invalidateQueries({ queryKey: ["runs"] });
+      } catch (error) {
+        setErrors((current) =>
+          new Map(current).set(
+            jobId,
+            error instanceof Error ? error.message : "Cancellation failed",
+          ),
+        );
+      } finally {
+        setPendingIds((current) => {
+          const next = new Set(current);
+          next.delete(jobId);
+          return next;
+        });
+      }
+    },
+    [devUserId, queryClient],
+  );
+
+  return { cancel, pendingIds, errors } as const;
 }
