@@ -38,6 +38,7 @@ from ge_core.gcp_batch.client import (
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    ReservationHold,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
@@ -194,11 +195,21 @@ class FakeReservations:
         self.held: dict[str, tuple[str, str]] = {}
         self.released: list[str] = []
 
-    async def reserve(self, name: str, *, zone: str, machine_type: str) -> bool:
+    async def find(self, name: str) -> ReservationHold | None:
+        if name not in self.held:
+            return None
+        zone, machine_type = self.held[name]
+        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
+
+    async def reserve(
+        self, name: str, *, zone: str, machine_type: str
+    ) -> ReservationHold | None:
+        if name in self.held:  # AlreadyExists: adopt, whatever was asked for
+            return await self.find(name)
         if (zone, machine_type) not in self.available:
-            return False
+            return None
         self.held[name] = (zone, machine_type)
-        return True
+        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
 
     async def release(self, name: str, *, zone: str) -> None:
         self.held.pop(name, None)
@@ -893,3 +904,45 @@ async def test_reconcile_releases_reservations_of_terminal_jobs(tmp_path: Path) 
     assert list(h.reservations.held) == [  # type: ignore[attr-defined]
         f"{batch_job_id(live.job_id, BatchPhase.AGENT)}-res"
     ]
+
+
+async def test_a_reservation_left_by_a_crash_is_adopted_not_duplicated(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "c2d-standard-4")}
+    )
+    spec = h.spec()
+    name = f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    # A previous attempt reserved the fallback in the second zone, then died.
+    h.reservations.held[name] = ("us-east1-c", "c2d-standard-4")  # type: ignore[attr-defined]
+
+    handle = await h.runner.submit(spec)
+    [request] = h.batch.requests
+    assert request.machine_type == "c2d-standard-4" and request.zone == "us-east1-c"
+    assert list(h.reservations.held) == [name]  # type: ignore[attr-defined]
+    typed = _typed(handle)
+    assert typed.agent.machine_type == "c2d-standard-4"
+    assert typed.machine_type == "c2d-standard-4"
+
+
+async def test_spot_phases_do_not_hold_on_demand_reservations(tmp_path: Path) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    await h.runner.submit(h.spec(provisioning_model="SPOT"))
+    [request] = h.batch.requests
+    assert request.provisioning_model == "SPOT" and request.zone is None
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_provider_metadata_reports_the_machine_type_each_phase_ran_on(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    phases = json.loads(
+        (h.runner.job_dir(spec.job_id) / "batch-phases.json").read_text()
+    )
+    assert phases["phases"]["agent"]["machine_type"] == "c2d-standard-4"
+    assert phases["machine_type"] == "c2d-standard-4"
+    assert _typed(handle).machine_type == "c2d-standard-4"

@@ -48,6 +48,7 @@ from ge_core.gcp_batch.client import (
     BatchJobRequest,
     BatchJobView,
     ReservationClient,
+    ReservationHold,
     SecretClient,
 )
 from ge_core.gcp_batch.handle import (
@@ -338,9 +339,11 @@ class GcpBatchRunner:
         attempt: int = 0,
     ) -> PhaseRecord:
         clients = await self._c()
-        reserved = await self._reserve(clients, job_id, phase, machine_type, attempt)
+        reserved = await self._reserve(
+            clients, job_id, phase, machine_type, provisioning_model, attempt
+        )
         if reserved is not None:
-            machine_type = reserved[1]
+            machine_type = reserved.machine_type
         request = self._job_request(
             job_id,
             phase,
@@ -351,7 +354,7 @@ class GcpBatchRunner:
             attempt=attempt,
         )
         if reserved is not None:
-            request = replace(request, zone=reserved[2])
+            request = replace(request, zone=reserved.zone)
         try:
             view = await clients.batch.create_job(request)
         except BatchJobExists as exc:
@@ -360,8 +363,9 @@ class GcpBatchRunner:
             job_name=view.name,
             uid=view.uid,
             created_at=view.create_time,
-            reservation=reserved[0] if reserved else None,
-            zone=reserved[2] if reserved else None,
+            machine_type=machine_type,
+            reservation=reserved.name if reserved else None,
+            zone=reserved.zone if reserved else None,
         )
         return _merge_view(record, view)
 
@@ -371,19 +375,26 @@ class GcpBatchRunner:
         job_id: UUID,
         phase: BatchPhase,
         machine_type: str,
+        provisioning_model: str,
         attempt: int,
-    ) -> tuple[str, str, str] | None:
-        """`(reservation, machine_type, zone)` once capacity is held, else None."""
+    ) -> ReservationHold | None:
+        """Capacity held for this phase, else None (queue unpinned)."""
         s = self._settings
         if not (s.reserve_first and clients.reservations and s.zones):
             return None
+        if provisioning_model != "STANDARD":
+            return None  # Spot VMs cannot consume on-demand reservations
         name = f"{batch_job_id(job_id, phase, attempt)}-res"
+        existing = await clients.reservations.find(name)
+        if existing is not None:
+            return existing  # a crash between reserve and create left it for us
         for candidate in s.machine_type_candidates(machine_type):
             for zone in s.zones:
-                if await clients.reservations.reserve(
+                hold = await clients.reservations.reserve(
                     name, zone=zone, machine_type=candidate
-                ):
-                    return name, candidate, zone
+                )
+                if hold is not None:
+                    return hold
         logger.warning(
             "no capacity to reserve for %s %s in %s; queueing on Batch unpinned",
             job_id,
@@ -488,7 +499,7 @@ class GcpBatchRunner:
             project=s.project,
             region=s.region,
             bucket=s.bucket,
-            machine_type=machine_type,
+            machine_type=agent.machine_type or machine_type,
             boot_image=boot_image,
             provisioning_model=provisioning_model,
             phase=BatchPhase.AGENT,
@@ -545,7 +556,13 @@ class GcpBatchRunner:
             boot_image=self._boot_image_of(typed),
             provisioning_model=self._provisioning_of(typed),
         )
-        return typed.model_copy(update={"phase": BatchPhase.GRADER, "grader": grader})
+        return typed.model_copy(
+            update={
+                "phase": BatchPhase.GRADER,
+                "grader": grader,
+                "machine_type": grader.machine_type or typed.machine_type,
+            }
+        )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
         # Re-adding the same payload is refused by design: the payload is gone
@@ -615,7 +632,7 @@ class GcpBatchRunner:
         typed = _with_record(typed, replacement)
         return typed.model_copy(
             update={
-                "machine_type": fallback,
+                "machine_type": replacement.machine_type or fallback,
                 "placement_attempts": attempt,
                 "fallback_pending": False,
             }

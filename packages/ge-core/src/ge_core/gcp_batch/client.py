@@ -105,11 +105,22 @@ class BatchClient(Protocol):
     async def list_jobs(self, label_filter: str) -> list[BatchJobView]: ...
 
 
+@dataclass(frozen=True, slots=True)
+class ReservationHold:
+    name: str
+    zone: str
+    machine_type: str
+
+
 @runtime_checkable
 class ReservationClient(Protocol):
     """One-VM on-demand reservations: a 15 s answer instead of a blind wait."""
 
-    async def reserve(self, name: str, *, zone: str, machine_type: str) -> bool: ...
+    async def find(self, name: str) -> ReservationHold | None: ...
+
+    async def reserve(
+        self, name: str, *, zone: str, machine_type: str
+    ) -> ReservationHold | None: ...
 
     async def release(self, name: str, *, zone: str) -> None: ...
 
@@ -392,7 +403,24 @@ class GoogleReservationClient:
         self._compute = compute_v1
         self._client = compute_v1.ReservationsClient(credentials=creds)
 
-    async def reserve(self, name: str, *, zone: str, machine_type: str) -> bool:
+    async def find(self, name: str) -> ReservationHold | None:
+        """The reservation of that name in any zone (crash recovery), or None."""
+        pages = await asyncio.to_thread(
+            self._client.aggregated_list, project=self._project
+        )
+        for scope, scoped in pages:
+            for r in scoped.reservations or []:
+                if r.name == name:
+                    return ReservationHold(
+                        name=name,
+                        zone=scope.rsplit("/", 1)[-1],
+                        machine_type=r.specific_reservation.instance_properties.machine_type,
+                    )
+        return None
+
+    async def reserve(
+        self, name: str, *, zone: str, machine_type: str
+    ) -> ReservationHold | None:
         c = self._compute
         reservation = c.Reservation(
             name=name,
@@ -415,11 +443,11 @@ class GoogleReservationClient:
         except Exception as exc:  # noqa: BLE001 -- stockout is an answer, not a fault
             text = str(exc)
             if any(mark in text for mark in _NO_CAPACITY_MARKS):
-                return False
+                return None
             if "already exists" in text.lower():
-                return True
+                return await self.find(name)  # adopt what a crash left behind
             raise
-        return True
+        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
 
     async def release(self, name: str, *, zone: str) -> None:
         from google.api_core.exceptions import NotFound
