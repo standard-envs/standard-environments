@@ -105,6 +105,7 @@ async def test_create_or_resume_current_owned_task_is_idempotent(
         "updated_at": first["updated_at"],
         "state": "draft",
         "submission_id": None,
+        "author_run_status": "not_run",
         "current": {
             "revision_id": first["current"]["revision_id"],
             "sequence": 1,
@@ -140,6 +141,7 @@ async def test_draft_detail_reopens_the_exact_private_authoring_state(
         "updated_at": detail["updated_at"],
         "state": "draft",
         "submission_id": None,
+        "author_run_status": "not_run",
     }
     assert detail["updated_at"].endswith("Z")
     assert hidden.status_code == 404

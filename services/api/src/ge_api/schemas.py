@@ -54,7 +54,12 @@ from ge_core.models.job_env import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
-from ge_core.models.review import ReviewDecision, ReviewState, SubmissionTarget
+from ge_core.models.review import (
+    AuthoredRunStatus,
+    ReviewDecision,
+    ReviewState,
+    SubmissionTarget,
+)
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -153,6 +158,7 @@ class TaskRead(ORMModel):
     app_slugs: list[str]
     created_at: datetime
     superseded_by_task_id: UUID | None
+    author_run_status: AuthoredRunStatus | None = None
 
     @property
     def qualified_name(self) -> str:
@@ -561,7 +567,9 @@ class JobSubmitRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_id: UUID
+    task_id: UUID | None = None
+    draft_id: UUID | None = None
+    expected_revision_id: UUID | None = None
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
@@ -592,6 +600,16 @@ class JobSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
+        draft_selector = (
+            self.draft_id is not None or self.expected_revision_id is not None
+        )
+        if (self.task_id is None) == (self.draft_id is None) or (
+            draft_selector
+            and (self.draft_id is None or self.expected_revision_id is None)
+        ):
+            raise ValueError(
+                "provide task_id or draft_id with expected_revision_id, but not both"
+            )
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -628,6 +646,7 @@ class JobSubmissionRead(BaseModel):
 
     job_id: UUID
     task_id: UUID | None = None
+    draft_revision_id: UUID | None = None
     kind: str
     status: str
     #: Execution lane (121): `docker` on the worker, or `gcpbatch`.

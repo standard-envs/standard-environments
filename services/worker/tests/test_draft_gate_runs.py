@@ -15,6 +15,7 @@ from argparse import Namespace
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -31,7 +32,9 @@ from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
+    DraftRevisionRun,
     GateHistory,
+    Job,
     JobSubmission,
     Review,
     Submission,
@@ -73,6 +76,7 @@ from ge_api.services.review import IllegalTransition, claim, decide, open_submis
 from ge_api.testing import API_ROOT, as_user, write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import GateOutcome, GateRung, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Capability, Principal, Role
@@ -390,6 +394,43 @@ async def _drive_ladder(
     return runner, result.job
 
 
+async def _complete_author_run(
+    session, draft, *, contributor_id: str = OWNER.user_id
+) -> None:
+    job = JobSubmission(
+        kind="harbor_run",
+        submitted_by=contributor_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+    )
+    session.add(job)
+    await session.flush()
+    session.add_all(
+        [
+            Job(job_id=job.job_id, harbor_payload={}),
+            DraftRevisionRun(
+                job_id=job.job_id,
+                revision_id=draft.current_revision_id,
+                digest=draft.harbor_digest,
+            ),
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name="author-smoke",
+                task_name=f"{draft.org}/{draft.name}",
+                task_digest=draft.harbor_digest,
+                agent_name="codex",
+                model_name="openai/gpt-5.6-terra",
+                submitted_by=contributor_id,
+                credential_source=CredentialSource.UNKNOWN,
+                finished_at=datetime.now(UTC),
+                harbor_payload={},
+            ),
+        ]
+    )
+    await session.flush()
+
+
 async def test_public_approval_of_a_real_passing_draft_mints_one_private_task(
     client, session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -403,6 +444,7 @@ async def test_public_approval_of_a_real_passing_draft_mints_one_private_task(
     assert gate is not None and gate.passed and gate.evidence_history_id is not None
     history = await session.get(GateHistory, gate.evidence_history_id)
     assert history is not None and history.task_id is None
+    await _complete_author_run(session, draft)
 
     opened = await client.post(
         "/review/submissions",
@@ -502,7 +544,7 @@ async def test_public_approval_of_a_real_passing_draft_mints_one_private_task(
             (await session.get(Contributor, users["contributor"])).accepted_task_count,
         )
         == before
-        == (1, 1, 1, 3, 3, 1)
+        == (1, 1, 1, 4, 4, 1)
     )
 
 
@@ -542,7 +584,10 @@ async def test_regating_clears_a_passing_drafts_submission_eligibility(
         )
 
 
-async def _submit_claim_and_approve(client, users, draft) -> tuple[dict, object]:
+async def _submit_claim_and_approve(
+    client, session, users, draft
+) -> tuple[dict, object]:
+    await _complete_author_run(session, draft)
     opened = await client.post(
         "/review/submissions",
         headers=as_user(users["contributor"]),
@@ -574,7 +619,9 @@ async def test_approved_changed_successor_mints_exactly_one_next_task_version(
     )
     await _mark_static_checks_passing(session, first_draft)
     await _drive_ladder(session, bundle_storage, first_draft, tmp_path / "successor-v1")
-    _, first_approval = await _submit_claim_and_approve(client, users, first_draft)
+    _, first_approval = await _submit_claim_and_approve(
+        client, session, users, first_draft
+    )
     assert first_approval.status_code == 201, first_approval.text
     v1 = await session.scalar(
         sa.select(Task).where(
@@ -620,7 +667,9 @@ async def test_approved_changed_successor_mints_exactly_one_next_task_version(
     gate = await session.get(DraftRevisionGateResult, successor.current_revision_id)
     assert gate is not None and gate.passed and gate.evidence_history_id is not None
 
-    opened, approved = await _submit_claim_and_approve(client, users, successor)
+    opened, approved = await _submit_claim_and_approve(
+        client, session, users, successor
+    )
     assert approved.status_code == 201, approved.text
     v2 = await session.scalar(
         sa.select(Task).where(
@@ -675,7 +724,7 @@ async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
     await _mark_static_checks_passing(session, fork)
     await _drive_ladder(session, bundle_storage, fork, tmp_path / "fork-gate")
 
-    _, approved = await _submit_claim_and_approve(client, users, fork)
+    _, approved = await _submit_claim_and_approve(client, session, users, fork)
 
     assert approved.status_code == 201, approved.text
     task = await session.scalar(
@@ -735,7 +784,9 @@ async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
     await _drive_ladder(
         session, bundle_storage, successor, tmp_path / "fork-successor-gate"
     )
-    _, successor_approved = await _submit_claim_and_approve(client, users, successor)
+    _, successor_approved = await _submit_claim_and_approve(
+        client, session, users, successor
+    )
     assert successor_approved.status_code == 201, successor_approved.text
     successor_task = await session.scalar(
         sa.select(Task).where(
@@ -765,7 +816,9 @@ async def test_unchanged_successor_approval_conflicts_without_partial_promotion(
     )
     await _mark_static_checks_passing(session, first_draft)
     await _drive_ladder(session, bundle_storage, first_draft, tmp_path / "unchanged-v1")
-    _, first_approval = await _submit_claim_and_approve(client, users, first_draft)
+    _, first_approval = await _submit_claim_and_approve(
+        client, session, users, first_draft
+    )
     assert first_approval.status_code == 201, first_approval.text
     v1 = await session.scalar(
         sa.select(Task).where(
@@ -786,7 +839,7 @@ async def test_unchanged_successor_approval_conflicts_without_partial_promotion(
     history = await session.get(GateHistory, gate.evidence_history_id)
     assert history is not None and history.task_id is None
 
-    _, approval = await _submit_claim_and_approve(client, users, successor)
+    _, approval = await _submit_claim_and_approve(client, session, users, successor)
     assert approval.status_code == 409
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
     assert await session.scalar(sa.select(sa.func.count()).select_from(Review)) == 1
@@ -887,6 +940,7 @@ async def test_two_sessions_serialize_draft_decisions_on_submission_row(
                 tmp_path / "approval-race-bundles",
                 principal=contributor,
             )
+            await _complete_author_run(setup, draft, contributor_id=contributor.user_id)
             submission = await open_submission(
                 setup,
                 contributor,
@@ -1092,6 +1146,7 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
                 tmp_path / "approval-edit-bundles",
                 principal=contributor,
             )
+            await _complete_author_run(setup, draft, contributor_id=contributor.user_id)
             submission = await open_submission(
                 setup,
                 contributor,
@@ -1190,6 +1245,7 @@ async def test_direct_ingest_ignores_an_accepted_draft_reservation(
     await _drive_ladder(
         session, bundle_storage, draft, tmp_path / "reservation-bundles"
     )
+    await _complete_author_run(session, draft)
     opened = await client.post(
         "/review/submissions",
         headers=as_user(users["contributor"]),
@@ -1243,6 +1299,7 @@ description = "This rubric is pinned by submission."
     )
     await _mark_static_checks_passing(session, draft)
     await _drive_ladder(session, bundle_storage, draft, tmp_path / "sealed-bundles")
+    await _complete_author_run(session, draft)
     credential = await _quality_credential(session)
     opened = await client.post(
         "/review/submissions",

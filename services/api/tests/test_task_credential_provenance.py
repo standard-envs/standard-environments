@@ -27,6 +27,7 @@ from ge_api.db.tables import (
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import GateOutcome, GateRung
+from ge_core.ports.runner import RunStatus
 
 AUTHOR = "dev-contributor"
 REVIEWER = "dev-reviewer"
@@ -240,6 +241,35 @@ async def test_submission_detail_reports_pinned_not_latest_gate_provenance(
 ) -> None:
     task = await _task(session)
     first = await _passing_history(session, task, source=CredentialSource.BYO_API_KEY)
+    author_job = JobSubmission(
+        kind="harbor_run",
+        task_id=task.task_id,
+        submitted_by=task.contributor_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+    )
+    session.add(author_job)
+    await session.flush()
+    session.add_all(
+        [
+            Job(job_id=author_job.job_id, harbor_payload={}),
+            Trial(
+                trial_id=uuid4(),
+                job_id=author_job.job_id,
+                trial_name="author-smoke",
+                task_id=task.task_id,
+                task_name=f"{task.org}/{task.name}",
+                task_digest=task.digest,
+                agent_name="codex",
+                model_name="openai/gpt-5.6-terra",
+                submitted_by=task.contributor_id,
+                credential_source=CredentialSource.BYO_API_KEY,
+                finished_at=datetime.now(UTC),
+                harbor_payload={},
+            ),
+        ]
+    )
+    await session.flush()
     submitted = await client.post(
         "/review/submissions",
         json={"task_id": str(task.task_id), "target": "review_only"},

@@ -4,14 +4,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 
+import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import type { AuthorRunStatus } from "@/contracts";
 import {
   AuthoringRequestError,
   loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
   replaceDraftAppSelection,
+  submitDraftForReview,
   writeDraftInstruction,
 } from "@/data/authoring-client";
 import { queryKeys } from "@/data/hooks";
@@ -146,6 +149,7 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
         <span className="font-mono text-[11px] text-faint">
           revision {draft.revisionId.slice(0, 13)}…
         </span>
+        <AuthorRunChip status={draft.authorRunStatus} />
       </header>
       <main className="min-h-0 overflow-y-auto">
         {writeInstruction.error ? (
@@ -204,11 +208,151 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
               : `App selection failed: ${selectApps.error.message}`}
           </p>
         ) : null}
+        <DraftRunControls workspace={draft} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
         <span>{draft.gate.filter((check) => check.status !== "pass").length} checks pending</span>
       </footer>
     </div>
+  );
+}
+
+function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
+  const label: Record<AuthorRunStatus, string> = {
+    not_applicable: "run not required",
+    not_run: "not run",
+    running: "run in progress",
+    failed: "run failed",
+    completed: "run completed",
+  };
+  return <Chip>authored revision: {label[status]}</Chip>;
+}
+
+function DraftRunControls({
+  workspace,
+}: {
+  workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
+}) {
+  const { identity, capabilities } = useIdentity();
+  const queryClient = useQueryClient();
+  const refreshedJobState = useRef<string | null>(null);
+  const setup = useRunSetupController(
+    { draftId: workspace.draftId, revisionId: workspace.revisionId },
+    identity.userId,
+  );
+  const {
+    run,
+    roster,
+    judgeChoices,
+    judgeSources,
+    chosenTargets,
+    selectedTargets,
+    targetRefusal,
+    sandboxProvider,
+    setSandboxProvider,
+    judgeBackend,
+    pickJudgeBackend,
+    judgeModel,
+    pickJudgeModel,
+    judgeEffort,
+    setJudgeEffort,
+    judgeCredentialId,
+    setJudgeCredentialId,
+    pickAgent,
+    pickModel,
+    start,
+  } = setup;
+  const submit = useMutation({
+    mutationFn: () => submitDraftForReview(workspace, identity.userId),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
+      }),
+  });
+  const active = run.job?.status === "pending" || run.job?.status === "running";
+  useEffect(() => {
+    const job = run.job;
+    if (!job) {
+      return;
+    }
+    const observed = `${job.id}:${job.status}`;
+    if (refreshedJobState.current === observed) return;
+    refreshedJobState.current = observed;
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
+    });
+  }, [identity.userId, queryClient, run.job, workspace.draftId]);
+  const canSubmit =
+    capabilities.canWrite &&
+    workspace.state === "draft" &&
+    workspace.authorRunStatus === "completed" &&
+    workspace.gatePassed;
+
+  return (
+    <section className="border-t border-border">
+      <div className="flex items-center gap-2 px-3 pt-3">
+        <span className="section-label">Run authored revision</span>
+        <div className="flex-1" />
+        {active ? (
+          <Button
+            variant="danger"
+            disabled={run.isCancelling}
+            onClick={() => void run.cancel().catch(() => undefined)}
+          >
+            {run.isCancelling ? "Cancelling…" : "Cancel"}
+          </Button>
+        ) : null}
+        <Button
+          variant="primary"
+          disabled={!canSubmit || submit.isPending}
+          title={
+            workspace.state !== "draft"
+              ? "This revision has already been submitted"
+              : workspace.authorRunStatus !== "completed"
+              ? "Run this exact authored revision before submitting"
+              : canSubmit
+                ? "Submit this revision for review"
+                : "Validity gate must pass first"
+          }
+          onClick={() => void submit.mutateAsync().catch(() => undefined)}
+        >
+          {submit.isPending ? "Submitting…" : "Submit"}
+        </Button>
+      </div>
+      {submit.error ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          Submission failed: {submit.error.message}
+        </p>
+      ) : null}
+      <EmptyRun
+        agents={roster}
+        target={chosenTargets?.[0] ?? null}
+        onPickAgent={pickAgent}
+        onPickModel={pickModel}
+        sandboxProvider={sandboxProvider}
+        onPickSandbox={setSandboxProvider}
+        judgeCredentialId={judgeCredentialId}
+        onPickJudgeCredential={setJudgeCredentialId}
+        judgeBackend={judgeBackend}
+        onPickJudgeBackend={pickJudgeBackend}
+        judgeModel={judgeModel}
+        onPickJudgeModel={pickJudgeModel}
+        judgeEffort={judgeEffort}
+        onPickJudgeEffort={setJudgeEffort}
+        judgeChoices={judgeChoices}
+        judgeSources={judgeSources}
+        onRun={start}
+        disabled={
+          selectedTargets.length === 0 ||
+          active ||
+          run.isStarting ||
+          !run.canStart
+        }
+        status={run.job?.status}
+        jobError={run.job?.lastError ?? null}
+        unavailableReason={targetRefusal ?? run.unavailableReason}
+      />
+    </section>
   );
 }

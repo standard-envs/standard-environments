@@ -47,6 +47,7 @@ from ge_api.schemas import (
     TaskTreeRead,
     VisibilityUpdate,
 )
+from ge_api.services.authored_runs import authored_task_run_status
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -326,6 +327,7 @@ async def get_task(
 
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
+    detail.author_run_status = await authored_task_run_status(session, task)
     detail.validity_gate = await read_task_validity_gate(session, task_id)
     detail.credential_provenance = await read_credential_provenance(
         session,

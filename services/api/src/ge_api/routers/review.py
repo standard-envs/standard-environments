@@ -49,6 +49,7 @@ from ge_api.services.authoring import (
     read_draft_revision_file,
 )
 from ge_api.services.review import (
+    AuthoredRunRequired,
     IllegalTransition,
     ReviewForbidden,
     claim,
@@ -123,6 +124,11 @@ async def create_submission(
     except ReviewForbidden as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except AuthoredRunRequired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "authored_run_required", "message": str(exc)},
         ) from exc
     except SubmissionTargetError as exc:
         raise HTTPException(

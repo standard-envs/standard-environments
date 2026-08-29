@@ -1085,6 +1085,43 @@ describe("platform jobs", () => {
     });
   });
 
+  it("submits an authored draft by its exact current revision without resolving the parent task", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
+          kind: "harbor_run",
+          status: "pending",
+          draft_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+          trial_ids: [],
+        }),
+        { status: 202 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const job = await client.startRun({
+      draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+      expectedRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+      agent: "codex",
+      model: "openai/gpt-5.4",
+      devUserId: "dev-contributor",
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(job.draftRevisionId).toBe(
+      "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+    );
+    const [, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      draft_id: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+      expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+      agents: ["codex"],
+      models: ["openai/gpt-5.4"],
+    });
+  });
+
   it("rejects a mixed or missing matrix credential before network action", async () => {
     vi.stubGlobal("fetch", vi.fn());
 
@@ -1223,6 +1260,24 @@ describe("platform jobs", () => {
         "dev-contributor",
       ),
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("looks up an active authored run by exact draft revision", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "no active job" }), { status: 404 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      client.fetchActiveJob(
+        { draftRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42" },
+        "dev-contributor",
+      ),
+    ).resolves.toBeNull();
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/jobs/active?draft_revision_id=a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
   it("sends cancellation through the job-specific endpoint", async () => {

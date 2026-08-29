@@ -31,6 +31,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
+    DraftRevisionRun,
     Job,
     JobCredential,
     JobSubmission,
@@ -38,6 +39,7 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
+from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
@@ -2485,6 +2487,66 @@ async def test_duplicate_openrouter_submission_reuses_active_snapshot(
     )
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
+async def test_draft_mapping_flush_abandons_prepared_openrouter_route(
+    client, api_app, session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    from ge_core.ports.model_gateway import UsageDisposition
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        org="authoring",
+        name="prepared-route-cleanup",
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "draft route key",
+            "secret": "sk-or-v1-draft-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    real_flush = session.flush
+
+    async def fail_draft_mapping_flush(*args, **kwargs):
+        if any(isinstance(row, DraftRevisionRun) for row in session.new):
+            raise RuntimeError("draft mapping persistence failed")
+        return await real_flush(*args, **kwargs)
+
+    monkeypatch.setattr(session, "flush", fail_draft_mapping_flush)
+    with pytest.raises(RuntimeError, match="draft mapping persistence failed"):
+        await client.post(
+            "/jobs",
+            json={
+                "draft_id": str(draft.draft_id),
+                "expected_revision_id": str(draft.current_revision_id),
+                "targets": [
+                    {
+                        "harness": "aider",
+                        "provider_model_id": "openai/gpt-4.1",
+                    }
+                ],
+                "credential_id": created.json()["credential_id"],
+            },
+            headers=as_user(users["contributor"]),
+        )
+
+    assert len(gateway.finished) == 1
+    assert (
+        gateway.finished[0][1].disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
 
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type {
   AppRef,
+  AuthorRunStatus,
   AuthoringDocument,
   CriteriaSet,
   GateCheck,
@@ -24,6 +25,13 @@ const reviewState = z.enum([
   "changes_requested",
   "accepted",
   "rejected",
+]);
+const authorRunStatus = z.enum([
+  "not_applicable",
+  "not_run",
+  "running",
+  "failed",
+  "completed",
 ]);
 
 export const gateWireSchema = z.object({
@@ -92,6 +100,7 @@ const taskWireSchema = z.object({
   app_slugs: z.array(z.string().min(1)),
   created_at: z.string().datetime({ offset: true }),
   validity_gate: gateWireSchema.nullable().default(null),
+  author_run_status: authorRunStatus.nullable().optional().default(null),
 });
 
 const revisionWireSchema = z.object({
@@ -115,6 +124,7 @@ const draftDetailWireSchema = draftWireSchema.extend({
   updated_at: z.string().datetime({ offset: true }),
   state: reviewState,
   submission_id: uuid.nullable().optional(),
+  author_run_status: authorRunStatus,
 });
 
 const draftGateWireSchema = revisionWireSchema.extend({
@@ -338,6 +348,7 @@ export interface DraftAuthoringWorkspace {
   readonly org: string;
   readonly name: string;
   readonly state: TaskState;
+  readonly authorRunStatus: AuthorRunStatus;
   readonly contributorId: string;
   readonly updatedAt: string;
   readonly digest: string;
@@ -348,6 +359,7 @@ export interface DraftAuthoringWorkspace {
   readonly baseImageId: string | null;
   readonly criteria: CriteriaSet;
   readonly gate: readonly GateCheck[];
+  readonly gatePassed: boolean;
   readonly taskToml: string;
   readonly config: Readonly<Record<string, JsonValue>>;
   readonly tree: readonly AuthoringTreeEntry[];
@@ -418,6 +430,7 @@ export async function loadDraftAuthoringWorkspace(
     org: wire.draft.org,
     name: wire.draft.name,
     state: wire.draft.state,
+    authorRunStatus: wire.draft.author_run_status,
     contributorId: wire.draft.contributor_id,
     updatedAt: wire.draft.updated_at,
     digest: wire.harbor_digest,
@@ -428,6 +441,7 @@ export async function loadDraftAuthoringWorkspace(
     baseImageId: wire.base_image_id,
     criteria: mapCriteria({ ...wire.criteria, revision_id: wire.revision_id }),
     gate: gateChecks(wire.validity_gate),
+    gatePassed: wire.validity_gate?.passed ?? false,
     taskToml: wire.task_toml,
     config: wire.config,
     tree: wire.tree.entries.map((entry) => ({
@@ -439,6 +453,31 @@ export async function loadDraftAuthoringWorkspace(
     diagnostics: wire.diagnostics.map(mapAuthoringDiagnostic),
     schemaDigest: wire.schema_digest,
   };
+}
+
+export async function submitDraftForReview(
+  workspace: Pick<DraftAuthoringWorkspace, "draftId" | "revisionId">,
+  principalId: string,
+): Promise<void> {
+  await authoringJson("/review/submissions", principalId, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      draft_id: workspace.draftId,
+      expected_revision_id: workspace.revisionId,
+    }),
+  });
+}
+
+export async function submitTaskForReview(
+  taskId: string,
+  principalId: string,
+): Promise<void> {
+  await authoringJson("/review/submissions", principalId, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ task_id: taskId }),
+  });
 }
 
 const taskSchemaWireSchema = z.object({
@@ -1165,6 +1204,7 @@ export async function loadAuthoringWorkspace(
       gate: gateChecks(draftGate.validity_gate),
       gateOutcome: draftGate.validity_gate?.outcome ?? null,
       gatePassed: draftGate.validity_gate?.passed ?? false,
+      authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,
     },
@@ -1209,6 +1249,7 @@ export async function loadTaskPreviewWorkspace(
       gate: gateChecks(wire.validity_gate ?? task.validity_gate),
       gateOutcome: (wire.validity_gate ?? task.validity_gate)?.outcome ?? null,
       gatePassed: (wire.validity_gate ?? task.validity_gate)?.passed ?? false,
+      authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,
     },

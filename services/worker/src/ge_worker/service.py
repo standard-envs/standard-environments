@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
+    DraftRevisionRun,
     Job,
     JobProviderPhase,
     JobSubmission,
@@ -1484,6 +1485,10 @@ class JobService:
                 )
             elif job.kind == TRIAL_ANALYZE_KIND:
                 resolve_task_by_digest = False
+            elif job.kind == HARBOR_RUN_KIND:
+                resolve_task_by_digest = (
+                    await session.get(DraftRevisionRun, job.job_id) is None
+                )
             ingested = await ingest_job_result(
                 session,
                 job.job_id,

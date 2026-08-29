@@ -135,6 +135,16 @@ interface ActiveRunState {
   readonly latestSeen?: api.PlatformJob;
 }
 
+export type PlatformRunSubject =
+  | string
+  | { readonly draftId: string; readonly revisionId: string };
+
+function runSubjectKey(subject: PlatformRunSubject): string {
+  return typeof subject === "string"
+    ? subject
+    : `draft:${subject.draftId}:${subject.revisionId}`;
+}
+
 function newestServerJob(
   current: api.PlatformJob | null | undefined,
   incoming: api.PlatformJob,
@@ -169,22 +179,26 @@ function reconcileActiveRun(
 }
 
 /** Launch one run, then poll its durable job row until Harbor is terminal. */
-export function usePlatformRun(taskId: string, devUserId: string) {
+export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
   const queryClient = useQueryClient();
+  const taskId = typeof subject === "string" ? subject : null;
+  const draftSubject = typeof subject === "string" ? null : subject;
+  const subjectKey = runSubjectKey(subject);
   const taskResolution = useQuery({
-    queryKey: queryKeys.launchTask(taskId, devUserId),
-    queryFn: () => api.resolveLaunchTaskId(taskId, devUserId),
+    queryKey: queryKeys.launchTask(subjectKey, devUserId),
+    queryFn: () => api.resolveLaunchTaskId(taskId as string, devUserId),
+    enabled: taskId !== null,
     retry: false,
   });
-  const launchKey = `${taskId}\u0000${devUserId}`;
+  const launchKey = `${subjectKey}\u0000${devUserId}`;
   const [pending, setPending] = useState<Record<string, number>>({});
   const [launchErrors, setLaunchErrors] = useState<Record<string, Error | null>>(
     {},
   );
   const launch = useMutation({ mutationFn: api.startRun });
   const activeRunKey = useMemo(
-    () => queryKeys.activeRun(taskId, devUserId),
-    [taskId, devUserId],
+    () => queryKeys.activeRun(subjectKey, devUserId),
+    [subjectKey, devUserId],
   );
   const activeRun = useQuery<
     ActiveRunState,
@@ -194,7 +208,11 @@ export function usePlatformRun(taskId: string, devUserId: string) {
   >({
     queryKey: activeRunKey,
     queryFn: async ({ signal }) => {
-      const active = await api.fetchActiveJob(taskId, devUserId, signal);
+      const active = await api.fetchActiveJob(
+        taskId ?? { draftRevisionId: draftSubject!.revisionId },
+        devUserId,
+        signal,
+      );
       return {
         active,
         ...(active ? { trackedJobId: active.id, latestSeen: active } : {}),
@@ -236,7 +254,7 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       env?: Record<string, string>,
       sandbox?: SandboxProvider,
     ) => {
-      const requestKey = `${taskId}\u0000${devUserId}`;
+      const requestKey = `${subjectKey}\u0000${devUserId}`;
       setPending((current) => ({
         ...current,
         [requestKey]: (current[requestKey] ?? 0) + 1,
@@ -244,7 +262,12 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       setLaunchErrors((current) => ({ ...current, [requestKey]: null }));
       try {
         const launchedJob = await launchAsync({
-          taskId,
+          ...(taskId
+            ? { taskId }
+            : {
+                draftId: draftSubject!.draftId,
+                expectedRevisionId: draftSubject!.revisionId,
+              }),
           ...(typeof selection === "string"
             ? { agent: selection, ...(model ? { model } : {}) }
             : {
@@ -260,7 +283,7 @@ export function usePlatformRun(taskId: string, devUserId: string) {
           devUserId,
         });
         await queryClient.invalidateQueries({
-          queryKey: queryKeys.activeRun(taskId, devUserId),
+          queryKey: queryKeys.activeRun(subjectKey, devUserId),
         });
         return launchedJob;
       } catch (error) {
@@ -278,7 +301,7 @@ export function usePlatformRun(taskId: string, devUserId: string) {
         }));
       }
     },
-    [launchAsync, queryClient, taskId, devUserId],
+    [draftSubject, launchAsync, queryClient, subjectKey, taskId, devUserId],
   );
   const cancelAsync = cancelMutation.mutateAsync;
   const cancel = useCallback(async () => {
@@ -293,8 +316,8 @@ export function usePlatformRun(taskId: string, devUserId: string) {
     start,
     cancel,
     isStarting: (pending[launchKey] ?? 0) > 0,
-    isResolvingTask: taskResolution.isPending,
-    canStart: taskResolution.isSuccess && activeRun.isSuccess,
+    isResolvingTask: taskId !== null && taskResolution.isPending,
+    canStart: (taskId === null || taskResolution.isSuccess) && activeRun.isSuccess,
     unavailableReason:
       taskResolution.error?.message ?? activeRun.error?.message ?? null,
     isCancelling: cancelMutation.isPending,

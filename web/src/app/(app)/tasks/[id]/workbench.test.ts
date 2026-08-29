@@ -3,13 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 
 import {
-  judgeEnvironment,
   resolveRunTargetRefusal,
   resolveRunTargets,
   runTargetRefusal,
-  selectPreferredCredential,
   selectAvailableTargets,
-} from "./workbench";
+} from "@/components/run-setup";
+import { judgeEnvironment, selectPreferredCredential } from "@/data/run-setup";
 
 describe("judgeEnvironment", () => {
   it("leaves Codex on the model default unless an override is explicit", () => {

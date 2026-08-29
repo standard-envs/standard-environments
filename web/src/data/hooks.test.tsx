@@ -414,6 +414,42 @@ describe("usePlatformRun", () => {
     liveTrialIds: [],
   };
 
+  it("launches and restores an authored run in the exact draft revision scope", async () => {
+    const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    const start = vi.spyOn(api, "startRun").mockResolvedValue(pendingJob);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          {
+            draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+            revisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+          },
+          "dev-contributor",
+        ),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
+
+    await act(async () => {
+      await mounted.result.current.start("codex", "openai/gpt-5.4");
+    });
+
+    expect(active).toHaveBeenCalledWith(
+      { draftRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42" },
+      "dev-contributor",
+      expect.any(AbortSignal),
+    );
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+        expectedRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+      }),
+      expect.anything(),
+    );
+  });
+
   it("tracks a launched job through server authority without browser storage", async () => {
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
     const active = vi

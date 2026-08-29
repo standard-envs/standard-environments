@@ -41,6 +41,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.services.review import (
+    AuthoredRunRequired,
     IllegalTransition,
     ReviewForbidden,
     decide,
@@ -58,6 +59,7 @@ from ge_core.models.review import (
 )
 from ge_core.models.task import GateOutcome, GateRung
 from ge_core.ports.identity import Capability, Principal, Role
+from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(
@@ -113,6 +115,7 @@ async def _passing_history(
     oracle_job_source: CredentialSource | None = None,
     nop_snapshot_source: CredentialSource | None = None,
     checked_at: datetime | None = None,
+    include_author_run: bool = True,
 ) -> GateHistory:
     """Build one exact, passing two-rung history from real relational evidence."""
     checked_at = checked_at or datetime.now(UTC)
@@ -244,6 +247,36 @@ async def _passing_history(
     )
     await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+    if include_author_run:
+        author_job = JobSubmission(
+            kind="harbor_run",
+            task_id=task.task_id,
+            submitted_by=task.contributor_id,
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+        )
+        session.add(author_job)
+        await session.flush()
+        session.add_all(
+            [
+                Job(job_id=author_job.job_id, harbor_payload={}),
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=author_job.job_id,
+                    trial_name="author-smoke",
+                    task_id=task.task_id,
+                    task_name=f"{task.org}/{task.name}",
+                    task_digest=task.digest,
+                    agent_name="codex",
+                    model_name="openai/gpt-5.6-terra",
+                    submitted_by=task.contributor_id,
+                    credential_source=CredentialSource.UNKNOWN,
+                    finished_at=checked_at,
+                    harbor_payload={},
+                ),
+            ]
+        )
+        await session.flush()
     return history
 
 
@@ -348,6 +381,22 @@ async def test_submission_requires_a_passing_validity_gate(
     """
     task = await _task(session, bundle_storage, tmp_path)
     with pytest.raises(IllegalTransition):
+        await open_submission(session, CONTRIBUTOR, task.task_id)
+
+
+async def test_submission_requires_the_author_to_complete_an_ordinary_run(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+        include_author_run=False,
+    )
+
+    with pytest.raises(AuthoredRunRequired, match="run this authored task"):
         await open_submission(session, CONTRIBUTOR, task.task_id)
 
 

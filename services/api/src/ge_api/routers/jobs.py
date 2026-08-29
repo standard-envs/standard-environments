@@ -22,12 +22,20 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionRun,
+    JobSubmission,
+    Task,
+    TaskDraft,
+    Trial,
+)
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -50,7 +58,9 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import (
     ActiveJobInvariantError,
+    DraftRunSubject,
     JobSubmissionRefused,
+    active_draft_job,
     active_task_job,
     request_job_cancellation,
     retry_agent_job,
@@ -86,9 +96,15 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
             )
         )
     ).one_or_none()
+    draft_revision_id = await session.scalar(
+        sa.select(DraftRevisionRun.revision_id).where(
+            DraftRevisionRun.job_id == job.job_id
+        )
+    )
     return JobSubmissionRead(
         job_id=job.job_id,
         task_id=job.task_id,
+        draft_revision_id=draft_revision_id,
         kind=job.kind,
         status=str(job.status),
         environment=job.environment,
@@ -163,12 +179,46 @@ async def create_job(
     Nothing is launched here. The worker claims the row, materialises the
     bundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.
     """
-    task = await session.scalar(
-        sa.select(Task).where(Task.task_id == body.task_id, visible_to(principal))
-    )
-    if task is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no task {body.task_id}"
+    if body.task_id is not None:
+        subject: Task | DraftRunSubject | None = await session.scalar(
+            sa.select(Task).where(Task.task_id == body.task_id, visible_to(principal))
+        )
+        if subject is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"no task {body.task_id}",
+            )
+    else:
+        assert body.draft_id is not None and body.expected_revision_id is not None
+        draft = await session.scalar(
+            sa.select(TaskDraft).where(
+                TaskDraft.draft_id == body.draft_id,
+                TaskDraft.contributor_id == principal.user_id,
+            )
+        )
+        if draft is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"no draft {body.draft_id}",
+            )
+        if draft.current_revision_id != body.expected_revision_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="draft changed since it was read; reload before running",
+            )
+        revision = await session.get(DraftRevision, body.expected_revision_id)
+        if revision is None or revision.draft_id != draft.draft_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="draft changed since it was read; reload before running",
+            )
+        subject = DraftRunSubject(
+            task_id=None,
+            draft_id=draft.draft_id,
+            draft_revision_id=revision.revision_id,
+            archive_digest=revision.manifest_digest,
+            digest=revision.harbor_digest,
+            org=draft.org,
         )
 
     try:
@@ -176,14 +226,14 @@ async def create_job(
             body.sandbox,
             settings=services.settings,
             storage=services.storage,
-            task=task,
+            task=subject,
             bundle_root=services.settings.bundle_root,
             session=session,
             image_publisher=image_publisher if principal.is_admin else None,
         )
         job = await submit_task_job(
             session,
-            task,
+            subject,
             meter=services.meter,
             bundle_root=services.settings.bundle_root,
             agents=body.agents,
@@ -255,12 +305,28 @@ async def create_job(
     summary="The caller's active Harbor run for one task",
 )
 async def get_active_job(
-    principal: CurrentUser, session: DbSession, task_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    task_id: UUID | None = None,
+    draft_revision_id: UUID | None = None,
 ) -> JobSubmissionRead:
     """Resolve one nonterminal job without trusting a browser-owned pointer."""
+    if (task_id is None) == (draft_revision_id is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="provide task_id or draft_revision_id, but not both",
+        )
     try:
-        job = await active_task_job(
-            session, submitted_by=principal.user_id, task_id=task_id
+        job = (
+            await active_task_job(
+                session, submitted_by=principal.user_id, task_id=task_id
+            )
+            if task_id is not None
+            else await active_draft_job(
+                session,
+                submitted_by=principal.user_id,
+                revision_id=cast(UUID, draft_revision_id),
+            )
         )
     except ActiveJobInvariantError as exc:
         raise HTTPException(
@@ -269,7 +335,7 @@ async def get_active_job(
     if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="no active job for this principal and task",
+            detail="no active job for this principal and run subject",
         )
     return await _read(session, job)
 

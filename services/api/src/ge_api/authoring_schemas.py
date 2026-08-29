@@ -26,7 +26,7 @@ from ge_api.schemas import (
     ValidityGateRead,
 )
 from ge_core.models.catalog import ImageOrigin
-from ge_core.models.review import ReviewState
+from ge_core.models.review import AuthoredRunStatus, ReviewState
 from ge_core.models.task import GateError, GateOutcome
 from ge_core.ports.runner import RunStatus
 
@@ -67,6 +67,7 @@ class AuthoringDraftDetailRead(AuthoringDraftRead):
     updated_at: datetime
     state: ReviewState
     submission_id: UUID | None = None
+    author_run_status: AuthoredRunStatus
 
 
 class AuthoringTreeEntryRead(BaseModel):

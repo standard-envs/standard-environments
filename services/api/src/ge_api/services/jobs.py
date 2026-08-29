@@ -35,15 +35,18 @@ import json
 import logging
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionRun,
     JobCredential,
     JobEnv,
     JobModelRoute,
@@ -51,6 +54,7 @@ from ge_api.db.tables import (
     JobSandboxImage,
     JobSubmission,
     Task,
+    TaskDraft,
     Trial,
     TrialReward,
     UserCredential,
@@ -129,11 +133,60 @@ class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
 
-async def _lock_retry_scope_and_refuse_active(
-    session: AsyncSession, *, submitted_by: str, task_id: UUID
+@dataclass(frozen=True, slots=True)
+class DraftRunSubject:
+    """Stored bytes and immutable identity for one authoring revision."""
+
+    task_id: None
+    draft_id: UUID
+    draft_revision_id: UUID
+    archive_digest: str
+    digest: str
+    org: str
+
+
+async def _lock_current_draft_revision(
+    session: AsyncSession,
+    *,
+    draft_id: UUID,
+    revision_id: UUID,
+    submitted_by: str,
 ) -> None:
-    await _lock_submission_scope(session, submitted_by=submitted_by, task_id=task_id)
-    active = await active_task_job(session, submitted_by=submitted_by, task_id=task_id)
+    """Serialize enqueue with authoring edits and reject a stale revision."""
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(
+            TaskDraft.draft_id == draft_id,
+            TaskDraft.contributor_id == submitted_by,
+        )
+        .with_for_update()
+    )
+    if draft is None or draft.current_revision_id != revision_id:
+        raise JobSubmissionRefused(
+            "draft changed since it was read; reload before running"
+        )
+
+
+async def _lock_retry_scope_and_refuse_active(
+    session: AsyncSession,
+    *,
+    submitted_by: str,
+    task_id: UUID | None,
+    draft_revision_id: UUID | None,
+) -> None:
+    subject_id = task_id or draft_revision_id
+    if subject_id is None:
+        raise JobSubmissionRefused("the original attempt has no run scope")
+    await _lock_submission_scope(session, submitted_by=submitted_by, task_id=subject_id)
+    active = (
+        await active_task_job(session, submitted_by=submitted_by, task_id=task_id)
+        if task_id is not None
+        else await active_draft_job(
+            session,
+            submitted_by=submitted_by,
+            revision_id=cast(UUID, draft_revision_id),
+        )
+    )
     if active is not None:
         raise JobSubmissionRefused(
             f"active job {active.job_id} already exists for this task"
@@ -189,13 +242,28 @@ async def retry_agent_job(
         and source.failure_retryable is True
     ):
         raise JobSubmissionRefused("this attempt has no retryable agent failure")
-    if source.task_id is None:
-        raise JobSubmissionRefused("the original attempt has no task scope")
-    task = await session.scalar(
-        sa.select(Task).where(Task.task_id == source.task_id, visible_to(principal))
-    )
-    if task is None:
-        raise JobSubmissionRefused(f"no task {source.task_id}")
+    draft_run = await session.get(DraftRevisionRun, source.job_id)
+    if source.task_id is not None:
+        task = await session.scalar(
+            sa.select(Task).where(Task.task_id == source.task_id, visible_to(principal))
+        )
+        if task is None:
+            raise JobSubmissionRefused(f"no task {source.task_id}")
+    elif draft_run is not None:
+        revision = await session.get(DraftRevision, draft_run.revision_id)
+        draft = (
+            await session.get(TaskDraft, revision.draft_id)
+            if revision is not None
+            else None
+        )
+        if (
+            draft is None
+            or draft.contributor_id != submitted_by
+            or draft.current_revision_id != draft_run.revision_id
+        ):
+            raise JobSubmissionRefused(f"no job {source_job_id}")
+    else:
+        raise JobSubmissionRefused("the original attempt has no run scope")
 
     agents, models = config_agents(source.harbor_job_config)
     if not agents:
@@ -343,8 +411,19 @@ async def retry_agent_job(
 
     try:
         await _lock_retry_scope_and_refuse_active(
-            session, submitted_by=submitted_by, task_id=source.task_id
+            session,
+            submitted_by=submitted_by,
+            task_id=source.task_id,
+            draft_revision_id=(draft_run.revision_id if draft_run else None),
         )
+        if draft_run is not None:
+            assert revision is not None and draft is not None
+            await _lock_current_draft_revision(
+                session,
+                draft_id=revision.draft_id,
+                revision_id=draft_run.revision_id,
+                submitted_by=submitted_by,
+            )
     except BaseException:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
@@ -392,6 +471,20 @@ async def retry_agent_job(
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
+    if draft_run is not None:
+        try:
+            session.add(
+                DraftRevisionRun(
+                    job_id=replacement.job_id,
+                    revision_id=draft_run.revision_id,
+                    digest=draft_run.digest,
+                )
+            )
+            await session.flush()
+        except BaseException:
+            await session.rollback()
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise
     return replacement
 
 
@@ -512,7 +605,10 @@ async def retry_grading_job(
         )
 
     await _lock_retry_scope_and_refuse_active(
-        session, submitted_by=submitted_by, task_id=task.task_id
+        session,
+        submitted_by=submitted_by,
+        task_id=task.task_id,
+        draft_revision_id=None,
     )
     grading_estimate = source.estimated_usd or 0.0
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
@@ -726,7 +822,7 @@ async def _validate_models_for_selected_credential(
 
 
 async def active_task_job(
-    session: AsyncSession, *, submitted_by: str, task_id: UUID
+    session: AsyncSession, *, submitted_by: str | None, task_id: UUID
 ) -> JobSubmission | None:
     """Resolve the one server-authoritative active platform run for a scope."""
     active = list(
@@ -745,6 +841,31 @@ async def active_task_job(
     if len(active) > 1:
         raise ActiveJobInvariantError(
             "multiple active jobs exist for this principal and task"
+        )
+    return active[0] if active else None
+
+
+async def active_draft_job(
+    session: AsyncSession, *, submitted_by: str | None, revision_id: UUID
+) -> JobSubmission | None:
+    """Resolve one active ordinary run for an exact authoring revision."""
+    active = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(DraftRevisionRun, DraftRevisionRun.job_id == JobSubmission.job_id)
+            .where(
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                JobSubmission.submitted_by == submitted_by,
+                DraftRevisionRun.revision_id == revision_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .limit(2)
+        )
+    )
+    if len(active) > 1:
+        raise ActiveJobInvariantError(
+            "multiple active jobs exist for this principal and draft revision"
         )
     return active[0] if active else None
 
@@ -885,7 +1006,7 @@ async def request_job_cancellation(session: AsyncSession, job: JobSubmission) ->
 
 def task_job_config(
     bundle_root: Path,
-    task: Task,
+    task: Task | DraftRunSubject,
     *,
     agents: list[str],
     models: list[str] | None = None,
@@ -946,7 +1067,7 @@ def task_job_config(
 
 async def submit_task_job(
     session: AsyncSession,
-    task: Task,
+    task: Task | DraftRunSubject,
     *,
     meter: CostMeter,
     bundle_root: Path,
@@ -1157,19 +1278,36 @@ async def submit_task_job(
     if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")
-    await _lock_submission_scope(
-        session, submitted_by=submitted_by, task_id=task.task_id
-    )
-    active = await session.scalar(
-        sa.select(JobSubmission)
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.submitted_by == submitted_by,
-            JobSubmission.task_id == task.task_id,
-            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+    draft_revision_id = getattr(task, "draft_revision_id", None)
+    subject_id = task.task_id or draft_revision_id
+    assert subject_id is not None
+    if draft_revision_id is not None and submitted_by is None:
+        await _abandon_prepared_route(model_gateway, prepared_route)
+        raise JobSubmissionRefused("draft runs require an authenticated owner")
+    try:
+        await _lock_submission_scope(
+            session, submitted_by=submitted_by, task_id=subject_id
         )
-        .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
-        .limit(1)
+        if draft_revision_id is not None:
+            assert submitted_by is not None
+            draft_subject = cast(DraftRunSubject, task)
+            await _lock_current_draft_revision(
+                session,
+                draft_id=draft_subject.draft_id,
+                revision_id=draft_revision_id,
+                submitted_by=submitted_by,
+            )
+    except BaseException:
+        await _abandon_prepared_route(model_gateway, prepared_route)
+        raise
+    active = (
+        await active_task_job(session, submitted_by=submitted_by, task_id=task.task_id)
+        if task.task_id is not None
+        else await active_draft_job(
+            session,
+            submitted_by=submitted_by,
+            revision_id=cast(UUID, draft_revision_id),
+        )
     )
     if active is not None:
         incompatible = _incompatible_active_fields(
@@ -1239,6 +1377,21 @@ async def submit_task_job(
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
+
+    if draft_revision_id is not None:
+        try:
+            session.add(
+                DraftRevisionRun(
+                    job_id=job.job_id,
+                    revision_id=draft_revision_id,
+                    digest=task.digest,
+                )
+            )
+            await session.flush()
+        except BaseException:
+            await session.rollback()
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise
 
     logger.info(
         "queued job %s for task %s agents=%s credentials=%s",
