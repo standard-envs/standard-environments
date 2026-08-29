@@ -6701,7 +6701,7 @@
       },
       "SandboxSelection": {
         "additionalProperties": false,
-        "description": "Where the trial runs (ticket 121). Names only; never credentials.\n\n`docker` is the worker's own machine. `gcpbatch` runs the whole trial in\na private GCP Batch VM pair (agent job, then grader job) and is\nplatform-credentialed and platform-priced (229 ruling). `project_id` and\n`region` default to the Terraform-declared estate the API is configured for.",
+        "description": "Where the trial runs (121): the worker's own lane, or `gcpbatch`.\nNames only, never credentials; estate names default from configuration.",
         "properties": {
           "machine_type": {
             "anyOf": [
