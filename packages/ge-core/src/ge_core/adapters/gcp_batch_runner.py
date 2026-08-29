@@ -508,23 +508,39 @@ class GcpBatchRunner:
     def _provisioning_of(self, typed: GcpBatchHandle) -> str:
         return typed.provisioning_model or self._settings.provisioning_model
 
-    async def _fallback_placement(self, typed: GcpBatchHandle) -> GcpBatchHandle | None:
-        """Recreate the live phase on the fallback machine type after a stall."""
+    def _placement_stalled(self, typed: GcpBatchHandle) -> bool:
         s = self._settings
         record = typed.live()
-        fallback = s.fallback_machine_type
-        if (
-            not fallback
-            or typed.placement_attempts > 0
-            or record.state != SCHEDULED
-            or record.created_at is None
-            or self._machine_type_of(typed) == fallback
-            or (self._clock() - record.created_at).total_seconds()
-            < s.placement_timeout_seconds
-        ):
-            return None
+        since = record.scheduled_at or record.created_at
+        return bool(
+            s.fallback_machine_type
+            and typed.placement_attempts == 0
+            and not typed.fallback_pending
+            and record.state == SCHEDULED
+            and since is not None
+            and self._machine_type_of(typed) != s.fallback_machine_type
+            and (self._clock() - since).total_seconds() >= s.placement_timeout_seconds
+        )
+
+    async def _request_fallback(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Step 1: ask Batch to cancel the stalled phase; durable intent first."""
+        typed = typed.model_copy(update={"fallback_pending": True})
+        self._write_handle(typed)
         clients = await self._c()
-        await clients.batch.cancel_job(record.job_name)
+        await clients.batch.cancel_job(typed.live().job_name)
+        logger.warning(
+            "batch %s %s stalled on %s; cancelling for fallback %s",
+            typed.job_id,
+            typed.phase.value,
+            self._machine_type_of(typed),
+            self._settings.fallback_machine_type,
+        )
+        return typed
+
+    async def _complete_fallback(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Step 2: the stalled phase is CANCELLED; recreate on the fallback type."""
+        fallback = self._settings.fallback_machine_type
+        assert fallback
         attempt = typed.placement_attempts + 1
         replacement = await self._create_phase(
             typed.job_id,
@@ -535,17 +551,13 @@ class GcpBatchRunner:
             provisioning_model=self._provisioning_of(typed),
             attempt=attempt,
         )
-        logger.warning(
-            "batch %s %s stalled on %s; recreated as %s on %s",
-            typed.job_id,
-            typed.phase.value,
-            self._machine_type_of(typed),
-            replacement.job_name,
-            fallback,
-        )
         typed = _with_record(typed, replacement)
         return typed.model_copy(
-            update={"machine_type": fallback, "placement_attempts": attempt}
+            update={
+                "machine_type": fallback,
+                "placement_attempts": attempt,
+                "fallback_pending": False,
+            }
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
@@ -617,11 +629,18 @@ class GcpBatchRunner:
         typed = _with_record(typed, record)
 
         if view.state in LIVE_STATES:
-            moved = await self._fallback_placement(typed)
-            if moved is not None:
-                typed = moved
-                self._write_phases(typed)
+            if self._placement_stalled(typed):
+                typed = await self._request_fallback(typed)
             self._write_handle(typed)
+            return self._run_handle(typed, RunStatus.RUNNING)
+        if (
+            view.state == CANCELLED
+            and typed.fallback_pending
+            and not typed.cancel_requested
+        ):
+            typed = await self._complete_fallback(typed)
+            self._write_handle(typed)
+            self._write_phases(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         if view.state == CANCELLED:
             return await self._terminal(typed, RunStatus.CANCELLED, None)

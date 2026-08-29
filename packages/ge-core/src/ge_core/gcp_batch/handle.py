@@ -48,6 +48,8 @@ class GcpBatchHandle(BaseModel):
     provisioning_model: str | None = None
     #: Batch jobs recreated on a fallback machine type after placement stalls.
     placement_attempts: int = 0
+    #: Cancellation of a stalled phase requested; recreate once it is CANCELLED.
+    fallback_pending: bool = False
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
     secret_deleted: bool = False

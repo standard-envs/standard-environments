@@ -94,9 +94,14 @@ class FakeBatch:
             raise BatchJobMissing(name)
         return self.jobs[name]
 
+    #: Real Batch cancels asynchronously; tests opt in to that shape.
+    async_cancel: bool = False
+
     async def cancel_job(self, name: str) -> None:
         self.cancelled.append(name)
-        self.set_state(name, CANCELLED)
+        self.set_state(
+            name, "CANCELLATION_IN_PROGRESS" if self.async_cancel else CANCELLED
+        )
 
     async def delete_job(self, name: str) -> None:
         self.deleted.append(name)
@@ -623,32 +628,73 @@ async def test_a_stalled_placement_is_recreated_on_the_fallback_machine_type(
     tmp_path: Path,
 ) -> None:
     h = Harness(tmp_path)
+    h.batch.async_cancel = True
     spec = h.spec()
     handle = await h.runner.submit(spec)
     first = h.job_name(spec.job_id, BatchPhase.AGENT)
-    h.batch.set_state(first, "SCHEDULED")
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
 
-    # Under the timeout: nothing moves.
+    # Under the timeout (measured from SCHEDULED, not QUEUED): nothing moves.
     h.now += timedelta(seconds=300)
     handle = await h.runner.status(handle)
-    assert len(h.batch.requests) == 1
+    assert len(h.batch.requests) == 1 and h.batch.cancelled == []
 
+    # Past it: cancellation is requested, durable intent recorded, no replacement
+    # until Batch confirms the original is CANCELLED.
     h.now += timedelta(seconds=400)
     handle = await h.runner.status(handle)
     assert handle.status is RunStatus.RUNNING
-    assert first in h.batch.cancelled
+    assert h.batch.cancelled == [first]
+    assert len(h.batch.requests) == 1
+    assert _typed(handle).fallback_pending is True
+    handle = await h.runner.status(handle)
+    assert len(h.batch.requests) == 1
+
+    h.batch.set_state(first, CANCELLED)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
     assert len(h.batch.requests) == 2
     assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
     assert h.batch.requests[1].machine_type == "n2-standard-4"
     typed = _typed(handle)
     assert typed.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.fallback_pending is False
     assert typed.agent.job_name.endswith("-agent-r1")
 
     # A second stall does not loop: one fallback per job.
-    h.batch.set_state(typed.agent.job_name, "SCHEDULED")
+    h.batch.set_state(typed.agent.job_name, "SCHEDULED", at=h.now)
     h.now += timedelta(seconds=1200)
     await h.runner.status(handle)
     assert len(h.batch.requests) == 2
+
+
+async def test_a_pre_upgrade_handle_with_instance_template_still_polls(
+    tmp_path: Path,
+) -> None:
+    """Exact schema-version-1 handle written before inline policies (PR 129)."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    live = await h.runner.submit(spec)
+    old = json.loads(live.external_ref or "{}")
+    for key in (
+        "boot_image",
+        "provisioning_model",
+        "placement_attempts",
+        "fallback_pending",
+    ):
+        old.pop(key, None)
+    old["instance_template"] = (
+        "projects/proj/global/instanceTemplates/ge-batch-runner-x"
+    )
+    stale = live.model_copy(update={"external_ref": json.dumps(old)})
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    advanced = await h.runner.status(stale)
+    assert advanced.status is RunStatus.RUNNING
+    assert _typed(advanced).phase is BatchPhase.GRADER
+    # The grader phase boots the configured image when the old handle has none.
+    assert h.batch.requests[1].boot_image == h.settings.boot_image
 
 
 def test_an_older_worker_reads_a_handle_with_newer_fields() -> None:

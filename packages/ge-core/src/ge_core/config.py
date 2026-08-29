@@ -198,12 +198,8 @@ class MeterSettings(BaseModel):
 
 
 class GcpBatchSettings(BaseModel):
-    """Names of the Terraform-declared GCP Batch estate (`infra/gcpbatch`).
-
-    The runtime consumes names only; sizes and quotas live in Terraform. All
-    fields default to unset so a worker without the estate refuses `gcpbatch`
-    jobs at submit with the missing names spelled out, never at VM start.
-    """
+    """The GCP Batch estate by name (`infra/gcpbatch`) plus per-job VM defaults.
+    Unset estate names refuse `gcpbatch` at submit, never at VM start."""
 
     project: str | None = None
     region: str | None = None
