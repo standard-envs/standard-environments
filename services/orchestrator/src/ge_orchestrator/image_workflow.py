@@ -31,6 +31,7 @@ class ImageInventory:
     dataset_dir: str
     references: list[str] = field(default_factory=list)
     mapped: list[str] = field(default_factory=list)
+    mapped_to: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,11 @@ class DatasetImagesWorkflow:
         published: list[ImagePublished] = []
         for reference in inventory.references:
             if reference in inventory.mapped and not request.force:
-                published.append(ImagePublished(reference, "mapped", ""))
+                published.append(
+                    ImagePublished(
+                        reference, "mapped", inventory.mapped_to.get(reference, "")
+                    )
+                )
                 continue
             # Sequential on purpose: one build host, one docker build at a time.
             outcome: ImagePublished = await workflow.execute_activity(

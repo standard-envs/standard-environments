@@ -148,8 +148,10 @@ class ImageOutcome:
 
 
 def registry_ref_for(registry: str, reference: str) -> str:
-    repository, tag, _ = parse_reference(reference)
-    return f"{registry}/{repository.rsplit('/', 1)[-1]}:{tag or 'latest'}"
+    """Keeps the full repository path, so `a/x-env` and `b/x-env` never collide."""
+    repository, tag, host = parse_reference(reference)
+    path = repository.removeprefix(f"{host}/") if host else repository
+    return f"{registry}/{path}:{tag or 'latest'}"
 
 
 def build_flag_for(reference: str) -> str:
@@ -254,14 +256,15 @@ class DatasetImagePublisher:
         reference: str,
         dataset_dir: str,
         *,
-        mapped: set[str] | None = None,
+        mapped: dict[str, str] | None = None,
         force: bool = False,
     ) -> ImagePlan:
-        """`force` skips the mapped and registry short cuts: the host's bytes win."""
+        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone."""
         registry_ref = registry_ref_for(self._registry, reference)
         if not force:
-            if reference in (mapped or set()):
-                return ImagePlan(reference, "mapped", registry_ref)
+            current = (mapped or {}).get(reference)
+            if current and await self.registry_digest(current) is not None:
+                return ImagePlan(reference, "mapped", current)
             digest = await self.registry_digest(registry_ref)
             if digest is not None:
                 return ImagePlan(reference, "record", registry_ref, digest=digest)
@@ -392,9 +395,13 @@ async def dataset_image_references(
     if portfolio.ok:
         try:
             images = tomllib.loads(portfolio.stdout).get("images") or []
-        except tomllib.TOMLDecodeError:
-            images = []
-        refs.extend(i for i in images if isinstance(i, str))
+        except tomllib.TOMLDecodeError as exc:
+            raise ImagePublishError(
+                "portfolio_invalid", f"{portfolio_path}: {exc}"
+            ) from exc
+        if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
+            raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
+        refs.extend(images)
     digests = list(
         await session.scalars(
             sa.select(Task.archive_digest)
@@ -419,6 +426,13 @@ async def unmapped_references(
     return unmapped
 
 
+async def current_mapping(
+    session: AsyncSession, references: list[str]
+) -> dict[str, str]:
+    mapping, _ = await registry_image_map(session, references)
+    return mapping
+
+
 ImagePublishStarter = Callable[[str], Awaitable[str | None]]
 
 __all__ = [
@@ -438,6 +452,7 @@ __all__ = [
     "batch_registry",
     "build_flag_for",
     "contained_dataset_dir",
+    "current_mapping",
     "dataset_dir_for",
     "dataset_image_references",
     "record_registry_image",

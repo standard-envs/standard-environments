@@ -32,6 +32,7 @@ class FakeImageActivities:
             dataset_dir="ds-dir",
             references=["ds-env:1", "ds-grader:1"],
             mapped=["ds-env:1"],
+            mapped_to={"ds-env:1": "r/ds-env@sha256:" + "e" * 64},
         )
 
     @activity.defn(name="dataset_image_publish")
@@ -72,9 +73,9 @@ async def test_only_unmapped_images_are_published() -> None:
     result = await _run(activities, DatasetImagesInput(dataset="ds"))
     assert [r.reference for r in activities.published] == ["ds-grader:1"]
     assert activities.published[0].dataset_dir == "ds-dir"
-    assert [(p.reference, p.action) for p in result.published] == [
-        ("ds-env:1", "mapped"),
-        ("ds-grader:1", "build"),
+    assert [(p.reference, p.action, p.mapped) for p in result.published] == [
+        ("ds-env:1", "mapped", "r/ds-env@sha256:" + "e" * 64),
+        ("ds-grader:1", "build", "r/ds-grader:1"),
     ]
 
 

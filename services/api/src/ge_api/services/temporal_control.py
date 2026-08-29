@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from uuid import UUID
 
 from temporalio.client import Client
@@ -46,13 +45,19 @@ class TemporalDatasetWorkflowClient:
         """One publish workflow per dataset; a running one is reused, never doubled."""
         workflow_id = f"dataset-images-{dataset}"
         client = await asyncio.wait_for(self._client(), timeout=10)
-        with contextlib.suppress(WorkflowAlreadyStartedError):
+        try:
             await client.start_workflow(
                 "DatasetImagesWorkflow",
                 {"dataset": dataset, "force": force},
                 id=workflow_id,
                 task_queue=self._settings.dataset_task_queue,
             )
+        except WorkflowAlreadyStartedError:
+            if force:
+                raise RuntimeError(
+                    f"{workflow_id} is already running without --force; "
+                    "wait for it or cancel it first"
+                ) from None
         return workflow_id
 
     async def cancel(self, *, workflow_id: str) -> None:

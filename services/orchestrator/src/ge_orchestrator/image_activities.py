@@ -18,9 +18,9 @@ from ge_api.services.dataset_images import (
     Shell,
     SshShell,
     batch_registry,
+    current_mapping,
     dataset_dir_for,
     dataset_image_references,
-    unmapped_references,
 )
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
@@ -89,7 +89,7 @@ class ImageActivities:
                     bundle_root=self._core.bundle_root,
                     heartbeat=activity.heartbeat,
                 )
-                unmapped = await unmapped_references(session, references)
+                mapping = await current_mapping(session, references)
         except ImagePublishError as exc:
             raise _application_error(exc) from exc
         if not references:
@@ -101,7 +101,8 @@ class ImageActivities:
         return ImageInventory(
             dataset_dir=dataset_dir,
             references=references,
-            mapped=[r for r in references if r not in unmapped],
+            mapped=[r for r in references if r in mapping],
+            mapped_to=mapping,
         )
 
     @activity.defn(name="dataset_image_publish")
@@ -112,11 +113,7 @@ class ImageActivities:
             await self._acquire_build_slot(request.reference)
             held = True
             async with session_scope(self._settings) as session:
-                mapped: set[str] = set()
-                if not request.force:
-                    still = await unmapped_references(session, [request.reference])
-                    if request.reference not in still:
-                        mapped = {request.reference}
+                mapped = await current_mapping(session, [request.reference])
                 plan = await publisher.plan(
                     request.reference,
                     request.dataset_dir,

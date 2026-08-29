@@ -65,7 +65,7 @@ def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
         == f"{REGISTRY}/ace-food-env:0.1.0"
     )
     assert (
-        registry_ref_for(REGISTRY, "ghcr.io/x/y-grader:2") == f"{REGISTRY}/y-grader:2"
+        registry_ref_for(REGISTRY, "ghcr.io/x/y-grader:2") == f"{REGISTRY}/x/y-grader:2"
     )
     assert build_flag_for("ace-food-env:0.1.0") == "--agent"
     assert build_flag_for("ace-food-grader:0.1.0") == "--grader"
@@ -81,11 +81,25 @@ def test_batch_registry_derives_from_the_runner_image() -> None:
         batch_registry(api, Settings(gcpbatch={"runner_image": None}))
 
 
-async def test_mapped_image_touches_nothing() -> None:
-    build, registry = FakeShell(), FakeShell()
-    plan = await publisher(build, registry).plan("ds-env:1", "ds", mapped={"ds-env:1"})
-    assert plan.action == "mapped"
-    assert build.commands == [] and registry.commands == []
+async def test_mapped_image_is_verified_in_the_registry_and_left_alone() -> None:
+    build = FakeShell()
+    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+    current = {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
+    plan = await publisher(build, registry).plan("ds-env:1", "ds", mapped=current)
+    assert plan.action == "mapped" and plan.registry_ref == current["ds-env:1"]
+    assert build.commands == []
+    assert registry.commands == [
+        f"docker buildx imagetools inspect {REGISTRY}/ds-env@{DIGEST} "
+        "--format '{{.Manifest.Digest}}'"
+    ]
+
+
+async def test_a_mapping_the_registry_lost_is_redone() -> None:
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
+    registry = FakeShell(("imagetools inspect", MISSING))
+    current = {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
+    plan = await publisher(build, registry).plan("ds-env:1", "ds", mapped=current)
+    assert plan.action == "push"
 
 
 async def test_tag_already_in_registry_is_recorded_without_touching_the_host() -> None:
@@ -349,7 +363,7 @@ async def test_force_pushes_even_when_mapped_and_already_in_the_registry() -> No
     build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
     plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", mapped={"ds-env:1"}, force=True
+        "ds-env:1", "ds", mapped={"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}, force=True
     )
     assert plan.action == "push"
     assert registry.commands == []
@@ -426,3 +440,43 @@ async def test_two_active_definitions_for_one_org_are_refused(session) -> None:
     with pytest.raises(ImagePublishError, match="catalog_dataset_ambiguous"):
         await di.dataset_dir_for(session, "amb")
     assert await di.dataset_dir_for(session, "unknown-org") == "unknown-org"
+
+
+# --- Devin pass 2 on #133 -----------------------------------------------------
+
+
+async def test_a_malformed_portfolio_is_a_named_refusal(session, tmp_path) -> None:
+    class NoStorage:
+        pass
+
+    shell = FakeShell(
+        ("cat /catalog/ds/portfolio.toml", ShellResult(0, "images = [", ""))
+    )
+    with pytest.raises(ImagePublishError, match="portfolio_invalid"):
+        await di.dataset_image_references(
+            session,
+            NoStorage(),  # type: ignore[arg-type]
+            dataset="ds",
+            dataset_dir="ds",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=shell,
+            bundle_root=tmp_path,
+        )
+
+
+async def test_force_against_a_running_plain_workflow_is_refused_not_dropped() -> None:
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+    from ge_core.config import TemporalSettings
+
+    class Busy:
+        async def start_workflow(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            raise WorkflowAlreadyStartedError(
+                "dataset-images-ds", "run", "DatasetImagesWorkflow"
+            )
+
+    client = TemporalDatasetWorkflowClient(TemporalSettings(), client=Busy())  # type: ignore[arg-type]
+    assert await client.start_images("ds") == "dataset-images-ds"
+    with pytest.raises(RuntimeError, match="already running without --force"):
+        await client.start_images("ds", force=True)

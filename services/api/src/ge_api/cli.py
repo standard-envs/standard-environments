@@ -93,9 +93,9 @@ from ge_api.services.dataset_images import (
     Shell,
     SshShell,
     batch_registry,
+    current_mapping,
     dataset_dir_for,
     dataset_image_references,
-    unmapped_references,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -1354,13 +1354,10 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                     build_shell=shell,
                     bundle_root=core.bundle_root,
                 )
-                unmapped = set(await unmapped_references(session, references))
+                mapping = await current_mapping(session, references)
                 for reference in references:
                     plan = await publisher.plan(
-                        reference,
-                        dataset_dir,
-                        mapped={reference} - unmapped,
-                        force=args.force,
+                        reference, dataset_dir, mapped=mapping, force=args.force
                     )
                     print(f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}")
             except ImagePublishError as exc:
