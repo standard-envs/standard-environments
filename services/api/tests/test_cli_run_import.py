@@ -24,12 +24,14 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
 )
+from ge_api.services import cli_run_import
 from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
     CliTrialArtifact,
     DatasetRunInventory,
 )
 from ge_api.services.cli_run_import import (
+    CliRunArtifactError,
     CliRunImportConflict,
     apply_cli_run_import,
     plan_cli_run_import,
@@ -44,6 +46,68 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+
+async def test_preserve_artifacts_translates_expected_io_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = object()
+    trial = object()
+
+    class Session:
+        async def get(self, model, identity):
+            return job if model is JobSubmission else trial
+
+        async def flush(self) -> None:
+            pytest.fail("failed artifact preservation flushed the session")
+
+    async def store(*args: object, **kwargs: object) -> None:
+        raise OSError("source trial became unreadable")
+
+    monkeypatch.setattr(cli_run_import, "store_cli_trial_artifacts", store)
+
+    with pytest.raises(
+        CliRunArtifactError,
+        match="artifact preservation failed.*source trial became unreadable",
+    ):
+        await cli_run_import._preserve_artifacts(
+            Session(),  # type: ignore[arg-type]
+            job_id=uuid4(),
+            trial_id=uuid4(),
+            trial_name="task-a__trial",
+            source_job_dir=tmp_path / "job",
+            source_trial_dir=tmp_path / "job/task-a__trial",
+            storage=object(),  # type: ignore[arg-type]
+            artifact_cache_root=tmp_path / "cache",
+        )
+
+
+async def test_preserve_artifacts_does_not_translate_programmer_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = object()
+    trial = object()
+
+    class Session:
+        async def get(self, model, identity):
+            return job if model is JobSubmission else trial
+
+    async def store(*args: object, **kwargs: object) -> None:
+        raise AssertionError("unexpected implementation defect")
+
+    monkeypatch.setattr(cli_run_import, "store_cli_trial_artifacts", store)
+
+    with pytest.raises(AssertionError, match="unexpected implementation defect"):
+        await cli_run_import._preserve_artifacts(
+            Session(),  # type: ignore[arg-type]
+            job_id=uuid4(),
+            trial_id=uuid4(),
+            trial_name="task-a__trial",
+            source_job_dir=tmp_path / "job",
+            source_trial_dir=tmp_path / "job/task-a__trial",
+            storage=object(),  # type: ignore[arg-type]
+            artifact_cache_root=tmp_path / "cache",
+        )
 
 
 def _digest(seed: str) -> str:
@@ -175,9 +239,7 @@ def _inventory(root: Path) -> DatasetRunInventory:
         analysis_job_dir = root / "analysis" / marker
         analysis_trial_dir = analysis_job_dir / analysis_trial_name
         (analysis_trial_dir / "agent").mkdir(parents=True)
-        (analysis_trial_dir / "agent/trajectory.json").write_text(
-            '{"steps": []}\n'
-        )
+        (analysis_trial_dir / "agent/trajectory.json").write_text('{"steps": []}\n')
         analysis_payload: dict[str, object] = {
             "id": str(analysis_trial_id),
             "trial_name": analysis_trial_name,
@@ -406,6 +468,48 @@ async def test_plan_is_read_only_and_replay_is_idempotent(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
     )
+
+
+async def test_plan_forwards_the_pinned_publication_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publication_dataset_id = uuid4()
+    inventory = replace(
+        _inventory(tmp_path), publication_dataset_id=publication_dataset_id
+    )
+    selected: list[UUID | None] = []
+
+    async def resolve(session, artifact, *, publication_dataset_id=None):
+        selected.append(publication_dataset_id)
+        return cli_run_import.CanonicalTarget(
+            publication=type(
+                "Publication", (), {"dataset_id": publication_dataset_id}
+            )(),
+            membership=type("Membership", (), {"source_task_id": None})(),
+            task=type(
+                "CanonicalTask",
+                (),
+                {"task_id": uuid4(), "digest": artifact.executed_task_digest},
+            )(),
+        )
+
+    class Session:
+        async def scalar(self, statement):
+            return None
+
+        async def get(self, model, identity):
+            return None
+
+    monkeypatch.setattr(cli_run_import, "resolve_canonical_target", resolve)
+
+    planned, already_present = await cli_run_import._plan(  # type: ignore[attr-defined]
+        Session(),
+        inventory,  # type: ignore[arg-type]
+    )
+
+    assert len(planned) == 3
+    assert already_present == 0
+    assert selected == [publication_dataset_id] * 3
 
 
 async def test_changed_bytes_under_same_source_identity_are_a_conflict(

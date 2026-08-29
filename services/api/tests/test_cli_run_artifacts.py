@@ -9,7 +9,10 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from ge_api.services.cli_run_artifacts import inventory_cli_runs
+from ge_api.services.cli_run_artifacts import (
+    DatasetPublicationTarget,
+    inventory_cli_runs,
+)
 
 
 def _catalog(root: Path, *, readiness: str = "runnable") -> Path:
@@ -224,6 +227,27 @@ def test_dataset_root_slug_can_select_catalog_dataset(tmp_path: Path) -> None:
 
     assert [dataset.catalog_dataset_id for dataset in inventory.datasets] == [
         "example/benchmark"
+    ]
+    assert inventory.issues == ()
+
+
+def test_inventory_preserves_each_exact_publication_target(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    first = uuid4()
+    second = uuid4()
+
+    inventory = inventory_cli_runs(
+        catalog_root,
+        jobs_root,
+        publication_targets=(
+            DatasetPublicationTarget("example/benchmark", first),
+            DatasetPublicationTarget("example/benchmark", second),
+        ),
+    )
+
+    assert [dataset.publication_dataset_id for dataset in inventory.datasets] == [
+        first,
+        second,
     ]
     assert inventory.issues == ()
 

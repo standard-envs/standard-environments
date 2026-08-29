@@ -215,9 +215,8 @@ async def resolve_trial_artifacts(
     # ``--output-dir <job_dir>/jobs/<job_id>`` (ge_core.adapters.local_runner).
     try:
         output_dir = Path(job.output_dir).resolve()
-        # Historical CLI runs are projected as one-trial immutable snapshots.
-        # Their canonicalized Harbor log lives at the snapshot root; ordinary
-        # local-runner outputs retain the older `<job>/jobs/<id>` shape.
+        # Historical CLI snapshots store the Harbor log at the output root;
+        # ordinary runner outputs retain the `<job>/jobs/<id>` shape.
         job_dir = (
             output_dir
             if (output_dir / "harbor.log").is_file()

@@ -1,17 +1,4 @@
-"""Content-address and materialise complete historical trial snapshots.
-
-Accepted CLI runs predate the platform job queue, so their Harbor trees live
-under the dataset workspace rather than under the API runner's private output
-root.  Serving those paths directly would be both fragile and unsafe: retained
-jobs are commonly group-writable, while the trace reader intentionally accepts
-only immutable-looking regular files owned by the API user.
-
-One projected job contains one trial.  We therefore snapshot the complete
-trial directory plus its job log into a canonical one-trial output tree, upload
-that tree to object storage, and materialise the content-addressed snapshot in
-the API cache.  The database can retain both the durable digest and the local
-cache path, matching an ordinary run's artifact-serving contract.
-"""
+"""Content-address and materialise complete historical trial snapshots."""
 
 from __future__ import annotations
 
@@ -87,12 +74,7 @@ def _json_object(path: Path) -> dict[str, object] | None:
 
 
 def _reconstruct_missing_reward_details(trial_dir: Path) -> None:
-    """Write an explicitly aggregate-only sidecar from retained Harbor truth.
-
-    Older Harbor and analyzer jobs often wrote only the terminal reward map.
-    That cannot recover clause-level judge prose, so the generated document
-    says exactly that while preserving each recorded dimension and value.
-    """
+    """Write an aggregate-only sidecar when clause-level details are absent."""
     verifier_dir = trial_dir / "verifier"
     details_path = verifier_dir / "reward-details.json"
     if details_path.is_file():

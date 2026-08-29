@@ -290,7 +290,9 @@ def _dataset_values(dataset: dict[str, object] | None) -> Mapping[str, Any]:
     table = _mapping(dataset.get("dataset"))
     metadata = _mapping(dataset.get("metadata"))
     return {
-        kind: _first_string(dataset.get(kind), table.get(kind), metadata.get(kind))
+        kind: _first_taxonomy_label(
+            dataset.get(kind), table.get(kind), metadata.get(kind)
+        )
         for kind in _KINDS
     }
 
@@ -310,8 +312,8 @@ def _marked_tags(
         if match is None:
             continue
         kind = cast(TaxonomyKind, match.group(1).casefold())
-        raw_value = match.group(2).strip()
-        if raw_value:
+        raw_value = _taxonomy_label(match.group(2))
+        if raw_value is not None:
             found.setdefault(kind, raw_value)
     return found
 
@@ -325,8 +327,8 @@ def _readme_taxonomy(
             heading = _README_HEADING.fullmatch(line)
             if heading is not None:
                 kind = cast(TaxonomyKind, heading.group(1).casefold())
-                raw_value = heading.group(2).strip()
-                if raw_value:
+                raw_value = _taxonomy_label(heading.group(2))
+                if raw_value is not None:
                     found.setdefault(
                         kind,
                         TaxonomyCandidate(raw_value, f"readme.heading.{kind}:{path}"),
@@ -336,9 +338,12 @@ def _readme_taxonomy(
             if len(cells) != 2 or cells[0].casefold() not in _KINDS or not cells[1]:
                 continue
             kind = cast(TaxonomyKind, cells[0].casefold())
+            raw_value = _taxonomy_label(cells[1])
+            if raw_value is None:
+                continue
             found.setdefault(
                 kind,
-                TaxonomyCandidate(cells[1], f"readme.table.{kind}:{path}"),
+                TaxonomyCandidate(raw_value, f"readme.table.{kind}:{path}"),
             )
     return found
 
@@ -370,6 +375,14 @@ def _first_string(*values: object) -> str | None:
     for value in values:
         if isinstance(value, str) and value.strip():
             return value.strip()
+    return None
+
+
+def _first_taxonomy_label(*values: object) -> str | None:
+    for value in values:
+        label = _taxonomy_label(value)
+        if label is not None:
+            return label
     return None
 
 

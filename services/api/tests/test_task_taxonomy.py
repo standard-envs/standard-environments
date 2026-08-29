@@ -94,6 +94,17 @@ def test_task_metadata_precedes_dataset_taxonomy() -> None:
     )
 
 
+def test_invalid_first_dataset_alias_does_not_hide_valid_alias() -> None:
+    extracted = extract_taxonomy(
+        task={},
+        dataset={"domain": "x" * 101, "dataset": {"domain": "Sports"}},
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain == TaxonomyCandidate("Sports", "dataset.domain")
+
+
 def test_marked_tags_are_evidence_for_their_own_namespace() -> None:
     extracted = extract_taxonomy(
         task={
@@ -107,6 +118,17 @@ def test_marked_tags_are_evidence_for_their_own_namespace() -> None:
 
     assert extracted.domain == TaxonomyCandidate("Sports", "task.tags.domain")
     assert extracted.category == TaxonomyCandidate("research", "task.tags.category")
+
+
+def test_invalid_first_marked_tag_does_not_hide_valid_tag() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"tags": [f"domain:{'x' * 101}", "domain:Sports"]}},
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain == TaxonomyCandidate("Sports", "task.tags.domain")
 
 
 def test_readme_headings_and_tables_are_explicit_evidence() -> None:
@@ -137,6 +159,19 @@ def test_readme_headings_and_tables_are_explicit_evidence() -> None:
     )
     assert table.category == TaxonomyCandidate(
         "Diagnosis", "readme.table.category:README.md"
+    )
+
+
+def test_invalid_first_readme_label_does_not_hide_valid_label() -> None:
+    extracted = extract_taxonomy(
+        task={},
+        dataset=None,
+        readmes={"README.md": f"# Domain: {'x' * 101}\n# Domain: Sports\n"},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain == TaxonomyCandidate(
+        "Sports", "readme.heading.domain:README.md"
     )
 
 

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tarfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
+from google.api_core.exceptions import GoogleAPIError
+from google.auth.exceptions import GoogleAuthError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -50,6 +53,10 @@ class CliRunImportConflict(RuntimeError):
     """The selected evidence cannot be projected without changing identity."""
 
 
+class CliRunArtifactError(RuntimeError):
+    """One dataset's retained artifacts could not be preserved durably."""
+
+
 @dataclass(frozen=True, slots=True)
 class CanonicalTarget:
     publication: CanonicalDatasetPublication
@@ -88,17 +95,24 @@ def projected_job_id(kind: str, source_job_id: UUID, source_trial_id: UUID) -> U
 
 
 async def resolve_canonical_target(
-    session: AsyncSession, artifact: CliTrialArtifact
+    session: AsyncSession,
+    artifact: CliTrialArtifact,
+    *,
+    publication_dataset_id: UUID | None = None,
 ) -> CanonicalTarget:
-    publication = await session.scalar(
-        sa.select(CanonicalDatasetPublication)
-        .where(CanonicalDatasetPublication.name == artifact.catalog_dataset_id)
-        .order_by(
+    statement = sa.select(CanonicalDatasetPublication).where(
+        CanonicalDatasetPublication.name == artifact.catalog_dataset_id
+    )
+    if publication_dataset_id is None:
+        statement = statement.order_by(
             CanonicalDatasetPublication.created_at.desc(),
             CanonicalDatasetPublication.dataset_id.desc(),
+        ).limit(1)
+    else:
+        statement = statement.where(
+            CanonicalDatasetPublication.dataset_id == publication_dataset_id
         )
-        .limit(1)
-    )
+    publication = await session.scalar(statement)
     if publication is None:
         raise CliRunImportConflict("canonical publication is missing")
     rows = list(
@@ -309,7 +323,11 @@ async def _plan(
         raise CliRunImportConflict("run and analyzer source identities overlap")
 
     targets = [
-        await resolve_canonical_target(session, artifact)
+        await resolve_canonical_target(
+            session,
+            artifact,
+            publication_dataset_id=inventory.publication_dataset_id,
+        )
         for artifact in inventory.trials
     ]
     planned: list[_PlannedTrial] = []
@@ -681,15 +699,29 @@ async def _preserve_artifacts(
     trial = await session.get(Trial, trial_id)
     if job is None or trial is None:
         raise CliRunImportConflict("projected artifact owner is incomplete")
-    stored = await store_cli_trial_artifacts(
-        storage,
-        artifact_cache_root,
-        projected_job_id=job_id,
-        trial_name=trial_name,
-        source_job_dir=source_job_dir,
-        source_trial_dir=source_trial_dir,
-    )
-    changed = attach_stored_cli_artifacts(job, trial, stored)
+    try:
+        stored = await store_cli_trial_artifacts(
+            storage,
+            artifact_cache_root,
+            projected_job_id=job_id,
+            trial_name=trial_name,
+            source_job_dir=source_job_dir,
+            source_trial_dir=source_trial_dir,
+        )
+        changed = attach_stored_cli_artifacts(job, trial, stored)
+    except CliRunImportConflict:
+        raise
+    except (
+        GoogleAPIError,
+        GoogleAuthError,
+        EOFError,
+        OSError,
+        tarfile.TarError,
+        ValueError,
+    ) as exc:
+        raise CliRunArtifactError(
+            f"artifact preservation failed for trial {trial_id}: {exc}"
+        ) from exc
     await session.flush()
     return changed
 
@@ -760,6 +792,7 @@ __all__ = [
     "CLI_IMPORT_NAMESPACE",
     "IMPORTER_VERSION",
     "CanonicalTarget",
+    "CliRunArtifactError",
     "CliRunImportConflict",
     "CliRunImportIssue",
     "CliRunImportReport",

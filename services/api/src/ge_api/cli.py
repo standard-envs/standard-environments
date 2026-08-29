@@ -60,11 +60,13 @@ from ge_api.schemas import SandboxSelection
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
     CliRunInventory,
+    DatasetPublicationTarget,
     DatasetRunInventory,
     InventoryIssue,
     inventory_cli_runs,
 )
 from ge_api.services.cli_run_import import (
+    CliRunArtifactError,
     CliRunImportConflict,
     CliRunImportIssue,
     CliRunImportReport,
@@ -1585,7 +1587,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
         return 2
 
-    follow_up_candidates: tuple[str, ...] = ()
+    follow_up_candidates: tuple[DatasetPublicationTarget, ...] = ()
     try:
         run_ids = _parse_run_ids(args.run_id)
         if args.follow_up:
@@ -1599,10 +1601,9 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
             inventory = inventory_cli_runs(
                 args.catalog_root,
                 args.jobs_root,
-                dataset_ids=(
-                    follow_up_candidates if args.follow_up else tuple(args.dataset)
-                ),
+                dataset_ids=tuple(args.dataset),
                 run_ids=run_ids,
+                publication_targets=follow_up_candidates,
             )
     except (CatalogCheckoutRefused, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1678,15 +1679,23 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                         ),
                         conflict_issue,
                     )
+                except CliRunArtifactError as exc:
+                    artifact_issue = CliRunImportIssue("artifact_error", str(exc))
+                    return (
+                        _failed_cli_run_report(
+                            dataset, (artifact_issue,), dry_run=False
+                        ),
+                        artifact_issue,
+                    )
 
         semaphore = asyncio.Semaphore(args.concurrency)
         applied = await asyncio.gather(
             *(apply_one(dataset, semaphore) for dataset in inventory.datasets)
         )
-        for report, applied_conflict in applied:
-            if applied_conflict is not None:
+        for report, applied_issue in applied:
+            if applied_issue is not None:
                 issues_by_dataset.setdefault(report.catalog_dataset_id, []).append(
-                    applied_conflict
+                    applied_issue
                 )
             reports.append(report)
 
@@ -1696,7 +1705,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         "catalog_root": str(args.catalog_root.resolve()),
         "jobs_root": str(args.jobs_root.resolve()),
         "follow_up": args.follow_up,
-        "follow_up_candidates": list(follow_up_candidates),
+        "follow_up_candidates": [
+            {
+                "catalog_dataset_id": candidate.catalog_dataset_id,
+                "publication_dataset_id": str(candidate.publication_dataset_id),
+            }
+            for candidate in follow_up_candidates
+        ],
         "datasets": [asdict(report) for report in reports],
         "inventory_issues": [asdict(issue) for issue in inventory.issues],
     }

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CliJobImport, DatasetPipelineDefinition, DatasetPipelineRun
+from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
@@ -147,15 +148,20 @@ async def list_runs(
     return list(rows), int(total or 0)
 
 
-async def list_cli_run_followup_candidates(session: AsyncSession) -> tuple[str, ...]:
+async def list_cli_run_followup_candidates(
+    session: AsyncSession,
+) -> tuple[DatasetPublicationTarget, ...]:
     """Return replay-verified publications with no retained CLI projection yet."""
     already_imported = sa.exists(
         sa.select(CliJobImport.job_id).where(
             CliJobImport.dataset_id == DatasetPipelineRun.publication_dataset_id
         )
     )
-    rows = await session.scalars(
-        sa.select(DatasetPipelineDefinition.catalog_dataset_id)
+    rows = await session.execute(
+        sa.select(
+            DatasetPipelineDefinition.catalog_dataset_id,
+            DatasetPipelineRun.publication_dataset_id,
+        )
         .join(
             DatasetPipelineRun,
             DatasetPipelineRun.definition_id == DatasetPipelineDefinition.definition_id,
@@ -169,9 +175,15 @@ async def list_cli_run_followup_candidates(session: AsyncSession) -> tuple[str, 
             ~already_imported,
         )
         .distinct()
-        .order_by(DatasetPipelineDefinition.catalog_dataset_id)
+        .order_by(
+            DatasetPipelineDefinition.catalog_dataset_id,
+            DatasetPipelineRun.publication_dataset_id,
+        )
     )
-    return tuple(rows.all())
+    return tuple(
+        DatasetPublicationTarget(name, cast(UUID, dataset_id))
+        for name, dataset_id in rows
+    )
 
 
 async def start_run(
