@@ -271,6 +271,19 @@ describe("RunsSurface table", () => {
     expect(screen.getByText("worker disconnected")).toBeInTheDocument();
   });
 
+  it("does not add a diagnostic row for an empty error string", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([run({ lastError: "" })]),
+    );
+
+    renderRuns();
+
+    const taskLink = await screen.findByRole("link", {
+      name: "apex-agents/world131-ib-05",
+    });
+    expect(taskLink.closest("tbody")?.querySelectorAll("tr")).toHaveLength(1);
+  });
+
   it("does not offer cancellation for terminal or other users' runs", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

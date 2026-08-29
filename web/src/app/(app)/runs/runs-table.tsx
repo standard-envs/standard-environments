@@ -341,7 +341,7 @@ function RunRow({
   const href = runHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
-  const hasRowError = cancelError !== null || run.lastError !== null;
+  const hasRowError = Boolean(cancelError || run.lastError);
 
   return (
     <>
