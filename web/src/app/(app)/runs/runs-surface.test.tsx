@@ -245,6 +245,32 @@ describe("RunsSurface table", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps the run diagnostic visible when cancellation fails", async () => {
+    vi.spyOn(jobsApi, "cancelRun").mockRejectedValue(
+      new Error("cancel endpoint unavailable"),
+    );
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "running",
+          lastError: "worker disconnected",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Cancel apex-agents/world131-ib-05",
+      }),
+    );
+
+    expect(await screen.findByText("cancel endpoint unavailable")).toBeInTheDocument();
+    expect(screen.getByText("worker disconnected")).toBeInTheDocument();
+  });
+
   it("does not offer cancellation for terminal or other users' runs", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

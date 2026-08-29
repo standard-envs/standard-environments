@@ -341,7 +341,7 @@ function RunRow({
   const href = runHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
-  const rowError = cancelError ?? run.lastError;
+  const hasRowError = cancelError !== null || run.lastError !== null;
 
   return (
     <>
@@ -349,7 +349,7 @@ function RunRow({
         className={cn(
           "border-b border-border-soft",
           href ? "cursor-pointer hover:bg-elev" : null,
-          rowError ? "border-b-0" : null,
+          hasRowError ? "border-b-0" : null,
         )}
         onClick={href ? () => onOpen(href) : undefined}
       >
@@ -429,16 +429,32 @@ function RunRow({
           )}
         </td>
       </tr>
-      {rowError ? (
+      {hasRowError ? (
         <tr className="border-b border-border-soft">
           <td colSpan={8} className="px-3.5 pb-2.5">
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-err bg-err-dim px-2 py-1.5 font-mono text-[11px] text-err">
-              {rowError}
-            </pre>
+            <div className="grid gap-1.5">
+              {run.lastError ? (
+                <RunError label="run error" message={run.lastError} />
+              ) : null}
+              {cancelError ? (
+                <RunError label="cancellation error" message={cancelError} />
+              ) : null}
+            </div>
           </td>
         </tr>
       ) : null}
     </>
+  );
+}
+
+function RunError({ label, message }: { label: string; message: string }) {
+  return (
+    <div>
+      <span className="section-label mb-1 block">{label}</span>
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-err bg-err-dim px-2 py-1.5 font-mono text-[11px] text-err">
+        {message}
+      </pre>
+    </div>
   );
 }
 
