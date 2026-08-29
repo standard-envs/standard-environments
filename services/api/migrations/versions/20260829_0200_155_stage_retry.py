@@ -49,17 +49,15 @@ def upgrade() -> None:
         ["trial_id"],
         ondelete="RESTRICT",
     )
-    op.create_unique_constraint(
-        "uq_job_submissions_retry_of_trial_id",
+    op.create_index(
+        "ix_job_submissions_retry_of_trial_id",
         "job_submissions",
         ["retry_of_trial_id"],
     )
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        "uq_job_submissions_retry_of_trial_id", "job_submissions", type_="unique"
-    )
+    op.drop_index("ix_job_submissions_retry_of_trial_id", table_name="job_submissions")
     op.drop_constraint(
         "fk_job_submissions_retry_of_trial_id",
         "job_submissions",

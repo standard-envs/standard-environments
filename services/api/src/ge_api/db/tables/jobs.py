@@ -237,7 +237,7 @@ class JobSubmission(Base):
             ondelete="RESTRICT",
             use_alter=True,
         ),
-        unique=True,
+        index=True,
     )
     source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(

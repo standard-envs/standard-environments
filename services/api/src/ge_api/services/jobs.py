@@ -404,12 +404,24 @@ async def retry_grading_job(
     if trial is None or trial.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
     replacement = await session.scalar(
-        sa.select(JobSubmission).where(
-            JobSubmission.retry_of_trial_id == source_trial_id
-        )
+        sa.select(JobSubmission)
+        .where(JobSubmission.retry_of_trial_id == source_trial_id)
+        .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+        .limit(1)
     )
-    if replacement is not None:
+    if replacement is not None and replacement.status in {
+        RunStatus.PENDING,
+        RunStatus.RUNNING,
+        RunStatus.SUCCEEDED,
+    }:
         return replacement
+    if replacement is not None and replacement.status not in {
+        RunStatus.FAILED,
+        RunStatus.CANCELLED,
+    }:
+        raise JobSubmissionRefused(
+            f"grading replacement has unsupported status {replacement.status}"
+        )
     if trial.harbor_payload.get("agent_result") is None:
         raise JobSubmissionRefused("retained trial has no successful agent result")
     reward_error = await session.scalar(

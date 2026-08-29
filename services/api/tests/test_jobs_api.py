@@ -1731,6 +1731,50 @@ async def test_grading_retry_uses_worker_recorded_digest_when_api_path_is_absent
     assert replacement.source_evidence_digest == trial.artifacts_digest
 
 
+async def test_failed_grading_replacement_can_be_retried_without_losing_history(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-failed"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    failed = await session.get(JobSubmission, first.json()["job_id"])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.failure_stage = "grader"
+    failed.failure_reason = "grader_transport"
+    failed.failure_retryable = True
+    failed.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    second = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] != first.json()["job_id"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 2
+    )
+    await session.refresh(failed)
+    assert failed.status is RunStatus.FAILED
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "pending"
+
+
 async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(
     client, api_app, session, users, task, tmp_path
 ) -> None:

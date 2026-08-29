@@ -353,9 +353,10 @@ async def get_trial(
     )
     if trial.submitted_by == principal.user_id:
         retry_job = await session.scalar(
-            sa.select(JobSubmission).where(
-                JobSubmission.retry_of_trial_id == trial.trial_id
-            )
+            sa.select(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .limit(1)
         )
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
