@@ -86,6 +86,7 @@ def extract_taxonomy(
     domain = _first_candidate(
         (metadata.get("domain"), "task.metadata.domain"),
         (profile.get("domain"), "task.ge.domain"),
+        (metadata.get("sector"), "task.metadata.sector:domain"),
         *(
             ()
             if is_agencybench
@@ -104,6 +105,7 @@ def extract_taxonomy(
     category_candidates: list[tuple[object, str]] = [
         (metadata.get("category"), "task.metadata.category"),
         (profile.get("category"), "task.ge.category"),
+        (metadata.get("occupation"), "task.metadata.occupation:category"),
         (metadata.get("upstream_category"), "task.metadata.upstream_category"),
     ]
     if is_agencybench:

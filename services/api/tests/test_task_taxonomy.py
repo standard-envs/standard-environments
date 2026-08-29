@@ -27,6 +27,29 @@ def test_domain_and_category_are_not_synonyms() -> None:
     assert extracted.category == TaxonomyCandidate("Research", "task.metadata.category")
 
 
+def test_explicit_sector_and_occupation_map_to_domain_and_category() -> None:
+    extracted = extract_taxonomy(
+        task={
+            "metadata": {
+                "sector": "Professional, Scientific, and Technical Services",
+                "occupation": "Accountants and Auditors",
+            }
+        },
+        dataset=None,
+        readmes={},
+        dataset_id="gdpval/gdpval",
+    )
+
+    assert extracted.domain == TaxonomyCandidate(
+        "Professional, Scientific, and Technical Services",
+        "task.metadata.sector:domain",
+    )
+    assert extracted.category == TaxonomyCandidate(
+        "Accountants and Auditors",
+        "task.metadata.occupation:category",
+    )
+
+
 def test_cosmetic_variants_share_one_key() -> None:
     assert normalize_taxonomy_key(" Private-Equity ") == "private equity"
     assert normalize_taxonomy_key("private_equity") == "private equity"

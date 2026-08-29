@@ -113,9 +113,19 @@ function prettyBenchmarkName(benchmark: DatasetSummary): string {
   ) {
     return "AgencyBench";
   }
-  const words = basename.split(/[-_]+/).filter(Boolean);
+  const displaySlug =
+    basename.toLowerCase() === "lite" && name.includes("/")
+      ? `${benchmark.org}-${basename}`
+      : basename;
+  const words = displaySlug.split(/[-_]+/).filter(Boolean);
   if (words.length === 0) return basename;
-  return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ");
+  return words
+    .map((word) =>
+      word.toLowerCase() === "aa"
+        ? "AA"
+        : word[0]!.toUpperCase() + word.slice(1),
+    )
+    .join(" ");
 }
 
 /**
