@@ -589,6 +589,50 @@ async def test_task_workspace_reports_pending_then_running_rung_lifecycle(
     ]
 
 
+@pytest.mark.parametrize(
+    ("environment", "region"),
+    [("docker", None), ("gcpbatch", "us-east1")],
+)
+async def test_task_workspace_reports_the_active_rung_execution_lane(
+    client,
+    session,
+    gated_task,
+    bundle_storage,
+    tmp_path,
+    environment,
+    region,
+) -> None:
+    """Active gate facts name their server-owned execution lane."""
+    service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
+    job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.25,
+        environment=environment,
+    )
+    job.sandbox_region = region
+    await session.flush()
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}/workspace",
+        headers=as_user(CONTRIBUTOR.user_id),
+    )
+
+    assert response.status_code == 200, response.text
+    nop = response.json()["validity_gate"]["rungs"][0]
+    assert nop == {
+        "rung": "nop",
+        "status": "pending",
+        "job_id": str(job.job_id),
+        "trial_id": None,
+        "environment": environment,
+        "region": region,
+    }
+
+
 async def test_task_workspace_does_not_mix_a_new_ladder_with_old_rungs(
     client, session, gated_task, claude_credential, bundle_storage, tmp_path
 ) -> None:

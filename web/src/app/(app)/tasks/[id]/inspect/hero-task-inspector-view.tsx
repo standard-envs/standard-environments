@@ -6,7 +6,6 @@ import {
   Archive,
   ArrowUpRight,
   Box,
-  CheckCircle2,
   ChevronDown,
   CircleDollarSign,
   Clock3,
@@ -30,14 +29,22 @@ import { useMemo, useState } from "react";
 
 import type { TaskInspectorViewProps } from "@/app/(app)/tasks/[id]/inspect/task-inspector";
 import { FileTree } from "@/components/file-tree";
+import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { UnavailablePanel } from "@/components/unavailable-panel";
+import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { readTaskToml } from "@/lib/task-toml";
 import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
 
 import styles from "./hero-task-inspector-view.module.css";
 
-export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: TaskInspectorViewProps) {
+export function HeroTaskInspectorView({
+  task,
+  devUserId,
+  manifest,
+  runs,
+  capabilities,
+}: TaskInspectorViewProps) {
   const router = useRouter();
   const taskToml = useMemo(() => readTaskToml(task.taskToml), [task.taskToml]);
   const fileCount = manifest.data?.filter((entry) => !entry.directory).length;
@@ -116,7 +123,7 @@ export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: Ta
         <Tabs.Panel id="overview" className={styles.panel}><Overview task={task} environment={taskToml.environment} mcpServers={taskToml.mcpServers} /></Tabs.Panel>
         <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace task={task} manifest={manifest} /></Tabs.Panel>
         <Tabs.Panel id="evaluation" className={styles.panel}><EvaluationWorkspace task={task} /></Tabs.Panel>
-        <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} /></Tabs.Panel>
+        <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} devUserId={devUserId} /></Tabs.Panel>
       </Tabs>
     </div>
   );
@@ -210,8 +217,8 @@ function EvaluationWorkspace({ task }: { task: TaskInspection }) {
     <div className={styles.workspace}>
       <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and weighted success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{task.criteria.aggregation.replaceAll("_", " ")}</Chip.Label></Chip></div>
       <div className={styles.evaluationGrid}>
-        <Card className={styles.gateCard} variant="secondary"><Card.Content><div className={styles.gateHero}><span className={gate?.passed ? styles.gateIconOk : gate ? styles.gateIconWarn : styles.gateIconIdle}>{gate?.passed ? <CheckCircle2 /> : gate ? <XCircle /> : <Gauge />}</span><div><small>VALIDITY GATE</small><h2>{gate?.outcome.replaceAll("_", " ") ?? "Awaiting first check"}</h2><p>{gate ? "The bundle has recorded verifier output." : "No verifier run is attached to this task version yet."}</p></div></div><div className={styles.gateMetrics}><Metric label="No-op reward" value={gate?.nopReward === null || gate?.nopReward === undefined ? "not run" : String(gate.nopReward)} /><Metric label="Oracle reward" value={gate?.oracleReward === null || gate?.oracleReward === undefined ? "not run" : String(gate.oracleReward)} /><Metric label="Schema" value={gate ? (gate.schemaValid ? "valid" : "invalid") : "—"} /><Metric label="Canary" value={gate ? (gate.canaryPresent ? "present" : "absent") : "—"} /></div></Card.Content></Card>
-        <Surface className={styles.qualityRail} variant="tertiary"><ShieldCheck size={18} /><div><small>QUALITY CHECK</small><strong>{gate ? (gate.qualityCheckPassed ? "Passed" : "Not passed") : "Not recorded"}</strong><span>{gate?.checkedAt ?? "No check timestamp"}</span></div></Surface>
+        <Card className={styles.gateCard} variant="secondary"><Card.Content><div className={styles.gateHero}><span className={styles.gateIconIdle}>{gate ? <ShieldCheck /> : <Gauge />}</span><div><small>VALIDITY EVIDENCE</small><h2>{gate ? "Recorded per check" : "Awaiting first check"}</h2><p>{gate ? "Each result belongs to this exact task revision." : "No verifier run is attached to this task version yet."}</p></div></div><div className={styles.gateFacts}>{gate?.checks.map((check) => <GateFact key={check.id} check={check} task={task} />)}</div></Card.Content></Card>
+        <QualityReport check={gate?.checks.find((check) => check.id === "check")} />
       </div>
       <section className={styles.criteriaSection}>
         <div className={styles.criteriaHeading}><div><small>WEIGHTED RUBRIC</small><h3>{task.criteria.criteria.length} success criteria</h3></div><span>Weight</span></div>
@@ -221,19 +228,156 @@ function EvaluationWorkspace({ task }: { task: TaskInspection }) {
   );
 }
 
+function GateFact({ check, task }: { check: GateCheck; task: TaskInspection }) {
+  const name = gateFactName(check);
+  const detail = gateFactDetail(check, task);
+  const status =
+    check.kind === "info"
+      ? task.gate?.canaryPresent
+        ? "Present"
+        : "Absent"
+      : statusLabel(check.status);
+  return (
+    <div
+      className={styles.gateFact}
+      data-kind={check.kind}
+      data-status={check.status}
+    >
+      <small>{name}</small>
+      <strong>{status}</strong>
+      {detail ? <span>{detail}</span> : null}
+      {check.executionLane ? (
+        <span className={styles.executionLane}>{check.executionLane}</span>
+      ) : null}
+      {check.status === "running" && check.jobId ? (
+        <Link
+          href={`/tasks/${task.id}`}
+          aria-label={`Open active ${name} job`}
+        >
+          Open job <ArrowUpRight size={12} />
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+function QualityReport({ check }: { check: GateCheck | undefined }) {
+  if (!check?.report || !check.trialId) {
+    return (
+      <Surface className={styles.qualityRail} variant="tertiary">
+        <ShieldCheck size={18} />
+        <div>
+          <small>HARBOR ANALYZE</small>
+          <strong>{check ? statusLabel(check.status) : "Not recorded"}</strong>
+          <span>No retained analysis report</span>
+        </div>
+      </Surface>
+    );
+  }
+  return (
+    <Surface className={styles.qualityReport} variant="tertiary">
+      <div className={styles.reportHead}>
+        <ShieldCheck size={18} />
+        <div>
+          <small>HARBOR ANALYZE</small>
+          <strong>{check.report.agent} · {check.report.model}</strong>
+        </div>
+      </div>
+      <div className={styles.reportCriteria}>
+        {check.report.criteria.map((criterion) => (
+          <div key={criterion.id}>
+            <span
+              className={criterionOutcomeClass(criterion.outcome)}
+              data-outcome={criterion.outcome}
+            >
+              {criterion.outcome.replaceAll("_", " ")}
+            </span>
+            <div>
+              <strong>{criterion.id.replaceAll("_", " ")}</strong>
+              {criterion.explanation ? <p>{criterion.explanation}</p> : null}
+            </div>
+          </div>
+        ))}
+      </div>
+      <Link href={`/trials/${check.trialId}`}>
+        Open retained analysis <ArrowUpRight size={14} />
+      </Link>
+    </Surface>
+  );
+}
+
+function gateFactName(check: GateCheck) {
+  if (check.id === "nop") return "NOP";
+  if (check.id === "check") return "Analyze";
+  return check.id[0].toUpperCase() + check.id.slice(1);
+}
+
+function gateFactDetail(check: GateCheck, task: TaskInspection) {
+  if (check.status === "void" && check.detail) return check.detail;
+  if (check.id === "nop") return rewardDetail(task.gate?.nopReward, 0);
+  if (check.id === "oracle") return rewardDetail(task.gate?.oracleReward, 1);
+  if (check.kind === "info") return check.detail ?? "Informational provenance";
+  return check.detail;
+}
+
+function criterionOutcomeClass(outcome: QualityCheckCriterion["outcome"]) {
+  if (outcome === "pass") return styles.criterionPass;
+  if (outcome === "fail") return styles.criterionFail;
+  return styles.criterionNotApplicable;
+}
+
+function rewardDetail(reward: number | null | undefined, target: number) {
+  return reward === null || reward === undefined
+    ? `Target ${target.toFixed(1)}`
+    : `Reward ${reward} · target ${target.toFixed(1)}`;
+}
+
+function statusLabel(status: GateCheck["status"]) {
+  if (status === "not_run") return "Not started";
+  if (status === "pass") return "Passed";
+  if (status === "fail") return "Failed";
+  return status[0].toUpperCase() + status.slice(1);
+}
+
 function Metric({ label, value }: { label: string; value: string }) { return <div className={styles.metric}><small>{label}</small><strong>{value}</strong></div>; }
 
-function RunsWorkspace({ runs }: Pick<TaskInspectorViewProps, "runs">) {
+function RunsWorkspace({
+  runs,
+  devUserId,
+}: Pick<TaskInspectorViewProps, "runs" | "devUserId">) {
   if (runs.error) return <div className={styles.workspace}><EmptyCopy icon={<XCircle />} title="Runs unavailable" body={runs.error.message} /></div>;
   if (!runs.data) return <div className={styles.workspace}><ExplorerLoading /></div>;
   const totalCost = runs.data.items.reduce((sum, run) => sum + (run.costUsd ?? 0), 0);
   const durations = runs.data.items.filter((run) => run.durationMs !== null).map((run) => run.durationMs as number);
   const meanDuration = durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
-  return <div className={styles.workspace}><div className={styles.workspaceHead}><SectionIntro number="04" eyebrow="Observed execution" title="Compare every visible run" description="Agent, model, outcome, latency, and cost aligned for rapid trace selection." /><div className={styles.fileStats}><Metric label="Visible runs" value={String(runs.data.items.length)} /><Metric label="Mean duration" value={meanDuration === null ? "—" : formatDuration(meanDuration)} /><Metric label="Recorded cost" value={formatUsd(totalCost)} /></div></div><Spread runs={runs.data.items} />{runs.data.items.length ? <RunsTable runs={runs.data} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div>;
+  return <div className={styles.workspace}><div className={styles.workspaceHead}><SectionIntro number="04" eyebrow="Observed execution" title="Compare every visible run" description="Agent, model, outcome, latency, and cost aligned for rapid trace selection." /><div className={styles.fileStats}><Metric label="Visible runs" value={String(runs.data.items.length)} /><Metric label="Mean duration" value={meanDuration === null ? "—" : formatDuration(meanDuration)} /><Metric label="Recorded cost" value={formatUsd(totalCost)} /></div></div><Spread runs={runs.data.items} />{runs.data.items.length ? <RunsTable runs={runs.data} devUserId={devUserId} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div>;
 }
 
-function RunsTable({ runs }: { runs: TaskRuns }) {
-  return <Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Trace state</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={rewardClass(run.reward)}>{run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{run.model ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><div className={styles.traceChips}>{run.exceptionType ? <Chip color="warning" size="sm"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}<Chip variant="tertiary" size="sm"><Chip.Label>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip.Label></Chip></div></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {run.costUsd === null ? "—" : formatUsd(run.costUsd)}</td><td><Link href={run.href} aria-label={`Open ${run.agent} run`}><ArrowUpRight size={16} /></Link></td></tr>)}</tbody></table></Card.Content></Card>;
+function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
+  return <Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Trace state</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={rewardClass(run.reward)}>{run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{run.model ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><div className={styles.traceChips}>{run.exceptionType ? <Chip color="warning" size="sm"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}<Chip variant="tertiary" size="sm"><Chip.Label>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip.Label></Chip></div></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {run.costUsd === null ? "—" : formatUsd(run.costUsd)}</td><td><RunActions run={run} devUserId={devUserId} /></td></tr>)}</tbody></table></Card.Content></Card>;
+}
+
+function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
+  return (
+    <div className={styles.runActions}>
+      {run.canAnalyze ? (
+        <TrialAnalysisControl
+          trialId={run.trialId}
+          devUserId={devUserId}
+          agent={run.agent}
+          model={run.model}
+          title={
+            run.model
+              ? `Requires a configured credential compatible with ${run.agent} and ${run.model}`
+              : undefined
+          }
+        />
+      ) : null}
+      <Link href={run.href} aria-label={`Open ${run.agent} run`}>
+        <ArrowUpRight size={16} />
+      </Link>
+    </div>
+  );
 }
 
 function Spread({ runs }: { runs: readonly TaskRun[] }) {

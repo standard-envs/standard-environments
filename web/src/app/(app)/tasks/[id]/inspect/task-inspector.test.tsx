@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ManifestEntry, TaskInspection, TaskRuns } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as trialStream from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
 
 import {
@@ -73,6 +75,35 @@ function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
       ],
     },
     gate: {
+      checks: [
+        { id: "schema", label: "schema valid", kind: "check", status: "pass" },
+        {
+          id: "canary",
+          label: "canary present",
+          kind: "info",
+          status: "pass",
+        },
+        { id: "nop", label: "nop 0.0", kind: "check", status: "pass" },
+        { id: "oracle", label: "oracle 1.0", kind: "check", status: "pass" },
+        {
+          id: "check",
+          label: "check · harbor analyze",
+          kind: "check",
+          status: "pass",
+          trialId: "44444444-4444-4444-8444-444444444444",
+          report: {
+            agent: "claude-code",
+            model: "claude-sonnet-4-6",
+            criteria: [
+              {
+                id: "taskgen_quality",
+                outcome: "pass",
+                explanation: "The task is self-contained.",
+              },
+            ],
+          },
+        },
+      ],
       outcome: "passing",
       passed: true,
       nopReward: 0,
@@ -149,6 +180,7 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
         startedAt: null,
         finishedAt: null,
         source: "corpus",
+        canAnalyze: false,
         href: "/bench/corpus-trial-1",
       },
       {
@@ -164,6 +196,7 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
         startedAt: null,
         finishedAt: null,
         source: "api",
+        canAnalyze: false,
         href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
       },
     ],
@@ -172,11 +205,16 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
 }
 
 beforeEach(() => {
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    value: () => [],
+  });
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
 });
 
@@ -256,6 +294,170 @@ describe("TaskInspector", () => {
 
     const domain = await screen.findByText("Domain");
     expect(domain.parentElement).toHaveTextContent("Domain—");
+  });
+
+  it("shows retained gate facts and analysis without a singular verdict", async () => {
+    const task = inspection();
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(task);
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    expect(screen.getByText("NOP").parentElement).toHaveTextContent(
+      "PassedReward 0 · target 0.0",
+    );
+    expect(screen.getByText("Oracle").parentElement).toHaveTextContent(
+      "PassedReward 1 · target 1.0",
+    );
+    expect(screen.queryByText("passing")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run (NOP|Oracle)/ })).toBeNull();
+    expect(screen.getByText("The task is self-contained.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open retained analysis" })).toHaveAttribute(
+      "href",
+      "/trials/44444444-4444-4444-8444-444444444444",
+    );
+  });
+
+  it("keeps void rung errors visible instead of replacing them with targets", async () => {
+    const task = inspection();
+    const gate = task.gate!;
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({
+        gate: {
+          ...gate,
+          nopReward: null,
+          checks: gate.checks.map((check) =>
+            check.id === "nop"
+              ? { ...check, status: "void", detail: "Verifier reward is missing." }
+              : check,
+          ),
+        },
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    expect(screen.getByText("NOP").parentElement).toHaveTextContent(
+      "VoidVerifier reward is missing.",
+    );
+    expect(screen.getByText("NOP").parentElement).not.toHaveTextContent("Target 0.0");
+  });
+
+  it("marks retained analysis outcomes with their failure semantics", async () => {
+    const task = inspection();
+    const gate = task.gate!;
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({
+        gate: {
+          ...gate,
+          checks: gate.checks.map((check) =>
+            check.id === "check" && check.report
+              ? {
+                  ...check,
+                  report: {
+                    ...check.report,
+                    criteria: [
+                      {
+                        id: "retained_complete",
+                        outcome: "pass",
+                        explanation: "The retained evidence is complete.",
+                      },
+                      {
+                        id: "taskgen_quality",
+                        outcome: "fail",
+                        explanation: "The retained evidence is incomplete.",
+                      },
+                    ],
+                  },
+                }
+              : check,
+          ),
+        },
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    const passing = screen.getByText("pass");
+    const failing = screen.getByText("fail");
+    expect(failing).toHaveAttribute("data-outcome", "fail");
+    expect(failing.className).not.toBe("");
+    expect(failing.className).not.toBe(passing.className);
+    expect(screen.getByText("The retained evidence is incomplete.")).toBeInTheDocument();
+  });
+
+  it("renders an absent import canary as provenance rather than a failed rung", async () => {
+    const task = inspection();
+    const gate = task.gate!;
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({
+        gate: {
+          ...gate,
+          canaryPresent: false,
+          checks: gate.checks.map((check) =>
+            check.id === "canary"
+              ? {
+                  ...check,
+                  label: "canary absent",
+                  status: "not_run",
+                  detail: "Imported bundles legitimately carry no platform canary.",
+                }
+              : check,
+          ),
+        },
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    const canary = screen.getByText("Canary").parentElement;
+    expect(canary).toHaveAttribute("data-kind", "info");
+    expect(canary).toHaveTextContent(
+      "AbsentImported bundles legitimately carry no platform canary.",
+    );
+    expect(canary).not.toHaveTextContent("Failed");
+  });
+
+  it("names and links the server-owned lane for an active gate rung", async () => {
+    const task = inspection();
+    const gate = task.gate!;
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({
+        gate: {
+          ...gate,
+          nopReward: null,
+          checks: gate.checks.map((check) =>
+            check.id === "nop"
+              ? {
+                  ...check,
+                  status: "running",
+                  jobId: "11111111-1111-4111-8111-111111111111",
+                  executionLane: "GCP Batch · us-east1",
+                }
+              : check,
+          ),
+        },
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+
+    expect(screen.getByText("NOP").parentElement).toHaveTextContent(
+      "RunningTarget 0.0GCP Batch · us-east1",
+    );
+    expect(screen.getByRole("link", { name: "Open active NOP job" })).toHaveAttribute(
+      "href",
+      `/tasks/${TASK_ID}`,
+    );
   });
 
   it("uses semantic pill colors for taxonomy and tools", async () => {
@@ -344,6 +546,125 @@ describe("TaskInspector", () => {
     expect(run).toHaveAccessibleDescription(
       "Read-only identity — launching a run needs an authoring identity",
     );
+  });
+
+  it("offers Harbor analysis for a completed owned API run", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            agent: "codex",
+            model: "gpt-5.4-mini",
+            reward: 1,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: 14_000,
+            costUsd: 0.14,
+            exceptionType: null,
+            startedAt: "2026-08-22T12:00:00Z",
+            finishedAt: "2026-08-22T12:00:14Z",
+            source: "api",
+            canAnalyze: true,
+            href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+
+    expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute(
+      "title",
+      "Requires a configured credential compatible with codex and gpt-5.4-mini",
+    );
+  });
+
+  it("does not offer Harbor analysis when no model was retained", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            agent: "codex",
+            model: null,
+            reward: 1,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: 14_000,
+            costUsd: null,
+            exceptionType: null,
+            startedAt: "2026-08-22T12:00:00Z",
+            finishedAt: "2026-08-22T12:00:14Z",
+            source: "api",
+            canAnalyze: true,
+            href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+
+    expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Analyze" })).not.toBeInTheDocument();
+  });
+
+  it("offers a retained analysis report when no source model was retained", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            agent: "codex",
+            model: null,
+            reward: 1,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: 14_000,
+            costUsd: null,
+            exceptionType: null,
+            startedAt: "2026-08-22T12:00:00Z",
+            finishedAt: "2026-08-22T12:00:14Z",
+            source: "api",
+            canAnalyze: true,
+            href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue({
+      jobId: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+      sourceTrialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      status: "succeeded",
+      agent: "codex",
+      model: "gpt-5.4-mini",
+      report: { summary: "Retained Beast analysis" },
+      error: null,
+    });
+    const startAnalysis = vi
+      .spyOn(trialStream, "startTrialAnalysis")
+      .mockRejectedValue(new Error("must not launch"));
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+
+    const view = await screen.findByRole("button", { name: "View analysis" });
+    await userEvent.click(view);
+    expect(await screen.findByRole("dialog", { name: "Trial analysis" })).toHaveTextContent(
+      "Retained Beast analysis",
+    );
+    expect(startAnalysis).not.toHaveBeenCalled();
   });
 
   it("reports a load failure as an alert", async () => {
@@ -440,6 +761,7 @@ describe("TaskInspector runs", () => {
             startedAt: null,
             finishedAt: null,
             source: "api",
+            canAnalyze: false,
             href: "/trials/void-1",
           },
         ],
@@ -473,6 +795,7 @@ describe("TaskInspector partial rewards", () => {
         startedAt: null,
         finishedAt: null,
         source: "corpus" as const,
+        canAnalyze: false,
         href: `/bench/t${index}`,
       })),
     };

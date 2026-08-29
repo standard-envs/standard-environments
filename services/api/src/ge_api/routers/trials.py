@@ -315,9 +315,23 @@ async def list_trials(
     # column empty and its status heuristic reading finished rows as "running"
     # (ticket 139-A item 2). One `IN` over the page, not a query per row.
     summaries = await trial_reward_summaries(session, [row.trial_id for row in rows])
+    source_job_ids = {row.job_id for row in rows if row.job_id is not None}
+    retained_job_ids = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id.in_(source_job_ids),
+                JobSubmission.output_dir.is_not(None),
+            )
+        )
+    )
     items: list[TrialRead] = []
     for row in rows:
         read = trial_read(row, principal)
+        read.can_analyze = (
+            not read.redacted
+            and row.finished_at is not None
+            and row.job_id in retained_job_ids
+        )
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
         items.append(read)
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
@@ -367,6 +381,17 @@ async def get_trial(
     detail.reward_dimension, detail.reward = pick_reward(
         (reward.dimension, reward.value) for reward in detail.rewards
     )
+    source_job = (
+        await session.get(JobSubmission, trial.job_id)
+        if trial.job_id is not None
+        else None
+    )
+    detail.can_analyze = (
+        not detail.redacted
+        and trial.finished_at is not None
+        and source_job is not None
+        and source_job.output_dir is not None
+    )
     if trial.submitted_by == principal.user_id:
         retry_job = await session.scalar(
             sa.select(JobSubmission)
@@ -399,11 +424,7 @@ async def get_trial(
             ):
                 detail.grading_retry_reason = "trial has no retryable grading failure"
             else:
-                source = (
-                    await session.get(JobSubmission, trial.job_id)
-                    if trial.job_id is not None
-                    else None
-                )
+                source = source_job
                 if source is None:
                     detail.grading_retry_reason = (
                         "retained agent outputs are unavailable"

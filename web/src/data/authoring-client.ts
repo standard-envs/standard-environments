@@ -54,6 +54,8 @@ export const gateWireSchema = z.object({
         status: z.enum(["not_run", "pending", "running", "pass", "fail", "void"]),
         job_id: uuid.nullable(),
         trial_id: uuid.nullable(),
+        environment: z.string().min(1).nullable().optional(),
+        region: z.string().min(1).nullable().optional(),
       }),
     )
     .default([]),
@@ -941,6 +943,7 @@ function recordedRungCheck(
   const ladderActive = gate?.rungs.some(
     (rung) => rung.status === "pending" || rung.status === "running",
   );
+  const lane = executionLane(recorded.environment, recorded.region);
   return {
     id,
     label,
@@ -952,7 +955,22 @@ function recordedRungCheck(
     offerable:
       id !== "check" && recorded.status === "not_run" && !ladderActive,
     ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
+    ...(recorded.job_id ? { jobId: recorded.job_id } : {}),
+    ...(lane ? { executionLane: lane } : {}),
   };
+}
+
+function executionLane(
+  environment: string | null | undefined,
+  region: string | null | undefined,
+) {
+  if (!environment) return undefined;
+  const provider = environment === "gcpbatch"
+    ? "GCP Batch"
+    : environment === "docker"
+      ? "Docker"
+      : environment;
+  return region ? `${provider} · ${region}` : provider;
 }
 
 /**

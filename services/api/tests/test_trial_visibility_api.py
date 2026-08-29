@@ -482,6 +482,47 @@ async def test_task_id_filter_returns_a_strangers_benchmark_runs(
     assert _ids(page) == {str(corpus["benchmark_trial"].trial_id)}
 
 
+async def test_analysis_eligibility_requires_a_retained_source_job(
+    client, session, corpus
+) -> None:
+    trial = corpus["private_trial"]
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    missing_job = (await client.get("/trials", headers=as_user(RUNNER))).json()["items"]
+    row = next(item for item in missing_job if item["trial_id"] == str(trial.trial_id))
+    assert row["can_analyze"] is False
+
+    source = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        output_dir=None,
+        harbor_job_config={},
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    await session.flush()
+    trial.job_id = source.job_id
+    await session.flush()
+
+    null_output = (await client.get("/trials", headers=as_user(RUNNER))).json()["items"]
+    row = next(item for item in null_output if item["trial_id"] == str(trial.trial_id))
+    assert row["can_analyze"] is False
+
+    source.output_dir = "/retained/jobs/source"
+    await session.flush()
+    retained = (await client.get("/trials", headers=as_user(RUNNER))).json()["items"]
+    row = next(item for item in retained if item["trial_id"] == str(trial.trial_id))
+    assert row["can_analyze"] is True
+
+    await session.delete(source)
+    await session.flush()
+    deleted_job = (await client.get("/trials", headers=as_user(RUNNER))).json()["items"]
+    row = next(item for item in deleted_job if item["trial_id"] == str(trial.trial_id))
+    assert row["can_analyze"] is False
+
+
 # --------------------------------------------------------------------------
 # what did not widen
 # --------------------------------------------------------------------------

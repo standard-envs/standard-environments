@@ -18,9 +18,14 @@
 
 import { z } from "zod";
 
-import type { CriteriaSet, TaskProvenance, TaskState } from "@/contracts";
+import type { CriteriaSet, GateCheck, TaskProvenance, TaskState } from "@/contracts";
 
-import { criteriaWireSchema, gateWireSchema, mapCriteria } from "./authoring-client";
+import {
+  criteriaWireSchema,
+  gateChecks,
+  gateWireSchema,
+  mapCriteria,
+} from "./authoring-client";
 import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
 import { listTrials as listCorpusTrials } from "./real";
 
@@ -682,6 +687,7 @@ export async function fetchTaskManifest(
 }
 
 export interface TaskGate {
+  readonly checks: readonly GateCheck[];
   readonly outcome: string;
   readonly passed: boolean;
   readonly nopReward: number | null;
@@ -777,6 +783,7 @@ export async function fetchTaskInspection(
     criteria: mapCriteria(workspace.criteria),
     gate: gate
       ? {
+          checks: gateChecks(gate),
           outcome: gate.outcome,
           passed: gate.passed,
           nopReward: gate.nop_reward,
@@ -814,6 +821,7 @@ export interface TaskRun {
   /** Null while the trial is still running. */
   readonly finishedAt: string | null;
   readonly source: RunSource;
+  readonly canAnalyze: boolean;
   /** The route that reads this run's trajectory. */
   readonly href: string;
 }
@@ -872,6 +880,7 @@ export async function fetchTaskRuns(
       startedAt: entry.startedAt,
       finishedAt: entry.finishedAt,
       source: "corpus" as const,
+      canAnalyze: false,
       href: `/bench/${entry.id}`,
     }));
 
@@ -901,6 +910,7 @@ export async function fetchTaskRuns(
       startedAt: trial.started_at,
       finishedAt: trial.finished_at,
       source: "api" as const,
+      canAnalyze: trial.can_analyze,
       href: `/trials/${trial.trial_id}`,
     }));
 
