@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContra
 from ge_core.layer_manifest import LayerEntry
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
+    _approved_source_published_at,
     _contained,
     _curate_atomically,
     _pinned_definition,
@@ -766,6 +768,25 @@ def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
         _curate_atomically(context, report)
 
     assert not final_root.exists()
+
+
+def test_approved_source_published_at_rejects_datetime_spelling(tmp_path: Path) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    assert report.product_metadata is not None
+    report = replace(
+        report,
+        product_metadata=replace(
+            report.product_metadata,
+            source_publication_date="2025-04-01T00:00:00Z",
+        ),
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        _approved_source_published_at(report, None)
+
+    assert caught.value.code == "metadata:source_date_missing"
 
 
 def test_atomic_curation_rejects_changed_source_manifest_with_same_task_bytes(

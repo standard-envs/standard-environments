@@ -2559,6 +2559,78 @@ def test_full_validation_requires_metadata_evidence_to_contain_declared_value(
     assert code in _codes(report)
 
 
+@pytest.mark.parametrize(
+    "source_date",
+    [
+        "2025-4-01",
+        "2025-02-30",
+        "20250401",
+        "2025-W14-2",
+        "2025-04-01T00:00:00Z",
+    ],
+)
+def test_full_validation_rejects_non_calendar_source_publication_dates(
+    tmp_path: Path,
+    source_date: str,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    source_row = _source_jsonl_row()
+    source_row["source_publication_date"] = source_date
+    evidence_bytes = _canonical_bytes(source_row)
+    (tmp_path / "enterpriseops" / "source" / "tasks.jsonl").write_bytes(evidence_bytes)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["digest"] = _digest(evidence_bytes)
+    artifact["size_bytes"] = len(evidence_bytes)
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    category_metadata = metadata["category"]
+    assert isinstance(category_metadata, dict)
+    category_metadata["evidence_digest"] = _digest(evidence_bytes)
+    source_date_metadata = metadata["source_publication_date"]
+    assert isinstance(source_date_metadata, dict)
+    source_date_metadata.update(
+        {
+            "evidence_digest": _digest(evidence_bytes),
+            "value": source_date,
+        }
+    )
+    conversion_row = _conversion_index_row()
+    conversion_row["source_values_digest"] = _digest(
+        _canonical_source_bytes(source_row)
+    )
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "metadata:source_date_missing" in _codes(report)
+
+
+def test_full_validation_preserves_source_publication_date_waiver(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    metadata = receipt["product_metadata"]
+    assert isinstance(metadata, dict)
+    metadata["source_publication_date"] = {
+        "kind": "waiver",
+        "reason": "Upstream source does not publish a creation date.",
+    }
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+    assert report.product_metadata is not None
+    assert report.product_metadata.source_publication_date is None
+
+
 def test_full_validation_requires_metadata_evidence_digest_match(
     tmp_path: Path,
 ) -> None:

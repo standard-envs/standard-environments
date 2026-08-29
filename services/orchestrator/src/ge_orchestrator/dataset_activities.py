@@ -11,7 +11,7 @@ import stat
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 from uuid import UUID
@@ -31,6 +31,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.dataset_admission import (
     AdmissionReport,
+    parse_source_publication_date,
     validate_dataset_admission,
 )
 from ge_api.services.dataset_source_metadata import (
@@ -181,17 +182,12 @@ def _approved_source_published_at(
     metadata = admission_report.product_metadata
     if metadata is None or metadata.source_publication_date is None:
         return fallback if metadata is None else None
-    try:
-        parsed = datetime.fromisoformat(
-            metadata.source_publication_date.replace("Z", "+00:00")
-        )
-    except ValueError as exc:
+    parsed = parse_source_publication_date(metadata.source_publication_date)
+    if parsed is None:
         raise CurationRefused(
             "metadata:source_date_missing", "approved source date is invalid"
-        ) from exc
-    return (
-        parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
-    )
+        )
+    return datetime.combine(parsed, time.min, tzinfo=UTC)
 
 
 def _curated_task_tree_digests(envelope: CuratedEnvelope) -> dict[str, str]:

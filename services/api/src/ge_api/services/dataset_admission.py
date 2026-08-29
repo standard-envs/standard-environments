@@ -69,6 +69,16 @@ _RFC3339_TIMESTAMP = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}"
     r"(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})\b"
 )
+_CALENDAR_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def parse_source_publication_date(value: str) -> date | None:
+    if _CALENDAR_DATE.fullmatch(value) is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _relative_path(value: PurePosixPath) -> PurePosixPath:
@@ -1680,6 +1690,17 @@ def _validate_product_metadata(
     ):
         if not isinstance(disposition, MetadataValue):
             continue
+        if (
+            code == "metadata:source_date_missing"
+            and parse_source_publication_date(disposition.value) is None
+        ):
+            findings.append(
+                AdmissionFinding(
+                    code=code,
+                    detail="source publication date must use YYYY-MM-DD",
+                )
+            )
+            continue
         logical = disposition.evidence_path
         source_artifact = next(
             (
@@ -2047,5 +2068,6 @@ __all__ = [
     "SourceInventory",
     "TabularInventory",
     "build_admission_report",
+    "parse_source_publication_date",
     "validate_dataset_admission",
 ]
