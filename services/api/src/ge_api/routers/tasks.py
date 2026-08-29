@@ -581,8 +581,9 @@ async def create_gate_run(
             submitted_by=principal.user_id,
             estimated_usd=estimated_usd,
             quality_estimated_usd=quality_estimated_usd,
+            quality_credential_id=quality_credential_id,
             environment=services.settings.runner.environment.value,
-            credential_id=credential_id,
+            credential_id=None,
             judge_credential_id=judge_credential_id,
             env=body.env.as_mapping() if body is not None else None,
         )

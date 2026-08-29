@@ -33,6 +33,7 @@ import sqlalchemy as sa
 from ge_api.db.tables import (
     DraftQualityCheckRun,
     GateHistory,
+    JobSubmission,
     UserCredential,
     ValidityGateResult,
     ValidityGateRun,
@@ -51,7 +52,11 @@ from ge_api.services.submission_eligibility import (
 )
 from ge_api.testing import as_user, write_bundle
 from ge_core.config import Settings
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.review import SubmissionTarget
 from ge_core.models.task import GateOutcome, GateRung
 from ge_core.ports.identity import Principal, Role
@@ -341,7 +346,7 @@ async def _drive(
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=quality_estimated_usd,
-        credential_id=credential_id,
+        quality_credential_id=credential_id,
     )
     # Bounded: three rungs, never six.
     for _ in range(6):
@@ -384,6 +389,86 @@ async def test_a_task_ladder_climbs_to_the_check_rung_and_passes(
     assert gate.passed is True
     assert gate.outcome is GateOutcome.PASSING
     assert gate.checked_at is not None
+
+    gate_runs = list(
+        await session.scalars(
+            sa.select(ValidityGateRun).where(
+                ValidityGateRun.task_id == gated_task.task_id
+            )
+        )
+    )
+    for gate_run in gate_runs:
+        spendless_job = await session.get(JobSubmission, gate_run.job_id)
+        assert spendless_job is not None
+        assert spendless_job.credential_for(CredentialRole.AGENT) is None
+    check_run = await session.scalar(
+        sa.select(DraftQualityCheckRun).where(
+            DraftQualityCheckRun.task_id == gated_task.task_id
+        )
+    )
+    assert check_run is not None
+    check_job = await session.get(JobSubmission, check_run.job_id)
+    assert check_job is not None
+    assert (
+        check_job.credential_for(CredentialRole.AGENT)
+        == claude_credential.credential_id
+    )
+
+
+async def test_explicit_judge_credential_is_the_only_binding_on_nop_and_oracle(
+    client, session, gated_task, bundle_storage
+) -> None:
+    """The public gate route preserves an explicit judge without agent guesses."""
+    headers = as_user(CONTRIBUTOR.user_id)
+    credential_ids: list[UUID] = []
+    for index in range(3):
+        response = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "oauth_subscription",
+                "label": f"credential {index}",
+                "secret": "sk-ant-oat01-" + str(index) + "A9x_Kd3" * 8,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        credential_ids.append(UUID(response.json()["credential_id"]))
+
+    selected_judge_id = credential_ids[0]
+    response = await client.post(
+        f"/tasks/{gated_task.task_id}/gate",
+        json={
+            "estimated_usd": 0.0,
+            "judge_credential_id": str(selected_judge_id),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    nop_job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert nop_job is not None
+    assert nop_job.credential_for(CredentialRole.JUDGE) == selected_judge_id
+    assert nop_job.credential_for(CredentialRole.AGENT) is None
+
+    service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
+    oracle_run = None
+    for _ in range(3):
+        await service.tick()
+        oracle_run = await session.scalar(
+            sa.select(ValidityGateRun).where(
+                ValidityGateRun.task_id == gated_task.task_id,
+                ValidityGateRun.rung == GateRung.ORACLE,
+            )
+        )
+        if oracle_run is not None:
+            break
+
+    assert oracle_run is not None
+    oracle_job = await session.get(JobSubmission, oracle_run.job_id)
+    assert oracle_job is not None
+    assert oracle_job.credential_for(CredentialRole.JUDGE) == selected_judge_id
+    assert oracle_job.credential_for(CredentialRole.AGENT) is None
 
 
 async def test_the_check_run_is_recorded_against_the_task_it_checked(
@@ -527,7 +612,7 @@ async def test_task_workspace_does_not_mix_a_new_ladder_with_old_rungs(
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,
-        credential_id=claude_credential.credential_id,
+        quality_credential_id=claude_credential.credential_id,
     )
     await session.execute(
         sa.update(ValidityGateRun)
