@@ -24,6 +24,8 @@ runner = CliRunner()
         ["task", "--help"],
         ["task", "init", "--help"],
         ["task", "validate", "--help"],
+        ["registry", "--help"],
+        ["registry", "refresh-harnesses", "--help"],
         ["run", "--help"],
         ["grade", "--help"],
         ["criteria", "--help"],

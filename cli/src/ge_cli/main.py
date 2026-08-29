@@ -20,6 +20,10 @@ import typer
 from ge_cli import _gate, _harbor, _profile
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._profile import Finding
+from ge_core.config import Settings
+from ge_core.harbor.harness_registry import (
+    refresh_harness_registry,
+)
 from ge_core.harbor.pin import (
     PinUnreadable,
     harbor_pin,
@@ -46,6 +50,11 @@ task_app = typer.Typer(
 )
 app.add_typer(task_app, name="task")
 
+registry_app = typer.Typer(
+    help="Refresh and inspect retained platform registries.", no_args_is_help=True
+)
+app.add_typer(registry_app, name="registry")
+
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
 )
@@ -56,6 +65,39 @@ app.add_typer(
     name="okf",
     help="Open Knowledge Format (OKF v0.2) and Graphify tooling.",
 )
+
+
+@registry_app.command("refresh-harnesses")
+def registry_refresh_harnesses(
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Snapshot path; defaults to GE_DATA_DIR/registry/harnesses.json.",
+    ),
+    force: bool = typer.Option(False, "--force", help="Refresh even when current."),
+) -> None:
+    """Materialize the complete harness roster from the pinned Harbor factory."""
+    destination = output or Settings().data_dir / "registry" / "harnesses.json"
+    try:
+        result = refresh_harness_registry(destination, force=force)
+    except Exception as exc:
+        typer.secho(
+            f"error: harness refresh failed: {exc}", fg=typer.colors.RED, err=True
+        )
+        raise typer.Exit(code=1) from exc
+    count = len(result.snapshot["harnesses"])
+    if result.status == "stale":
+        typer.secho(
+            f"stale {count} Harbor harnesses retained -> {destination}",
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
+        typer.secho(f"error: {result.error}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    typer.secho(
+        f"{result.status} {count} Harbor harnesses -> {destination}",
+        fg=typer.colors.GREEN,
+    )
 
 
 def _report(title: str, findings: list[Finding]) -> bool:
