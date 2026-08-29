@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
 from typing import Annotated, Literal, Self
@@ -21,15 +22,43 @@ from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 NonNegative = Annotated[int, Field(ge=0)]
+_ABSOLUTE_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/[^/\s][^\s]*")
+_ABSOLUTE_WINDOWS_PATH = re.compile(
+    r"(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\{1,2}[^\\\s])"
+)
+_RFC3339_TIMESTAMP = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})\b"
+)
 
 
 def _relative_path(value: PurePosixPath) -> PurePosixPath:
-    if value.is_absolute() or not value.parts or ".." in value.parts:
+    raw = value.as_posix()
+    if (
+        value.is_absolute()
+        or not value.parts
+        or ".." in value.parts
+        or "\\" in raw
+        or (len(raw) >= 2 and raw[0].isalpha() and raw[1] == ":")
+    ):
         raise ValueError("receipt paths must be nonempty relative POSIX paths")
     return value
 
 
 RelativePath = Annotated[PurePosixPath, AfterValidator(_relative_path)]
+
+
+def _stable_detail(value: str) -> str:
+    if any(
+        pattern.search(value)
+        for pattern in (
+            _ABSOLUTE_UNIX_PATH,
+            _ABSOLUTE_WINDOWS_PATH,
+            _RFC3339_TIMESTAMP,
+        )
+    ):
+        raise ValueError("stable detail cannot contain host paths or timestamps")
+    return value
 
 
 class _ClosedModel(BaseModel):
@@ -201,7 +230,7 @@ def build_admission_report(
     normalized = tuple(
         AdmissionFinding(
             code=finding.code,
-            detail=finding.detail,
+            detail=_stable_detail(finding.detail),
             evidence_path=(
                 None
                 if finding.evidence_path is None

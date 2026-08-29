@@ -145,9 +145,38 @@ def test_pipeline_definition_accepts_a_pinned_admission_identity() -> None:
 
 
 @pytest.mark.parametrize(
+    "present_fields",
+    [
+        ("admission_path",),
+        ("admission_digest",),
+        ("admission_decision",),
+        ("admission_path", "admission_digest"),
+        ("admission_path", "admission_decision"),
+        ("admission_digest", "admission_decision"),
+    ],
+)
+def test_pipeline_definition_rejects_partial_admission_identity(
+    present_fields: tuple[str, ...],
+) -> None:
+    admission = {
+        "admission_path": PurePosixPath("enterpriseops/admission.json"),
+        "admission_digest": "sha256:" + "c" * 64,
+        "admission_decision": "pass",
+    }
+    values = _pipeline_definition_values()
+    values.update({field: admission[field] for field in present_fields})
+
+    with pytest.raises(ValidationError, match="all be present or all be absent"):
+        DatasetPipelineDefinition(**values)
+
+
+@pytest.mark.parametrize(
     "field,value",
     [
         ("admission_path", PurePosixPath("/mnt/datasets/admission.json")),
+        ("admission_path", PurePosixPath("C:/Users/dave/admission.json")),
+        ("admission_path", PurePosixPath(r"C:\Users\dave\admission.json")),
+        ("admission_path", PurePosixPath(r"enterpriseops\admission.json")),
         ("admission_path", PurePosixPath("enterpriseops/../admission.json")),
         ("admission_digest", "sha256:" + "C" * 64),
         ("admission_digest", "c" * 64),
@@ -158,6 +187,13 @@ def test_pipeline_definition_rejects_invalid_admission_identity(
     field: str, value: object
 ) -> None:
     values = _pipeline_definition_values()
+    values.update(
+        {
+            "admission_path": PurePosixPath("enterpriseops/admission.json"),
+            "admission_digest": "sha256:" + "c" * 64,
+            "admission_decision": "pass",
+        }
+    )
     values[field] = value
 
     with pytest.raises(ValidationError):

@@ -196,6 +196,9 @@ def test_receipt_accepts_every_approved_section_and_is_closed() -> None:
     "section,field,value",
     [
         ("identity", "manifest_path", "/mnt/dataset/tasks/dataset.toml"),
+        ("identity", "manifest_path", "C:/Users/dave/dataset.toml"),
+        ("identity", "manifest_path", r"C:\Users\dave\dataset.toml"),
+        ("identity", "manifest_path", r"enterpriseops\dataset.toml"),
         ("identity", "task_index_path", "enterpriseops/../task-index.json"),
         ("conversion_index", "path", ""),
         ("conversion_index", "digest", "sha256:" + "A" * 64),
@@ -328,3 +331,42 @@ def test_admission_report_rejects_host_evidence_paths() -> None:
                 ),
             ),
         )
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "source missing at /home/dave/datasets/source.jsonl",
+        r"source missing at C:\Users\dave\datasets\source.jsonl",
+        "source missing at C:/Users/dave/datasets/source.jsonl",
+        r"source missing at \\server\share\source.jsonl",
+        r"source missing at \Users\dave\datasets\source.jsonl",
+        "validated at 2026-08-29T15:04:05-04:00",
+        "validated at 2026-08-29T19:04:05.123Z",
+    ],
+)
+def test_admission_report_rejects_host_or_time_varying_detail(detail: str) -> None:
+    with pytest.raises(ValueError, match="stable detail"):
+        build_admission_report(
+            decision="blocked",
+            receipt_path=None,
+            receipt_digest=None,
+            findings=(AdmissionFinding(code="source:missing", detail=detail),),
+        )
+
+
+def test_admission_report_keeps_stable_human_readable_detail() -> None:
+    report = build_admission_report(
+        decision="blocked",
+        receipt_path=None,
+        receipt_digest=None,
+        findings=(
+            AdmissionFinding(
+                code="conversion_index:count_mismatch",
+                detail="expected 3 task identities; found 2",
+                evidence_path="enterpriseops/conversion-index.jsonl",
+            ),
+        ),
+    )
+
+    assert b"expected 3 task identities; found 2" in report.report_bytes

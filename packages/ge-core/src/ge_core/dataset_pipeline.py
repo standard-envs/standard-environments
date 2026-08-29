@@ -38,12 +38,15 @@ class SourceIdentity(_ClosedModel):
 
 
 def _relative_catalog_path(value: PurePosixPath) -> PurePosixPath:
+    raw = value.as_posix()
     if (
         value.is_absolute()
         or not value.parts
         or any(part == ".." for part in value.parts)
+        or "\\" in raw
+        or (len(raw) >= 2 and raw[0].isalpha() and raw[1] == ":")
     ):
-        raise ValueError("catalog paths must be nonempty relative paths without '..'")
+        raise ValueError("catalog paths must be relative POSIX paths without '..'")
     return value
 
 
@@ -115,6 +118,17 @@ class DatasetPipelineDefinition(_ClosedModel):
     @model_validator(mode="after")
     def coherent_layout(self) -> DatasetPipelineDefinition:
         _validate_layout(self.dataset_root, self.tasks_path, self.manifest_path)
+        admission_fields = (
+            self.admission_path,
+            self.admission_digest,
+            self.admission_decision,
+        )
+        if any(value is not None for value in admission_fields) and not all(
+            value is not None for value in admission_fields
+        ):
+            raise ValueError(
+                "admission identity fields must all be present or all be absent"
+            )
         return self
 
     @property
