@@ -721,6 +721,7 @@ async def submit_task_job(
         sandbox_project_id=(environment_kwargs or {}).get("project_id"),
         sandbox_region=(environment_kwargs or {}).get("region"),
         sandbox_machine_type=(environment_kwargs or {}).get("machine_type"),
+        sandbox_provisioning_model=(environment_kwargs or {}).get("provisioning_model"),
         sandbox_images=[
             JobSandboxImage(reference=reference, registry_reference=registry)
             for reference, registry in sorted(

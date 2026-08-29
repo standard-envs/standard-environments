@@ -6737,6 +6737,21 @@
             "title": "Provider",
             "type": "string"
           },
+          "provisioning_model": {
+            "anyOf": [
+              {
+                "enum": [
+                  "STANDARD",
+                  "SPOT"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisioning Model"
+          },
           "region": {
             "anyOf": [
               {

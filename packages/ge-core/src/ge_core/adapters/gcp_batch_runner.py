@@ -283,7 +283,9 @@ class GcpBatchRunner:
         *,
         secret_version: str,
         machine_type: str,
-        instance_template: str,
+        boot_image: str,
+        provisioning_model: str,
+        attempt: int = 0,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
@@ -301,12 +303,14 @@ class GcpBatchRunner:
         if s.registry_host:
             args.extend(["--registry-host", s.registry_host])
         return BatchJobRequest(
-            job_id=batch_job_id(job_id, phase),
+            job_id=batch_job_id(job_id, phase, attempt),
             image=s.runner_image,
             args=args,
             secret_env={SECRET_ENV_NAME: secret_version},
             plain_env={"GE_RUNNER_IMAGE": s.runner_image},
-            instance_template=instance_template,
+            boot_image=boot_image,
+            boot_disk_gb=s.boot_disk_gb,
+            provisioning_model=provisioning_model,
             service_account=s.runner_service_account,
             machine_type=machine_type,
             max_run_seconds=s.max_run_seconds,
@@ -315,8 +319,8 @@ class GcpBatchRunner:
                 JOB_LABEL: str(job_id),
                 PHASE_LABEL: phase.value,
             },
-            network=s.network,
-            subnetwork=s.subnetwork,
+            network=_network_path(s.network),
+            subnetwork=_subnetwork_path(s.subnetwork, s.region),
         )
 
     async def _create_phase(
@@ -326,7 +330,9 @@ class GcpBatchRunner:
         *,
         secret_version: str,
         machine_type: str,
-        instance_template: str,
+        boot_image: str,
+        provisioning_model: str,
+        attempt: int = 0,
     ) -> PhaseRecord:
         clients = await self._c()
         request = self._job_request(
@@ -334,7 +340,9 @@ class GcpBatchRunner:
             phase,
             secret_version=secret_version,
             machine_type=machine_type,
-            instance_template=instance_template,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
+            attempt=attempt,
         )
         try:
             view = await clients.batch.create_job(request)
@@ -409,14 +417,17 @@ class GcpBatchRunner:
         )
         machine_type = str(kwargs.get("machine_type") or s.machine_type)
         dataset = kwargs.get("dataset")
-        instance_template = s.instance_template_for(str(dataset) if dataset else None)
-        assert instance_template
+        boot_image = s.boot_image_for(str(dataset) if dataset else None)
+        provisioning_model = str(
+            kwargs.get("provisioning_model") or s.provisioning_model
+        ).upper()
         agent = await self._create_phase(
             spec.job_id,
             BatchPhase.AGENT,
             secret_version=version,
             machine_type=machine_type,
-            instance_template=instance_template,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
         )
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -424,7 +435,8 @@ class GcpBatchRunner:
             region=s.region,
             bucket=s.bucket,
             machine_type=machine_type,
-            instance_template=instance_template,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=agent,
@@ -476,7 +488,8 @@ class GcpBatchRunner:
             BatchPhase.GRADER,
             secret_version=secret_version,
             machine_type=self._machine_type_of(typed),
-            instance_template=self._template_of(typed),
+            boot_image=self._boot_image_of(typed),
+            provisioning_model=self._provisioning_of(typed),
         )
         return typed.model_copy(update={"phase": BatchPhase.GRADER, "grader": grader})
 
@@ -489,10 +502,69 @@ class GcpBatchRunner:
     def _machine_type_of(self, typed: GcpBatchHandle) -> str:
         return typed.machine_type or self._settings.machine_type
 
-    def _template_of(self, typed: GcpBatchHandle) -> str:
-        template = typed.instance_template or self._settings.instance_template
-        assert template
-        return template
+    def _boot_image_of(self, typed: GcpBatchHandle) -> str:
+        return typed.boot_image or self._settings.boot_image
+
+    def _provisioning_of(self, typed: GcpBatchHandle) -> str:
+        return typed.provisioning_model or self._settings.provisioning_model
+
+    def _placement_stalled(self, typed: GcpBatchHandle, view: BatchJobView) -> bool:
+        """Zone capacity exhausted (Batch says so) or SCHEDULED past the timeout."""
+        s = self._settings
+        record = typed.live()
+        since = record.scheduled_at or record.created_at
+        if not (
+            s.fallback_machine_type
+            and typed.placement_attempts == 0
+            and not typed.fallback_pending
+            and record.state == SCHEDULED
+            and self._machine_type_of(typed) != s.fallback_machine_type
+        ):
+            return False
+        if any(RESOURCE_EXHAUSTED_MARK in e.description for e in view.events):
+            return True
+        return (
+            since is not None
+            and (self._clock() - since).total_seconds() >= s.placement_timeout_seconds
+        )
+
+    async def _request_fallback(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Step 1: ask Batch to cancel the stalled phase; durable intent first."""
+        typed = typed.model_copy(update={"fallback_pending": True})
+        self._write_handle(typed)
+        clients = await self._c()
+        await clients.batch.cancel_job(typed.live().job_name)
+        logger.warning(
+            "batch %s %s stalled on %s; cancelling for fallback %s",
+            typed.job_id,
+            typed.phase.value,
+            self._machine_type_of(typed),
+            self._settings.fallback_machine_type,
+        )
+        return typed
+
+    async def _complete_fallback(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Step 2: the stalled phase is CANCELLED; recreate on the fallback type."""
+        fallback = self._settings.fallback_machine_type
+        assert fallback
+        attempt = typed.placement_attempts + 1
+        replacement = await self._create_phase(
+            typed.job_id,
+            typed.phase,
+            secret_version=await self._secret_version(typed),
+            machine_type=fallback,
+            boot_image=self._boot_image_of(typed),
+            provisioning_model=self._provisioning_of(typed),
+            attempt=attempt,
+        )
+        typed = _with_record(typed, replacement)
+        return typed.model_copy(
+            update={
+                "machine_type": fallback,
+                "placement_attempts": attempt,
+                "fallback_pending": False,
+            }
+        )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         clients = await self._c()
@@ -523,7 +595,9 @@ class GcpBatchRunner:
         payload = {
             "job_id": str(typed.job_id),
             "machine_type": typed.machine_type or self._settings.machine_type,
-            "instance_template": self._template_of(typed),
+            "boot_image": self._boot_image_of(typed),
+            "provisioning_model": self._provisioning_of(typed),
+            "placement_attempts": typed.placement_attempts,
             "phases": {
                 phase: record.model_dump(mode="json")
                 for phase, record in (("agent", typed.agent), ("grader", typed.grader))
@@ -561,7 +635,21 @@ class GcpBatchRunner:
         typed = _with_record(typed, record)
 
         if view.state in LIVE_STATES:
+            if self._placement_stalled(typed, view):
+                typed = await self._request_fallback(typed)
+            elif typed.fallback_pending and view.state != CANCELLATION_IN_PROGRESS:
+                # Intent is durable; a cancel that never reached Batch is retried.
+                await clients.batch.cancel_job(record.job_name)
             self._write_handle(typed)
+            return self._run_handle(typed, RunStatus.RUNNING)
+        if (
+            view.state == CANCELLED
+            and typed.fallback_pending
+            and not typed.cancel_requested
+        ):
+            typed = await self._complete_fallback(typed)
+            self._write_handle(typed)
+            self._write_phases(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         if view.state == CANCELLED:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
@@ -734,6 +822,23 @@ class GcpBatchRunner:
             await clients.secrets.delete_secret(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+#: Batch's placement error for a zone with no capacity for the machine type.
+RESOURCE_EXHAUSTED_MARK = "RESOURCE_POOL_EXHAUSTED"
+
+
+def _network_path(name: str | None) -> str | None:
+    """Inline instance policies need `global/networks/<name>`, not a bare name."""
+    if not name or "/" in name:
+        return name
+    return f"global/networks/{name}"
+
+
+def _subnetwork_path(name: str | None, region: str) -> str | None:
+    if not name or "/" in name:
+        return name
+    return f"regions/{region}/subnetworks/{name}"
 
 
 def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:

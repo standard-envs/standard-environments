@@ -110,3 +110,10 @@ def test_gcpbatch_selection_needs_only_the_provider() -> None:
     assert selection.kwargs() == {}
     explicit = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
     assert explicit.kwargs() == {"project_id": "p", "region": "r"}
+    spot = SandboxSelection(
+        provider="gcpbatch", machine_type="n2-standard-4", provisioning_model="SPOT"
+    )
+    assert spot.kwargs() == {
+        "machine_type": "n2-standard-4",
+        "provisioning_model": "SPOT",
+    }

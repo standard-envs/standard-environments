@@ -118,6 +118,9 @@ from ge_worker.schema_gate import (
 from ge_worker.settings import WorkerSettings
 from ge_worker.trial_watcher import TrialWatcher
 
+#: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
+STATUS_CHECK_ERROR = "status check failed: "
+
 logger = logging.getLogger(__name__)
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
@@ -1816,12 +1819,17 @@ class JobService:
                 current = await self._runner_for(job).status(handle)
             except Exception as exc:  # noqa: BLE001
                 logger.exception("status check failed for job %s", job.job_id)
+                # Visible on the row, not only in this process's log.
+                job.last_error = f"{STATUS_CHECK_ERROR}{type(exc).__name__}: {exc}"
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
                     error=f"{type(exc).__name__}: {exc}",
                 )
 
+        if (job.last_error or "").startswith(STATUS_CHECK_ERROR):
+            job.last_error = None  # the runner answered; the stall is over
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
             await store.heartbeat(
                 session, job, lease_seconds=self._settings.lease_seconds

@@ -198,21 +198,28 @@ class MeterSettings(BaseModel):
 
 
 class GcpBatchSettings(BaseModel):
-    """Names of the Terraform-declared GCP Batch estate (`infra/gcpbatch`).
-
-    The runtime consumes names only; sizes and quotas live in Terraform. All
-    fields default to unset so a worker without the estate refuses `gcpbatch`
-    jobs at submit with the missing names spelled out, never at VM start.
-    """
+    """The GCP Batch estate by name (`infra/gcpbatch`) plus per-job VM defaults.
+    Unset estate names refuse `gcpbatch` at submit, never at VM start."""
 
     project: str | None = None
     region: str | None = None
     #: Staging + output bucket (`jobs/<id>/<phase>/…` and a CAS of outputs).
     bucket: str | None = None
-    instance_template: str | None = None
-    #: Dataset org -> instance template baked with that dataset's images
-    #: (`infra/gcpbatch` `datasets`). Unlisted datasets use `instance_template`.
-    dataset_instance_templates: dict[str, str] = {}
+    #: Boot image (family self-link). Stock Batch image: empty Docker cache.
+    boot_image: str = (
+        "projects/batch-custom-image/global/images/family/batch-debian-12-official"
+    )
+    #: Dataset org -> baked boot image family with that dataset's images
+    #: (`scripts/bake_batch_boot_image.py`). Unlisted datasets use `boot_image`.
+    dataset_boot_images: dict[str, str] = {}
+    boot_disk_gb: int = 100
+    #: `STANDARD` or `SPOT` (spot needs PREEMPTIBLE_CPUS quota; a preempted
+    #: phase is re-run from scratch).
+    provisioning_model: str = "STANDARD"
+    #: Tried when a phase sits SCHEDULED past `placement_timeout_seconds`
+    #: (zone capacity exhausted); None disables the fallback.
+    fallback_machine_type: str | None = None
+    placement_timeout_seconds: int = 600
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None
@@ -236,16 +243,15 @@ class GcpBatchSettings(BaseModel):
         "project",
         "region",
         "bucket",
-        "instance_template",
         "runner_service_account",
         "runner_image",
         "worker_credential_ref",
     )
 
-    def instance_template_for(self, dataset: str | None) -> str | None:
-        if dataset and dataset in self.dataset_instance_templates:
-            return self.dataset_instance_templates[dataset]
-        return self.instance_template
+    def boot_image_for(self, dataset: str | None) -> str:
+        if dataset and dataset in self.dataset_boot_images:
+            return self.dataset_boot_images[dataset]
+        return self.boot_image
 
     def missing(self) -> list[str]:
         """Setting names still unset, spelled as their environment variables."""

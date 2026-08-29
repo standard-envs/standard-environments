@@ -54,10 +54,11 @@ Then add the dataset to `infra/gcpbatch/<env>.auto.tfvars`:
 datasets = { "<ds>" = { boot_image_family = "ge-batch-<ds>" } }   # machine_type / boot_disk_gb optional
 ```
 
-`make tf-apply`, and put `terraform output -json dataset_instance_templates` into
-`GE_GCPBATCH__DATASET_INSTANCE_TEMPLATES` on the worker. The dataset key is the task org
-(`tasks.org`); an unlisted dataset runs on the stock template and pulls cold. Rebake after
-every image push.
+`make tf-apply`, and put `terraform output -json dataset_boot_images` into
+`GE_GCPBATCH__DATASET_BOOT_IMAGES` on the worker. The dataset key is the task org
+(`tasks.org`); an unlisted dataset boots the stock image and pulls cold. Rebake after
+every image push. Machine type, spot, and the placement fallback are runtime settings
+(`infra/gcpbatch/README.md`), not per-dataset infrastructure.
 
 ## 4. Run and verify
 

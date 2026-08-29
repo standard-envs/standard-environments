@@ -191,83 +191,17 @@ resource "google_storage_bucket_iam_member" "runner_cas_reader" {
   member = "serviceAccount:${google_service_account.runner.email}"
 }
 
-# ---------------------------------------------------- instance template --
+# ------------------------------------------------------------ boot images --
+# Batch jobs use an inline instance policy (machine type, spot, boot image are
+# per job); Terraform only resolves the image families the runtime names.
 
 data "google_compute_image" "boot" {
   family  = var.boot_image_family
   project = var.boot_image_project
 }
 
-resource "google_compute_instance_template" "runner" {
-  name_prefix  = "${local.name}-runner-"
-  region       = var.region
-  machine_type = var.machine_type
-  labels       = local.labels
-
-  disk {
-    source_image = data.google_compute_image.boot.self_link
-    disk_size_gb = var.boot_disk_gb
-    disk_type    = "pd-balanced"
-    auto_delete  = true
-    boot         = true
-  }
-
-  # No access_config block => no external IP.
-  network_interface {
-    network    = google_compute_network.vpc.id
-    subnetwork = google_compute_subnetwork.subnet.id
-  }
-
-  service_account {
-    email  = google_service_account.runner.email
-    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-  }
-
-  shielded_instance_config {
-    enable_secure_boot          = true
-    enable_vtpm                 = true
-    enable_integrity_monitoring = true
-  }
-
-  lifecycle { create_before_destroy = true }
-}
-
 data "google_compute_image" "dataset" {
   for_each = var.datasets
   family   = each.value.boot_image_family
   project  = coalesce(each.value.boot_image_project, var.project_id)
-}
-
-resource "google_compute_instance_template" "dataset" {
-  for_each     = var.datasets
-  name_prefix  = "${local.name}-runner-${each.key}-"
-  region       = var.region
-  machine_type = coalesce(each.value.machine_type, var.machine_type)
-  labels       = merge(local.labels, { ge-dataset = each.key })
-
-  disk {
-    source_image = data.google_compute_image.dataset[each.key].self_link
-    disk_size_gb = coalesce(each.value.boot_disk_gb, var.boot_disk_gb)
-    disk_type    = "pd-balanced"
-    auto_delete  = true
-    boot         = true
-  }
-
-  network_interface {
-    network    = google_compute_network.vpc.id
-    subnetwork = google_compute_subnetwork.subnet.id
-  }
-
-  service_account {
-    email  = google_service_account.runner.email
-    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-  }
-
-  shielded_instance_config {
-    enable_secure_boot          = true
-    enable_vtpm                 = true
-    enable_integrity_monitoring = true
-  }
-
-  lifecycle { create_before_destroy = true }
 }

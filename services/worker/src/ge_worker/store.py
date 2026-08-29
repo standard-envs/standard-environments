@@ -391,6 +391,8 @@ async def record_handle(
     containers nobody will clean up.
     """
     job.external_ref = external_ref
+    # A launch that took is not the failure a previous attempt recorded.
+    job.last_error = None
     job.output_dir = output_dir
     await session.flush()
 

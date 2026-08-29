@@ -35,7 +35,8 @@ class PhaseRecord(BaseModel):
 
 
 class GcpBatchHandle(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Newer workers add fields; an older worker must degrade, not refuse the job.
+    model_config = ConfigDict(extra="ignore")
 
     schema_version: int = 1
     job_id: UUID
@@ -43,7 +44,12 @@ class GcpBatchHandle(BaseModel):
     region: str
     bucket: str
     machine_type: str | None = None
-    instance_template: str | None = None
+    boot_image: str | None = None
+    provisioning_model: str | None = None
+    #: Batch jobs recreated on a fallback machine type after placement stalls.
+    placement_attempts: int = 0
+    #: Cancellation of a stalled phase requested; recreate once it is CANCELLED.
+    fallback_pending: bool = False
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
     secret_deleted: bool = False
@@ -67,9 +73,10 @@ class GcpBatchHandle(BaseModel):
         )
 
 
-def batch_job_id(job_id: UUID, phase: BatchPhase) -> str:
-    """`ge-<uuid>-<phase>`: 45 chars, within Batch's 63-char id limit."""
-    return f"ge-{job_id}-{phase.value}"
+def batch_job_id(job_id: UUID, phase: BatchPhase, attempt: int = 0) -> str:
+    """`ge-<uuid>-<phase>[-rN]`: within Batch's 63-char id limit."""
+    suffix = f"-r{attempt}" if attempt else ""
+    return f"ge-{job_id}-{phase.value}{suffix}"
 
 
 def secret_id_for(job_id: UUID) -> str:

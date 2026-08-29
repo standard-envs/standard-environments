@@ -7,6 +7,7 @@ on the exact job spec the estate would receive.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -94,9 +95,19 @@ class FakeBatch:
             raise BatchJobMissing(name)
         return self.jobs[name]
 
+    #: Real Batch cancels asynchronously; tests opt in to that shape.
+    async_cancel: bool = False
+    #: Number of leading cancel_job calls that raise (transient API failure).
+    cancel_failures: int = 0
+
     async def cancel_job(self, name: str) -> None:
+        if self.cancel_failures > 0:
+            self.cancel_failures -= 1
+            raise RuntimeError("batch cancel: 503")
         self.cancelled.append(name)
-        self.set_state(name, CANCELLED)
+        self.set_state(
+            name, "CANCELLATION_IN_PROGRESS" if self.async_cancel else CANCELLED
+        )
 
     async def delete_job(self, name: str) -> None:
         self.deleted.append(name)
@@ -105,7 +116,14 @@ class FakeBatch:
     async def list_jobs(self, label_filter: str) -> list[BatchJobView]:
         return list(self.jobs.values())
 
-    def set_state(self, name: str, state: str, *, at: datetime | None = None) -> None:
+    def set_state(
+        self,
+        name: str,
+        state: str,
+        *,
+        at: datetime | None = None,
+        description: str | None = None,
+    ) -> None:
         view = self.jobs[name]
         when = at or datetime(2026, 8, 28, 12, 5, tzinfo=UTC)
         events = (
@@ -113,7 +131,8 @@ class FakeBatch:
             BatchEvent(
                 type="STATUS_CHANGED",
                 time=when,
-                description=f"Job state is set from {view.state} to {state}",
+                description=description
+                or f"Job state is set from {view.state} to {state}",
             ),
         )
         self.jobs[name] = BatchJobView(
@@ -152,7 +171,9 @@ def _settings(**overrides: object) -> GcpBatchSettings:
         project=PROJECT,
         region=REGION,
         bucket="proj-batch",
-        instance_template="projects/proj/global/instanceTemplates/t",
+        boot_image="projects/proj/global/images/family/ge-batch-stock",
+        fallback_machine_type="n2-standard-4",
+        placement_timeout_seconds=600,
         runner_service_account="runner@proj.iam.gserviceaccount.com",
         runner_image="us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "b" * 64,
         registry_host="us-east1-docker.pkg.dev",
@@ -269,7 +290,8 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
         JOB_LABEL: str(spec.job_id),
         PHASE_LABEL: "agent",
     }
-    assert request.network == "ge-batch-vpc" and request.subnetwork == "ge-batch-subnet"
+    assert request.network == "global/networks/ge-batch-vpc"
+    assert request.subnetwork == f"regions/{REGION}/subnetworks/ge-batch-subnet"
     assert request.machine_type == "e2-standard-8"
     assert request.max_run_seconds == h.settings.max_run_seconds
     assert request.args[:4] == ["--phase", "agent", "--job-id", str(spec.job_id)]
@@ -569,7 +591,9 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
         args=["--phase", "agent"],
         secret_env={},
         plain_env={},
-        instance_template="t",
+        boot_image="projects/proj/global/images/family/f",
+        boot_disk_gb=100,
+        provisioning_model="STANDARD",
         service_account="sa@p.iam.gserviceaccount.com",
         machine_type="e2-standard-4",
         max_run_seconds=60,
@@ -586,26 +610,183 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
     interface = job.allocation_policy.network.network_interfaces[0]
     assert interface.no_external_ip_address is True
     assert job.allocation_policy.service_account.email == request.service_account
+    policy = job.allocation_policy.instances[0].policy
+    assert policy.machine_type == request.machine_type
+    assert policy.boot_disk.image == request.boot_image
+    assert job.task_groups[0].task_spec.max_retry_count == 0
+    assert list(job.task_groups[0].task_spec.lifecycle_policies) == []
+
+    from ge_core.gcp_batch.client import PREEMPTION_EXIT_CODE, SPOT_PREEMPTION_RETRIES
+
+    spot = client._build(replace(request, provisioning_model="SPOT"))
+    task = spot.task_groups[0].task_spec
+    assert task.max_retry_count == SPOT_PREEMPTION_RETRIES
+    [policy_rule] = task.lifecycle_policies
+    assert list(policy_rule.action_condition.exit_codes) == [PREEMPTION_EXIT_CODE]
 
 
-async def test_dataset_selects_its_baked_instance_template_for_both_phases(
+async def test_dataset_selects_its_baked_boot_image_for_both_phases(
     tmp_path: Path,
 ) -> None:
-    baked = "projects/proj/global/instanceTemplates/ge-batch-runner-apex-agents"
+    baked = "projects/proj/global/images/family/ge-batch-apex-agents"
     h = Harness(
         tmp_path,
-        settings=_settings(dataset_instance_templates={"apex-agents": baked}),
+        settings=_settings(dataset_boot_images={"apex-agents": baked}),
     )
-    spec = h.spec(dataset="apex-agents")
+    spec = h.spec(dataset="apex-agents", provisioning_model="SPOT")
     handle = await h.runner.submit(spec)
-    assert h.batch.requests[0].instance_template == baked
-    assert _typed(handle).instance_template == baked
+    assert h.batch.requests[0].boot_image == baked
+    assert h.batch.requests[0].provisioning_model == "SPOT"
+    assert _typed(handle).boot_image == baked
 
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     await h.runner.status(handle)
-    assert h.batch.requests[1].instance_template == baked
+    assert h.batch.requests[1].boot_image == baked
+    assert h.batch.requests[1].provisioning_model == "SPOT"
 
     other = await h.runner.submit(h.spec(dataset="unbaked"))
-    assert h.batch.requests[2].instance_template == h.settings.instance_template
-    assert _typed(other).instance_template == h.settings.instance_template
+    assert h.batch.requests[2].boot_image == h.settings.boot_image
+    assert h.batch.requests[2].provisioning_model == "STANDARD"
+    assert _typed(other).provisioning_model == "STANDARD"
+
+
+async def test_a_stalled_placement_is_recreated_on_the_fallback_machine_type(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
+
+    # Under the timeout (measured from SCHEDULED, not QUEUED): nothing moves.
+    h.now += timedelta(seconds=300)
+    handle = await h.runner.status(handle)
+    assert len(h.batch.requests) == 1 and h.batch.cancelled == []
+
+    # Past it: cancellation is requested, durable intent recorded, no replacement
+    # until Batch confirms the original is CANCELLED.
+    h.now += timedelta(seconds=400)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert h.batch.cancelled == [first]
+    assert len(h.batch.requests) == 1
+    assert _typed(handle).fallback_pending is True
+    handle = await h.runner.status(handle)
+    assert len(h.batch.requests) == 1
+
+    h.batch.set_state(first, CANCELLED)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 2
+    assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
+    assert h.batch.requests[1].machine_type == "n2-standard-4"
+    typed = _typed(handle)
+    assert typed.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.fallback_pending is False
+    assert typed.agent.job_name.endswith("-agent-r1")
+
+    # A second stall does not loop: one fallback per job.
+    h.batch.set_state(typed.agent.job_name, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=1200)
+    await h.runner.status(handle)
+    assert len(h.batch.requests) == 2
+
+
+async def test_a_pre_upgrade_handle_with_instance_template_still_polls(
+    tmp_path: Path,
+) -> None:
+    """Exact schema-version-1 handle written before inline policies (PR 129)."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    live = await h.runner.submit(spec)
+    old = json.loads(live.external_ref or "{}")
+    for key in (
+        "boot_image",
+        "provisioning_model",
+        "placement_attempts",
+        "fallback_pending",
+    ):
+        old.pop(key, None)
+    old["instance_template"] = (
+        "projects/proj/global/instanceTemplates/ge-batch-runner-x"
+    )
+    stale = live.model_copy(update={"external_ref": json.dumps(old)})
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    advanced = await h.runner.status(stale)
+    assert advanced.status is RunStatus.RUNNING
+    assert _typed(advanced).phase is BatchPhase.GRADER
+    # The grader phase boots the configured image when the old handle has none.
+    assert h.batch.requests[1].boot_image == h.settings.boot_image
+
+
+def test_an_older_worker_reads_a_handle_with_newer_fields() -> None:
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    newer = GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="r",
+        bucket="b",
+        agent=PhaseRecord(job_name="projects/p/locations/r/jobs/x"),
+    ).model_dump()
+    newer["future_field"] = {"added": "later"}
+    handle = GcpBatchHandle.model_validate(newer)
+    assert handle.project == "p" and not hasattr(handle, "future_field")
+
+
+async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    h.batch.cancel_failures = 1
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=700)
+
+    with pytest.raises(RuntimeError):
+        await h.runner.status(handle)
+    # Intent was written before the cancel call failed.
+    assert _typed(h.runner.read_handle(spec.job_id)).fallback_pending is True
+    assert h.batch.cancelled == []
+
+    handle = await h.runner.status(h.runner.read_handle(spec.job_id))
+    assert h.batch.cancelled == [first]
+    assert len(h.batch.requests) == 1
+    handle = await h.runner.status(handle)
+    assert h.batch.cancelled == [first]  # in progress: not requested again
+
+    h.batch.set_state(first, CANCELLED)
+    await h.runner.status(handle)
+    assert len(h.batch.requests) == 2
+
+
+async def test_a_capacity_exhausted_event_triggers_fallback_before_the_timeout(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
+    h.batch.set_state(
+        first,
+        "SCHEDULED",
+        at=h.now,
+        description=(
+            "VM in Managed Instance Group meets error: Batch Error: code - "
+            "CODE_GCE_ZONE_RESOURCE_POOL_EXHAUSTED, description - error count is 1"
+        ),
+    )
+    h.now += timedelta(seconds=60)  # well under placement_timeout_seconds
+    handle = await h.runner.status(handle)
+    assert h.batch.cancelled == [first]
+    assert _typed(handle).fallback_pending is True

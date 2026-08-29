@@ -515,11 +515,16 @@ class SandboxSelection(BaseModel):
     machine_type: str | None = Field(
         default=None, max_length=64, pattern=r"^[a-z][a-z0-9-]{1,62}$"
     )
+    #: `STANDARD` (default) or `SPOT`; spot needs PREEMPTIBLE_CPUS quota.
+    provisioning_model: Literal["STANDARD", "SPOT"] | None = None
 
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
         if self.provider == "docker" and (
-            self.project_id or self.region or self.machine_type
+            self.project_id
+            or self.region
+            or self.machine_type
+            or self.provisioning_model
         ):
             raise ValueError("sandbox docker takes no project, region, or machine")
         return self
@@ -534,6 +539,8 @@ class SandboxSelection(BaseModel):
         }
         if self.machine_type:
             out["machine_type"] = self.machine_type
+        if self.provisioning_model:
+            out["provisioning_model"] = self.provisioning_model
         return out
 
 
