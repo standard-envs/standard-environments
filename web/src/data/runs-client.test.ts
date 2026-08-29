@@ -33,6 +33,7 @@ function runWire(overrides: Record<string, unknown> = {}) {
     agents: ["codex"],
     models: ["gpt-5.4"],
     status: "succeeded",
+    cancel_requested_at: null,
     best_reward: 1,
     cost_usd: 0.36,
     last_error: null,
@@ -124,6 +125,7 @@ describe("fetchRuns", () => {
       agent: "codex",
       model: "gpt-5.4",
       status: "succeeded",
+      cancelRequestedAt: null,
       reward: 1,
       costUsd: 0.36,
       lastError: null,
@@ -163,6 +165,27 @@ describe("fetchRuns", () => {
       reward: null,
       lastError: "worker: image pull failed for ghcr.io/ge/verifier",
       trialIds: [],
+    });
+  });
+
+  it("retains an accepted cancellation while the job remains active", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        page([
+          runWire({
+            status: "running",
+            cancel_requested_at: "2026-08-27T02:16:00Z",
+          }),
+        ]),
+      ),
+    );
+
+    const result = await fetchRuns("dev-contributor");
+
+    expect(result?.items[0]).toMatchObject({
+      status: "running",
+      cancelRequestedAt: "2026-08-27T02:16:00Z",
     });
   });
 

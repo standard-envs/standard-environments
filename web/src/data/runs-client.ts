@@ -101,6 +101,11 @@ const runWireSchema = z.object({
   agents: z.array(z.string()).default([]),
   models: z.array(z.string()).default([]),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  cancel_requested_at: z
+    .string()
+    .datetime({ offset: true })
+    .nullable()
+    .default(null),
   best_reward: z.number().nullable().default(null),
   cost_usd: z.number().nullable().default(null),
   /**
@@ -135,6 +140,7 @@ export interface Run {
   readonly agent: string | null;
   readonly model: string | null;
   readonly status: RunStatus;
+  readonly cancelRequestedAt: string | null;
   /** Null is an ungraded run. It is drawn as a dash, never as a failing 0.00. */
   readonly reward: number | null;
   readonly costUsd: number | null;
@@ -252,6 +258,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     agent: wire.agents.join(" + ") || null,
     model: wire.models.join(" + ") || null,
     status: wire.status,
+    cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
     costUsd: wire.cost_usd,
     lastError: wire.last_error,

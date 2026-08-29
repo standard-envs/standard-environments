@@ -115,7 +115,7 @@ export function RunsTable({
     limit: PAGE_SIZE,
     ...scope,
   });
-  const cancelRun = useCancelRun(devUserId);
+  const cancellation = useCancelRun(devUserId);
 
   const page = runs.data;
   const shown = page ? page.items.length : 0;
@@ -255,15 +255,9 @@ export function RunsTable({
                   run={run}
                   devUserId={devUserId}
                   onOpen={(href) => router.push(href)}
-                  onCancel={() => cancelRun.mutate(run.jobId)}
-                  cancelling={
-                    cancelRun.isPending && cancelRun.variables === run.jobId
-                  }
-                  cancelError={
-                    cancelRun.isError && cancelRun.variables === run.jobId
-                      ? cancelRun.error.message
-                      : null
-                  }
+                  onCancel={() => void cancellation.cancel(run.jobId)}
+                  cancelling={cancellation.pendingIds.has(run.jobId)}
+                  cancelError={cancellation.errors.get(run.jobId) ?? null}
                 />
               ))}
             </tbody>
@@ -413,7 +407,11 @@ function RunRow({
           </time>
         </td>
         <td className="px-3.5 py-2.5 text-right">
-          {own && active ? (
+          {active && run.cancelRequestedAt !== null ? (
+            <span className="font-mono text-[10.5px] text-warn">
+              cancel requested
+            </span>
+          ) : own && active ? (
             <Button
               variant="danger"
               size="sm"
@@ -453,7 +451,7 @@ export function formatRunTimestamp(value: string, timeZone?: string): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
     timeZone: viewerTimeZone,
   })
     .format(new Date(value))

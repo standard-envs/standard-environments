@@ -34,6 +34,7 @@ function run(overrides: Partial<Run> = {}): Run {
     agent: "codex",
     model: "gpt-5.4",
     status: "succeeded",
+    cancelRequestedAt: null,
     reward: 1,
     costUsd: 0.36,
     lastError: null,
@@ -168,6 +169,12 @@ describe("RunsSurface table", () => {
     ).toBe("2026-08-26 22:15");
   });
 
+  it("uses hour zero rather than hour 24 at local midnight", () => {
+    expect(
+      formatRunTimestamp("2026-08-27T04:15:00Z", "America/New_York"),
+    ).toBe("2026-08-27 00:15");
+  });
+
   it("lets the owner cancel an active run from the table", async () => {
     const cancel = vi.spyOn(jobsApi, "cancelRun").mockResolvedValue({} as never);
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
@@ -185,6 +192,57 @@ describe("RunsSurface table", () => {
       "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
       VIEWER,
     );
+  });
+
+  it("keeps concurrent cancellation requests disabled per run", async () => {
+    const cancel = vi
+      .spyOn(jobsApi, "cancelRun")
+      .mockImplementation(() => new Promise(() => undefined));
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({ status: "running", trialIds: [] }),
+        run({
+          jobId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          taskName: "world226-rm-07",
+          status: "running",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    const first = await screen.findByRole("button", {
+      name: "Cancel apex-agents/world131-ib-05",
+    });
+    const second = screen.getByRole("button", {
+      name: "Cancel apex-agents/world226-rm-07",
+    });
+    await userEvent.click(first);
+    await userEvent.click(second);
+
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(first).toBeDisabled();
+    expect(second).toBeDisabled();
+  });
+
+  it("shows an accepted cancellation instead of another action", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "running",
+          cancelRequestedAt: "2026-08-27T02:16:00Z",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(await screen.findByText("cancel requested")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Cancel / }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not offer cancellation for terminal or other users' runs", async () => {
