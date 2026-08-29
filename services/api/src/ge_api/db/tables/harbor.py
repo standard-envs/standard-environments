@@ -237,6 +237,8 @@ class Trial(Base):
     submitted_by: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
     )
+    #: Content-addressed trial artifact snapshot. Historical one-trial jobs
+    #: store the canonical output root (trial directory plus Harbor log).
     artifacts_digest: Mapped[str | None] = mapped_column(sa.Text)
     credential_source: Mapped[CredentialSource] = mapped_column(
         pg_enum(CredentialSource, "credential_source"), nullable=False

@@ -214,7 +214,14 @@ async def resolve_trial_artifacts(
     # directory: the local runner spawns with ``cwd=job_dir`` and
     # ``--output-dir <job_dir>/jobs/<job_id>`` (ge_core.adapters.local_runner).
     try:
-        job_dir = Path(job.output_dir).resolve().parent.parent
+        output_dir = Path(job.output_dir).resolve()
+        # Historical CLI snapshots store the Harbor log at the output root;
+        # ordinary runner outputs retain the `<job>/jobs/<id>` shape.
+        job_dir = (
+            output_dir
+            if (output_dir / "harbor.log").is_file()
+            else output_dir.parent.parent
+        )
     except OSError:
         return None
     return ResolvedTrialArtifacts(

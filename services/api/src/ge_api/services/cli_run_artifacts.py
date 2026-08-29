@@ -33,6 +33,8 @@ class CliAnalysisArtifact:
     model: str
     job_payload: dict[str, Any]
     trial_candidate: _TrialCandidate
+    source_job_dir: Path
+    source_trial_dir: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +53,8 @@ class CliTrialArtifact:
     trial_digest: str
     job_payload: dict[str, Any]
     trial_candidate: _TrialCandidate
+    source_job_dir: Path
+    source_trial_dir: Path
     analysis: CliAnalysisArtifact
 
 
@@ -59,6 +63,13 @@ class DatasetRunInventory:
     catalog_dataset_id: str
     verification_run_id: str
     trials: tuple[CliTrialArtifact, ...]
+    publication_dataset_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetPublicationTarget:
+    catalog_dataset_id: str
+    publication_dataset_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,6 +366,8 @@ def _analysis_for_trial(
         model=model,
         job_payload=index.job_payload,
         trial_candidate=candidate,
+        source_job_dir=index.directory,
+        source_trial_dir=index.directory / analysis_trial_name,
     )
 
 
@@ -390,6 +403,7 @@ def _inventory_dataset(
     entry: CatalogPipelineEntry,
     *,
     selected_run_id: str | None,
+    publication_dataset_id: UUID | None,
 ) -> tuple[DatasetRunInventory | None, list[InventoryIssue]]:
     dataset_id = entry.definition.catalog_dataset_id
     issues: list[InventoryIssue] = []
@@ -500,10 +514,20 @@ def _inventory_dataset(
                 trial_digest=trial_digest,
                 job_payload=job_payload,
                 trial_candidate=candidate,
+                source_job_dir=source_directory,
+                source_trial_dir=source_directory / trial_name,
                 analysis=analysis,
             )
         )
-    return DatasetRunInventory(dataset_id, run_id, tuple(trials)), issues
+    return (
+        DatasetRunInventory(
+            dataset_id,
+            run_id,
+            tuple(trials),
+            publication_dataset_id=publication_dataset_id,
+        ),
+        issues,
+    )
 
 
 def inventory_cli_runs(
@@ -512,10 +536,15 @@ def inventory_cli_runs(
     *,
     dataset_ids: tuple[str, ...] = (),
     run_ids: Mapping[str, str] | None = None,
+    publication_targets: tuple[DatasetPublicationTarget, ...] = (),
 ) -> CliRunInventory:
     """Inventory accepted real-run evidence without writing or invoking Git."""
+    if dataset_ids and publication_targets:
+        raise ValueError("dataset ids and publication targets are mutually exclusive")
     snapshot = load_catalog_snapshot(catalog_root)
-    requested = set(dataset_ids)
+    requested = set(dataset_ids) or {
+        target.catalog_dataset_id for target in publication_targets
+    }
     datasets: list[DatasetRunInventory] = []
     issues: list[InventoryIssue] = []
     seen_selectors: set[str] = set()
@@ -536,16 +565,27 @@ def inventory_cli_runs(
                 )
             )
             continue
-        dataset, dataset_issues = _inventory_dataset(
-            catalog_root,
-            jobs_root,
-            entry,
-            selected_run_id=(run_ids or {}).get(dataset_id)
-            or (run_ids or {}).get(dataset_root),
+        selected_publications: tuple[UUID | None, ...] = (
+            tuple(
+                target.publication_dataset_id
+                for target in publication_targets
+                if target.catalog_dataset_id in selectors
+            )
+            if publication_targets
+            else (None,)
         )
-        issues.extend(dataset_issues)
-        if dataset is not None:
-            datasets.append(dataset)
+        for publication_dataset_id in selected_publications:
+            dataset, dataset_issues = _inventory_dataset(
+                catalog_root,
+                jobs_root,
+                entry,
+                selected_run_id=(run_ids or {}).get(dataset_id)
+                or (run_ids or {}).get(dataset_root),
+                publication_dataset_id=publication_dataset_id,
+            )
+            issues.extend(dataset_issues)
+            if dataset is not None:
+                datasets.append(dataset)
     for missing in sorted(requested - seen_selectors):
         issues.append(
             InventoryIssue(
@@ -559,6 +599,7 @@ __all__ = [
     "CliAnalysisArtifact",
     "CliRunInventory",
     "CliTrialArtifact",
+    "DatasetPublicationTarget",
     "DatasetRunInventory",
     "InventoryIssue",
     "inventory_cli_runs",

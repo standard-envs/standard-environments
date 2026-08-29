@@ -28,6 +28,8 @@ _README_HEADING = re.compile(
     r"^\s{0,3}(?:#{1,6}\s*)?(domain|category)\s*:\s*(.+?)\s*#*\s*$",
     re.IGNORECASE,
 )
+_MAX_TAXONOMY_LABEL_LENGTH = 100
+_MAX_DESCRIPTION_SUBJECT_LENGTH = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +88,7 @@ def extract_taxonomy(
     domain = _first_candidate(
         (metadata.get("domain"), "task.metadata.domain"),
         (profile.get("domain"), "task.ge.domain"),
+        (metadata.get("sector"), "task.metadata.sector:domain"),
         *(
             ()
             if is_agencybench
@@ -104,6 +107,7 @@ def extract_taxonomy(
     category_candidates: list[tuple[object, str]] = [
         (metadata.get("category"), "task.metadata.category"),
         (profile.get("category"), "task.ge.category"),
+        (metadata.get("occupation"), "task.metadata.occupation:category"),
         (metadata.get("upstream_category"), "task.metadata.upstream_category"),
     ]
     if is_agencybench:
@@ -286,7 +290,9 @@ def _dataset_values(dataset: dict[str, object] | None) -> Mapping[str, Any]:
     table = _mapping(dataset.get("dataset"))
     metadata = _mapping(dataset.get("metadata"))
     return {
-        kind: _first_string(dataset.get(kind), table.get(kind), metadata.get(kind))
+        kind: _first_taxonomy_label(
+            dataset.get(kind), table.get(kind), metadata.get(kind)
+        )
         for kind in _KINDS
     }
 
@@ -306,8 +312,8 @@ def _marked_tags(
         if match is None:
             continue
         kind = cast(TaxonomyKind, match.group(1).casefold())
-        raw_value = match.group(2).strip()
-        if raw_value:
+        raw_value = _taxonomy_label(match.group(2))
+        if raw_value is not None:
             found.setdefault(kind, raw_value)
     return found
 
@@ -321,8 +327,8 @@ def _readme_taxonomy(
             heading = _README_HEADING.fullmatch(line)
             if heading is not None:
                 kind = cast(TaxonomyKind, heading.group(1).casefold())
-                raw_value = heading.group(2).strip()
-                if raw_value:
+                raw_value = _taxonomy_label(heading.group(2))
+                if raw_value is not None:
                     found.setdefault(
                         kind,
                         TaxonomyCandidate(raw_value, f"readme.heading.{kind}:{path}"),
@@ -332,9 +338,12 @@ def _readme_taxonomy(
             if len(cells) != 2 or cells[0].casefold() not in _KINDS or not cells[1]:
                 continue
             kind = cast(TaxonomyKind, cells[0].casefold())
+            raw_value = _taxonomy_label(cells[1])
+            if raw_value is None:
+                continue
             found.setdefault(
                 kind,
-                TaxonomyCandidate(cells[1], f"readme.table.{kind}:{path}"),
+                TaxonomyCandidate(raw_value, f"readme.table.{kind}:{path}"),
             )
     return found
 
@@ -344,14 +353,19 @@ def _description_domain(task_table: Mapping[str, Any]) -> str | None:
     if description is None:
         return None
     domain, separator, remainder = description.partition(" / ")
-    if not separator or ":" not in remainder:
+    subject, subject_separator, _detail = remainder.partition(":")
+    if (
+        not separator
+        or not subject_separator
+        or len(subject.strip()) > _MAX_DESCRIPTION_SUBJECT_LENGTH
+    ):
         return None
-    return _first_string(domain)
+    return _taxonomy_label(domain)
 
 
 def _first_candidate(*candidates: tuple[object, str]) -> TaxonomyCandidate | None:
     for value, source in candidates:
-        raw_value = _first_string(value)
+        raw_value = _taxonomy_label(value)
         if raw_value is not None:
             return TaxonomyCandidate(raw_value, source)
     return None
@@ -362,6 +376,23 @@ def _first_string(*values: object) -> str | None:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return None
+
+
+def _first_taxonomy_label(*values: object) -> str | None:
+    for value in values:
+        label = _taxonomy_label(value)
+        if label is not None:
+            return label
+    return None
+
+
+def _taxonomy_label(value: object) -> str | None:
+    label = _first_string(value)
+    if label is None or len(label) > _MAX_TAXONOMY_LABEL_LENGTH:
+        return None
+    if "\n" in label or "\r" in label:
+        return None
+    return label
 
 
 def _string_list(value: object) -> list[str]:

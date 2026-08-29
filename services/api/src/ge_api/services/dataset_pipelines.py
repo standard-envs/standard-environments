@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CliJobImport,
+    DatasetPipelineDefinition,
+    DatasetPipelineRun,
+)
+from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
@@ -147,6 +154,58 @@ async def list_runs(
     return list(rows), int(total or 0)
 
 
+async def list_cli_run_followup_candidates(
+    session: AsyncSession,
+) -> tuple[DatasetPublicationTarget, ...]:
+    """Return one newest provenance anchor per unimported catalog dataset.
+    An existing import on any publication suppresses the catalog dataset.
+    """
+    candidate_definition = aliased(DatasetPipelineDefinition)
+    candidate_run = aliased(DatasetPipelineRun)
+    candidate_publication = aliased(CanonicalDatasetPublication)
+    imported_publication = aliased(CanonicalDatasetPublication)
+    already_imported = sa.exists(
+        sa.select(CliJobImport.job_id)
+        .join(
+            imported_publication,
+            imported_publication.dataset_id == CliJobImport.dataset_id,
+        )
+        .where(imported_publication.name == candidate_definition.catalog_dataset_id)
+    )
+    rows = await session.execute(
+        sa.select(
+            candidate_definition.catalog_dataset_id,
+            candidate_run.publication_dataset_id,
+        )
+        .join(
+            candidate_run,
+            candidate_run.definition_id == candidate_definition.definition_id,
+        )
+        .join(
+            candidate_publication,
+            candidate_publication.dataset_id == candidate_run.publication_dataset_id,
+        )
+        .where(
+            candidate_definition.active.is_(True),
+            candidate_run.status == "succeeded",
+            candidate_run.stage == "complete",
+            candidate_run.replay_verified.is_(True),
+            candidate_run.publication_dataset_id.is_not(None),
+            ~already_imported,
+        )
+        .distinct(candidate_definition.catalog_dataset_id)
+        .order_by(
+            candidate_definition.catalog_dataset_id,
+            candidate_publication.created_at.desc(),
+            candidate_publication.dataset_id.desc(),
+        )
+    )
+    return tuple(
+        DatasetPublicationTarget(name, cast(UUID, dataset_id))
+        for name, dataset_id in rows
+    )
+
+
 async def start_run(
     session: AsyncSession,
     workflow: DatasetWorkflowClient,
@@ -252,6 +311,7 @@ __all__ = [
     "PipelineRunTerminal",
     "PipelineWorkflowDispatchFailed",
     "list_definitions",
+    "list_cli_run_followup_candidates",
     "list_runs",
     "replace_catalog_snapshot",
     "request_cancel",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import replace
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,12 +24,14 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
 )
+from ge_api.services import cli_run_import
 from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
     CliTrialArtifact,
     DatasetRunInventory,
 )
 from ge_api.services.cli_run_import import (
+    CliRunArtifactError,
     CliRunImportConflict,
     apply_cli_run_import,
     plan_cli_run_import,
@@ -37,11 +40,74 @@ from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+
+async def test_preserve_artifacts_translates_expected_io_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = object()
+    trial = object()
+
+    class Session:
+        async def get(self, model, identity):
+            return job if model is JobSubmission else trial
+
+        async def flush(self) -> None:
+            pytest.fail("failed artifact preservation flushed the session")
+
+    async def store(*args: object, **kwargs: object) -> None:
+        raise OSError("source trial became unreadable")
+
+    monkeypatch.setattr(cli_run_import, "store_cli_trial_artifacts", store)
+
+    with pytest.raises(
+        CliRunArtifactError,
+        match="artifact preservation failed.*source trial became unreadable",
+    ):
+        await cli_run_import._preserve_artifacts(
+            Session(),  # type: ignore[arg-type]
+            job_id=uuid4(),
+            trial_id=uuid4(),
+            trial_name="task-a__trial",
+            source_job_dir=tmp_path / "job",
+            source_trial_dir=tmp_path / "job/task-a__trial",
+            storage=object(),  # type: ignore[arg-type]
+            artifact_cache_root=tmp_path / "cache",
+        )
+
+
+async def test_preserve_artifacts_does_not_translate_programmer_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = object()
+    trial = object()
+
+    class Session:
+        async def get(self, model, identity):
+            return job if model is JobSubmission else trial
+
+    async def store(*args: object, **kwargs: object) -> None:
+        raise AssertionError("unexpected implementation defect")
+
+    monkeypatch.setattr(cli_run_import, "store_cli_trial_artifacts", store)
+
+    with pytest.raises(AssertionError, match="unexpected implementation defect"):
+        await cli_run_import._preserve_artifacts(
+            Session(),  # type: ignore[arg-type]
+            job_id=uuid4(),
+            trial_id=uuid4(),
+            trial_name="task-a__trial",
+            source_job_dir=tmp_path / "job",
+            source_trial_dir=tmp_path / "job/task-a__trial",
+            storage=object(),  # type: ignore[arg-type]
+            artifact_cache_root=tmp_path / "cache",
+        )
 
 
 def _digest(seed: str) -> str:
@@ -125,12 +191,71 @@ async def _publication(session) -> tuple[UUID, list[Task]]:
     return dataset.dataset_id, tasks
 
 
+async def _publication_sharing_tasks(session, tasks: list[Task]) -> UUID:
+    dataset = Dataset(
+        name="example/benchmark",
+        org="example",
+        version="2.0.0",
+        content_hash=_digest("dataset-v2"),
+        task_count=len(tasks),
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="git_commit",
+            source_revision_value=_commit("source-v2"),
+            manifest_digest=_digest("manifest-v2"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="1",
+            converter_source_commit=_commit("converter-v2"),
+            converter_mapping_digest=_digest("mapping-v2"),
+            harbor_version="1",
+            source_upstream="https://example.invalid/benchmark",
+            source_digest=_digest("source-v2"),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[],
+            created_by=ADMIN.user_id,
+        )
+    )
+    for ordinal, task in enumerate(tasks):
+        marker = chr(ord("a") + ordinal)
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset.dataset_id,
+                ordinal=ordinal,
+                source_task_id=f"task-{marker}",
+                harbor_name=f"example/task-{marker}",
+                bundle_path=f"tasks/task-{marker}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"bundle-v2-{marker}"),
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=1,
+                dimensions=["reward"],
+                app_identities=[],
+            )
+        )
+    await session.flush()
+    return dataset.dataset_id
+
+
 def _candidate(payload: dict[str, object]) -> _TrialCandidate:
     return _TrialCandidate(result=payload, evidence=_TrialEvidence())
 
 
-def _inventory() -> DatasetRunInventory:
+def _inventory(root: Path) -> DatasetRunInventory:
     source_job_id = uuid4()
+    source_job_dir = root / "source-job"
+    source_job_dir.mkdir(parents=True)
+    (source_job_dir / "job.log").write_text("source log\n")
     source_job = {
         "id": str(source_job_id),
         "started_at": "2026-08-25T22:02:16Z",
@@ -142,7 +267,7 @@ def _inventory() -> DatasetRunInventory:
     for marker in ("a", "b", "c"):
         source_trial_id = uuid4()
         source_trial_name = f"task-{marker}__trial"
-        historical_digest = _digest(f"historical-{marker}")
+        historical_digest = _digest(f"canonical-{marker}")
         source_payload: dict[str, object] = {
             "id": str(source_trial_id),
             "trial_name": source_trial_name,
@@ -158,11 +283,22 @@ def _inventory() -> DatasetRunInventory:
             "finished_at": "2026-08-25T22:03:16Z",
             "exception_info": None,
         }
+        source_trial_dir = source_job_dir / source_trial_name
+        (source_trial_dir / "agent").mkdir(parents=True)
+        (source_trial_dir / "verifier").mkdir()
+        (source_trial_dir / "agent/trajectory.json").write_text('{"steps": []}\n')
+        (source_trial_dir / "agent/codex.txt").write_text("done\n")
+        (source_trial_dir / "verifier/reward-details.json").write_text("{}\n")
         analysis_job_id = uuid4()
         analysis_trial_id = uuid4()
+        analysis_trial_name = f"analysis-{marker}"
+        analysis_job_dir = root / "analysis" / marker
+        analysis_trial_dir = analysis_job_dir / analysis_trial_name
+        (analysis_trial_dir / "agent").mkdir(parents=True)
+        (analysis_trial_dir / "agent/trajectory.json").write_text('{"steps": []}\n')
         analysis_payload: dict[str, object] = {
             "id": str(analysis_trial_id),
-            "trial_name": f"analysis-{marker}",
+            "trial_name": analysis_trial_name,
             "task_name": f"analyze-{source_trial_name}",
             "_lock_task_digest": _digest(f"analysis-lock-{marker}"),
             "agent_info": {
@@ -205,6 +341,8 @@ def _inventory() -> DatasetRunInventory:
                 "stats": {"n_completed_trials": 1, "n_errored_trials": 0},
             },
             trial_candidate=_candidate(analysis_payload),
+            source_job_dir=analysis_job_dir,
+            source_trial_dir=analysis_trial_dir,
         )
         trials.append(
             CliTrialArtifact(
@@ -222,22 +360,36 @@ def _inventory() -> DatasetRunInventory:
                 trial_digest=_digest(f"source-trial-{marker}"),
                 job_payload=source_job,
                 trial_candidate=_candidate(source_payload),
+                source_job_dir=source_job_dir,
+                source_trial_dir=source_trial_dir,
                 analysis=analysis,
             )
         )
     return DatasetRunInventory("example/benchmark", "accepted-run", tuple(trials))
 
 
+async def _apply(session, inventory: DatasetRunInventory, root: Path):
+    return await apply_cli_run_import(
+        session,
+        inventory,
+        ADMIN,
+        storage=LocalFileStorage(root / "objects"),
+        artifact_cache_root=root / "artifact-cache",
+    )
+
+
 async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
-    session, users
+    session, users, tmp_path: Path
 ) -> None:
     dataset_id, tasks = await _publication(session)
-    inventory = _inventory()
+    shared_dataset_id = await _publication_sharing_tasks(session, tasks)
+    inventory = replace(_inventory(tmp_path), publication_dataset_id=dataset_id)
 
-    report = await apply_cli_run_import(session, inventory, ADMIN)
+    report = await _apply(session, inventory, tmp_path)
 
     assert report.created_runs == 3
     assert report.created_analyses == 3
+    assert report.artifact_snapshots_attached == 6
     assert report.conflicts == 0
     runs = list(
         await session.scalars(
@@ -301,6 +453,13 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     assert total == 3
     assert {row.job.task_id for row in visible} == {task.task_id for task in tasks}
     assert all(len(row.trial_ids) == 1 for row in visible)
+    shared_visible, shared_total = await list_runs(
+        session, ADMIN, dataset_id=shared_dataset_id, limit=50, offset=0
+    )
+    assert shared_total == 3
+    assert {row.job.job_id for row in shared_visible} == {
+        row.job.job_id for row in visible
+    }
     for task in tasks:
         task_rows, task_total = await list_runs(
             session, ADMIN, task_id=task.task_id, limit=50, offset=0
@@ -310,11 +469,11 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
 
 
 async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
-    client, session, users
+    client, session, users, tmp_path: Path
 ) -> None:
     await _publication(session)
-    inventory = _inventory()
-    await apply_cli_run_import(session, inventory, ADMIN)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
 
     for artifact in inventory.trials:
         imported_analysis = await session.scalar(
@@ -348,9 +507,11 @@ async def test_imported_analyses_are_exact_and_disclose_no_local_paths(
         assert "harbor_job_config" not in serialized
 
 
-async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> None:
+async def test_plan_is_read_only_and_replay_is_idempotent(
+    session, users, tmp_path: Path
+) -> None:
     await _publication(session)
-    inventory = _inventory()
+    inventory = _inventory(tmp_path)
 
     planned = await plan_cli_run_import(session, inventory, ADMIN)
     assert planned.dry_run is True
@@ -360,24 +521,67 @@ async def test_plan_is_read_only_and_replay_is_idempotent(session, users) -> Non
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
 
-    first = await apply_cli_run_import(session, inventory, ADMIN)
-    replay = await apply_cli_run_import(session, inventory, ADMIN)
+    first = await _apply(session, inventory, tmp_path)
+    replay = await _apply(session, inventory, tmp_path)
 
     assert first.created_runs == 3
     assert replay.created_runs == 0
     assert replay.created_analyses == 0
+    assert replay.artifact_snapshots_attached == 0
     assert replay.already_present == 6
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
     )
 
 
+async def test_plan_forwards_the_pinned_publication_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publication_dataset_id = uuid4()
+    inventory = replace(
+        _inventory(tmp_path), publication_dataset_id=publication_dataset_id
+    )
+    selected: list[UUID | None] = []
+
+    async def resolve(session, artifact, *, publication_dataset_id=None):
+        selected.append(publication_dataset_id)
+        return cli_run_import.CanonicalTarget(
+            publication=type(
+                "Publication", (), {"dataset_id": publication_dataset_id}
+            )(),
+            membership=type("Membership", (), {"source_task_id": None})(),
+            task=type(
+                "CanonicalTask",
+                (),
+                {"task_id": uuid4(), "digest": artifact.executed_task_digest},
+            )(),
+        )
+
+    class Session:
+        async def scalar(self, statement):
+            return None
+
+        async def get(self, model, identity):
+            return None
+
+    monkeypatch.setattr(cli_run_import, "resolve_canonical_target", resolve)
+
+    planned, already_present = await cli_run_import._plan(  # type: ignore[attr-defined]
+        Session(),
+        inventory,  # type: ignore[arg-type]
+    )
+
+    assert len(planned) == 3
+    assert already_present == 0
+    assert selected == [publication_dataset_id] * 3
+
+
 async def test_changed_bytes_under_same_source_identity_are_a_conflict(
-    session, users
+    session, users, tmp_path: Path
 ) -> None:
     await _publication(session)
-    inventory = _inventory()
-    await apply_cli_run_import(session, inventory, ADMIN)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
     changed = replace(
         inventory,
         trials=(
@@ -387,7 +591,7 @@ async def test_changed_bytes_under_same_source_identity_are_a_conflict(
     )
 
     with pytest.raises(CliRunImportConflict, match="source trial changed"):
-        await apply_cli_run_import(session, changed, ADMIN)
+        await _apply(session, changed, tmp_path)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 6
@@ -395,11 +599,11 @@ async def test_changed_bytes_under_same_source_identity_are_a_conflict(
 
 
 async def test_changed_analysis_report_under_same_identity_is_a_conflict(
-    session, users
+    session, users, tmp_path: Path
 ) -> None:
     await _publication(session)
-    inventory = _inventory()
-    await apply_cli_run_import(session, inventory, ADMIN)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
     first = inventory.trials[0]
     changed = replace(
         inventory,
@@ -415,12 +619,14 @@ async def test_changed_analysis_report_under_same_identity_is_a_conflict(
     )
 
     with pytest.raises(CliRunImportConflict, match="source analysis changed"):
-        await apply_cli_run_import(session, changed, ADMIN)
+        await _apply(session, changed, tmp_path)
 
 
-async def test_invalid_third_attribution_writes_nothing(session, users) -> None:
+async def test_invalid_third_attribution_writes_nothing(
+    session, users, tmp_path: Path
+) -> None:
     await _publication(session)
-    inventory = _inventory()
+    inventory = _inventory(tmp_path)
     broken = replace(
         inventory,
         trials=(
@@ -430,7 +636,7 @@ async def test_invalid_third_attribution_writes_nothing(session, users) -> None:
     )
 
     with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
-        await apply_cli_run_import(session, broken, ADMIN)
+        await _apply(session, broken, tmp_path)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
@@ -438,4 +644,26 @@ async def test_invalid_third_attribution_writes_nothing(session, users) -> None:
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(CliJobImport)) == 0
+    )
+
+
+async def test_executed_task_digest_must_match_the_pinned_membership(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    mismatched = replace(
+        inventory,
+        trials=(
+            replace(first, executed_task_digest=_digest("different-task-bytes")),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+        await _apply(session, mismatched, tmp_path)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )

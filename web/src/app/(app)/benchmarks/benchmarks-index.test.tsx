@@ -253,6 +253,21 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByRole("heading", { name: "Lite" })).not.toBeInTheDocument();
   });
 
+  it("keeps the benchmark family in qualified lite-edition titles", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      {
+        ...APEX_AGENTS,
+        org: "aa-briefcase",
+        name: "aa-briefcase/lite",
+      },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText("AA Briefcase Lite")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Lite" })).not.toBeInTheDocument();
+  });
+
   it("shows the publication date immediately above the description", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
       APEX_AGENTS,

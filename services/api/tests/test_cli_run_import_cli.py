@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api import cli
-from ge_api.services.cli_run_artifacts import CliRunInventory, DatasetRunInventory
-from ge_api.services.cli_run_import import CliRunImportReport
+from ge_api.services.cli_run_artifacts import (
+    CliRunInventory,
+    DatasetPublicationTarget,
+    DatasetRunInventory,
+)
+from ge_api.services.cli_run_import import CliRunArtifactError, CliRunImportReport
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
@@ -35,6 +43,7 @@ def _report(dataset_id: str, *, dry_run: bool) -> CliRunImportReport:
         created_runs=0 if dry_run else 3,
         created_analyses=0 if dry_run else 3,
         already_present=0,
+        artifact_snapshots_attached=0 if dry_run else 6,
         conflicts=0,
         quarantined=(),
         observed_task_run_count=0 if dry_run else 3,
@@ -58,8 +67,235 @@ def test_cli_runs_parser_is_dry_run_by_default(tmp_path: Path) -> None:
     )
 
     assert args.apply is False
+    assert args.follow_up is False
+    assert args.concurrency == 1
     assert args.dataset == ["example"]
     assert args.run_id == ["example=accepted-run"]
+
+
+async def test_follow_up_with_no_candidates_does_not_scan_the_whole_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def candidates(session) -> tuple[str, ...]:
+        return ()
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(
+        cli, "list_cli_run_followup_candidates", candidates, raising=False
+    )
+    monkeypatch.setattr(
+        cli,
+        "inventory_cli_runs",
+        lambda *args, **kwargs: pytest.fail("empty follow-up scanned every dataset"),
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--follow-up",
+            "--apply",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 0
+    document = json.loads((tmp_path / "report.json").read_text())
+    assert document["follow_up"] is True
+    assert document["follow_up_candidates"] == []
+    assert document["datasets"] == []
+
+
+async def test_follow_up_applies_candidate_datasets_concurrently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    datasets = (_dataset("example/a"), _dataset("example/b"))
+    both_started = __import__("asyncio").Event()
+    started: list[str] = []
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    targets = (
+        DatasetPublicationTarget(
+            "example/a", UUID("11111111-1111-4111-8111-111111111111")
+        ),
+        DatasetPublicationTarget(
+            "example/b", UUID("22222222-2222-4222-8222-222222222222")
+        ),
+    )
+
+    async def candidates(session) -> tuple[DatasetPublicationTarget, ...]:
+        return targets
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        assert kwargs["dataset_ids"] == ()
+        assert kwargs["publication_targets"] == targets
+        return CliRunInventory(datasets, ())
+
+    async def apply(session, selected, actor, *, storage, artifact_cache_root: Path):
+        started.append(selected.catalog_dataset_id)
+        if len(started) == 2:
+            both_started.set()
+        await __import__("asyncio").wait_for(both_started.wait(), timeout=0.2)
+        return _report(selected.catalog_dataset_id, dry_run=False)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(
+        cli, "list_cli_run_followup_candidates", candidates, raising=False
+    )
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--follow-up",
+            "--apply",
+            "--concurrency",
+            "2",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 0
+    assert sorted(started) == ["example/a", "example/b"]
+    document = json.loads((tmp_path / "report.json").read_text())
+    assert document["follow_up_candidates"] == [
+        {
+            "catalog_dataset_id": target.catalog_dataset_id,
+            "publication_dataset_id": str(target.publication_dataset_id),
+        }
+        for target in targets
+    ]
+
+
+async def test_concurrent_projection_race_is_reported_as_an_idempotent_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = _dataset("example/a")
+    target = DatasetPublicationTarget(
+        "example/a", UUID("11111111-1111-4111-8111-111111111111")
+    )
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def candidates(session) -> tuple[DatasetPublicationTarget, ...]:
+        return (target,)
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        return CliRunInventory((dataset,), ())
+
+    async def apply(*args: object, **kwargs: object):
+        raise sa.exc.IntegrityError("INSERT", {}, RuntimeError("concurrent insert"))
+
+    async def plan(session, selected, actor):
+        assert selected is dataset
+        return replace(
+            _report(selected.catalog_dataset_id, dry_run=True),
+            would_create_runs=0,
+            would_create_analyses=0,
+            already_present=6,
+            observed_task_run_count=3,
+        )
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "list_cli_run_followup_candidates", candidates)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--follow-up",
+            "--apply",
+            "--concurrency",
+            "4",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 0
+    document = json.loads((tmp_path / "report.json").read_text())
+    [report] = document["datasets"]
+    assert report["dry_run"] is False
+    assert report["created_runs"] == 0
+    assert report["created_analyses"] == 0
+    assert report["already_present"] == 6
+    assert report["conflicts"] == 0
+    assert report["quarantined"] == []
+
+
+async def test_unrelated_integrity_error_is_not_hidden_by_race_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = _dataset("example/a")
+    target = DatasetPublicationTarget(
+        "example/a", UUID("11111111-1111-4111-8111-111111111111")
+    )
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def candidates(session) -> tuple[DatasetPublicationTarget, ...]:
+        return (target,)
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        return CliRunInventory((dataset,), ())
+
+    async def apply(*args: object, **kwargs: object):
+        raise sa.exc.IntegrityError("INSERT", {}, RuntimeError("schema defect"))
+
+    async def plan(session, selected, actor):
+        return _report(selected.catalog_dataset_id, dry_run=True)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "list_cli_run_followup_candidates", candidates)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    report_path = tmp_path / "report.json"
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--follow-up",
+            "--apply",
+            "--concurrency",
+            "4",
+            "--report",
+            str(report_path),
+        ]
+    )
+
+    with pytest.raises(sa.exc.IntegrityError):
+        await cli._run_cli_runs(args)
+    assert not report_path.exists()
 
 
 async def test_default_command_only_plans_and_atomically_replaces_report(
@@ -144,7 +380,9 @@ async def test_apply_uses_one_transaction_per_dataset(
     async def ensure_user(session, user_id: str) -> Principal:
         return ADMIN
 
-    async def apply(session, selected, actor):
+    async def apply(session, selected, actor, *, storage, artifact_cache_root: Path):
+        assert storage is not None
+        assert artifact_cache_root.name == "trial-artifacts"
         return _report(selected.catalog_dataset_id, dry_run=False)
 
     monkeypatch.setattr(cli, "session_scope", scope)
@@ -166,6 +404,98 @@ async def test_apply_uses_one_transaction_per_dataset(
 
     assert exit_code == 0
     assert scope_entries == 2
+
+
+async def test_apply_reports_one_artifact_failure_without_aborting_other_datasets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    datasets = (_dataset("example/broken"), _dataset("example/complete"))
+
+    monkeypatch.setattr(
+        cli,
+        "inventory_cli_runs",
+        lambda *args, **kwargs: CliRunInventory(datasets, ()),
+    )
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def apply(session, selected, actor, *, storage, artifact_cache_root: Path):
+        if selected.catalog_dataset_id == "example/broken":
+            raise CliRunArtifactError("artifact copy refused a symlink")
+        return _report(selected.catalog_dataset_id, dry_run=False)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(tmp_path / "report.json"),
+            "--apply",
+            "--concurrency",
+            "2",
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 1
+    document = json.loads((tmp_path / "report.json").read_text())
+    assert [item["catalog_dataset_id"] for item in document["datasets"]] == [
+        "example/broken",
+        "example/complete",
+    ]
+    assert document["datasets"][0]["quarantined"] == [
+        {
+            "artifact_ref": None,
+            "code": "artifact_error",
+            "detail": "artifact copy refused a symlink",
+        }
+    ]
+    assert document["datasets"][1]["created_runs"] == 3
+
+
+async def test_apply_preserves_asyncio_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cli,
+        "inventory_cli_runs",
+        lambda *args, **kwargs: CliRunInventory((_dataset(),), ()),
+    )
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def apply(*args: object, **kwargs: object) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(tmp_path / "report.json"),
+            "--apply",
+        ]
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await cli._run_cli_runs(args)
 
 
 async def _admin() -> Principal:

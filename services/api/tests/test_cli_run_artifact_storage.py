@@ -1,0 +1,284 @@
+"""Durable snapshots for accepted historical Harbor trials."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import stat
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.cli_run_artifact_storage import (
+    StoredCliTrialArtifacts,
+    store_cli_trial_artifacts,
+)
+from ge_api.services.cli_run_import import attach_stored_cli_artifacts
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, list_artifacts
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import bundle_path, digest_from_bundle_path
+from ge_core.harbor.batch_evidence import strict_tree_digest
+
+
+def _write_source(root: Path) -> tuple[Path, Path, str]:
+    job = root / "source-job"
+    trial_name = "task-a__trial"
+    trial = job / trial_name
+    (trial / "agent").mkdir(parents=True)
+    (trial / "verifier").mkdir()
+    (trial / "artifacts").mkdir()
+    (trial / "agent/trajectory.json").write_text('{"steps": []}\n')
+    (trial / "agent/codex.txt").write_text("completed\n")
+    (trial / "verifier/reward.json").write_text('{"reward": 1.0}\n')
+    (trial / "verifier/reward-details.json").write_text(
+        '{"criteria": [{"name": "correct", "reward": 1.0}]}\n'
+    )
+    (trial / "artifacts/manifest.json").write_text("[]\n")
+    (trial / "result.json").write_text('{"id": "trial"}\n')
+    (job / "job.log").write_text("historical harbor log\n")
+    # Retained CLI jobs are commonly group-writable. The served snapshot must
+    # not inherit that mode because the trace reader deliberately rejects it.
+    (trial / "agent/trajectory.json").chmod(0o664)
+    return job, trial, trial_name
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snapshot(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    cache = tmp_path / "artifact-cache"
+
+    first = await store_cli_trial_artifacts(
+        storage,
+        cache,
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+    second = await store_cli_trial_artifacts(
+        storage,
+        cache,
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    assert first.snapshot_digest == second.snapshot_digest
+    assert first.trial_digest == second.trial_digest
+    assert first.snapshot_digest != first.trial_digest
+    assert first.output_dir == second.output_dir
+    assert digest_from_bundle_path(first.output_dir) == first.snapshot_digest
+    assert strict_tree_digest(first.output_dir / trial_name) == first.trial_digest
+    assert (first.output_dir / trial_name / "agent/trajectory.json").is_file()
+    assert (first.output_dir / trial_name / "agent/codex.txt").is_file()
+    assert (first.output_dir / trial_name / "verifier/reward.json").is_file()
+    assert (first.output_dir / trial_name / "verifier/reward-details.json").is_file()
+    assert (first.output_dir / trial_name / "artifacts/manifest.json").is_file()
+    assert (first.output_dir / trial_name / "result.json").is_file()
+    assert (first.output_dir / "harbor.log").read_text() == "historical harbor log\n"
+    mode = stat.S_IMODE(
+        (first.output_dir / trial_name / "agent/trajectory.json").stat().st_mode
+    )
+    assert mode == 0o644
+    listed = list_artifacts(
+        ResolvedTrialArtifacts(
+            trial_id=uuid4(),
+            trial_dir=first.output_dir / trial_name,
+            job_dir=first.output_dir,
+            agent_name="codex",
+        )
+    )
+    assert {artifact.name for artifact in listed} == {
+        "agent/codex.txt",
+        "agent/trajectory.json",
+        "harbor.log",
+        "verifier/reward-details.json",
+    }
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_refuses_symlinks(tmp_path: Path) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    (source_trial / "agent/escape").symlink_to("/etc/passwd")
+
+    with pytest.raises(ValueError, match="regular paths"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
+async def test_missing_reward_details_is_reconstructed_from_exact_result_rewards(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    (source_trial / "verifier/reward-details.json").unlink()
+    (source_trial / "result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"reward": 0.75}}})
+    )
+    (source_trial / "verifier/reward.json").write_text('{"reward": 0.75}\n')
+
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "object-store"),
+        tmp_path / "artifact-cache",
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    details = json.loads(
+        (stored.output_dir / trial_name / "verifier/reward-details.json").read_text()
+    )
+    assert details == {
+        "reward": {
+            "criteria": [
+                {
+                    "description": (
+                        "Exact aggregate retained from Harbor result.json; the "
+                        "original verifier emitted no criterion-level sidecar."
+                    ),
+                    "id": "historical_aggregate:reward",
+                    "name": "reward",
+                    "reasoning": (
+                        "Aggregate reconstruction only; no per-clause judge "
+                        "reasoning was present in the retained trial."
+                    ),
+                    "value": 0.75,
+                }
+            ],
+            "kind": "historical-aggregate",
+            "score": 0.75,
+            "source": "verifier_result.rewards",
+        }
+    }
+
+
+def test_attach_stored_artifacts_enriches_replay_without_changing_identity(
+    tmp_path: Path,
+) -> None:
+    class Job:
+        output_dir: str | None = None
+
+    class Trial:
+        artifacts_digest: str | None = None
+
+    job = Job()
+    trial = Trial()
+    stored = type(
+        "Stored",
+        (),
+        {
+            "snapshot_digest": "sha256:" + "b" * 64,
+            "trial_digest": "sha256:" + "a" * 64,
+            "output_dir": tmp_path / "snapshot",
+        },
+    )()
+
+    assert attach_stored_cli_artifacts(job, trial, stored) is True
+    assert trial.artifacts_digest == stored.trial_digest
+    assert job.output_dir == str(stored.output_dir)
+    assert attach_stored_cli_artifacts(job, trial, stored) is False
+
+    changed = type(
+        "Stored",
+        (),
+        {
+            "snapshot_digest": "sha256:" + "c" * 64,
+            "trial_digest": "sha256:" + "d" * 64,
+            "output_dir": tmp_path / "changed",
+        },
+    )()
+    with pytest.raises(RuntimeError, match="artifact snapshot changed"):
+        attach_stored_cli_artifacts(job, trial, changed)
+
+
+def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
+    tmp_path: Path,
+) -> None:
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    (old / "trial/verifier").mkdir(parents=True)
+    (old / "trial/result.json").write_text("{}\n")
+    shutil.copytree(old, new)
+    (new / "trial/verifier/reward-details.json").write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1.0,
+                    "kind": "historical-aggregate",
+                    "source": "verifier_result.rewards",
+                    "criteria": [
+                        {
+                            "id": "historical_aggregate:reward",
+                            "value": 1.0,
+                        }
+                    ],
+                }
+            }
+        )
+    )
+
+    job = type("Job", (), {"output_dir": str(old)})()
+    trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest="sha256:" + "b" * 64,
+        trial_digest="sha256:" + "c" * 64,
+        output_dir=new,
+    )
+
+    assert attach_stored_cli_artifacts(job, trial, stored) is True
+    assert trial.artifacts_digest == stored.trial_digest
+    assert job.output_dir == str(new)
+
+
+def test_attach_normalizes_the_legacy_outer_snapshot_digest(tmp_path: Path) -> None:
+    snapshot_digest = "sha256:" + "a" * 64
+    trial_digest = "sha256:" + "b" * 64
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest=snapshot_digest,
+        trial_digest=trial_digest,
+        output_dir=tmp_path / "snapshot",
+    )
+    job = type("Job", (), {"output_dir": str(tmp_path / "missing-cache")})()
+    trial = type("Trial", (), {"artifacts_digest": snapshot_digest})()
+
+    assert attach_stored_cli_artifacts(job, trial, stored) is True
+    assert trial.artifacts_digest == trial_digest
+    assert job.output_dir == str(stored.output_dir)
+
+
+def test_attach_rejects_changed_outer_snapshot_with_same_trial_tree(
+    tmp_path: Path,
+) -> None:
+    old_snapshot_digest = "sha256:" + "a" * 64
+    new_snapshot_digest = "sha256:" + "b" * 64
+    trial_digest = "sha256:" + "c" * 64
+    old = bundle_path(tmp_path, old_snapshot_digest)
+    new = bundle_path(tmp_path, new_snapshot_digest)
+    (old / "trial").mkdir(parents=True)
+    (new / "trial").mkdir(parents=True)
+    (old / "trial/result.json").write_text("{}\n")
+    (new / "trial/result.json").write_text("{}\n")
+    (old / "harbor.log").write_text("original\n")
+    (new / "harbor.log").write_text("changed\n")
+    job = type("Job", (), {"output_dir": str(old)})()
+    trial = type("Trial", (), {"artifacts_digest": trial_digest})()
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest=new_snapshot_digest,
+        trial_digest=trial_digest,
+        output_dir=new,
+    )
+
+    with pytest.raises(RuntimeError, match="artifact snapshot changed"):
+        attach_stored_cli_artifacts(job, trial, stored)
