@@ -499,7 +499,7 @@ class GcpBatchRunner:
             project=s.project,
             region=s.region,
             bucket=s.bucket,
-            machine_type=agent.machine_type or machine_type,
+            machine_type=machine_type,
             boot_image=boot_image,
             provisioning_model=provisioning_model,
             phase=BatchPhase.AGENT,
@@ -556,13 +556,7 @@ class GcpBatchRunner:
             boot_image=self._boot_image_of(typed),
             provisioning_model=self._provisioning_of(typed),
         )
-        return typed.model_copy(
-            update={
-                "phase": BatchPhase.GRADER,
-                "grader": grader,
-                "machine_type": grader.machine_type or typed.machine_type,
-            }
-        )
+        return typed.model_copy(update={"phase": BatchPhase.GRADER, "grader": grader})
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
         # Re-adding the same payload is refused by design: the payload is gone
@@ -632,7 +626,6 @@ class GcpBatchRunner:
         typed = _with_record(typed, replacement)
         return typed.model_copy(
             update={
-                "machine_type": replacement.machine_type or fallback,
                 "placement_attempts": attempt,
                 "fallback_pending": False,
             }

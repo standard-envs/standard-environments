@@ -17,7 +17,8 @@ from ge_core.gcp_batch.manifest import BatchPhase
 
 
 class PhaseRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Same forward tolerance as the handle: older workers ignore newer fields.
+    model_config = ConfigDict(extra="ignore")
 
     job_name: str
     uid: str | None = None

@@ -721,7 +721,8 @@ async def test_a_stalled_placement_is_recreated_on_the_fallback_machine_type(
     assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
     assert h.batch.requests[1].machine_type == "n2-standard-4"
     typed = _typed(handle)
-    assert typed.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.agent.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.machine_type == h.settings.machine_type  # the request's preference
     assert typed.fallback_pending is False
     assert typed.agent.job_name.endswith("-agent-r1")
 
@@ -923,7 +924,7 @@ async def test_a_reservation_left_by_a_crash_is_adopted_not_duplicated(
     assert list(h.reservations.held) == [name]  # type: ignore[attr-defined]
     typed = _typed(handle)
     assert typed.agent.machine_type == "c2d-standard-4"
-    assert typed.machine_type == "c2d-standard-4"
+    assert typed.machine_type == h.settings.machine_type
 
 
 async def test_spot_phases_do_not_hold_on_demand_reservations(tmp_path: Path) -> None:
@@ -944,5 +945,33 @@ async def test_provider_metadata_reports_the_machine_type_each_phase_ran_on(
         (h.runner.job_dir(spec.job_id) / "batch-phases.json").read_text()
     )
     assert phases["phases"]["agent"]["machine_type"] == "c2d-standard-4"
-    assert phases["machine_type"] == "c2d-standard-4"
-    assert _typed(handle).machine_type == "c2d-standard-4"
+    assert phases["machine_type"] == h.settings.machine_type  # what was asked for
+    assert _typed(handle).machine_type == h.settings.machine_type
+
+
+async def test_the_grader_retries_the_preferred_machine_type_after_an_agent_fallback(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    assert h.batch.requests[0].machine_type == "c2d-standard-4"
+
+    # Capacity for the preferred type appears before the grader phase.
+    h.reservations.available = {("us-east1-b", "e2-standard-4")}  # type: ignore[attr-defined]
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert h.batch.requests[1].machine_type == "e2-standard-4"
+    typed = _typed(handle)
+    assert typed.agent.machine_type == "c2d-standard-4"
+    assert typed.grader is not None and typed.grader.machine_type == "e2-standard-4"
+
+
+def test_an_older_phase_record_schema_ignores_newer_fields() -> None:
+    from ge_core.gcp_batch.handle import PhaseRecord
+
+    record = PhaseRecord.model_validate(
+        {"job_name": "projects/p/locations/r/jobs/x", "future_phase_field": 1}
+    )
+    assert record.job_name.endswith("/x") and not hasattr(record, "future_phase_field")
