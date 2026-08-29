@@ -144,6 +144,10 @@ def _remove_grading_retry_wrapper(wrapper: Path) -> None:
     shutil.rmtree(wrapper)
 
 
+def _retry_failure_stage(job: JobSubmission) -> str:
+    return "grader" if job.retry_of_trial_id is not None else "agent"
+
+
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
     row = job.model_route
     if row is None:
@@ -622,16 +626,17 @@ class JobService:
                 )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             logger.exception("failed to materialise bundle for %s", job.job_id)
+            failure_stage = _retry_failure_stage(job)
             await self._nack(
                 session,
                 job,
                 error=f"bundle unavailable: {type(exc).__name__}: {exc}",
                 failure_reason=(
                     "source_evidence_invalid"
-                    if job.retry_of_trial_id
+                    if failure_stage == "grader"
                     else "bundle_unavailable"
                 ),
-                failure_retryable=job.retry_of_trial_id is None,
+                failure_retryable=failure_stage == "agent",
             )
             return job
 
@@ -776,6 +781,7 @@ class JobService:
                     session,
                     job,
                     error=cleanup_error,
+                    failure_stage=_retry_failure_stage(job),
                 )
                 return job
             logger.warning(
@@ -839,7 +845,7 @@ class JobService:
         `store.claim` already charged the current launch attempt. Cleanup owns
         only a failure whose current attempt reached the launch bound.
         """
-        failure_stage = "grader" if job.retry_of_trial_id else "agent"
+        failure_stage = _retry_failure_stage(job)
         if failure_stage == "grader" and failure_reason == "runner_transport":
             failure_reason = "grader_transport"
         if job.attempts < job.max_attempts:
@@ -2169,7 +2175,7 @@ class JobService:
                         error=error,
                         failure_reason="runner_transport",
                         failure_retryable=True,
-                        failure_stage=("grader" if job.retry_of_trial_id else "agent"),
+                        failure_stage=_retry_failure_stage(job),
                         cleanup=await self._discard_run_secrets(job),
                     )
                     touched += 1

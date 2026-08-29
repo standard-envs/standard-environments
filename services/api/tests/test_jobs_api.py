@@ -1659,6 +1659,40 @@ async def test_grading_retry_refuses_stored_multi_step_task_consistently(
     )
 
 
+@pytest.mark.parametrize("unsupported_kind", [GATE_KIND, TRIAL_ANALYZE_KIND])
+async def test_grading_retry_excludes_non_harbor_source_kinds_consistently(
+    client, api_app, session, users, task, tmp_path, unsupported_kind
+) -> None:
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix=unsupported_kind
+    )
+    source.kind = unsupported_kind
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "grader-only retry requires an ordinary Harbor run"
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
 async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -1865,6 +1899,14 @@ async def test_failed_grading_replacement_can_be_retried_without_losing_history(
     failed.finished_at = datetime.now(UTC)
     await session.flush()
 
+    retryable_detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert retryable_detail.json()["grading_retry_job_id"] == first.json()["job_id"]
+    assert retryable_detail.json()["grading_retry_job_status"] == "failed"
+    assert retryable_detail.json()["grading_retryable"] is True
+    assert retryable_detail.json()["grading_retry_reason"] is None
+
     second = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         headers=as_user("dev-contributor"),
@@ -1887,6 +1929,92 @@ async def test_failed_grading_replacement_can_be_retried_without_losing_history(
     )
     assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
     assert detail.json()["grading_retry_job_status"] == "pending"
+
+
+async def test_nonretryable_grading_replacement_blocks_another_attempt(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-nonretryable"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    failed = await session.get(JobSubmission, first.json()["job_id"])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.failure_stage = "grader"
+    failed.failure_reason = "invalid_task_configuration"
+    failed.failure_retryable = False
+    failed.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "grading replacement failed nonretryably"
+    assert detail.json()["grading_retry_job_id"] == first.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "failed"
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 1
+    )
+
+
+async def test_cancelled_grading_replacement_allows_another_attempt(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-cancelled"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    cancelled = await session.get(JobSubmission, first.json()["job_id"])
+    assert cancelled is not None
+    cancelled.status = RunStatus.CANCELLED
+    cancelled.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert detail.json()["grading_retry_job_id"] == first.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "cancelled"
+    assert detail.json()["grading_retryable"] is True
+    assert detail.json()["grading_retry_reason"] is None
+
+    second = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] != first.json()["job_id"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 2
+    )
 
 
 async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(

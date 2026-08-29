@@ -111,6 +111,8 @@ DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
 #: Credential-free and spend-free are different properties; only Harbor's nop
 #: agent is guaranteed to execute without a model call.
 ZERO_COST_NATIVE_AGENTS = frozenset({"nop"})
+GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run"
+GRADING_REPLACEMENT_REFUSAL = "grading replacement failed nonretryably"
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -412,16 +414,13 @@ async def retry_grading_job(
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
     replacement = await session.scalar(
         sa.select(JobSubmission)
-        .where(
-            JobSubmission.retry_of_trial_id == source_trial_id,
-            JobSubmission.status.in_(
-                (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.SUCCEEDED)
-            ),
-        )
+        .where(JobSubmission.retry_of_trial_id == source_trial_id)
         .order_by(*grading_replacement_order())
         .limit(1)
     )
-    if replacement is not None:
+    if replacement is not None and not grading_replacement_allows_retry(replacement):
+        if replacement.status is RunStatus.FAILED:
+            raise JobSubmissionRefused(GRADING_REPLACEMENT_REFUSAL)
         return replacement
     if trial.harbor_payload.get("agent_result") is None:
         raise JobSubmissionRefused("retained trial has no successful agent result")
@@ -450,7 +449,11 @@ async def retry_grading_job(
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     source = await session.get(JobSubmission, trial.job_id)
-    if source is None or source.output_dir is None:
+    if source is None:
+        raise JobSubmissionRefused("retained agent outputs are unavailable")
+    if source.kind != HARBOR_RUN_KIND:
+        raise JobSubmissionRefused(GRADING_SOURCE_KIND_REFUSAL)
+    if source.output_dir is None:
         raise JobSubmissionRefused("retained agent outputs are unavailable")
     if source.environment != "docker":
         raise JobSubmissionRefused(
@@ -550,6 +553,12 @@ def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
         JobSubmission.finished_at.desc().nullslast(),
         JobSubmission.submitted_at.desc(),
         JobSubmission.job_id.desc(),
+    )
+
+
+def grading_replacement_allows_retry(job: JobSubmission) -> bool:
+    return job.status is RunStatus.CANCELLED or (
+        job.status is RunStatus.FAILED and job.failure_retryable is True
     )
 
 

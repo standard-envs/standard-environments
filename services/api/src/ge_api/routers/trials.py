@@ -46,7 +46,10 @@ from ge_api.services.credentials import (
     CredentialNotFound,
 )
 from ge_api.services.jobs import (
+    GRADING_REPLACEMENT_REFUSAL,
+    GRADING_SOURCE_KIND_REFUSAL,
     JobSubmissionRefused,
+    grading_replacement_allows_retry,
     grading_replacement_order,
     retry_grading_job,
 )
@@ -54,6 +57,7 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -370,52 +374,68 @@ async def get_trial(
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
             detail.grading_retry_job_status = str(retry_job.status)
-            detail.grading_retry_reason = (
-                "grading replacement is active"
-                if retry_job.status in {RunStatus.PENDING, RunStatus.RUNNING}
-                else f"grading replacement {retry_job.status.value}"
-            )
-        elif trial.harbor_payload.get("agent_result") is None:
-            detail.grading_retry_reason = "agent execution did not complete"
-        elif not grading_failure_is_retryable(
-            trial.exception_type,
-            reward_error=any(
-                reward.status == "errored" and reward.kind in {"llm", "agent"}
-                for reward in detail.rewards
-            ),
-        ):
-            detail.grading_retry_reason = "trial has no retryable grading failure"
-        else:
-            source = (
-                await session.get(JobSubmission, trial.job_id)
-                if trial.job_id is not None
-                else None
-            )
-            if source is None or source.output_dir is None:
-                detail.grading_retry_reason = "retained agent outputs are unavailable"
-            elif source.environment != "docker":
-                detail.grading_retry_reason = "remote evidence cannot be regraded here"
-            else:
-                task = (
-                    await session.scalar(
-                        sa.select(Task).where(
-                            Task.task_id == trial.task_id, visible_to(principal)
-                        )
+            if not grading_replacement_allows_retry(retry_job):
+                detail.grading_retry_reason = (
+                    GRADING_REPLACEMENT_REFUSAL
+                    if retry_job.status is RunStatus.FAILED
+                    else (
+                        "grading replacement is active"
+                        if retry_job.status in {RunStatus.PENDING, RunStatus.RUNNING}
+                        else f"grading replacement {retry_job.status.value}"
                     )
-                    if trial.task_id is not None
+                )
+        if detail.grading_retry_reason is None:
+            if trial.harbor_payload.get("agent_result") is None:
+                detail.grading_retry_reason = "agent execution did not complete"
+            elif not grading_failure_is_retryable(
+                trial.exception_type,
+                reward_error=any(
+                    reward.status == "errored" and reward.kind in {"llm", "agent"}
+                    for reward in detail.rewards
+                ),
+            ):
+                detail.grading_retry_reason = "trial has no retryable grading failure"
+            else:
+                source = (
+                    await session.get(JobSubmission, trial.job_id)
+                    if trial.job_id is not None
                     else None
                 )
-                if task is None or trial.task_digest != task.digest:
-                    detail.grading_retry_reason = "task evidence is unavailable"
-                else:
-                    detail.grading_retry_reason = task_regrade_refusal_reason(
-                        await stored_task_regrade_reasons(
-                            task,
-                            storage=services.storage,
-                            bundle_root=services.settings.bundle_root,
-                        )
+                if source is None:
+                    detail.grading_retry_reason = (
+                        "retained agent outputs are unavailable"
                     )
-                    detail.grading_retryable = detail.grading_retry_reason is None
+                elif source.kind != HARBOR_RUN_KIND:
+                    detail.grading_retry_reason = GRADING_SOURCE_KIND_REFUSAL
+                elif source.output_dir is None:
+                    detail.grading_retry_reason = (
+                        "retained agent outputs are unavailable"
+                    )
+                elif source.environment != "docker":
+                    detail.grading_retry_reason = (
+                        "remote evidence cannot be regraded here"
+                    )
+                else:
+                    task = (
+                        await session.scalar(
+                            sa.select(Task).where(
+                                Task.task_id == trial.task_id, visible_to(principal)
+                            )
+                        )
+                        if trial.task_id is not None
+                        else None
+                    )
+                    if task is None or trial.task_digest != task.digest:
+                        detail.grading_retry_reason = "task evidence is unavailable"
+                    else:
+                        detail.grading_retry_reason = task_regrade_refusal_reason(
+                            await stored_task_regrade_reasons(
+                                task,
+                                storage=services.storage,
+                                bundle_root=services.settings.bundle_root,
+                            )
+                        )
+                        detail.grading_retryable = detail.grading_retry_reason is None
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail

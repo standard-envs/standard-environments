@@ -819,6 +819,64 @@ async def test_persistent_prelaunch_cleanup_is_bounded_without_spend(
     assert any("janitor or manual remediation" in warning for warning in warnings)
 
 
+async def test_grading_retry_prelaunch_cleanup_exhaustion_stays_grader_failure(
+    session, users, worker_settings, tmp_path
+) -> None:
+    class PermanentlyBlockedRunner(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            raise EvidenceCleanupIncomplete(
+                EvidenceCleanupResult(complete=False, progressed=False)
+            )
+
+    runner = PermanentlyBlockedRunner()
+    service = make_service(session, runner, worker_settings)
+    source = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source.output_dir = str(tmp_path / "source-job")
+    trial_name = "widget__retained"
+    trial_dir = Path(source.output_dir) / trial_name
+    (trial_dir / "artifacts").mkdir(parents=True)
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("retained")
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    source_trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name=trial_name,
+        task_name="acme/widget",
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+    )
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(source_trial)
+    replacement = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    replacement.retry_of_trial_id = source_trial.trial_id
+    replacement.source_evidence_digest = tree_digest(trial_dir)
+    await session.flush()
+
+    for _ in range(replacement.max_attempts):
+        replacement.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
+        await session.refresh(replacement)
+
+    assert replacement.status is RunStatus.FAILED
+    assert replacement.failure_stage == "grader"
+    assert replacement.failure_reason == "prelaunch_cleanup"
+    assert replacement.failure_retryable is True
+    assert (replacement.failure_stage, replacement.failure_retryable) != (
+        "agent",
+        True,
+    )
+    assert (trial_dir / "result.json").read_text() == "retained"
+
+
 async def test_interleaved_prelaunch_progress_resets_cleanup_bound(
     session, users, worker_settings
 ) -> None:
