@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -65,6 +66,7 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -129,6 +131,13 @@ _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
 
 def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
+
+
+def _remove_grading_retry_wrapper(wrapper: Path) -> None:
+    if wrapper.is_symlink():
+        wrapper.unlink()
+        return
+    shutil.rmtree(wrapper)
 
 
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
@@ -875,6 +884,7 @@ class JobService:
 
         launch_error = error.partition("; runtime cleanup ")[0]
         if cleanup.complete:
+            await self._discard_grading_retry_wrapper(job)
             await store.nack(
                 session,
                 job,
@@ -933,6 +943,21 @@ class JobService:
             complete=cleanup is not False,
             progressed=False,
         )
+
+    async def _discard_grading_retry_wrapper(self, job: JobSubmission) -> None:
+        if job.retry_of_trial_id is None:
+            return
+        wrapper = (
+            self._services.settings.bundle_root.parent
+            / "regrade-sources"
+            / str(job.job_id)
+        )
+        try:
+            await asyncio.to_thread(_remove_grading_retry_wrapper, wrapper)
+        except FileNotFoundError:
+            return
+        except OSError:
+            logger.warning("could not discard grading retry wrapper for %s", job.job_id)
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
@@ -1147,6 +1172,7 @@ class JobService:
                     error="runtime cleanup incomplete; cancellation will resume",
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
+        await self._discard_grading_retry_wrapper(job)
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
@@ -1506,6 +1532,9 @@ class JobService:
         """Promote Harbor's terminal outcome into the explicit retry vocabulary."""
         if current.status is not RunStatus.FAILED:
             return
+        if job.kind != HARBOR_RUN_KIND:
+            job.failure_retryable = False
+            return
         if job.retry_of_trial_id is not None:
             job.failure_stage = "grader"
             job.failure_reason = "grader_transport"
@@ -1573,6 +1602,7 @@ class JobService:
             )
 
         job.last_error = current.error
+        await self._discard_grading_retry_wrapper(job)
         await store.ack(session, job, status=current.status)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",

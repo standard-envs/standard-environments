@@ -42,6 +42,7 @@ from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Agent, Job, JobEnv, JobSubmission, Model, Trial
+from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import request_job_cancellation
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import Settings
@@ -52,6 +53,7 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_worker import store
@@ -2560,6 +2562,35 @@ async def test_an_exhausted_job_fails_instead_of_looping(
     assert "giving up" in job.last_error
 
 
+@pytest.mark.parametrize("kind", ["validity_gate", "trial_analyze"])
+@pytest.mark.parametrize("operation", ["nack", "fail_unstarted"])
+async def test_unsupported_job_kinds_never_record_retryable_failures(
+    session, users, kind, operation
+) -> None:
+    job = await store.enqueue(
+        session,
+        harbor_job_config={"jobs": []},
+        submitted_by="dev-contributor",
+        kind=kind,
+        max_attempts=1,
+    )
+    claimed = await store.claim(session, kinds=[kind])
+    assert claimed is job
+
+    fail = store.nack if operation == "nack" else store.fail_unstarted_launch
+    await fail(
+        session,
+        job,
+        error="transport failed",
+        failure_stage="agent",
+        failure_reason="runner_transport",
+        failure_retryable=True,
+    )
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_retryable is False
+
+
 async def test_a_stale_lease_cannot_ack(
     session, users, runner, worker_settings
 ) -> None:
@@ -3371,6 +3402,77 @@ async def test_a_finished_job_discards_its_credential_material(
     await service.poll(session, job)
 
     assert runner.discarded == [job.job_id]
+
+
+@pytest.mark.parametrize(
+    "terminal", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
+)
+async def test_grading_retry_terminal_removes_only_its_source_wrapper(
+    session, users, worker_settings, tmp_path, terminal
+) -> None:
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings)
+    service._services = replace(
+        service._services,
+        settings=service._services.settings.model_copy(update={"data_dir": tmp_path}),
+    )
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+
+    source_trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=source_trial_id,
+            job_id=job.job_id,
+            trial_name="retained-source",
+            task_name="acme/widget",
+            agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"agent_result": {"completed": True}},
+        )
+    )
+    job.retry_of_trial_id = source_trial_id
+    await session.flush()
+
+    retained = tmp_path / "retained" / "retained-source"
+    retained.mkdir(parents=True)
+    (retained / "result.json").write_text("retained")
+    wrapper = tmp_path / "regrade-sources" / str(job.job_id)
+    wrapper.mkdir(parents=True)
+    (wrapper / "retained-source").symlink_to(retained, target_is_directory=True)
+
+    live = await service.poll(session, job)
+    assert live.status is RunStatus.RUNNING
+    assert wrapper.exists()
+
+    runner.status_value = terminal
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is terminal
+    assert not wrapper.exists()
+    assert (retained / "result.json").read_text() == "retained"
+
+
+async def test_non_run_terminal_failure_is_not_agent_retryable(
+    session, users, worker_settings
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.kind = GATE_KIND
+    job.failure_retryable = True
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(job_id=job.job_id, status=RunStatus.FAILED),
+    )
+
+    assert job.failure_retryable is False
 
 
 async def test_giving_up_on_an_expired_lease_discards_the_material(

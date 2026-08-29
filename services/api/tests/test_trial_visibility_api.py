@@ -596,6 +596,38 @@ async def test_admins_read_unredacted(client, corpus) -> None:
     assert body["trial_uri"] == LOCAL_URI
 
 
+async def test_admins_cannot_retry_grading_for_another_users_trial(
+    client, session, corpus, tmp_path
+) -> None:
+    trial: Trial = corpus["benchmark_trial"]  # type: ignore[assignment]
+    source = JobSubmission(
+        submitted_by=RUNNER,
+        task_id=trial.task_id,
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        harbor_job_config={},
+        output_dir=str(tmp_path / "retained"),
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    await session.flush()
+    trial.job_id = source.job_id
+    trial.exception_type = "VerifierTimeoutError"
+    trial.harbor_payload = {"agent_result": {"completed": True}}
+    await session.flush()
+
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(ADMIN))
+    retry = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(ADMIN)
+    )
+
+    assert detail.status_code == 200
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_job_id"] is None
+    assert retry.status_code == 404
+
+
 async def test_the_list_redacts_too(client, corpus) -> None:
     """The list and the detail must not disagree about what is public.
 

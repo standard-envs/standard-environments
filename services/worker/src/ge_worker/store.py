@@ -54,6 +54,10 @@ class StaleLease(RuntimeError):
     """
 
 
+def _retryable_failure(job: JobSubmission, requested: bool) -> bool:
+    return requested and job.kind == DEFAULT_KIND
+
+
 async def enqueue(
     session: AsyncSession,
     *,
@@ -468,7 +472,7 @@ async def fail_unstarted_launch(
     job.last_error = error
     job.failure_stage = failure_stage
     job.failure_reason = failure_reason
-    job.failure_retryable = failure_retryable
+    job.failure_retryable = _retryable_failure(job, failure_retryable)
     job.finished_at = datetime.now(UTC)
     job.lease_token = None
     job.lease_expires_at = None
@@ -497,7 +501,7 @@ async def nack(
         job.status = RunStatus.FAILED
         job.failure_stage = failure_stage
         job.failure_reason = failure_reason
-        job.failure_retryable = failure_retryable
+        job.failure_retryable = _retryable_failure(job, failure_retryable)
         job.finished_at = now
     else:
         job.status = RunStatus.PENDING

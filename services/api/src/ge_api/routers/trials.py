@@ -349,7 +349,7 @@ async def get_trial(
     detail.reward_dimension, detail.reward = pick_reward(
         (reward.dimension, reward.value) for reward in detail.rewards
     )
-    if principal.is_admin or trial.submitted_by == principal.user_id:
+    if trial.submitted_by == principal.user_id:
         retry_job = await session.scalar(
             sa.select(JobSubmission).where(
                 JobSubmission.retry_of_trial_id == trial.trial_id

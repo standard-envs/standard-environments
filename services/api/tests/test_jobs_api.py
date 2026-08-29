@@ -27,8 +27,16 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Job, JobCredential, JobSubmission, Task, Trial
+from ge_api.db.tables import (
+    Job,
+    JobCredential,
+    JobSubmission,
+    Task,
+    Trial,
+    UserCredential,
+)
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     estimate_task_job_usd,
@@ -36,13 +44,18 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
+from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.settings import ApiSettings
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -900,6 +913,127 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert source.last_error == "runner connection reset"
 
 
+async def _failed_openrouter_source(client, api_app, session, task, tmp_path):
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    api_app.state.services = replace(
+        api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
+    )
+    original = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "original route key",
+            "secret": "sk-or-v1-original-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert original.status_code == 201, original.text
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": original.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    return source
+
+
+async def test_agent_retry_rejects_different_provider_for_persisted_route(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    incompatible = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "wrong route provider",
+            "secret": "sk-proj-" + "R7mQ4xZ" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert incompatible.status_code == 201, incompatible.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": incompatible.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "provider does not match" in response.json()["detail"]
+
+
+async def test_agent_retry_rejects_oauth_for_api_key_route(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    oauth = UserCredential(
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="incompatible oauth",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="oauth.json",
+    )
+    session.add(oauth)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": str(oauth.credential_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert "requires an API-key" in response.json()["detail"]
+
+
+async def test_agent_retry_accepts_compatible_openrouter_api_key(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    compatible = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "replacement route key",
+            "secret": "sk-or-v1-replacement-shaped-B8y_Ld4Rx9Fy3nRx9Fy3n",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert compatible.status_code == 201, compatible.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        json={"credential_id": compatible.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.model_route is not None
+    assert (
+        str(replacement.model_route.credential_id) == compatible.json()["credential_id"]
+    )
+    assert replacement.model_route.credential_source is CredentialSource.BYO_API_KEY
+
+
 async def test_concurrent_agent_retries_return_one_replacement(
     engine, tmp_path
 ) -> None:
@@ -1033,8 +1167,9 @@ async def test_agent_retry_excludes_nonretryable_terminal_outcomes(
     )
 
 
-async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
-    client, api_app, session, users, task, tmp_path
+@pytest.mark.parametrize("unsupported_kind", [GATE_KIND, TRIAL_ANALYZE_KIND])
+async def test_agent_retry_excludes_non_harbor_job_kinds(
+    client, api_app, session, users, task, tmp_path, unsupported_kind
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
@@ -1044,6 +1179,43 @@ async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
     )
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None
+    source.kind = unsupported_kind
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "this attempt has no retryable agent failure"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
+async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=1.0)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.estimated_usd = 500.0
     source.status = RunStatus.SUCCEEDED
     source.finished_at = datetime.now(UTC)
     source_dir = tmp_path / "source-job"
@@ -1093,6 +1265,7 @@ async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
         {"action": "regrade", "type": "local", "path": None}
     ]
     assert retry.harbor_job_config["n_attempts"] == 1
+    assert retry.estimated_usd == 0.0
     assert retry.credentials == []
 
     await prepare_grading_retry(

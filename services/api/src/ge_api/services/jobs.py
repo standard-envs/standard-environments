@@ -72,6 +72,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
+    CredentialKind,
     CredentialProvider,
     CredentialRole,
     credential_source_for,
@@ -145,7 +146,8 @@ async def retry_agent_job(
     if replacement is not None:
         return replacement
     if not (
-        source.status is RunStatus.FAILED
+        source.kind == HARBOR_RUN_KIND
+        and source.status is RunStatus.FAILED
         and source.failure_stage == "agent"
         and source.failure_retryable is True
     ):
@@ -156,16 +158,29 @@ async def retry_agent_job(
         CredentialRole.JUDGE: judge_credential_id,
     }
     bindings: list[JobCredential] = []
+    selected_credentials: dict[CredentialRole, UserCredential] = {}
     for binding in source.credentials:
         selected_id = overrides[binding.role] or binding.credential_id
         selected = await read_credential(
             session, credential_id=selected_id, user_id=submitted_by
         )
+        if binding.role is CredentialRole.AGENT and source.model_route is not None:
+            route = source.model_route
+            if selected.provider is not route.provider:
+                raise JobSubmissionRefused(
+                    "fresh agent credential provider does not match "
+                    "the persisted model route"
+                )
+            if route.api_key_env and selected.kind is not CredentialKind.API_KEY:
+                raise JobSubmissionRefused(
+                    "persisted model route requires an API-key agent credential"
+                )
         if credential_health(selected) not in RUNNABLE_HEALTH:
             role = binding.role.value
             raise JobSubmissionRefused(
                 f"{role} credential is not runnable; select a fresh credential"
             )
+        selected_credentials[binding.role] = selected
         bindings.append(
             JobCredential(role=binding.role, credential_id=selected.credential_id)
         )
@@ -184,6 +199,9 @@ async def retry_agent_job(
     route_row = None
     if source.model_route is not None:
         route = source.model_route
+        selected_agent = selected_credentials.get(CredentialRole.AGENT)
+        if selected_agent is None:
+            raise JobSubmissionRefused("the original attempt has no agent credential")
         agent_credential = next(
             row.credential_id for row in bindings if row.role is CredentialRole.AGENT
         )
@@ -192,7 +210,7 @@ async def retry_agent_job(
             gateway_kind=route.gateway_kind,
             provider=route.provider,
             credential_id=agent_credential,
-            credential_source=route.credential_source,
+            credential_source=credential_source_for(selected_agent.kind),
             endpoint=route.endpoint,
             api_key_env=route.api_key_env,
             base_url_env=route.base_url_env,
@@ -336,9 +354,7 @@ async def retry_grading_job(
     elif judge_credential_id is not None:
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
-    await enforce_ceiling(
-        meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
-    )
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=0.0)
     config = deepcopy(source.harbor_job_config)
     config["n_attempts"] = 1
     config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
@@ -351,7 +367,7 @@ async def retry_grading_job(
         status=RunStatus.PENDING,
         environment="docker",
         harbor_job_config=config,
-        estimated_usd=source.estimated_usd,
+        estimated_usd=0.0,
         max_attempts=source.max_attempts,
         credentials=credentials,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
