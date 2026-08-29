@@ -10,7 +10,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
-import { cancelRun } from "./client";
+import { cancelRun, retryAgentRun } from "./client";
 import {
   fetchActiveRuns,
   fetchRuns,
@@ -97,4 +97,41 @@ export function useCancelRun(devUserId: string) {
   );
 
   return { cancel, pendingIds, errors } as const;
+}
+
+export function useRetryAgentRun(devUserId: string) {
+  const queryClient = useQueryClient();
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+
+  const retry = useCallback(
+    async (jobId: string) => {
+      setPendingIds((current) => new Set(current).add(jobId));
+      setErrors((current) => {
+        const next = new Map(current);
+        next.delete(jobId);
+        return next;
+      });
+      try {
+        await retryAgentRun(jobId, devUserId);
+        await queryClient.invalidateQueries({ queryKey: ["runs"] });
+      } catch (error) {
+        setErrors((current) =>
+          new Map(current).set(
+            jobId,
+            error instanceof Error ? error.message : "Agent retry failed",
+          ),
+        );
+      } finally {
+        setPendingIds((current) => {
+          const next = new Set(current);
+          next.delete(jobId);
+          return next;
+        });
+      }
+    },
+    [devUserId, queryClient],
+  );
+
+  return { retry, pendingIds, errors } as const;
 }

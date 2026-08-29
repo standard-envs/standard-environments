@@ -600,6 +600,27 @@ class JobSubmitRequest(BaseModel):
         return self
 
 
+class AgentRetryRequest(BaseModel):
+    """Optional fresh credential choices for a linked agent replacement."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    credential_id: UUID | None = None
+    judge_credential_id: UUID | None = None
+
+
+class GradingRetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    judge_credential_id: UUID | None = None
+
+
+class GradingRetryRead(BaseModel):
+    job_id: UUID
+    status: str
+    retry_of_trial_id: UUID
+
+
 class JobSubmissionRead(BaseModel):
     """A queued or running job. The *results* are on `/trials`."""
 
@@ -633,6 +654,13 @@ class JobSubmissionRead(BaseModel):
     external_ref: str | None = None
     attempts: int = 0
     last_error: str | None = None
+    failure_stage: str | None = None
+    failure_reason: str | None = None
+    failure_retryable: bool | None = None
+    retry_of_job_id: UUID | None = None
+    retry_of_trial_id: UUID | None = None
+    replaced_by_job_id: UUID | None = None
+    replaced_by_job_status: str | None = None
     submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -1019,6 +1047,10 @@ class TrialRead(ORMModel):
     cost_measurement_source: CostMeasurementSource | None
     submitted_by: str | None
     artifacts_digest: str | None
+    grading_retryable: bool = False
+    grading_retry_reason: str | None = None
+    grading_retry_job_id: UUID | None = None
+    grading_retry_job_status: str | None = None
     #: The trial's summary score, embedded in the list projection (ticket
     #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores
     #: are rows in `trial_rewards`, so a client listing trials previously had
@@ -1526,6 +1558,13 @@ class RunRead(BaseModel):
     #: The worker or server error that ended the run. Public on every visible
     #: row, by ruling.
     last_error: str | None = None
+    failure_stage: str | None = None
+    failure_reason: str | None = None
+    failure_retryable: bool | None = None
+    retry_of_job_id: UUID | None = None
+    retry_of_trial_id: UUID | None = None
+    replaced_by_job_id: UUID | None = None
+    replaced_by_job_status: str | None = None
 
     estimated_usd: float | None = None
     #: Harbor's `JobStats.cost_usd`, verbatim. Null until the job is ingested.

@@ -24,12 +24,13 @@ resurrect the subrole system it exists to delete.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
+from ge_api.services.sandbox import ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import (
@@ -120,6 +121,21 @@ CurrentUser = Annotated[Principal, Depends(get_current_user)]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]
 CoreServices = Annotated[Services, Depends(get_services)]
+
+
+def get_image_publisher(request: Request) -> ImagePublishStarter | None:
+    """Starts `DatasetImagesWorkflow` for a dataset (ticket 312); None when unset."""
+    configured = getattr(request.app.state, "image_publisher", None)
+    if configured is not None:
+        return cast(ImagePublishStarter, configured)
+    from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+
+    client = TemporalDatasetWorkflowClient(get_settings().temporal)
+    request.app.state.image_publisher = client.start_images
+    return client.start_images
+
+
+ImagePublisher = Annotated[ImagePublishStarter | None, Depends(get_image_publisher)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 

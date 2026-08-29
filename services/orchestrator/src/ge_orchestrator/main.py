@@ -13,6 +13,8 @@ from ge_core.config import get_settings
 
 from .dataset_activities import DatasetActivities
 from .dataset_workflow import DatasetPublishWorkflow
+from .image_activities import ImageActivities
+from .image_workflow import DatasetImagesWorkflow
 
 logger = logging.getLogger("ge_orchestrator")
 
@@ -29,11 +31,12 @@ async def run() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     activities = DatasetActivities()
+    images = ImageActivities()
     worker = Worker(
         client,
         task_queue=settings.dataset_task_queue,
-        workflows=[DatasetPublishWorkflow],
-        activities=activities.all(),
+        workflows=[DatasetPublishWorkflow, DatasetImagesWorkflow],
+        activities=[*activities.all(), *images.all()],
     )
     logger.info(
         "dataset worker starting namespace=%s queue=%s",

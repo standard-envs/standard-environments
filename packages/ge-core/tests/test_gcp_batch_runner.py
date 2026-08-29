@@ -38,6 +38,7 @@ from ge_core.gcp_batch.client import (
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    ReservationHold,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
@@ -186,6 +187,38 @@ def _settings(**overrides: object) -> GcpBatchSettings:
     return GcpBatchSettings(**base)  # type: ignore[arg-type]
 
 
+class FakeReservations:
+    """Capacity as a set of (zone, machine_type) that can be reserved."""
+
+    def __init__(self, available: set[tuple[str, str]]) -> None:
+        self.available = available
+        self.held: dict[str, tuple[str, str]] = {}
+        self.released: list[str] = []
+
+    async def find(self, name: str) -> ReservationHold | None:
+        if name not in self.held:
+            return None
+        zone, machine_type = self.held[name]
+        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
+
+    async def reserve(
+        self, name: str, *, zone: str, machine_type: str
+    ) -> ReservationHold | None:
+        if name in self.held:  # AlreadyExists: adopt, whatever was asked for
+            return await self.find(name)
+        if (zone, machine_type) not in self.available:
+            return None
+        self.held[name] = (zone, machine_type)
+        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
+
+    async def release(self, name: str, *, zone: str) -> None:
+        self.held.pop(name, None)
+        self.released.append(name)
+
+    async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
+        return [(n, z) for n, (z, _) in self.held.items() if n.startswith(prefix)]
+
+
 class Harness:
     def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
         self.batch = FakeBatch()
@@ -206,7 +239,11 @@ class Harness:
 
     async def _clients(self) -> GcpBatchClients:
         return GcpBatchClients(
-            batch=self.batch, secrets=self.secrets, named=self.named, batch_cas=self.cas
+            batch=self.batch,
+            secrets=self.secrets,
+            named=self.named,
+            batch_cas=self.cas,
+            reservations=getattr(self, "reservations", None),
         )
 
     def spec(self, job_id: UUID | None = None, **kwargs: object) -> JobSpec:
@@ -684,7 +721,8 @@ async def test_a_stalled_placement_is_recreated_on_the_fallback_machine_type(
     assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
     assert h.batch.requests[1].machine_type == "n2-standard-4"
     typed = _typed(handle)
-    assert typed.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.agent.machine_type == "n2-standard-4" and typed.placement_attempts == 1
+    assert typed.machine_type == h.settings.machine_type  # the request's preference
     assert typed.fallback_pending is False
     assert typed.agent.job_name.endswith("-agent-r1")
 
@@ -790,3 +828,180 @@ async def test_a_capacity_exhausted_event_triggers_fallback_before_the_timeout(
     handle = await h.runner.status(handle)
     assert h.batch.cancelled == [first]
     assert _typed(handle).fallback_pending is True
+
+
+def _reserving(tmp_path: Path, available: set[tuple[str, str]]) -> Harness:
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            reserve_first=True,
+            zones=["us-east1-b", "us-east1-c"],
+            fallback_machine_type="c2d-standard-4",
+        ),
+    )
+    h.reservations = FakeReservations(available)  # type: ignore[attr-defined]
+    return h
+
+
+async def test_reserve_first_holds_capacity_before_the_batch_job(
+    tmp_path: Path,
+) -> None:
+    # e2 (the default) is exhausted everywhere; c2d exists in the second zone.
+    h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+
+    [request] = h.batch.requests
+    assert request.machine_type == "c2d-standard-4" and request.zone == "us-east1-c"
+    typed = _typed(handle)
+    assert (
+        typed.agent.reservation == f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    )
+    assert typed.agent.zone == "us-east1-c"
+    assert list(h.reservations.held) == [typed.agent.reservation]  # type: ignore[attr-defined]
+
+    # Agent done: its reservation is released before the grader reserves its own.
+    h.batch.set_state(
+        request.job_id and h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED
+    )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert h.reservations.released == [
+        f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    ]  # type: ignore[attr-defined]
+    assert typed.agent.reservation is None
+    assert typed.grader is not None and typed.grader.reservation is not None
+    assert h.batch.requests[1].zone == "us-east1-c"
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_no_capacity_anywhere_queues_unpinned_on_batch(tmp_path: Path) -> None:
+    h = _reserving(tmp_path, set())
+    spec = h.spec()
+    await h.runner.submit(spec)
+    [request] = h.batch.requests
+    assert request.zone is None and request.machine_type == h.settings.machine_type
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_reconcile_releases_reservations_of_terminal_jobs(tmp_path: Path) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    live = h.spec()
+    await h.runner.submit(live)
+    gone = h.spec()
+    await h.runner.submit(gone)
+    report = await h.runner.reconcile(
+        active_job_ids=[live.job_id], known_job_ids=[live.job_id, gone.job_id]
+    )
+    assert report.released_reservations == [
+        f"{batch_job_id(gone.job_id, BatchPhase.AGENT)}-res"
+    ]
+    assert list(h.reservations.held) == [  # type: ignore[attr-defined]
+        f"{batch_job_id(live.job_id, BatchPhase.AGENT)}-res"
+    ]
+
+
+async def test_a_reservation_left_by_a_crash_is_adopted_not_duplicated(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "c2d-standard-4")}
+    )
+    spec = h.spec()
+    name = f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    # A previous attempt reserved the fallback in the second zone, then died.
+    h.reservations.held[name] = ("us-east1-c", "c2d-standard-4")  # type: ignore[attr-defined]
+
+    handle = await h.runner.submit(spec)
+    [request] = h.batch.requests
+    assert request.machine_type == "c2d-standard-4" and request.zone == "us-east1-c"
+    assert list(h.reservations.held) == [name]  # type: ignore[attr-defined]
+    typed = _typed(handle)
+    assert typed.agent.machine_type == "c2d-standard-4"
+    assert typed.machine_type == h.settings.machine_type
+
+
+async def test_spot_phases_do_not_hold_on_demand_reservations(tmp_path: Path) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    await h.runner.submit(h.spec(provisioning_model="SPOT"))
+    [request] = h.batch.requests
+    assert request.provisioning_model == "SPOT" and request.zone is None
+    assert h.reservations.held == {}  # type: ignore[attr-defined]
+
+
+async def test_provider_metadata_reports_the_machine_type_each_phase_ran_on(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    phases = json.loads(
+        (h.runner.job_dir(spec.job_id) / "batch-phases.json").read_text()
+    )
+    assert phases["phases"]["agent"]["machine_type"] == "c2d-standard-4"
+    assert phases["machine_type"] == h.settings.machine_type  # what was asked for
+    assert _typed(handle).machine_type == h.settings.machine_type
+
+
+async def test_the_grader_retries_the_preferred_machine_type_after_an_agent_fallback(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    assert h.batch.requests[0].machine_type == "c2d-standard-4"
+
+    # Capacity for the preferred type appears before the grader phase.
+    h.reservations.available = {("us-east1-b", "e2-standard-4")}  # type: ignore[attr-defined]
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert h.batch.requests[1].machine_type == "e2-standard-4"
+    typed = _typed(handle)
+    assert typed.agent.machine_type == "c2d-standard-4"
+    assert typed.grader is not None and typed.grader.machine_type == "e2-standard-4"
+
+
+def test_an_older_phase_record_schema_ignores_newer_fields() -> None:
+    from ge_core.gcp_batch.handle import PhaseRecord
+
+    record = PhaseRecord.model_validate(
+        {"job_name": "projects/p/locations/r/jobs/x", "future_phase_field": 1}
+    )
+    assert record.job_name.endswith("/x") and not hasattr(record, "future_phase_field")
+
+
+async def test_a_grader_can_fall_back_even_after_the_agent_did(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.runner.submit(spec)
+    agent0 = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent0, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)  # agent fallback requested
+    h.batch.set_state(agent0, CANCELLED)
+    handle = await h.runner.status(handle)  # agent recreated as -r1
+    assert _typed(handle).placement_attempts == 1
+
+    agent1 = _typed(handle).agent.job_name
+    h.batch.set_state(agent1, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)  # grader created, attempts reset
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.GRADER and typed.placement_attempts == 0
+
+    grader0 = typed.grader.job_name  # type: ignore[union-attr]
+    h.batch.set_state(grader0, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)
+    assert grader0 in h.batch.cancelled  # the grader's own fallback fires
+    h.batch.set_state(grader0, CANCELLED)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).grader.job_name.endswith("-grader-r1")  # type: ignore[union-attr]

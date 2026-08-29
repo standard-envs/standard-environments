@@ -7,7 +7,7 @@ import { useState } from "react";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { useCancelRun, useRuns } from "@/data/runs-hooks";
+import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   RUN_STATUSES,
   type Run,
@@ -48,6 +48,19 @@ const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
   succeeded: "ok",
   failed: "err",
   cancelled: "warn",
+};
+
+const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
+  agent_execution: "The agent stopped before grading completed.",
+  bundle_unavailable: "The task bundle could not be prepared.",
+  credential_configuration: "The run credential configuration is invalid.",
+  credential_unusable: "A required run credential is unavailable.",
+  environment_configuration: "The selected execution environment is unavailable.",
+  grader_transport: "The grader could not complete because its connection failed.",
+  prelaunch_cleanup: "Prior run cleanup could not be completed.",
+  run_result_missing: "The run ended without a readable result.",
+  runner_transport: "The run could not be started or monitored reliably.",
+  source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
 };
 
 interface SortableColumn {
@@ -116,6 +129,7 @@ export function RunsTable({
     ...scope,
   });
   const cancellation = useCancelRun(devUserId);
+  const agentRetry = useRetryAgentRun(devUserId);
 
   const page = runs.data;
   const shown = page ? page.items.length : 0;
@@ -258,6 +272,9 @@ export function RunsTable({
                   onCancel={() => void cancellation.cancel(run.jobId)}
                   cancelling={cancellation.pendingIds.has(run.jobId)}
                   cancelError={cancellation.errors.get(run.jobId) ?? null}
+                  onRetryAgent={() => void agentRetry.retry(run.jobId)}
+                  retryingAgent={agentRetry.pendingIds.has(run.jobId)}
+                  retryError={agentRetry.errors.get(run.jobId) ?? null}
                 />
               ))}
             </tbody>
@@ -330,6 +347,9 @@ function RunRow({
   onCancel,
   cancelling,
   cancelError,
+  onRetryAgent,
+  retryingAgent,
+  retryError,
 }: {
   run: Run;
   devUserId: string;
@@ -337,11 +357,16 @@ function RunRow({
   onCancel: () => void;
   cancelling: boolean;
   cancelError: string | null;
+  onRetryAgent: () => void;
+  retryingAgent: boolean;
+  retryError: string | null;
 }) {
   const href = runHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
-  const hasRowError = Boolean(cancelError || run.lastError);
+  const hasRowError = Boolean(
+    cancelError || retryError || run.lastError || run.failureReason,
+  );
 
   return (
     <>
@@ -361,6 +386,22 @@ function RunRow({
                 activity
               </Chip>
             )}
+            {run.retryOfJobId ? (
+              <Link
+                href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <Chip tone="accent">agent retry</Chip>
+              </Link>
+            ) : null}
+            {run.retryOfTrialId ? (
+              <Link
+                href={`/trials/${run.retryOfTrialId}`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <Chip tone="accent">grading retry</Chip>
+              </Link>
+            ) : null}
           </span>
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
@@ -424,6 +465,28 @@ function RunRow({
             >
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
+          ) : own && run.replacedByJobId ? (
+            <Link
+              href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
+              className="font-mono text-[10.5px] text-muted underline"
+              onClick={(event) => event.stopPropagation()}
+            >
+              replacement {run.replacedByJobStatus ?? "unknown"}
+            </Link>
+          ) : own &&
+            run.status === "failed" &&
+            run.failureStage === "agent" &&
+            run.failureRetryable ? (
+            <Button
+              size="sm"
+              disabled={retryingAgent}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRetryAgent();
+              }}
+            >
+              {retryingAgent ? "Retrying…" : "Retry agent"}
+            </Button>
           ) : (
             <span className="text-faint">—</span>
           )}
@@ -436,8 +499,20 @@ function RunRow({
               {run.lastError ? (
                 <RunError label="run error" message={run.lastError} />
               ) : null}
+              {run.failureReason ? (
+                <RunError
+                  label={`${run.failureStage ?? "run"} failed`}
+                  message={
+                    FAILURE_REASON_LABEL[run.failureReason] ??
+                    "The run failed for an unrecognized reason."
+                  }
+                />
+              ) : null}
               {cancelError ? (
                 <RunError label="cancellation error" message={cancelError} />
+              ) : null}
+              {retryError ? (
+                <RunError label="retry error" message={retryError} />
               ) : null}
             </div>
           </td>

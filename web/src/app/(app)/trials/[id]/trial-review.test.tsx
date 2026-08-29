@@ -4,12 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Transcript } from "@/contracts";
-import type { TrialTrace } from "@/data/trial-stream";
+import { retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
   shouldOfferTrialAnalysis,
   TrialAnalysisControl,
+  TrialGradingRetryControl,
   Traces,
 } from "./trial-review";
 
@@ -51,6 +52,103 @@ it("offers Analyze only for an owned completed API trial", () => {
     shouldOfferTrialAnalysis(true, { ...BASE_TRANSCRIPT, canAnalyze: false }),
   ).toBe(false);
   expect(shouldOfferTrialAnalysis(false, BASE_TRANSCRIPT)).toBe(false);
+});
+
+it("retries only grading when the server marks retained evidence eligible", async () => {
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Response.json({
+          job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+          status: "pending",
+          retry_of_trial_id: TRIAL,
+        })
+      : Response.json({
+          grading_retryable: true,
+          grading_retry_reason: null,
+          grading_retry_job_id: null,
+        }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl
+        trialId={TRIAL}
+        devUserId="dev-contributor"
+      />
+    </QueryClientProvider>,
+  );
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  );
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining(`/trials/${TRIAL}/retry-grading`),
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
+it("reports a failed retry-state request instead of hiding the control", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ detail: "retry state unavailable" }, { status: 503 })),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByText("Trial traces request failed with HTTP 503"),
+  ).toBeInTheDocument();
+});
+
+it("links to a terminal grading replacement with its real status", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: false,
+        grading_retry_reason: "grading replacement failed",
+        grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+        grading_retry_job_status: "failed",
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  const link = await screen.findByRole("link", { name: "grading retry failed" });
+  expect(link).toHaveAttribute(
+    "href",
+    "/runs?q=26af7554-ad7d-4141-b9bb-d31b12933aa0",
+  );
+});
+
+it("normalizes a non-JSON accepted retry response", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("accepted", { status: 202 })),
+  );
+
+  await expect(retryTrialGrading(TRIAL, "dev-contributor")).rejects.toThrow(
+    "Grading retry returned an invalid response",
+  );
 });
 
 it("offers Analyze on a completed trial and renders Harbor's report", async () => {

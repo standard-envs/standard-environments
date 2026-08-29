@@ -120,7 +120,11 @@ def build_gcp_batch_runner(
     assert ref is not None
 
     async def clients() -> GcpBatchClients:
-        from ge_core.gcp_batch.client import GoogleBatchClient, GoogleSecretClient
+        from ge_core.gcp_batch.client import (
+            GoogleBatchClient,
+            GoogleReservationClient,
+            GoogleSecretClient,
+        )
         from ge_core.gcp_batch.objects import GcsNamedObjectStore
 
         info = json.loads(await secrets.get(ref))
@@ -142,6 +146,11 @@ def build_gcp_batch_runner(
                 project=project,
                 client=storage.Client(credentials=credentials, project=project),
                 credentials=credentials,
+            ),
+            reservations=(
+                GoogleReservationClient(project=project, credentials_info=info)
+                if batch.reserve_first
+                else None
             ),
         )
 

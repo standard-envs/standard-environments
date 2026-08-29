@@ -16,6 +16,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -33,10 +34,12 @@ import { trialReviewLayout } from "@/data/layouts";
 import {
   fetchTrialTrace,
   fetchTrialAnalysis,
+  fetchTrialRetryState,
   fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
   parseRecordedTrajectoryText,
+  retryTrialGrading,
   startTrialAnalysis,
   type TrialAnalysis,
   type TrialTrace,
@@ -61,6 +64,76 @@ export function shouldOfferTrialAnalysis(
 ): transcript is Transcript {
   return Boolean(
     apiTrial && transcript?.status === "complete" && transcript.canAnalyze !== false,
+  );
+}
+
+export function TrialGradingRetryControl({
+  trialId,
+  devUserId,
+}: {
+  trialId: string;
+  devUserId: string;
+}) {
+  const queryClient = useQueryClient();
+  const state = useQuery({
+    queryKey: ["trial", trialId, "grading-retry", devUserId],
+    queryFn: () => fetchTrialRetryState(trialId, devUserId),
+  });
+  const retry = useMutation({
+    mutationFn: () => retryTrialGrading(trialId, devUserId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["trial", trialId, "grading-retry", devUserId],
+      });
+    },
+  });
+
+  if (state.isError) {
+    return (
+      <span className="font-mono text-[10.5px] text-err">
+        {state.error.message}
+      </span>
+    );
+  }
+  if (state.data?.replacementJobId) {
+    const active =
+      state.data.replacementStatus === "pending" ||
+      state.data.replacementStatus === "running";
+    return (
+      <Link
+        href={`/runs?q=${encodeURIComponent(state.data.replacementJobId)}`}
+        className="inline-flex"
+      >
+        <Chip tone={active ? "accent" : state.data.replacementStatus === "succeeded" ? "ok" : "err"}>
+          {active
+            ? "retrying grading"
+            : `grading retry ${state.data.replacementStatus ?? "unknown"}`}
+        </Chip>
+      </Link>
+    );
+  }
+  if (!state.data?.retryable) {
+    return state.data?.reason &&
+      state.data.reason !== "trial has no retryable grading failure" ? (
+      <span
+        className="font-mono text-[10.5px] text-faint"
+        title={state.data.reason}
+      >
+        grading retry unavailable
+      </span>
+    ) : null;
+  }
+  return (
+    <>
+      <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+        {retry.isPending ? "Retrying…" : "Retry grading"}
+      </Button>
+      {retry.error ? (
+        <span className="font-mono text-[10.5px] text-err">
+          {retry.error.message}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -149,6 +222,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
         ) : null}
         {transcript ? <Chip tone="cost">{formatUsd(transcript.costUsd)}</Chip> : null}
         <div className="flex-1" />
+        {apiTrial ? (
+          <TrialGradingRetryControl
+            trialId={trialId}
+            devUserId={identity.userId}
+          />
+        ) : null}
         {shouldOfferTrialAnalysis(apiTrial, transcript) ? (
           <TrialAnalysisControl
             trialId={trialId}

@@ -522,6 +522,16 @@ export function cancelRun(jobId: string, devUserId: string): Promise<PlatformJob
   });
 }
 
+export function retryAgentRun(
+  jobId: string,
+  devUserId: string,
+): Promise<PlatformJob> {
+  return jobRequest(`/jobs/${jobId}/retry-agent`, {
+    method: "POST",
+    headers: { "X-Dev-User": devUserId },
+  });
+}
+
 function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS));
 }

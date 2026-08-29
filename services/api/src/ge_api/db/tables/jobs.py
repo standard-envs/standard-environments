@@ -183,6 +183,14 @@ class JobSubmission(Base):
             "('succeeded', 'failed', 'cancelled')",
             name="terminal_status_is_terminal",
         ),
+        sa.CheckConstraint(
+            "failure_stage IS NULL OR failure_stage IN ('agent', 'grader')",
+            name="failure_stage_known",
+        ),
+        sa.CheckConstraint(
+            "NOT (retry_of_job_id IS NOT NULL AND retry_of_trial_id IS NOT NULL)",
+            name="one_retry_source",
+        ),
         # The claim query orders by this; without the index every poll scans
         # the whole table, and the poll runs every second forever.
         sa.Index(
@@ -211,6 +219,27 @@ class JobSubmission(Base):
     task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL"), index=True
     )
+    #: Typed terminal classification. User-visible retries never parse last_error.
+    failure_stage: Mapped[str | None] = mapped_column(sa.Text)
+    failure_reason: Mapped[str | None] = mapped_column(sa.Text)
+    failure_retryable: Mapped[bool | None] = mapped_column(sa.Boolean)
+    #: A replacement is a new immutable attempt, linked to the attempt it replaces.
+    retry_of_job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
+        unique=True,
+    )
+    retry_of_trial_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey(
+            "trials.trial_id",
+            name="fk_job_submissions_retry_of_trial_id",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
+        index=True,
+    )
+    source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

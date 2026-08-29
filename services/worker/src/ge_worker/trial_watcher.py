@@ -75,7 +75,11 @@ class TrialWatcher:
             for trial in previously_tracked:
                 self._publisher.evict(trial)
             self._tracked_by_output.pop(output_dir, None)
-            logger.warning("live trial discovery failed safely", exc_info=True)
+            if not output_dir.exists():
+                # Harbor has not created it yet; the next tick looks again.
+                logger.debug("live trial discovery: %s not created yet", output_dir)
+            else:
+                logger.warning("live trial discovery failed safely", exc_info=True)
             return []
 
         currently_tracked = {candidate.path for candidate in candidates}
