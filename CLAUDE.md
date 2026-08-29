@@ -15,16 +15,14 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    `uv.lock` pins transitively and is the second layer, not a substitute — the declared
    spec is what a fresh resolve reads. Upgrades are a deliberate edit plus a green `make check`.
 
-2. **`make contracts check-py` is the gate.** Lint plus the Python suite, always — there is no
-   longer any changed-file scoping, because there is no longer a decision to make.
-   **The web suites are outside the gate entirely** (principal ruling, 2026-08-26: "there isn't
-   really any behavior we are locking in yet on the web"). They come back to the gate when the
-   principal says the UI is locked in. Until then run them by hand: `make check` adds the web
-   unit tests and type-check, `make check-full` adds Playwright (`make test-e2e`, needs a
-   `next build`) — do that before any UI-bearing merge. **The full gate runs exactly once per push, by the pushing session, immediately before the
-   push (principal ruling, 2026-08-25).** Implementer agents never run `make check` or any
-   full suite — they run the focused suites their diff touches and report those; the
-   controller runs the gate at push time. Two full suites overlapping on one machine
+2. **The pre-push gate runs the impacted surface.** It classifies the pushed diff: metadata-only
+   changes skip application tests, isolated surfaces run their focused suites, and shared or
+   ambiguous changes fall back to the full Python and web unit gate. CI owns the complete suite
+   on every PR; `make check-full` adds Playwright (`make test-e2e`, needs a `next build`) before
+   a UI-bearing merge. **The selected gate runs exactly once per push, by the pushing session,
+   immediately before the push (principal ruling, 2026-08-25).** Implementer agents run the
+   focused suites their diff touches and report those; the controller pushes. Full suites
+   overlapping on one machine
    corrupt each other's worker tests even on separate databases (it broke five pushes in
    one evening), and `scripts/suite_lock.py` enforces the serialization that this rule
    makes unnecessary in the common case. It runs `ruff format --check`, so

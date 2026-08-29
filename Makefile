@@ -2,14 +2,9 @@
 # `contracts lint`: fast checks from a clean Linux checkout that complement,
 # rather than duplicate, the native-Postgres/unit gate.
 #
-# `check` is lint + Python + web unit tests. **The hook runs `check-py`, always
-# -- the web suites are outside the gate entirely** (principal ruling,
-# 2026-08-26: "there isn't really any behavior we are locking in yet on the
-# web"). They return to the gate when the principal says the UI is locked in.
-# Until then they live here for running by hand: `make check` for the web unit
-# tests and type-check, `make check-full` to add Playwright (`test-e2e`, which
-# needs a `next build`) before a UI-bearing merge.
-.PHONY: check check-py check-full contracts install-hooks test test-py test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+# `check` is the full Python + web unit gate. The pre-push hook selects focused
+# test targets from the pushed diff; cross-cutting changes fall back to `check`.
+.PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test
 
@@ -39,7 +34,7 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath .githooks
-	@echo "installed .githooks/pre-push (runs make contracts check-py)"
+	@echo "installed .githooks/pre-push (runs the impacted verification surface)"
 
 test: test-py test-web
 
@@ -61,6 +56,24 @@ lint: lint-py type-py lint-web
 # about workers inside one suite, which are isolated by database instead.
 test-py:
 	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
+
+test-api:
+	uv run pytest services/api/tests -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
+
+test-worker:
+	uv run pytest services/worker/tests -q -n auto --dist loadfile -m "not docker"
+
+test-orchestrator:
+	uv run pytest services/orchestrator/tests -q -n auto --dist loadfile -m "not docker"
+
+test-cli:
+	uv run pytest cli -q -n auto --dist loadfile -m "not docker"
+
+test-criteria:
+	uv run pytest packages/ge-criteria -q -n auto --dist loadfile -m "not docker"
+
+test-adapter-apex:
+	uv run pytest packages/ge-adapter-apex -q -n auto --dist loadfile -m "not docker and not apex"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript

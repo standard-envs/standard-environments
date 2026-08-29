@@ -3,9 +3,121 @@ set -eu
 
 repo_root=$(git rev-parse --show-toplevel)
 git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+remote_name=${1:-origin}
 cd "$repo_root"
 # Nested git commands in the test suite must not inherit this hook's repository.
 unset $(git rev-parse --local-env-vars)
+
+# Classify the exact trees Git says are being pushed before taking the DB lock.
+updates=$(cat)
+scope_known=true
+changed_paths=
+if [ -z "$updates" ]; then
+  scope_known=false
+else
+  while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in
+      *[!0]*) ;;
+      *) continue ;;
+    esac
+    case "$remote_sha" in
+      *[!0]*) ;;
+      *)
+        base_ref=$(git symbolic-ref -q "refs/remotes/$remote_name/HEAD" || true)
+        if [ -z "$base_ref" ] \
+          && git show-ref --verify --quiet "refs/remotes/$remote_name/main"; then
+          base_ref="refs/remotes/$remote_name/main"
+        fi
+        if [ -z "$base_ref" ]; then
+          scope_known=false
+          break
+        fi
+        remote_sha=$(git merge-base "$local_sha" "$base_ref") || {
+          scope_known=false
+          break
+        }
+        ;;
+    esac
+    update_paths=$(git diff --name-only "$remote_sha" "$local_sha") || {
+      scope_known=false
+      break
+    }
+    changed_paths=$(printf '%s\n%s\n' "$changed_paths" "$update_paths")
+  done <<EOF
+$updates
+EOF
+fi
+
+application_paths=$(printf '%s\n' "$changed_paths" \
+  | grep -Ev '^(\.gitignore|\.gitattributes|.*\.md|docs/)' || true)
+if [ "$scope_known" = true ] && [ -z "$application_paths" ]; then
+  echo "pre-push: no application test surface changed; skipping verification gate"
+  exit 0
+fi
+if [ "$scope_known" = true ] && ! printf '%s\n' "$application_paths" \
+  | grep -Ev '^web/' | grep -q .; then
+  echo "pre-push: running the web verification surface (make lint-web test-web)"
+  make lint-web test-web
+  exit $?
+fi
+
+gate_targets="contracts check-py"
+gate_label="full Python"
+if [ "$scope_known" = true ] && printf '%s\n' "$application_paths" | grep -q '^web/'; then
+  gate_targets="contracts check"
+  gate_label="full Python + web"
+fi
+if [ "$scope_known" = true ] && ! printf '%s\n' "$application_paths" \
+  | grep -Ev '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|web/|\.githooks/|Makefile$)' \
+  | grep -q .; then
+  gate_targets=
+  python_label=
+  if printf '%s\n' "$application_paths" \
+    | grep -Eq '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|\.githooks/|Makefile$)'; then
+    gate_targets="contracts lint-py type-py"
+  fi
+  if printf '%s\n' "$application_paths" | grep -q '^services/api/'; then
+    gate_targets="$gate_targets test-api"
+    python_label="API"
+  fi
+  if printf '%s\n' "$application_paths" | grep -q '^services/worker/'; then
+    gate_targets="$gate_targets test-worker"
+    if [ -n "$python_label" ]; then
+      python_label="$python_label + worker"
+    else
+      python_label="worker"
+    fi
+  fi
+  if printf '%s\n' "$application_paths" | grep -q '^services/orchestrator/'; then
+    gate_targets="$gate_targets test-orchestrator"
+    python_label="orchestrator"
+  fi
+  if printf '%s\n' "$application_paths" | grep -Eq '^(cli/|\.githooks/|Makefile$)'; then
+    gate_targets="$gate_targets test-cli"
+    if printf '%s\n' "$application_paths" | grep -Eq '^(\.githooks/|Makefile$)'; then
+      python_label="repository tooling"
+    else
+      python_label="CLI"
+    fi
+  fi
+  if printf '%s\n' "$application_paths" | grep -q '^packages/ge-criteria/'; then
+    gate_targets="$gate_targets test-criteria"
+    python_label="criteria"
+  fi
+  if printf '%s\n' "$application_paths" | grep -q '^packages/ge-adapter-apex/'; then
+    gate_targets="$gate_targets test-adapter-apex"
+    python_label="APEX adapter"
+  fi
+  gate_label="$python_label Python test"
+  if printf '%s\n' "$application_paths" | grep -q '^web/'; then
+    gate_targets="$gate_targets lint-web test-web"
+    if [ -n "$python_label" ]; then
+      gate_label="$python_label Python + web test"
+    else
+      gate_label="web test"
+    fi
+  fi
+fi
 
 # The native migration suite owns its database for the duration of the gate.
 # Serialize hooks across worktrees from this clone so two pushes cannot race
@@ -53,28 +165,8 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# The gate is `contracts check-py`, always. Nothing is scoped and nothing is
-# detected, because there is no longer a decision to make.
-#
-# **The web suites left the gate entirely** (principal ruling, 2026-08-26:
-# "there isn't really any behavior we are locking in yet on the web"). They
-# still exist in `make check` and `make check-full` for running by hand, and
-# they come back to the gate when the principal says the UI is locked in.
-# Until then, gating on them costs every push the price of protecting
-# behaviour nobody has committed to yet.
-#
-# The changed-file walk that used to choose between `check` and `check-py` is
-# gone with them. It read the pushed refs from stdin -- git hands pre-push
-# "<local ref> <local sha> <remote ref> <remote sha>" lines -- and every
-# fallback in it widened scope toward the gate. With one target there is
-# nothing to widen. **stdin is still drained**: git writes those lines whether
-# or not anyone reads them, and leaving them unread risks SIGPIPE on the
-# pusher for no benefit.
-cat >/dev/null || true
-
-gate_target=check-py
-echo "pre-push: running the local verification gate (make contracts $gate_target)"
-echo "pre-push: web suites are outside the gate by ruling; run 'make check' for them"
+# Ambiguous and application-bearing diffs retain the existing safe full gate.
+echo "pre-push: running the $gate_label surface (make $gate_targets)"
 if [ "$lock_backend" = shlock ]; then
   # Hand ownership to the process that actually runs the gate. The child waits
   # until its PID is atomically published, so killing this shell can never make
@@ -87,7 +179,7 @@ if [ "$lock_backend" = shlock ]; then
       kill -0 "$parent_pid" 2>/dev/null || exit 0
       sleep 0.05
     done
-    exec make contracts "$gate_target"
+    exec make $gate_targets
   ) &
   gate_pid=$!
   (umask 077 && printf '%s\n' "$gate_pid" >"$lock_owner_tmp")
@@ -95,5 +187,5 @@ if [ "$lock_backend" = shlock ]; then
   (umask 077 && : >"$gate_start")
   wait "$gate_pid"
 else
-  make contracts "$gate_target"
+  make $gate_targets
 fi
