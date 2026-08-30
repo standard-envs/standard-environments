@@ -71,6 +71,7 @@ from ge_api.db.tables.diagnostics import (
     HintCurveRun,
     HintCurveSummary,
 )
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
@@ -192,6 +193,7 @@ __all__ = [
     "Job",
     "JobCredential",
     "JobEnv",
+    "JobGatewayRoute",
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",

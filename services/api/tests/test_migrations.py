@@ -2328,3 +2328,63 @@ def test_model_route_schema_precision_secrecy_and_immutability(
                 sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
             )
         engine.dispose()
+
+
+def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
+    migrated_database: str,
+) -> None:
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"gateway-route-migration-{uuid4()}"
+    job_id = uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id,submitted_by,status,harbor_job_config) "
+                    "VALUES (:j,:u,'pending','{}'::jsonb)"
+                ),
+                {"j": job_id, "u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_gateway_routes "
+                    "(job_id,token_id,secret_ref,base_url) "
+                    "VALUES (:j,'hashed-token','vault:opaque','https://gateway.test')"
+                ),
+                {"j": job_id},
+            )
+            columns = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name='job_gateway_routes'"
+                    )
+                )
+            )
+            assert {"token_id", "secret_ref", "released_at"} <= columns
+            assert not {"secret", "key", "runtime_env", "payload"} & columns
+
+        with (
+            pytest.raises(sa.exc.DBAPIError),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
+            )
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_gateway_routes WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
+            )
+        engine.dispose()

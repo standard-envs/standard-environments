@@ -1,0 +1,59 @@
+"""Durable ownership of platform gateway keys; plaintext stays in SecretStore."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ge_api.db.base import Base, Timestamp, created_at
+
+if TYPE_CHECKING:
+    from ge_api.db.tables.jobs import JobSubmission
+
+
+class JobGatewayRoute(Base):
+    __tablename__ = "job_gateway_routes"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "length(token_id) BETWEEN 1 AND 500", name="token_id_bounded"
+        ),
+        sa.CheckConstraint(
+            "length(secret_ref) BETWEEN 1 AND 1000", name="secret_ref_bounded"
+        ),
+        sa.CheckConstraint(
+            "length(base_url) BETWEEN 1 AND 2000", name="base_url_bounded"
+        ),
+        sa.CheckConstraint(
+            "release_attempts >= 0", name="release_attempts_non_negative"
+        ),
+        sa.CheckConstraint(
+            "(released_at IS NULL) OR (release_error IS NULL)",
+            name="released_has_no_error",
+        ),
+        sa.Index(
+            "ix_job_gateway_routes_unreleased",
+            "created_at",
+            postgresql_where=sa.text("released_at IS NULL"),
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    token_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    base_url: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    release_attempts: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
+    release_error: Mapped[str | None] = mapped_column(sa.Text)
+
+    job: Mapped[JobSubmission] = relationship(back_populates="gateway_route")

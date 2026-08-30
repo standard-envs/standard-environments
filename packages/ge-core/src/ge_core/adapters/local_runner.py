@@ -479,7 +479,7 @@ class LocalHarborRunner:
         values, so absence is real and no empty credential-shaped value enters
         Harbor's persisted config, scrubber, or downstream consumer.
         """
-        platform_env = (
+        platform_env = dict(spec.gateway_env) or (
             {
                 "OPENAI_API_KEY": spec.litellm_key,
                 "LITELLM_KEY": spec.litellm_key,

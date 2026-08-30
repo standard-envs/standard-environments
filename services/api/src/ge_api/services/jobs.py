@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     JobCredential,
     JobEnv,
+    JobGatewayRoute,
     JobModelRoute,
     JobModelTarget,
     JobSandboxImage,
@@ -90,6 +91,11 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
     credential_source_for,
+)
+from ge_core.ports.gateway_route import (
+    GatewayRoute,
+    GatewayRouteLifecycle,
+    GatewayRouteRequest,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
@@ -719,6 +725,13 @@ async def _abandon_prepared_route(
     )
 
 
+async def _abandon_gateway_route(
+    lifecycle: GatewayRouteLifecycle | None, route: GatewayRoute | None
+) -> None:
+    if lifecycle is not None and route is not None:
+        await lifecycle.release(route)
+
+
 def _model_route_row(route: ModelRoute) -> JobModelRoute:
     return JobModelRoute(
         route_id=route.route_id,
@@ -894,6 +907,7 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
+    gateway_route_requested: bool = False,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
@@ -911,6 +925,8 @@ def _incompatible_active_fields(
         fields.append("max_attempts")
     if active.litellm_key != litellm_key:
         fields.append("litellm_key")
+    if (active.gateway_route is not None) != gateway_route_requested:
+        fields.append("gateway_route")
     active_bindings = {row.role: row.credential_id for row in active.credentials}
     if active_bindings != bindings:
         fields.append("credential_ids")
@@ -1088,6 +1104,7 @@ async def submit_task_job(
     environment_kwargs: dict[str, Any] | None = None,
     max_attempts: int = 3,
     litellm_key: str | None = None,
+    platform_gateway: GatewayRouteLifecycle | None = None,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     env: dict[str, str] | None = None,
@@ -1116,6 +1133,25 @@ async def submit_task_job(
     answer, which leaves the pre-vault behaviour exactly intact.
     """
     normalized_targets = tuple(targets or ())
+    gateway_models = (
+        {f"openrouter/{target.provider_model_id}" for target in normalized_targets}
+        if platform_gateway is not None and normalized_targets
+        else set(models or ())
+        if platform_gateway is not None
+        else set()
+    )
+    gateway_model = next(iter(gateway_models)) if len(gateway_models) == 1 else None
+    if platform_gateway is not None:
+        if submitted_by is None:
+            raise JobSubmissionRefused("platform gateway routing requires a submitter")
+        if credential_id is not None or litellm_key is not None:
+            raise JobSubmissionRefused(
+                "platform gateway routing cannot be combined with another agent key"
+            )
+        if gateway_model is None:
+            raise JobSubmissionRefused(
+                "one platform gateway job must use one exact provider model"
+            )
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
             "exact targets cannot be combined with agents or models"
@@ -1131,7 +1167,9 @@ async def submit_task_job(
     )
     if not effective_agents:
         raise JobSubmissionRefused("a job needs at least one agent to run")
-    if normalized_targets and (model_gateway is None or submitted_by is None):
+    if normalized_targets and (
+        submitted_by is None or (platform_gateway is None and model_gateway is None)
+    ):
         raise JobSubmissionRefused(
             "exact model targets require a submitter and model gateway"
         )
@@ -1142,7 +1180,7 @@ async def submit_task_job(
 
     server_estimate = estimate_task_job_usd(
         agents=effective_agents,
-        models=models,
+        models=[gateway_model] if gateway_model is not None else models,
         n_attempts=n_attempts,
         tokens_per_trial=estimated_tokens_per_trial,
         usd_per_million_tokens=blended_usd_per_million_tokens,
@@ -1168,7 +1206,7 @@ async def submit_task_job(
         raise JobSubmissionRefused(str(exc)) from exc
 
     if submitted_by is not None:
-        if normalized_targets:
+        if normalized_targets and platform_gateway is None:
             if credential_id is not None:
                 credential = await read_credential(
                     session, credential_id=credential_id, user_id=submitted_by
@@ -1203,7 +1241,7 @@ async def submit_task_job(
                 if credential_health(judge) not in RUNNABLE_HEALTH:
                     raise JobSubmissionRefused("judge credential is not runnable")
                 selected[CredentialRole.JUDGE] = judge
-        else:
+        elif gateway_model is None:
             selected = await select_credentials_for_job(
                 session,
                 user_id=submitted_by,
@@ -1211,17 +1249,27 @@ async def submit_task_job(
                 agent_credential_id=credential_id,
                 judge_credential_id=judge_credential_id,
             )
+        elif judge_credential_id is not None:
+            judge = await read_credential(
+                session,
+                credential_id=judge_credential_id,
+                user_id=submitted_by,
+            )
+            if credential_health(judge) not in RUNNABLE_HEALTH:
+                raise JobSubmissionRefused("judge credential is not runnable")
+            selected[CredentialRole.JUDGE] = judge
         bindings = {role: c.credential_id for role, c in selected.items()}
-    await _validate_models_for_selected_credential(
-        models=models,
-        selected=selected,
-        catalogs=model_catalogs,
-        service=catalogs,
-        agents=effective_agents,
-    )
+    if gateway_model is None:
+        await _validate_models_for_selected_credential(
+            models=models,
+            selected=selected,
+            catalogs=model_catalogs,
+            service=catalogs,
+            agents=effective_agents,
+        )
 
     prepared_route: ModelRoute | None = None
-    if normalized_targets:
+    if normalized_targets and platform_gateway is None:
         route_credential = selected.get(CredentialRole.AGENT)
         if route_credential is None:
             raise JobSubmissionRefused(
@@ -1284,6 +1332,8 @@ async def submit_task_job(
     if draft_revision_id is not None and submitted_by is None:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("draft runs require an authenticated owner")
+    job_id = uuid4()
+    prepared_gateway: GatewayRoute | None = None
     try:
         await _lock_submission_scope(
             session, submitted_by=submitted_by, task_id=subject_id
@@ -1299,6 +1349,7 @@ async def submit_task_job(
             )
     except BaseException:
         await _abandon_prepared_route(model_gateway, prepared_route)
+        await _abandon_gateway_route(platform_gateway, prepared_gateway)
         raise
     active = (
         await active_task_job(session, submitted_by=submitted_by, task_id=task.task_id)
@@ -1320,6 +1371,7 @@ async def submit_task_job(
             bindings=bindings,
             env_rows=env_rows,
             model_route=prepared_route,
+            gateway_route_requested=gateway_model is not None,
             environment_kwargs=environment_kwargs,
         )
         if prepared_route is not None:
@@ -1335,10 +1387,21 @@ async def submit_task_job(
 
     if prepared_route is None:
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    if gateway_model is not None:
+        assert platform_gateway is not None and submitted_by is not None
+        prepared_gateway = await platform_gateway.prepare(
+            GatewayRouteRequest(
+                job_id=job_id,
+                user_id=submitted_by,
+                model=gateway_model,
+                max_budget_usd=estimated_usd,
+            )
+        )
 
     route_row = _model_route_row(prepared_route) if prepared_route is not None else None
 
     job = JobSubmission(
+        job_id=job_id,
         # Built before the insert so one flush persists the job and everything
         # hanging off it, and nothing lazy-loads a collection afterwards.
         credentials=[
@@ -1347,6 +1410,15 @@ async def submit_task_job(
         ],
         env=env_rows,
         model_route=route_row,
+        gateway_route=(
+            JobGatewayRoute(
+                token_id=prepared_gateway.token_id,
+                secret_ref=prepared_gateway.secret_ref,
+                base_url=prepared_gateway.base_url,
+            )
+            if prepared_gateway is not None
+            else None
+        ),
         kind=HARBOR_RUN_KIND,
         submitted_by=submitted_by,
         task_id=task.task_id,
@@ -1376,6 +1448,7 @@ async def submit_task_job(
         # adapter call runs while a database lock remains held.
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
+        await _abandon_gateway_route(platform_gateway, prepared_gateway)
         raise
 
     if draft_revision_id is not None:
@@ -1391,6 +1464,7 @@ async def submit_task_job(
         except BaseException:
             await session.rollback()
             await _abandon_prepared_route(model_gateway, prepared_route)
+            await _abandon_gateway_route(platform_gateway, prepared_gateway)
             raise
 
     logger.info(

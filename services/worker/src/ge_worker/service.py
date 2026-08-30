@@ -47,6 +47,7 @@ from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevisionRun,
     Job,
+    JobGatewayRoute,
     JobProviderPhase,
     JobSubmission,
     Trial,
@@ -86,6 +87,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.ports.gateway_route import GatewayRoute
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.model_gateway import (
     GatewayKind,
@@ -390,6 +392,63 @@ class JobService:
             estimated_usd=estimated_usd,
             max_attempts=self._settings.max_attempts,
         )
+
+    @staticmethod
+    def _gateway_route(row: JobGatewayRoute) -> GatewayRoute:
+        return GatewayRoute(
+            job_id=row.job_id,
+            token_id=row.token_id,
+            secret_ref=row.secret_ref,
+            base_url=row.base_url,
+        )
+
+    async def _gateway_runtime_env(self, job: JobSubmission) -> dict[str, str]:
+        row = job.gateway_route
+        if row is None:
+            return {}
+        lifecycle = self._services.gateway_routes
+        if lifecycle is None:
+            raise RuntimeError("job requires a platform gateway route")
+        return await lifecycle.runtime_env(self._gateway_route(row))
+
+    async def _release_gateway_route(self, job: JobSubmission) -> bool:
+        row = job.gateway_route
+        if row is None or row.released_at is not None:
+            return True
+        lifecycle = self._services.gateway_routes
+        if lifecycle is None:
+            row.release_attempts += 1
+            row.release_error = "platform gateway route manager is unavailable"
+            return False
+        try:
+            await lifecycle.release(self._gateway_route(row))
+        except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
+            row.release_attempts += 1
+            row.release_error = type(exc).__name__
+            logger.warning("gateway route release failed for %s", job.job_id)
+            return False
+        row.released_at = datetime.now(UTC)
+        row.release_error = None
+        return True
+
+    async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
+        jobs = list(
+            await session.scalars(
+                sa.select(JobSubmission)
+                .join(JobGatewayRoute)
+                .where(
+                    JobGatewayRoute.released_at.is_(None),
+                    JobSubmission.status.in_(
+                        (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+                    ),
+                )
+                .order_by(JobGatewayRoute.created_at)
+                .limit(100)
+            )
+        )
+        for job in jobs:
+            await self._release_gateway_route(job)
+        return len(jobs)
 
     # -- run -------------------------------------------------------------
 
@@ -772,6 +831,17 @@ class JobService:
         environment_kwargs = dict(job.environment_kwargs)
         if environment_kwargs:
             environment_kwargs["dataset"] = await store.task_org(session, job)
+        try:
+            gateway_env = await self._gateway_runtime_env(job)
+        except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
+            await self._nack(
+                session,
+                job,
+                error=f"gateway route unusable: {type(exc).__name__}: {exc}",
+                failure_reason="credential_unusable",
+                failure_retryable=False,
+            )
+            return job
         spec = JobSpec(
             job_id=job.job_id,
             harbor_job_config=job.harbor_job_config,
@@ -779,6 +849,7 @@ class JobService:
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
+            gateway_env=gateway_env,
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
             # exact registered pairs, and the runner repeats the check at the
             # process boundary so even a raw insert cannot smuggle a credential.
@@ -1018,6 +1089,7 @@ class JobService:
         status: RunStatus,
     ) -> None:
         await store.ack(session, job, status=status)
+        await self._release_gateway_route(job)
         await self._discard_grading_retry_wrapper(job)
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
@@ -2101,6 +2173,13 @@ class JobService:
         """
         touched = 0
         async with self._sessionmaker() as session:
+            # A prior worker may have committed terminal status before its
+            # external revoke completed. Commit this irreversible cleanup
+            # before touching unrelated queue work in the new process.
+            swept_routes = await self._sweep_terminal_gateway_routes(session)
+            if swept_routes:
+                await session.commit()
+                touched += swept_routes
             # Cancellation is its own queue lane and takes precedence over
             # ordinary lease recovery. In particular, an UNKNOWN pre-handle
             # runtime must not be heartbeated out of cancellation eligibility.

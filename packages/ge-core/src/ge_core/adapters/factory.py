@@ -24,6 +24,8 @@ from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.gcp_batch_runner import GcpBatchClients, GcpBatchRunner
 from ge_core.adapters.gcs_storage import GcsStorage
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -40,6 +42,7 @@ from ge_core.config import (
     get_settings,
 )
 from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import IdentityProvider
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
@@ -223,6 +226,7 @@ class Services:
     meter: CostMeter
     secrets: SecretStore
     model_gateway: ModelGateway
+    gateway_routes: GatewayRouteLifecycle | None = None
     #: Per-environment runners beyond the default (`gcpbatch` today). A job
     #: whose environment has no row here and is not the default is refused at
     #: claim time with the environment named -- never silently run locally.
@@ -243,6 +247,15 @@ def build_services(settings: Settings | None = None) -> Services:
     gcpbatch = build_gcp_batch_runner(resolved, secrets)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
+    gateway_routes = None
+    if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
+        gateway_routes = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url=resolved.meter.litellm_base_url,
+                master_key=resolved.meter.litellm_master_key,
+            ),
+            secrets=secrets,
+        )
     return Services(
         settings=resolved,
         storage=build_object_storage(resolved),
@@ -252,6 +265,7 @@ def build_services(settings: Settings | None = None) -> Services:
         meter=build_cost_meter(resolved),
         secrets=secrets,
         model_gateway=build_model_gateway(resolved, secrets),
+        gateway_routes=gateway_routes,
         runners=runners,
     )
 

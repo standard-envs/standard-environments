@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
@@ -81,6 +81,9 @@ class JobSpec(BaseModel):
     environment_kwargs: dict[str, Any] = Field(default_factory=dict)
     submitted_by: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
+    #: Ephemeral, route-manager-produced provider channels. Never persisted in
+    #: Postgres; remote runners carry it only in their private secret payload.
+    gateway_env: dict[str, str] = Field(default_factory=dict, repr=False)
     #: The reviewed per-job selectors (persisted as `job_env`). The API and
     #: runner accept only exact name/value pairs from the shared registry;
     #: credentials have dedicated platform/vault layers.
@@ -109,6 +112,24 @@ class JobSpec(BaseModel):
     #: endpoint/model/price materialization instructions.
     model_route: ModelRoute | None = None
 
+    @field_validator("gateway_env")
+    @classmethod
+    def gateway_env_is_the_exact_runtime_contract(
+        cls, value: dict[str, str]
+    ) -> dict[str, str]:
+        expected = {
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+            "LITELLM_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+        }
+        if value and (set(value) != expected or not all(value.values())):
+            raise ValueError(
+                "gateway environment must match the exact runtime contract"
+            )
+        return value
+
     @property
     def credential_source(self) -> CredentialSource:
         """Which tier this run is metered under (013's column, D14).
@@ -125,7 +146,9 @@ class JobSpec(BaseModel):
         if self.judge_credential is not None:
             return self.judge_credential.source
         return (
-            CredentialSource.PLATFORM if self.litellm_key else CredentialSource.UNKNOWN
+            CredentialSource.PLATFORM
+            if self.gateway_env or self.litellm_key
+            else CredentialSource.UNKNOWN
         )
 
 

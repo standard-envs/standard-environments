@@ -90,12 +90,14 @@ class SecretPayload(BaseModel):
     credential: CredentialMaterial | None = None
     judge_credential: CredentialMaterial | None = None
     litellm_key: str | None = None
+    gateway_env: dict[str, str] = Field(default_factory=dict)
 
     def __repr__(self) -> str:
         return (
             f"SecretPayload(credential={self.credential!r}, "
             f"judge_credential={self.judge_credential!r}, "
-            f"litellm_key={'set' if self.litellm_key else 'unset'})"
+            f"litellm_key={'set' if self.litellm_key else 'unset'}, "
+            f"gateway_env={'set' if self.gateway_env else 'unset'})"
         )
 
     __str__ = __repr__

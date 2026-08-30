@@ -43,6 +43,7 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
 if TYPE_CHECKING:
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
     from ge_api.db.tables.model_routes import JobModelRoute
 
 
@@ -337,6 +338,9 @@ class JobSubmission(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
         uselist=False,
+    )
+    gateway_route: Mapped[JobGatewayRoute | None] = relationship(
+        back_populates="job", lazy="selectin", uselist=False
     )
     sandbox_images: Mapped[list[JobSandboxImage]] = relationship(
         back_populates="job", cascade="all, delete-orphan", lazy="selectin"

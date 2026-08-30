@@ -36,7 +36,13 @@ import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
 
-from ge_api.db.tables import CostAttribution, DraftRevision, JobSubmission, Trial
+from ge_api.db.tables import (
+    CostAttribution,
+    DraftRevision,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+)
 from ge_api.services.authored_runs import authored_revision_run_status
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
@@ -54,6 +60,7 @@ from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.review import AuthoredRunStatus
+from ge_core.ports.gateway_route import GatewayRoute
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -129,7 +136,15 @@ class _NonClosingSession:
         return None
 
 
-def make_service(session, runner, *, data_dir: Path, storage, meter=None) -> JobService:
+def make_service(
+    session,
+    runner,
+    *,
+    data_dir: Path,
+    storage,
+    meter=None,
+    gateway_routes=None,
+) -> JobService:
     """A `JobService` whose settings point at the test's own directories.
 
     `data_dir` rather than `bundle_root` because that is the single knob the
@@ -145,7 +160,13 @@ def make_service(session, runner, *, data_dir: Path, storage, meter=None) -> Job
     # ports over time, and a literal constructor here breaks every test in the
     # file the day someone adds one, for reasons that have nothing to do with
     # what the tests are about.
-    services = replace(real, storage=storage, runner=runner, meter=meter or real.meter)
+    services = replace(
+        real,
+        storage=storage,
+        runner=runner,
+        meter=meter or real.meter,
+        gateway_routes=gateway_routes,
+    )
 
     class _Sessionmaker:
         def __call__(self):
@@ -154,6 +175,38 @@ def make_service(session, runner, *, data_dir: Path, storage, meter=None) -> Job
     return JobService(
         _Sessionmaker(), services, WorkerSettings(lease_seconds=60, max_attempts=2)
     )
+
+
+class RecordingGatewayRoutes:
+    def __init__(self, *, failed_releases: int = 0) -> None:
+        self.prepared = []
+        self.released: list[GatewayRoute] = []
+        self.failed_releases = failed_releases
+
+    async def prepare(self, request):
+        self.prepared.append(request)
+        return GatewayRoute(
+            job_id=request.job_id,
+            token_id="hashed-token-id",
+            secret_ref="vault:opaque-run-key",
+            base_url="https://gateway.test",
+        )
+
+    async def runtime_env(self, route: GatewayRoute) -> dict[str, str]:
+        assert route.secret_ref == "vault:opaque-run-key"
+        return {
+            "OPENAI_API_KEY": "sk-runtime-only",
+            "OPENAI_BASE_URL": "https://gateway.test/v1",
+            "ANTHROPIC_API_KEY": "sk-runtime-only",
+            "ANTHROPIC_BASE_URL": "https://gateway.test",
+            "LITELLM_KEY": "sk-runtime-only",
+        }
+
+    async def release(self, route: GatewayRoute) -> None:
+        self.released.append(route)
+        if self.failed_releases:
+            self.failed_releases -= 1
+            raise OSError("proxy unavailable")
 
 
 @pytest.fixture
@@ -230,6 +283,149 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         ).scalars()
     )
     assert [t.agent_name for t in trials] == ["nop"]
+
+
+async def test_gateway_route_is_materialized_only_at_launch_and_released_terminally(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("aider", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-data",
+        storage=bundle_storage,
+        gateway_routes=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    duplicate = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    await session.commit()
+
+    assert duplicate.job_id == job.job_id
+    assert len(lifecycle.prepared) == 1
+    assert lifecycle.prepared[0].job_id == job.job_id
+    assert job.gateway_route is not None
+    assert job.gateway_route.secret_ref == "vault:opaque-run-key"
+    await service.tick()
+
+    assert runner.submissions[0].gateway_env["OPENAI_API_KEY"] == "sk-runtime-only"
+    assert job.litellm_key is None
+    assert lifecycle.released == []
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+
+    await session.refresh(job.gateway_route)
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.gateway_route.released_at is not None
+    assert lifecycle.released[0].token_id == "hashed-token-id"
+
+
+async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-sweep-data",
+        storage=bundle_storage,
+        gateway_routes=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.gateway_route = JobGatewayRoute(
+        token_id="orphaned-token-id",
+        secret_ref="vault:opaque-run-key",
+        base_url="https://gateway.test",
+    )
+    await session.commit()
+
+    await service.tick()
+
+    await session.refresh(job.gateway_route)
+    assert lifecycle.released[0].token_id == "orphaned-token-id"
+    assert job.gateway_route.released_at is not None
+
+
+async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=1)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-retry-data",
+        storage=bundle_storage,
+        gateway_routes=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.gateway_route = JobGatewayRoute(
+        token_id="retry-token-id",
+        secret_ref="vault:opaque-run-key",
+        base_url="https://gateway.test",
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job.gateway_route)
+
+    assert job.gateway_route.released_at is None
+    assert job.gateway_route.release_attempts == 1
+    assert job.gateway_route.release_error == "OSError"
+
+    await service.tick()
+    await session.refresh(job.gateway_route)
+
+    assert job.gateway_route.released_at is not None
+    assert [route.token_id for route in lifecycle.released] == [
+        "retry-token-id",
+        "retry-token-id",
+    ]
 
 
 async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence(

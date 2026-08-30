@@ -22,7 +22,7 @@ class LiteLlmProxyContractError(LiteLlmProxyError):
 
 class VirtualKeyRequest(BaseModel):
     job_id: UUID
-    trial_id: UUID
+    trial_id: UUID | None = None
     user_id: str = Field(min_length=1)
     model: str = Field(min_length=1)
     max_budget_usd: float = Field(gt=0, allow_inf_nan=False)
@@ -58,17 +58,18 @@ class LiteLlmProxyClient:
         return response.status_code == 200
 
     async def mint_virtual_key(self, request: VirtualKeyRequest) -> VirtualKeyGrant:
-        alias = f"ge-job-{request.job_id}-trial-{request.trial_id}"
+        alias = f"ge-job-{request.job_id}"
+        if request.trial_id is not None:
+            alias += f"-trial-{request.trial_id}"
+        metadata = {"job_id": str(request.job_id), "user_id": request.user_id}
+        if request.trial_id is not None:
+            metadata["trial_id"] = str(request.trial_id)
         payload = {
             "key_alias": alias,
             "duration": request.duration,
             "models": [request.model],
             "max_budget": request.max_budget_usd,
-            "metadata": {
-                "job_id": str(request.job_id),
-                "trial_id": str(request.trial_id),
-                "user_id": request.user_id,
-            },
+            "metadata": metadata,
             "key_type": "llm_api",
         }
         response = await self._request("POST", "/key/generate", json=payload)
@@ -112,6 +113,10 @@ class LiteLlmProxyClient:
             "OPENAI_API_KEY": key,
             "OPENAI_BASE_URL": f"{self._base_url}/v1",
         }
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
 
     async def _request(
         self,
