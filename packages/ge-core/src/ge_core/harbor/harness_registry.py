@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ge_core.harbor.import_environment import (
+    local_litellm_model_cost_map,
+    serialized_harbor_imports,
+)
 from ge_core.harbor.pin import (
     harbor_pin,
     installed_harbor_commit,
@@ -172,10 +178,7 @@ def discover_harness_registry(
     """Inspect the pinned factory and return a serializable registry snapshot."""
     observed = (generated_at or datetime.now(UTC)).astimezone(UTC)
     rows: list[dict[str, object]] = []
-    setting = "LITELLM_LOCAL_MODEL_COST_MAP"
-    previous = os.environ.get(setting)
-    os.environ[setting] = "true"
-    try:
+    with local_litellm_model_cost_map():
         if rederive_harness_provider_support() != PINNED_HARNESS_PROVIDER_SUPPORT:
             raise RuntimeError(
                 "pinned harness provider support drifted from installed Harbor"
@@ -214,12 +217,6 @@ def discover_harness_registry(
                     "source_sha256": support.source_sha256 if support else None,
                 }
             )
-    finally:
-        if previous is None:
-            os.environ.pop(setting, None)
-        else:
-            os.environ[setting] = previous
-
     source = _current_source()
     snapshot = {
         "schema_version": SCHEMA_VERSION,
@@ -285,6 +282,24 @@ def _read_current_snapshot(path: Path, *, now: datetime) -> dict[str, Any] | Non
     return snapshot
 
 
+@contextmanager
+def _registry_refresh_lock(path: Path) -> Iterator[None]:
+    """Serialize refresh state for this process and every process sharing path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(f".{path.name}.refresh.lock")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with serialized_harbor_imports():
+        descriptor = os.open(lock_path, flags, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            with suppress(OSError):
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
+
 def refresh_harness_registry(
     path: Path, *, force: bool = False, now: datetime | None = None
 ) -> HarnessRegistryRefresh:
@@ -292,21 +307,46 @@ def refresh_harness_registry(
     observed = (now or datetime.now(UTC)).astimezone(UTC)
     if not force and (snapshot := _read_current_snapshot(path, now=observed)):
         return HarnessRegistryRefresh(snapshot=snapshot, status="current")
-    retained = _read_valid_snapshot(path)
-    try:
-        snapshot = discover_harness_registry(generated_at=observed)
-    except Exception as exc:
-        if retained is None:
-            raise
-        error = f"{type(exc).__name__}: {exc}"
-        retained["freshness"] = "stale"
-        retained["refresh_attempted_at"] = observed.isoformat().replace("+00:00", "Z")
-        retained["refresh_error"] = error
-        retained["digest"] = _snapshot_digest(retained)
-        write_harness_registry(path, retained)
-        return HarnessRegistryRefresh(snapshot=retained, status="stale", error=error)
-    write_harness_registry(path, snapshot)
-    return HarnessRegistryRefresh(snapshot=snapshot, status="refreshed")
+    before_lock = _read_valid_snapshot(path)
+    with _registry_refresh_lock(path):
+        locked_observed = (now or datetime.now(UTC)).astimezone(UTC)
+        if not force and (
+            snapshot := _read_current_snapshot(path, now=locked_observed)
+        ):
+            return HarnessRegistryRefresh(snapshot=snapshot, status="current")
+        retained = _read_valid_snapshot(path)
+        try:
+            snapshot = discover_harness_registry(generated_at=locked_observed)
+        except Exception as exc:
+            latest = _read_valid_snapshot(path)
+            changed_while_waiting = latest is not None and (
+                before_lock is None or latest.get("digest") != before_lock.get("digest")
+            )
+            changed_during_discovery = latest is not None and (
+                retained is None or latest.get("digest") != retained.get("digest")
+            )
+            if (
+                latest is not None
+                and latest.get("freshness") == "fresh"
+                and latest.get("source") == _current_source()
+                and (changed_while_waiting or changed_during_discovery)
+            ):
+                return HarnessRegistryRefresh(snapshot=latest, status="current")
+            if retained is None:
+                raise
+            error = f"{type(exc).__name__}: {exc}"
+            retained["freshness"] = "stale"
+            retained["refresh_attempted_at"] = locked_observed.isoformat().replace(
+                "+00:00", "Z"
+            )
+            retained["refresh_error"] = error
+            retained["digest"] = _snapshot_digest(retained)
+            write_harness_registry(path, retained)
+            return HarnessRegistryRefresh(
+                snapshot=retained, status="stale", error=error
+            )
+        write_harness_registry(path, snapshot)
+        return HarnessRegistryRefresh(snapshot=snapshot, status="refreshed")
 
 
 __all__ = [

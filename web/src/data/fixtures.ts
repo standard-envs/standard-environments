@@ -7,7 +7,6 @@
  */
 
 import type {
-  AgentRosterEntry,
   Credential,
   CriteriaSet,
   GradeReport,
@@ -16,71 +15,6 @@ import type {
   Transcript,
   TrialSummary,
 } from "@/contracts";
-
-export const agentRoster: readonly AgentRosterEntry[] = [
-  {
-    name: "claude-code",
-    state: "available",
-    credentialProvider: "anthropic",
-    credentialKinds: ["oauth_subscription", "api_key"],
-    satisfyingCredentialId: "cred_anthropic_oauth",
-    satisfyingCredentialSource: "byo_oauth",
-    routing: {
-      classification: "subscription-cli",
-      acceptedProviders: ["anthropic"],
-      modelNameSeparator: "/",
-      credentialChannel: "model_connection",
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: { state: "runtime_default", choices: [] },
-  },
-  {
-    name: "codex",
-    state: "available",
-    credentialProvider: "openai",
-    credentialKinds: ["oauth_subscription", "api_key"],
-    satisfyingCredentialId: "cred_codex_auth_json",
-    satisfyingCredentialSource: "byo_oauth",
-    routing: {
-      classification: "subscription-cli",
-      acceptedProviders: ["openai"],
-      modelNameSeparator: "/",
-      credentialChannel: "model_connection",
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: { state: "runtime_default", choices: [] },
-  },
-  {
-    name: "qwen-coder",
-    state: "unavailable",
-    credentialProvider: "openai",
-    credentialKinds: ["api_key"],
-    reason: "Add a usable openai api_key credential to run this agent.",
-    routing: {
-      classification: "shared-routing",
-      acceptedProviders: ["openai"],
-      modelNameSeparator: "/",
-      credentialChannel: "model_connection",
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: { state: "runtime_default", choices: [] },
-  },
-  {
-    name: "aider",
-    state: "unavailable",
-    credentialKinds: [],
-    reason:
-      "Pinned Harbor does not declare one supported credential provider for this agent; provider-selectable models are not offered until their credential path can be proven.",
-    routing: {
-      classification: "shared-routing",
-      acceptedProviders: ["anthropic", "openai"],
-      modelNameSeparator: "/",
-      credentialChannel: "model_connection",
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: { state: "unknown", choices: [] },
-  },
-];
 
 /**
  * The vault's fixtures (SPEC §5.3c, §8.4j).

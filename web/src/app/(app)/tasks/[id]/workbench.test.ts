@@ -160,8 +160,7 @@ const target: RunTargetSelection = {
 };
 
 const runtimeDefaultTarget: RunTargetSelection = {
-  // A real agent name: "oracle" is a gate probe now (ticket 135) and is
-  // never offered as a run target, which is its own test below.
+  // Gate probes are never run targets.
   harness: "goose",
   credentialId: CREDENTIAL_ID,
   credentialSource: "byo_api_key",
@@ -200,8 +199,7 @@ describe("selectAvailableTargets", () => {
     expect(runTargetRefusal([stale], [target])).toBe("cache_expired");
   });
 
-  /* An unpicked model on a sick catalog must surface the catalog's reason,
-     never "Pick a model" over an empty dropdown (Devin, PR 101). */
+  // Catalog health errors take precedence over model-selection errors.
   it("names the stale-catalog reason before demanding a model pick", () => {
     const unpicked: RunTargetSelection = {
       harness: "aider",
@@ -286,8 +284,7 @@ describe("selectAvailableTargets", () => {
     expect(runTargetRefusal(roster, legacyTargets)).toMatch(/live server models/);
   });
 
-  /* A CLI catalog is models-present but NOT an openrouter route; ordered
-     runs admitted it and the server refused the launch (Devin, PR 103). */
+  // Subscription CLI catalogs are not OpenRouter routes.
   it("refuses ordered runs that include a CLI-catalog harness", () => {
     const cli: AgentRosterEntry = {
       ...liveAgent("codex"),
@@ -341,8 +338,7 @@ describe("selectAvailableTargets", () => {
   });
 
   it("never falls back to a gate probe", () => {
-    // nop/oracle run through the task's Run-gate button (ticket 135); a
-    // roster where they lead must not make them the silent default.
+    // Gate probes cannot become implicit run targets.
     const roster = [runtimeDefaultAgent("oracle"), runtimeDefaultAgent("goose")];
 
     expect(selectAvailableTargets(roster, [])).toEqual([runtimeDefaultTarget]);
@@ -359,8 +355,7 @@ describe("selectAvailableTargets", () => {
 
 describe("resolveRunTargets", () => {
   it("never derives a default — an unset selection is empty", () => {
-    // Principal ruling (2026-08-26): "nothing should default to anything —
-    // it should be pick your own."
+    // An unset selection never derives a default.
     const roster = [runtimeDefaultAgent("oracle"), liveAgent("aider")];
 
     expect(resolveRunTargets(roster, null)).toEqual([]);

@@ -7,11 +7,11 @@ the one registry that actually launches agents rather than a copied list.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
     harness_accepts_provider,
@@ -139,16 +139,8 @@ def load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
     This does not select a model or alter launch configuration.
     """
 
-    setting = "LITELLM_LOCAL_MODEL_COST_MAP"
-    previous = os.environ.get(setting)
-    os.environ[setting] = "true"
-    try:
+    with local_litellm_model_cost_map():
         return _load_native_agent_definitions()
-    finally:
-        if previous is None:
-            os.environ.pop(setting, None)
-        else:
-            os.environ[setting] = previous
 
 
 def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
