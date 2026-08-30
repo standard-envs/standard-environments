@@ -250,6 +250,8 @@ export interface HarnessRouting {
     | "os_environ"
     | "undetermined";
   readonly sourceSha256?: string;
+  readonly gatewaySmokeProven?: boolean;
+  readonly gatewaySmokeModel?: string;
   readonly evidenceFreshness: "fresh" | "stale" | "unavailable";
   readonly evidenceError?: string;
 }

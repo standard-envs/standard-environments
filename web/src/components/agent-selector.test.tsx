@@ -268,6 +268,30 @@ describe("AgentSelector", () => {
     ).toBeVisible();
   });
 
+  it("labels a retained gateway proof with its exact canary model", () => {
+    const agent = openRouterAgent("goose");
+    renderSelector(
+      [
+        {
+          ...agent,
+          routing: {
+            ...agent.routing,
+            gatewaySmokeProven: true,
+            gatewaySmokeModel:
+              "openrouter/inclusionai/ling-3.0-flash-fin:free",
+          },
+        },
+      ],
+      [],
+    );
+
+    expect(
+      screen.getByRole("option", {
+        name: "goose — source accepts openrouter; gateway proven via openrouter/inclusionai/ling-3.0-flash-fin:free · shared routing",
+      }),
+    ).toBeVisible();
+  });
+
   it("keeps routing classification and mechanism visible as separate facts", () => {
     const agent = openRouterAgent("terminus-2");
     renderSelector(

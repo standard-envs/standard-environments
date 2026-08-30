@@ -8,6 +8,7 @@ I/O. Anyone comfortable with `harbor` can use it directly for most of the loop;
 
 from __future__ import annotations
 
+import asyncio
 import json
 import pathlib
 import shutil
@@ -19,6 +20,7 @@ import typer
 
 from ge_cli import _gate, _harbor, _profile
 from ge_cli._gate import LocalGate, RungResult
+from ge_cli._gateway_smoke import run_gateway_smoke
 from ge_cli._profile import Finding
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (
@@ -98,6 +100,53 @@ def registry_refresh_harnesses(
         f"{result.status} {count} Harbor harnesses -> {destination}",
         fg=typer.colors.GREEN,
     )
+
+
+@registry_app.command("smoke-gateway")
+def registry_smoke_gateway(
+    task: Path = typer.Option(..., "--task", help="Trusted smoke task directory."),
+    harness: str = typer.Option("goose", "--harness", help="Harness to prove."),
+    model: str = typer.Option(
+        "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        "--model",
+        help="Exact platform gateway model.",
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Proof ledger; defaults to GE_DATA_DIR/registry/gateway-smokes.json.",
+    ),
+    timeout_seconds: float = typer.Option(
+        1200.0, "--timeout-seconds", min=1, help="Whole Harbor smoke timeout."
+    ),
+) -> None:
+    """Run one sanitized gateway canary and retain its exact proof."""
+    settings = Settings()
+    registry_dir = settings.data_dir / "registry"
+    proof_path = output or registry_dir / "gateway-smokes.json"
+    registry_path = registry_dir / "harnesses.json"
+    try:
+        proof = asyncio.run(
+            run_gateway_smoke(
+                settings=settings,
+                task=task,
+                harness=harness,
+                gateway_model=model,
+                proof_path=proof_path,
+                registry_path=registry_path,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+    except Exception as exc:
+        typer.secho(
+            f"error: gateway smoke failed: {exc}", fg=typer.colors.RED, err=True
+        )
+        raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"proven {proof.harness} -> {proof.gateway_model} ({proof.trial_id})",
+        fg=typer.colors.GREEN,
+    )
+    typer.echo(f"retained -> {proof_path}")
 
 
 def _report(title: str, findings: list[Finding]) -> bool:

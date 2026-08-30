@@ -1514,6 +1514,8 @@ class HarnessRoutingRead(BaseModel):
     model_name_separator: str | None
     credential_channel: KeyResolution
     source_sha256: str | None
+    gateway_smoke_proven: bool
+    gateway_smoke_model: str | None
     evidence_freshness: Literal["fresh", "stale", "unavailable"]
     evidence_error: str | None
 

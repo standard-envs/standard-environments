@@ -4901,6 +4901,21 @@
             "title": "Evidence Freshness",
             "type": "string"
           },
+          "gateway_smoke_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Smoke Model"
+          },
+          "gateway_smoke_proven": {
+            "title": "Gateway Smoke Proven",
+            "type": "boolean"
+          },
           "model_name_separator": {
             "anyOf": [
               {
@@ -4934,6 +4949,8 @@
           "model_name_separator",
           "credential_channel",
           "source_sha256",
+          "gateway_smoke_proven",
+          "gateway_smoke_model",
           "evidence_freshness",
           "evidence_error"
         ],

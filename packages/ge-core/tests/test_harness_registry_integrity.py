@@ -9,6 +9,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,11 +17,16 @@ import pytest
 
 from ge_core.harbor import harness_registry, import_environment
 from ge_core.harbor.harness_registry import (
+    GatewaySmokeProof,
+    HarnessRegistryView,
     discover_harness_registry,
+    gateway_smoke_proof_from_trial_result,
+    record_gateway_smoke_proof,
     refresh_harness_registry,
     write_harness_registry,
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
+from ge_core.ports.gateway_route import GatewayProtocol
 
 
 def _hold_registry_refresh_lock(
@@ -331,3 +337,158 @@ def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
     assert by_name["goose"]["gateway_protocol"] == "openai_compatible"
     assert by_name["goose"]["gateway_smoke_proven"] is False
     assert by_name["aider"]["gateway_protocol"] == "unproven"
+
+
+def _goose_smoke_proof(*, source_sha256: str) -> GatewaySmokeProof:
+    return GatewaySmokeProof(
+        recorded_at=datetime(2026, 8, 30, 15, tzinfo=UTC),
+        harness="goose",
+        harness_source_sha256=source_sha256,
+        provider="openrouter",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        harbor_model="openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        harbor_source=harness_registry._current_source(),
+        trial_id="72f348f9-0c98-4ee0-85df-70d84b31b6ab",
+        trial_result_sha256="sha256:" + "a" * 64,
+    )
+
+
+def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> None:
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+    record_gateway_smoke_proof(
+        proof_path, _goose_smoke_proof(source_sha256=source_sha256)
+    )
+
+    result = refresh_harness_registry(path, smoke_proof_path=proof_path, force=True)
+
+    goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
+    assert goose["gateway_smoke_proven"] is True
+    assert goose["gateway_smoke_model"] == (
+        "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    )
+    view = HarnessRegistryView.from_snapshot(result.snapshot)
+    assert (
+        view.platform_litellm_plan(
+            ("goose",), "openrouter/inclusionai/ling-3.0-flash-fin:free"
+        ).gateway_model
+        == "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    )
+    with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
+        view.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda proof: replace(proof, harness_source_sha256="0" * 64),
+        lambda proof: replace(
+            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.22.0"}
+        ),
+    ],
+)
+def test_refresh_fails_closed_for_mismatched_gateway_smoke(
+    tmp_path: Path, mutate
+) -> None:
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+    record_gateway_smoke_proof(
+        proof_path, mutate(_goose_smoke_proof(source_sha256=source_sha256))
+    )
+
+    result = refresh_harness_registry(path, smoke_proof_path=proof_path, force=True)
+
+    goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
+    assert goose["gateway_smoke_proven"] is False
+    assert "gateway_smoke_model" not in goose
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"provider": "openai"}, "provider must be openrouter"),
+        ({"gateway_model": "openai/gpt-5.4"}, "must be an OpenRouter route"),
+        ({"protocol": GatewayProtocol.UNPROVEN}, "protocol unproven is not executable"),
+    ],
+)
+def test_gateway_smoke_refuses_an_invalid_route_identity(change, message) -> None:
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+
+    with pytest.raises(ValueError, match=message):
+        replace(_goose_smoke_proof(source_sha256=source_sha256), **change)
+
+
+def _successful_goose_trial() -> bytes:
+    return json.dumps(
+        {
+            "id": "72f348f9-0c98-4ee0-85df-70d84b31b6ab",
+            "finished_at": "2026-08-30T15:00:00Z",
+            "exception_info": None,
+            "agent_info": {
+                "name": "goose",
+                "model_info": {
+                    "provider": "openai",
+                    "name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+                },
+            },
+            "agent_result": {"n_input_tokens": 12, "n_output_tokens": 3},
+            "config": {
+                "agent": {
+                    "name": "goose",
+                    "model_name": (
+                        "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
+                    ),
+                }
+            },
+        }
+    ).encode()
+
+
+def test_successful_trial_result_becomes_digest_bound_smoke_proof() -> None:
+    proof = gateway_smoke_proof_from_trial_result(
+        _successful_goose_trial(),
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+    )
+
+    assert proof.trial_id == "72f348f9-0c98-4ee0-85df-70d84b31b6ab"
+    assert proof.trial_result_sha256.startswith("sha256:")
+    assert proof.harbor_source == harness_registry._current_source()
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("exception_info",), {"type": "RuntimeError"}, "did not succeed"),
+        (("agent_result",), None, "did not succeed"),
+        (("agent_info", "name"), "codex", "harness identity"),
+        (("agent_info", "model_info", "provider"), "openrouter", "model identity"),
+        (("config", "agent", "model_name"), "openai/wrong", "model identity"),
+    ],
+)
+def test_gateway_smoke_refuses_trial_result_that_does_not_prove_route(
+    path, value, message
+) -> None:
+    trial = json.loads(_successful_goose_trial())
+    target = trial
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+
+    with pytest.raises(ValueError, match=message):
+        gateway_smoke_proof_from_trial_result(
+            json.dumps(trial).encode(),
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        )

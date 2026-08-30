@@ -120,6 +120,8 @@ def _routing_facts(
         model_name_separator=row.model_name_separator,
         credential_channel=row.credential_channel,
         source_sha256=row.source_sha256,
+        gateway_smoke_proven=row.gateway_smoke_proven,
+        gateway_smoke_model=row.gateway_smoke_model,
         evidence_freshness=registry.freshness,
         evidence_error=evidence_error,
     )
