@@ -1,10 +1,5 @@
 """Isolated live HTTP harness for ticket 109 B1a.
-
-This module is test infrastructure, not an application adapter.  It owns one
-isolated database, one temporary local-storage root, and only the process groups
-it starts.  The reverse proxy is a real TCP hop and implements the shared-cache
-rules R0 is meant to exercise: ``private``/``no-store`` responses are never
-stored and ``Vary`` selects cached representations by request header.
+It owns one test database, temporary storage root, and its process groups.
 """
 
 from __future__ import annotations
