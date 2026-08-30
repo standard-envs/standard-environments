@@ -18,7 +18,7 @@ def test_full_gate_runs_fixture_and_live_api_playwright_projects() -> None:
     )
 
     fixture_project = "cd web && pnpm exec playwright test"
-    api_project = fixture_project + " --config playwright.api.config.ts"
+    api_project = "uv run python services/api/tests/p1_109_playwright.py"
     commands = result.stdout.splitlines()
 
     assert fixture_project in commands

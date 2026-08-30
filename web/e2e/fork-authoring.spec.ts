@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-const API = "http://127.0.0.1:8109";
-const CONTRIBUTOR = "dev-contributor";
+const API = process.env.GE_P1_109_API_URL as string;
+const CONTRIBUTOR = process.env.GE_P1_109_CONTRIBUTOR_ID as string;
 
 test("discovers, forks, opens, and edits one exact draft revision", async ({
   page,

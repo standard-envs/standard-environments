@@ -94,7 +94,7 @@ test-web: web/node_modules
 # while CI can preinstall OS dependencies and restore the browser cache first.
 test-e2e: web/node_modules
 	cd web && pnpm exec playwright install chromium
-	cd web && pnpm exec playwright test --config playwright.api.config.ts
+	uv run python services/api/tests/p1_109_playwright.py
 	cd web && pnpm exec playwright test
 
 # Anything needing a real multi-gigabyte image. Never runs in CI.
