@@ -20,6 +20,10 @@ from ge_okf.models import (
     OKFLogDocument,
 )
 
+GENERATED_REPORT_NAMES = frozenset(
+    {"graph_report.md", "freshness_report.md", "validation_report.md"}
+)
+
 
 class ParserError(Exception):
     """Exception raised during document parsing."""
@@ -47,10 +51,7 @@ def slugify_heading(text: str) -> str:
 
 
 def extract_frontmatter_raw(content: str) -> tuple[str, str, int]:
-    """Split raw markdown into (raw_frontmatter, body, frontmatter_line_count).
-
-    Raises ParserError if frontmatter delimiter is missing or unclosed.
-    """
+    """Split Markdown into frontmatter, body, and frontmatter line count."""
     # Strip UTF-8 BOM if present
     if content.startswith("\ufeff"):
         content = content[1:]
@@ -295,8 +296,9 @@ def parse_okf_directory(
     repo_root: str | Path | None = None,
     recursive: bool = True,
     exclude_names: set[str] | None = None,
+    include_generated_reports: bool = False,
 ) -> list[OKFDocument]:
-    """Parse all .md files in directory into OKFDocument instances."""
+    """Parse concept Markdown, excluding generated reports by default."""
     dir_path = Path(directory).resolve()
     if not dir_path.is_dir():
         return []
@@ -304,6 +306,8 @@ def parse_okf_directory(
     pattern = "**/*.md" if recursive else "*.md"
     documents: list[OKFDocument] = []
     excluded = {name.lower() for name in (exclude_names or set())}
+    if not include_generated_reports:
+        excluded.update(GENERATED_REPORT_NAMES)
     for md_file in sorted(dir_path.glob(pattern)):
         if md_file.name.lower() in {"index.md", "log.md"} | excluded:
             continue
@@ -334,6 +338,7 @@ class OKFParser:
         directory: str | Path,
         recursive: bool = True,
         exclude_names: set[str] | None = None,
+        include_generated_reports: bool = False,
     ) -> list[OKFDocument]:
         """Parse all OKF documents in a directory."""
         return parse_okf_directory(
@@ -341,4 +346,5 @@ class OKFParser:
             repo_root=self.workspace_root,
             recursive=recursive,
             exclude_names=exclude_names,
+            include_generated_reports=include_generated_reports,
         )

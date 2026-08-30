@@ -9,6 +9,7 @@ from enum import StrEnum
 from pathlib import Path
 
 import yaml
+from markdown_it import MarkdownIt
 from pydantic import ValidationError
 from rich.console import Console
 from rich.panel import Panel
@@ -92,28 +93,32 @@ class OKFValidator:
     ) -> list[ValidationErrorItem]:
         items: list[ValidationErrorItem] = []
 
-        def error(rule_id: str, message: str) -> None:
+        def finding(
+            rule_id: str,
+            message: str,
+            severity: ValidationSeverity = ValidationSeverity.ERROR,
+        ) -> None:
             items.append(
                 ValidationErrorItem(
                     rule_id=rule_id,
                     message=message,
                     file_path=rel_path,
                     line=2,
-                    severity=ValidationSeverity.ERROR,
+                    severity=severity,
                 )
             )
 
         if self.profile == ValidationProfile.GE_GRAPH:
             if not frontmatter.title:
-                error("VAL-S03", "Field 'title' is required by the ge-graph profile")
+                finding("VAL-S03", "Field 'title' is required by the ge-graph profile")
             if not frontmatter.description:
-                error(
+                finding(
                     "VAL-S04",
                     "Field 'description' is required by the ge-graph profile",
                 )
             known_types = {item.value for item in OKFConceptType}
             if frontmatter.type.lower() not in known_types:
-                error(
+                finding(
                     "VAL-S02",
                     f"Unknown ge-graph concept type: '{frontmatter.type}'",
                 )
@@ -125,19 +130,22 @@ class OKFValidator:
                 "archived",
             }
             if frontmatter.status not in legacy_statuses:
-                error("VAL-S07", f"Invalid status: '{frontmatter.status}'")
+                finding("VAL-S07", f"Invalid status: '{frontmatter.status}'")
             return items
 
+        warning = ValidationSeverity.WARNING
         if frontmatter.status not in {"draft", "stable", "deprecated"}:
-            error(
+            finding(
                 "VAL-S07",
                 "OKF v0.2 status must be draft, stable, or deprecated",
+                warning,
             )
         for source in frontmatter.sources:
             if not isinstance(source, SourceRecord):
-                error(
+                finding(
                     "VAL-S08",
                     "OKF v0.2 sources entries must be mappings with resource",
+                    warning,
                 )
         timestamp_values: list[tuple[str, datetime | date | None]] = [
             ("stale_after", frontmatter.stale_after),
@@ -147,7 +155,11 @@ class OKFValidator:
         for verification in frontmatter.verified or []:
             timestamp_values.append(("verified.at", verification.at))
             if verification.at is None:
-                error("VAL-S06", "OKF v0.2 verified events require 'at'")
+                finding(
+                    "VAL-S06",
+                    "OKF v0.2 verified events require 'at'",
+                    warning,
+                )
         if frontmatter.usage_window:
             timestamp_values.extend(
                 [
@@ -168,18 +180,78 @@ class OKFValidator:
                 )
         for field_name, value in timestamp_values:
             if value is not None and not self._is_offset_datetime(value):
-                error(
+                finding(
                     "VAL-S06",
                     f"Field '{field_name}' must be an ISO 8601 datetime with offset",
+                    warning,
                 )
         if frontmatter.type.casefold() == "attested computation" and not (
             frontmatter.runtime and frontmatter.runtime.strip()
         ):
-            error(
+            finding(
                 "VAL-A01",
                 "Attested Computation concepts require a non-empty runtime",
+                warning,
             )
         return items
+
+    @staticmethod
+    def _schema_rule_for_field(field: str) -> str:
+        return {
+            "type": "VAL-S02",
+            "title": "VAL-S03",
+            "description": "VAL-S04",
+            "timestamp": "VAL-S05",
+            "stale_after": "VAL-S06",
+            "generated": "VAL-S06",
+            "verified": "VAL-S06",
+            "usage_window": "VAL-S06",
+            "status": "VAL-S07",
+            "tags": "VAL-S08",
+            "sources": "VAL-S08",
+            "related": "VAL-S08",
+            "depends_on": "VAL-S08",
+            "implements": "VAL-S08",
+            "supersedes": "VAL-S08",
+            "superseded_by": "VAL-S08",
+            "links": "VAL-S08",
+            "runtime": "VAL-A01",
+            "parameters": "VAL-A01",
+            "computation": "VAL-A01",
+            "executor": "VAL-A01",
+            "attester": "VAL-A01",
+        }.get(field, "VAL-S01")
+
+    @staticmethod
+    def _index_has_list_link(body: str) -> bool:
+        """Return whether an index body has a relative link inside a list item."""
+        list_item_depth = 0
+        for token in MarkdownIt().parse(body):
+            if token.type == "list_item_open":
+                list_item_depth += 1
+                continue
+            if token.type == "list_item_close":
+                list_item_depth = max(0, list_item_depth - 1)
+                continue
+            if token.type != "inline" or not list_item_depth or not token.children:
+                continue
+            for child in token.children:
+                if child.type != "link_open" or not child.attrs:
+                    continue
+                href = str(child.attrs.get("href", "")).strip()
+                target = href.split("#", 1)[0].strip()
+                has_uri_scheme = bool(re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", href))
+                target_path = Path(target.rstrip("/"))
+                targets_concept = target_path.suffix.casefold() == ".md"
+                targets_directory = target.endswith("/") or not target_path.suffix
+                if (
+                    target
+                    and not has_uri_scheme
+                    and not href.startswith("//")
+                    and (targets_concept or targets_directory)
+                ):
+                    return True
+        return False
 
     def _ensure_repo_root(self, target_path: Path) -> Path:
         if self.repo_root is None:
@@ -268,38 +340,52 @@ class OKFValidator:
             )
             return None, errors
 
-        try:
-            frontmatter = OKFFrontmatter(**fm_data)
-        except ValidationError as exc:
-            rule_by_field = {
-                "type": "VAL-S02",
-                "title": "VAL-S03",
-                "description": "VAL-S04",
-                "timestamp": "VAL-S05",
-                "stale_after": "VAL-S06",
-                "status": "VAL-S07",
-                "tags": "VAL-S08",
-                "sources": "VAL-S08",
-                "related": "VAL-S08",
-                "depends_on": "VAL-S08",
-                "implements": "VAL-S08",
-                "supersedes": "VAL-S08",
-                "links": "VAL-S08",
-            }
-            reported_fields: set[str] = set()
-            for issue in exc.errors(include_url=False):
-                field = str(issue["loc"][0]) if issue["loc"] else "frontmatter"
-                reported_fields.add(field)
+        canonical = self.profile == ValidationProfile.OKF_V02
+        if canonical:
+            type_value = fm_data.get("type")
+            if not isinstance(type_value, str) or not type_value.strip():
                 errors.append(
                     ValidationErrorItem(
-                        rule_id=rule_by_field.get(field, "VAL-S01"),
-                        message=f"Field '{field}': {issue['msg']}",
+                        rule_id="VAL-S02",
+                        message="Field 'type' must be a non-empty string",
                         file_path=rel_path,
                         line=2,
                         severity=ValidationSeverity.ERROR,
                     )
                 )
-            if self.profile == ValidationProfile.GE_GRAPH:
+                return None, errors
+
+        try:
+            frontmatter = OKFFrontmatter(**fm_data)
+        except ValidationError as exc:
+            reported_fields: set[str] = set()
+            invalid_optional_fields: set[str] = set()
+            for issue in exc.errors(include_url=False):
+                field = str(issue["loc"][0]) if issue["loc"] else "frontmatter"
+                reported_fields.add(field)
+                if canonical and field != "type":
+                    invalid_optional_fields.add(field)
+                errors.append(
+                    ValidationErrorItem(
+                        rule_id=self._schema_rule_for_field(field),
+                        message=f"Field '{field}': {issue['msg']}",
+                        file_path=rel_path,
+                        line=2,
+                        severity=(
+                            ValidationSeverity.WARNING
+                            if canonical and field != "type"
+                            else ValidationSeverity.ERROR
+                        ),
+                    )
+                )
+            if canonical and invalid_optional_fields:
+                permissive_data = {
+                    key: value
+                    for key, value in fm_data.items()
+                    if key not in invalid_optional_fields
+                }
+                frontmatter = OKFFrontmatter(**permissive_data)
+            else:
                 for field, rule_id in (
                     ("title", "VAL-S03"),
                     ("description", "VAL-S04"),
@@ -317,7 +403,7 @@ class OKFValidator:
                                 severity=ValidationSeverity.ERROR,
                             )
                         )
-            return None, errors
+                return None, errors
 
         errors.extend(self._profile_frontmatter_items(frontmatter, rel_path))
 
@@ -345,7 +431,11 @@ class OKFValidator:
                         ),
                         file_path=rel_path,
                         line=2,
-                        severity=ValidationSeverity.ERROR,
+                        severity=(
+                            ValidationSeverity.WARNING
+                            if self.profile == ValidationProfile.OKF_V02
+                            else ValidationSeverity.ERROR
+                        ),
                     )
                 )
 
@@ -393,7 +483,10 @@ class OKFValidator:
         """Validate the reserved index.md and log.md structures."""
         path_obj = Path(file_path).resolve()
         root = Path(bundle_root).resolve()
-        rel_path = path_obj.relative_to(self._ensure_repo_root(path_obj)).as_posix()
+        try:
+            rel_path = path_obj.relative_to(self._ensure_repo_root(path_obj)).as_posix()
+        except ValueError:
+            rel_path = path_obj.as_posix()
         items: list[ValidationErrorItem] = []
 
         def error(rule_id: str, message: str, line: int = 1) -> None:
@@ -416,10 +509,18 @@ class OKFValidator:
         has_frontmatter = content.startswith(("---\n", "---\r\n"))
         if path_obj.name.lower() == "index.md":
             try:
-                parse_okf_index_file(path_obj, bundle_root=root)
+                parsed_index = parse_okf_index_file(path_obj, bundle_root=root)
             except (ParserError, OSError) as exc:
                 error("VAL-I01", str(exc))
                 return items
+            if not any(heading.text.strip() for heading in parsed_index.headings):
+                error("VAL-I01", "index.md must contain at least one section")
+            if not self._index_has_list_link(parsed_index.body):
+                error(
+                    "VAL-I01",
+                    "index.md must contain a Markdown list entry linking to a "
+                    "concept or subdirectory",
+                )
             if has_frontmatter:
                 try:
                     raw_fm, _, _ = extract_frontmatter_raw(content)
@@ -442,11 +543,13 @@ class OKFValidator:
             error("VAL-L01", "Reserved log.md must not contain frontmatter")
             return items
         try:
-            parsed = parse_okf_log_file(path_obj)
+            parsed_log = parse_okf_log_file(path_obj)
         except (ParserError, OSError) as exc:
             error("VAL-L01", str(exc))
             return items
-        date_headings = [heading for heading in parsed.headings if heading.level == 2]
+        date_headings = [
+            heading for heading in parsed_log.headings if heading.level == 2
+        ]
         for heading in date_headings:
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", heading.text):
                 error(
@@ -459,7 +562,7 @@ class OKFValidator:
                 date.fromisoformat(heading.text)
             except ValueError:
                 error("VAL-L01", "Log entry heading is not a valid date", heading.line)
-        if parsed.entry_dates != sorted(parsed.entry_dates, reverse=True):
+        if parsed_log.entry_dates != sorted(parsed_log.entry_dates, reverse=True):
             error("VAL-L01", "Log entry headings must be newest first")
         return items
 

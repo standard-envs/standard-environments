@@ -16,7 +16,7 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/validator.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-08-30T12:31:48-04:00"
+  at: "2026-08-30T12:53:00-04:00"
 verified:
   by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
@@ -99,14 +99,17 @@ files and follow their own structures.
 
 ## Validation Profiles
 
-`okf-v0.2` enforces the portable protocol contract:
+`okf-v0.2` rejects only violations of the portable conformance floor:
 
 - **`VAL-S01`**: YAML syntax parsing and structure verification.
 - **`VAL-S02`**: Non-empty `type` string.
+- **`VAL-I01` / `VAL-L01`**: Reserved index and log structures.
+
+Malformed optional families remain consumable and are surfaced as guidance:
+
 - **`VAL-S06`**: Offset-aware ISO 8601 timestamp-valued fields.
 - **`VAL-S07`**: Canonical lifecycle state.
 - **`VAL-S08`**: Structured provenance and list shapes.
-- **`VAL-I01` / `VAL-L01`**: Reserved index and log structures.
 - **`VAL-A01` / `VAL-A02`**: Attested Computation contract.
 
 `ge-graph` additionally enforces local quality and graph integrity:

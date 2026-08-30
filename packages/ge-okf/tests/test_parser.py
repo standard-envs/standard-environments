@@ -174,6 +174,23 @@ def test_parse_okf_file_and_directory(sample_populated_kb: Path, tmp_path: Path)
     assert len(p_docs) == 3
 
 
+def test_parse_directory_skips_generated_reports_unless_included(tmp_path: Path):
+    report = tmp_path / "GRAPH_REPORT.md"
+    report.write_text(
+        "---\ntype: Report\ntitle: Graph Report\n---\n\n# Graph Report\n",
+        encoding="utf-8",
+    )
+
+    assert parse_okf_directory(tmp_path) == []
+
+    documents = parse_okf_directory(tmp_path, include_generated_reports=True)
+    assert [document.path for document in documents] == [report.resolve()]
+
+    parser = OKFParser(workspace_root=tmp_path)
+    assert parser.parse_directory(tmp_path) == []
+    assert len(parser.parse_directory(tmp_path, include_generated_reports=True)) == 1
+
+
 def test_parse_root_index_with_version(tmp_path: Path):
     index = tmp_path / "index.md"
     index.write_text(

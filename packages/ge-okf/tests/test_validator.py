@@ -54,7 +54,7 @@ def test_v02_profile_reports_broken_links_without_failing(tmp_path: Path):
     assert any(item.rule_id == "LNK-002" for item in report.warnings)
 
 
-def test_v02_profile_rejects_legacy_source_and_date_only_staleness(tmp_path: Path):
+def test_v02_profile_warns_for_legacy_source_and_date_only_staleness(tmp_path: Path):
     okf_dir = tmp_path / "okf"
     okf_dir.mkdir()
     concept = okf_dir / "legacy.md"
@@ -67,8 +67,64 @@ def test_v02_profile_rejects_legacy_source_and_date_only_staleness(tmp_path: Pat
         repo_root=tmp_path,
         profile=ValidationProfile.OKF_V02,
     )
-    assert not report.valid
-    assert {item.rule_id for item in report.errors} >= {"VAL-S06", "VAL-S08"}
+    assert report.valid
+    assert {item.rule_id for item in report.warnings} >= {"VAL-S06", "VAL-S08"}
+
+
+def test_v02_profile_warns_for_malformed_optional_fields(tmp_path: Path):
+    concept = tmp_path / "concept.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: Metric
+        title: []
+        status: 42
+        sources: malformed
+        verified:
+          by: human:djb
+          at: not-a-timestamp
+        related: {not: a-list}
+        ---
+
+        Body.
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert report.valid
+    assert not report.errors
+    assert {item.rule_id for item in report.warnings} >= {
+        "VAL-S03",
+        "VAL-S07",
+        "VAL-S08",
+    }
+
+
+def test_v02_profile_normalizes_bare_verified_mapping(tmp_path: Path):
+    concept = tmp_path / "concept.md"
+    concept.write_text(
+        "---\ntype: Metric\nverified:\n  by: human:djb\n"
+        '  at: "2026-08-30T12:00:00Z"\n---\n',
+        encoding="utf-8",
+    )
+    validator = OKFValidator(
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    doc, items = validator.validate_file_schema(concept)
+
+    assert not items
+    assert doc is not None
+    assert doc.frontmatter.verified is not None
+    assert len(doc.frontmatter.verified) == 1
+    assert doc.frontmatter.verified[0].by == "human:djb"
 
 
 def test_reserved_index_and_log_validation(tmp_path: Path):
@@ -94,6 +150,74 @@ def test_reserved_index_and_log_validation(tmp_path: Path):
     )
     assert not report.valid
     assert {item.rule_id for item in report.errors} >= {"VAL-I01", "VAL-L01"}
+
+
+def test_v02_profile_requires_structured_index_body(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text("---\ntype: Metric\n---\n", encoding="utf-8")
+
+    index = okf_dir / "index.md"
+    index.write_text("", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text("# Catalog\n\nNo concept list.\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text("* [Metric](concept.md)\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text(
+        "# Catalog\n\n* [External](https://example.com/concept.md)\n"
+        "* [Not a concept](asset.json)\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text("# Catalog\n\n* [Metric](concept.md)\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "VAL-I01" for item in report.errors)
+
+
+def test_validate_reserved_file_outside_repo_root_returns_report(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    outside = tmp_path / "outside" / "index.md"
+    outside.parent.mkdir()
+    outside.write_text("# Catalog\n\n* [Metric](metric.md)\n", encoding="utf-8")
+
+    report = validate_file(
+        outside,
+        repo_root=repo_root,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert report.file_count == 1
+    assert report.errors == []
 
 
 def test_v02_profile_scans_non_reserved_generated_markdown(tmp_path: Path):
@@ -151,8 +275,8 @@ def test_v02_attested_computation_contract(tmp_path: Path):
         repo_root=tmp_path,
         profile=ValidationProfile.OKF_V02,
     )
-    assert not report.valid
-    assert any(item.rule_id == "VAL-A01" for item in report.errors)
+    assert report.valid
+    assert any(item.rule_id == "VAL-A01" for item in report.warnings)
 
 
 def test_validator_schema_rule_s01_yaml_syntax(
