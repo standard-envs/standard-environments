@@ -196,6 +196,13 @@ def test_parse_directory_does_not_adapt_invalid_ge_index(tmp_path: Path):
         parse_okf_directory(tmp_path, include_index_documents=True)
 
 
+def test_parse_directory_normalizes_invalid_index_encoding(tmp_path: Path):
+    (tmp_path / "index.md").write_bytes(b"\xff")
+
+    with pytest.raises(ParserError, match="not valid UTF-8"):
+        parse_okf_directory(tmp_path, include_index_documents=True)
+
+
 def test_parse_directory_skips_generated_reports_unless_included(tmp_path: Path):
     report = tmp_path / "GRAPH_REPORT.md"
     report.write_text(

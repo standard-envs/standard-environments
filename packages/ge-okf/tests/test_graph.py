@@ -56,6 +56,11 @@ def test_graph_adapts_canonical_root_and_nested_indexes(tmp_path: Path):
 
     node_ids = {node.id for node in graph.nodes}
     assert {"okf/index.md", "okf/metrics/index.md"} <= node_ids
+    assert any(
+        edge.source == "okf/index.md" and edge.target == "okf/metrics/index.md"
+        for edge in graph.edges
+    )
+    assert graph.graph.connected_components_count == 1
 
 
 def test_graph_reports_disconnected_components(

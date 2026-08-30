@@ -239,7 +239,12 @@ def parse_okf_index_file(
     """Parse a reserved index.md, including optional root version metadata."""
     path_obj = Path(file_path).resolve()
     root = Path(bundle_root).resolve()
-    content = path_obj.read_text(encoding="utf-8").removeprefix("\ufeff")
+    try:
+        content = path_obj.read_text(encoding="utf-8").removeprefix("\ufeff")
+    except UnicodeDecodeError as exc:
+        raise ParserError(
+            f"File is not valid UTF-8: {exc}", line=1, file_path=str(path_obj)
+        ) from exc
     body = content
     okf_version: str | None = None
 
