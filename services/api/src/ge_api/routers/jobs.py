@@ -41,6 +41,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    HarnessRegistry,
     ImagePublisher,
     ModelCatalogs,
 )
@@ -152,6 +153,7 @@ async def create_job(
     services: CoreServices,
     settings: ApiConfig,
     catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
     body: JobSubmitRequest,
     image_publisher: ImagePublisher,
 ) -> JobSubmissionRead:
@@ -251,6 +253,7 @@ async def create_job(
             platform_gateway=(
                 services.gateway_route_lifecycle if body.gateway == "litellm" else None
             ),
+            harness_registry=harness_registry,
             catalogs=catalogs,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,

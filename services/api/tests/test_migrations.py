@@ -2353,9 +2353,11 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
             connection.execute(
                 sa.text(
                     "INSERT INTO job_gateway_routes "
-                    "(job_id,gateway_id,key_alias,model,max_budget_usd,secret_ref) "
+                    "(job_id,gateway_id,key_alias,model,protocol,max_budget_usd,"
+                    "secret_ref) "
                     "VALUES (:j,'litellm-primary','ge-job-' || :j,"
-                    "'openrouter/openai/gpt-4.1',1.0,'file:opaque')"
+                    "'openrouter/openai/gpt-4.1','openai_compatible',1.0,"
+                    "'file:opaque')"
                 ),
                 {"j": job_id},
             )
@@ -2370,6 +2372,7 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
             assert {
                 "gateway_id",
                 "key_alias",
+                "protocol",
                 "token_id",
                 "secret_ref",
                 "released_at",
@@ -2382,6 +2385,17 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
         ):
             connection.execute(
                 sa.text("UPDATE job_gateway_routes SET secret_ref='' WHERE job_id=:j"),
+                {"j": job_id},
+            )
+
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="protocol_supported"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sa.text(
+                    "UPDATE job_gateway_routes SET protocol='anthropic' WHERE job_id=:j"
+                ),
                 {"j": job_id},
             )
 

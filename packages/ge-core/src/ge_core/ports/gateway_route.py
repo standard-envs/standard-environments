@@ -3,9 +3,65 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from math import isfinite
 from typing import Protocol
 from uuid import UUID
+
+
+class GatewayProtocol(StrEnum):
+    OPENAI_COMPATIBLE = "openai_compatible"
+    UNPROVEN = "unproven"
+
+
+@dataclass(frozen=True)
+class GatewayProtocolDefinition:
+    harbor_provider: str
+    api_key_env: str
+    base_url_env: str
+    base_url_suffix: str
+
+    def harbor_model(self, gateway_model: str) -> str:
+        return f"{self.harbor_provider}/{gateway_model}"
+
+    def runtime_env(self, *, key: str, base_url: str) -> dict[str, str]:
+        return {
+            self.api_key_env: key,
+            self.base_url_env: f"{base_url}{self.base_url_suffix}",
+        }
+
+
+GATEWAY_PROTOCOL_DEFINITIONS = {
+    GatewayProtocol.OPENAI_COMPATIBLE: GatewayProtocolDefinition(
+        harbor_provider="openai",
+        api_key_env="OPENAI_API_KEY",
+        base_url_env="OPENAI_BASE_URL",
+        base_url_suffix="/v1",
+    )
+}
+
+
+def gateway_protocol_definition(
+    protocol: GatewayProtocol,
+) -> GatewayProtocolDefinition:
+    try:
+        return GATEWAY_PROTOCOL_DEFINITIONS[protocol]
+    except KeyError:
+        raise ValueError(
+            f"gateway protocol {protocol.value} is not executable"
+        ) from None
+
+
+@dataclass(frozen=True)
+class GatewayRoutePlan:
+    gateway_model: str
+    harbor_model: str
+    protocol: GatewayProtocol
+
+    def __post_init__(self) -> None:
+        definition = gateway_protocol_definition(self.protocol)
+        if self.harbor_model != definition.harbor_model(self.gateway_model):
+            raise ValueError("gateway route plan model mapping is incoherent")
 
 
 @dataclass(frozen=True)
@@ -41,19 +97,16 @@ class GatewayRoute:
 class GatewayRuntime:
     key: str
     base_url: str
+    protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
 
     def __post_init__(self) -> None:
         if not self.key or not self.base_url:
             raise ValueError("gateway runtime key and base URL must be nonempty")
 
     def as_env(self) -> dict[str, str]:
-        return {
-            "ANTHROPIC_API_KEY": self.key,
-            "ANTHROPIC_BASE_URL": self.base_url,
-            "LITELLM_KEY": self.key,
-            "OPENAI_API_KEY": self.key,
-            "OPENAI_BASE_URL": f"{self.base_url}/v1",
-        }
+        return gateway_protocol_definition(self.protocol).runtime_env(
+            key=self.key, base_url=self.base_url
+        )
 
     def __repr__(self) -> str:
         return f"GatewayRuntime(base_url={self.base_url!r}, key=set)"

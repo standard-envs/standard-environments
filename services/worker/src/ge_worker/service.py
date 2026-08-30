@@ -89,6 +89,7 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import (
+    GatewayProtocol,
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
@@ -470,7 +471,12 @@ class JobService:
                     )
                 raise RuntimeError("gateway activation disagreed with durable intent")
             row.token_id = activated.token_id
-        return await lifecycle.runtime(self._gateway_route(row))
+        runtime = await lifecycle.runtime(self._gateway_route(row))
+        try:
+            protocol = GatewayProtocol(row.protocol)
+        except ValueError:
+            raise RuntimeError("gateway route protocol is unsupported") from None
+        return replace(runtime, protocol=protocol)
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
         row = job.gateway_route

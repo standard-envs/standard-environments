@@ -62,10 +62,12 @@ from ge_api.services.jobs import (
 )
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
+from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import AuthoredRunStatus
-from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.ports.gateway_route import GatewayProtocol, GatewayRoute, GatewayRuntime
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -74,6 +76,26 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+
+def _smoke_proven_gateway_registry() -> HarnessRegistryView:
+    rows = tuple(
+        HarnessRegistryRow(
+            name=support.harness,
+            classification=support.routing_class,
+            routing_mechanism=support.routing_mechanism,
+            accepted_providers=tuple(sorted(support.accepted_providers)),
+            model_name_separator=support.model_name_separator,
+            credential_channel=support.key_resolution,
+            source_sha256=support.source_sha256,
+            gateway_protocol=support.gateway_protocol,
+            gateway_smoke_proven=support.harness == "goose",
+        )
+        for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
+    )
+    return HarnessRegistryView(
+        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
+    )
 
 
 class FakeRunner:
@@ -301,7 +323,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     from ge_core.ports.model_gateway import ModelTarget
 
     runner = FakeRunner(
-        job_result([rung_trial("aider", 0.0, task_name=ingested_task.qualified_name)])
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
     )
     runner.status_value = RunStatus.RUNNING
     lifecycle = RecordingGatewayRoutes()
@@ -329,9 +351,10 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
-        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
     )
     duplicate = await submit_task_job(
@@ -341,9 +364,10 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
-        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
     )
     await session.commit()
@@ -352,6 +376,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert lifecycle.prepared == []
     assert job.gateway_route is not None
     assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
+    assert job.gateway_route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
     await service.tick()
 
     assert len(lifecycle.prepared) == 1
@@ -362,6 +387,10 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
     assert runner.submissions[0].gateway_runtime is not None
     assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
+    assert (
+        runner.submissions[0].gateway_runtime.protocol
+        is GatewayProtocol.OPENAI_COMPATIBLE
+    )
     assert job.credential_source is CredentialSource.PLATFORM
     assert job.litellm_key is None
     assert lifecycle.released == []
@@ -401,9 +430,10 @@ async def test_gateway_activation_refuses_a_replaced_job_lease(
         bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
-        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
     )
     claimed = await store.claim(session)
     assert claimed is job
@@ -461,9 +491,10 @@ async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
         bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
-        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
     )
     await session.commit()
 
@@ -502,9 +533,10 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
         bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
-        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
     )
     job.max_attempts = 1
     await session.commit()
@@ -544,9 +576,10 @@ async def test_gateway_contract_failure_is_not_retryable(
         bundle_root=service._services.settings.bundle_root,
         model_catalogs=[],
         agents=[],
-        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
     )
     await session.commit()
 

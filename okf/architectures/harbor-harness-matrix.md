@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-08-30T14:24:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - ".notes/tickets/functional/152-harbor-harness-provider-matrix.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
+  at: "2026-08-30T14:24:00Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-08-29"

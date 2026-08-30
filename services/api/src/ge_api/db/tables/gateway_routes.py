@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at
+from ge_core.ports.gateway_route import GatewayProtocol
 
 if TYPE_CHECKING:
     from ge_api.db.tables.jobs import JobSubmission
@@ -33,6 +34,9 @@ class JobGatewayRoute(Base):
             "length(key_alias) BETWEEN 1 AND 500", name="key_alias_bounded"
         ),
         sa.CheckConstraint("length(model) BETWEEN 1 AND 500", name="model_bounded"),
+        sa.CheckConstraint(
+            "protocol IN ('openai_compatible')", name="protocol_supported"
+        ),
         sa.CheckConstraint(
             "max_budget_usd > 0 AND max_budget_usd < 'Infinity'::double precision",
             name="max_budget_finite_positive",
@@ -59,6 +63,9 @@ class JobGatewayRoute(Base):
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    protocol: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
+    )
     max_budget_usd: Mapped[float] = mapped_column(sa.Float, nullable=False)
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)

@@ -49,6 +49,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
+from ge_core.ports.gateway_route import GatewayProtocol
 
 __all__ = [
     "HARBOR_PINNED_VERSION",
@@ -159,6 +160,8 @@ class HarnessProviderSupport:
     key_resolution: KeyResolution = KeyResolution.UNDETERMINED
     routing_class: HarnessRoutingClass = HarnessRoutingClass.UNPROVEN
     routing_mechanism: HarnessRoutingMechanism = HarnessRoutingMechanism.UNDETERMINED
+    gateway_protocol: GatewayProtocol = GatewayProtocol.UNPROVEN
+    gateway_evidence: tuple[str, ...] = ()
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
@@ -205,11 +208,8 @@ def harness_key_path_is_reachable(harness: str) -> bool:
 
 
 def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
-    """Re-extract every row from the installed Harbor package source.
-
-    Returns rows structurally identical to the pinned table except for the
-    three measured fields (``accepted_providers``, ``key_resolution`` and
-    ``source_sha256``), so a plain equality assert reports exactly what moved.
+    """Re-extract every source-derived field from installed Harbor.
+    Equality reports provider, key, protocol, and source drift.
     """
     rederived: dict[str, HarnessProviderSupport] = {}
     for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
@@ -218,6 +218,7 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
             row,
             accepted_providers=_derive_accepted_providers(row, source),
             key_resolution=_derive_key_resolution(row, source),
+            gateway_protocol=_derive_gateway_protocol(row, source),
             source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
         )
     return rederived
@@ -325,6 +326,32 @@ def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResol
         if candidate in found:
             return candidate
     return KeyResolution.UNDETERMINED
+
+
+def _derive_gateway_protocol(
+    row: HarnessProviderSupport, source: str
+) -> GatewayProtocol:
+    if row.gateway_protocol is GatewayProtocol.UNPROVEN:
+        return GatewayProtocol.UNPROVEN
+    if any(fragment not in source for fragment in row.gateway_evidence):
+        return GatewayProtocol.UNPROVEN
+    if (
+        row.gateway_protocol is GatewayProtocol.OPENAI_COMPATIBLE
+        and not _openai_connection_supports_gateway_runtime()
+    ):
+        return GatewayProtocol.UNPROVEN
+    return row.gateway_protocol
+
+
+def _openai_connection_supports_gateway_runtime() -> bool:
+    from harbor.agents.model_connection import PROVIDERS
+
+    provider = PROVIDERS.get("openai")
+    return bool(
+        provider
+        and "OPENAI_API_KEY" in provider.api_key_envs
+        and "OPENAI_BASE_URL" in provider.base_url_envs
+    )
 
 
 def _is_model_connection(node: ast.expr) -> bool:
@@ -449,6 +476,8 @@ def _row(
     key_resolution: KeyResolution = KeyResolution.UNDETERMINED,
     routing_class: HarnessRoutingClass = HarnessRoutingClass.UNPROVEN,
     routing_mechanism: HarnessRoutingMechanism = HarnessRoutingMechanism.UNDETERMINED,
+    gateway_protocol: GatewayProtocol = GatewayProtocol.UNPROVEN,
+    gateway_evidence: tuple[str, ...] = (),
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
         harness=harness,
@@ -465,6 +494,8 @@ def _row(
         key_resolution=key_resolution,
         routing_class=routing_class,
         routing_mechanism=routing_mechanism,
+        gateway_protocol=gateway_protocol,
+        gateway_evidence=gateway_evidence,
     )
 
 
@@ -681,6 +712,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+            gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            gateway_evidence=(
+                '"GOOSE_MODEL": model',
+                '"GOOSE_PROVIDER": provider',
+                "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
+            ),
         ),
         _row(
             "grok-build",

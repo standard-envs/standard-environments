@@ -320,3 +320,14 @@ def test_discovery_retains_route_mechanism_separately_from_credential_channel() 
     assert by_name["hermes"]["classification"] == "unproven"
     assert by_name["terminus-2"]["routing_mechanism"] == "direct_litellm"
     assert by_name["computer-1"]["routing_mechanism"] == "direct_litellm"
+
+
+def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
+    snapshot = discover_harness_registry(
+        generated_at=datetime(2026, 8, 29, 12, tzinfo=UTC)
+    )
+    by_name = {row["name"]: row for row in snapshot["harnesses"]}
+
+    assert by_name["goose"]["gateway_protocol"] == "openai_compatible"
+    assert by_name["goose"]["gateway_smoke_proven"] is False
+    assert by_name["aider"]["gateway_protocol"] == "unproven"
