@@ -587,10 +587,20 @@ class P1109Harness:
         environment = os.environ.copy()
         environment.update(
             {
+                "GE_ENVIRONMENT_NAME": "local",
                 "GE_API_DATABASE_URL": self.database_url.render_as_string(
                     hide_password=False
                 ),
                 "GE_DATA_DIR": str(self.storage_root),
+                "GE_STORAGE__BACKEND": "local",
+                "GE_STORAGE__ROOT": str(self.storage_root / "blobs"),
+                "GE_IDENTITY__BACKEND": "dev_header",
+                "GE_RUNNER__ENVIRONMENT": "docker",
+                "GE_RUNNER__WORK_DIR": str(self.storage_root / "runs"),
+                "GE_QUEUE__BACKEND": "memory",
+                "GE_METER__BACKEND": "noop",
+                "GE_SECRETS__BACKEND": "file",
+                "GE_SECRETS__ROOT": str(self.storage_root / "secrets"),
                 "GE_API_CORS_ORIGINS": json.dumps(
                     [f"http://127.0.0.1:{self.next_port}"]
                 ),

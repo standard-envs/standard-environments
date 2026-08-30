@@ -18,7 +18,7 @@ test("discovers, forks, opens, and edits one exact draft revision", async ({
   const draftId = page.url().split("/").at(-1);
   expect(draftId).toMatch(/^[0-9a-f-]{36}$/);
 
-  const editor = page.getByRole("textbox").first();
+  const editor = page.getByPlaceholder("Describe the work the agent must do…");
   await expect(editor).not.toHaveValue("");
   const write = page.waitForResponse(
     (response) =>
