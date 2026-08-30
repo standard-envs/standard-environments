@@ -492,7 +492,7 @@ class LocalHarborRunner:
         agent_unset: frozenset[str] = frozenset()
         verifier_unset: frozenset[str] = frozenset()
         if spec.credential is not None:
-            agent_env = spec.credential.apply(agent_env)
+            agent_env = spec.credential.apply({} if spec.gateway_env else agent_env)
             agent_unset = spec.credential.unset
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
         if spec.model_route is not None:
@@ -504,7 +504,9 @@ class LocalHarborRunner:
                 )
             agent_env[runtime.base_url_env] = runtime.base_url
         if spec.judge_credential is not None:
-            verifier_env = spec.judge_credential.apply(verifier_env)
+            verifier_env = spec.judge_credential.apply(
+                {} if spec.gateway_env else verifier_env
+            )
             verifier_unset = spec.judge_credential.unset
         return (
             RoleCredentialChannel(env=agent_env, unset=agent_unset),

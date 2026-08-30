@@ -8,7 +8,9 @@ import pytest
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.ports.gateway_route import GatewayRouteRequest
 from ge_core.ports.runner import JobSpec
 from ge_core.ports.secrets import SecretNotFound
@@ -167,3 +169,34 @@ def test_runner_spec_does_not_render_gateway_secret_material() -> None:
     )
 
     assert secret not in repr(spec)
+
+
+def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
+    tmp_path: Path,
+) -> None:
+    secret = "sk-runtime-only"
+    spec = JobSpec(
+        job_id=JOB_ID,
+        harbor_job_config={},
+        gateway_env={
+            "ANTHROPIC_API_KEY": secret,
+            "ANTHROPIC_BASE_URL": "https://gateway.test",
+            "LITELLM_KEY": secret,
+            "OPENAI_API_KEY": secret,
+            "OPENAI_BASE_URL": "https://gateway.test/v1",
+        },
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.API_KEY,
+            "sk-byo-judge",
+        ),
+    )
+
+    agent, verifier = LocalHarborRunner(
+        tmp_path, harbor_bin="true"
+    )._credential_channels(spec, tmp_path / str(JOB_ID))
+
+    assert agent.env["OPENAI_BASE_URL"] == "https://gateway.test/v1"
+    assert verifier.env == {"OPENAI_API_KEY": "sk-byo-judge"}
+    assert "OPENAI_BASE_URL" not in verifier.env
+    assert "LITELLM_KEY" not in verifier.env
