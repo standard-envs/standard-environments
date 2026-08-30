@@ -166,6 +166,14 @@ async def _backfill_task_taxonomy(
         if not rows:
             continue
         datasets.append(TaxonomyDatasetAudit(definition.catalog_dataset_id, len(rows)))
+        pending_rows = []
+        for membership, task in rows:
+            if task.domain is not None and task.category is not None:
+                unchanged += len(_KINDS)
+            else:
+                pending_rows.append((membership, task))
+        if not pending_rows:
+            continue
 
         checked_dataset_paths = (
             definition.manifest_path.as_posix(),
@@ -194,20 +202,36 @@ async def _backfill_task_taxonomy(
             ),
         )
 
-        for membership, task in rows:
+        for membership, task in pending_rows:
             try:
                 source_path = _safe_relative(membership.source_task_id)
-                task_root_relative = definition.tasks_path / source_path
-                task_toml_relative = task_root_relative / "task.toml"
+            except ValueError as exc:
+                errors.append(
+                    TaxonomyBackfillError(
+                        definition.catalog_dataset_id,
+                        membership.source_task_id,
+                        "catalog_member_unreadable",
+                        str(exc),
+                    )
+                )
+                continue
+            task_root_relative = definition.tasks_path / source_path
+            task_toml_relative = task_root_relative / "task.toml"
+            try:
                 task_document = _read_toml(
                     _catalog_path(catalog_root, task_toml_relative)
                 )
-            except (
-                ValueError,
-                OSError,
-                UnicodeDecodeError,
-                tomllib.TOMLDecodeError,
-            ) as exc:
+            except FileNotFoundError as exc:
+                errors.append(
+                    TaxonomyBackfillError(
+                        definition.catalog_dataset_id,
+                        membership.source_task_id,
+                        "catalog_member_unreadable",
+                        str(exc),
+                    )
+                )
+                task_document = {}
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
                 errors.append(
                     TaxonomyBackfillError(
                         definition.catalog_dataset_id,

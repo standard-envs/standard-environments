@@ -69,6 +69,74 @@ def test_agencybench_legacy_upstream_domain_means_category() -> None:
     )
 
 
+def test_frontierscience_subject_is_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"subject": "physics"}},
+        dataset=None,
+        readmes={},
+        dataset_id="openai/frontierscience",
+    )
+
+    assert extracted.domain == TaxonomyCandidate(
+        "physics", "task.metadata.subject:frontierscience-domain"
+    )
+
+
+def test_deepsearchqa_problem_category_is_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"problem_category": "Politics & Government"}},
+        dataset=None,
+        readmes={},
+        dataset_id="google/deepsearchqa",
+    )
+
+    assert extracted.domain == TaxonomyCandidate(
+        "Politics & Government",
+        "task.metadata.problem_category:deepsearchqa-domain",
+    )
+
+
+def test_visualtoolbench_prompt_category_is_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"prompt_category": "sports"}},
+        dataset=None,
+        readmes={},
+        dataset_id="scaleai/visualtoolbench",
+    )
+
+    assert extracted.domain == TaxonomyCandidate(
+        "sports", "task.metadata.prompt_category:visualtoolbench-domain"
+    )
+
+
+def test_benchmark_specific_domain_fields_do_not_leak_to_other_datasets() -> None:
+    extracted = extract_taxonomy(
+        task={
+            "metadata": {
+                "subject": "physics",
+                "problem_category": "Politics & Government",
+                "prompt_category": "sports",
+            }
+        },
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain is None
+
+
+def test_empty_metadata_key_is_not_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"": "not a domain"}},
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain is None
+
+
 def test_unmarked_prose_and_generic_tags_do_not_guess() -> None:
     extracted = extract_taxonomy(
         task={"task": {"keywords": ["sports", "research"]}},
