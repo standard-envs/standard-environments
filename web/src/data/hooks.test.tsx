@@ -938,7 +938,7 @@ describe("useTaskList", () => {
     expect(result.current.data?.items).toHaveLength(1);
   });
 
-  it("keeps only the current bounded visible page", async () => {
+  it("retains bounded pages for back-navigation without refetching", async () => {
     const pages = [taskSummaryPage(0, "Page zero"), taskSummaryPage(1, "Page one")];
     const load = vi.spyOn(api, "fetchTaskList").mockImplementation(
       (async (
@@ -960,11 +960,10 @@ describe("useTaskList", () => {
 
     mounted.rerender({ offset: 1 });
     await waitFor(() => expect(mounted.result.current.data?.offset).toBe(1));
-    await waitFor(() =>
-      expect(
-        client.getQueryCache().findAll({ queryKey: ["tasks"] }),
-      ).toHaveLength(1),
-    );
+    mounted.rerender({ offset: 0 });
+
+    expect(mounted.result.current.data?.offset).toBe(0);
+    await act(async () => Promise.resolve());
 
     expect({
       calls: load.mock.calls.map((call) => call.slice(0, 3)),
@@ -978,8 +977,11 @@ describe("useTaskList", () => {
         ["dev-contributor", 0, 1],
         ["dev-contributor", 1, 1],
       ],
-      currentOffset: 1,
-      cachedTaskPages: [["tasks", "dev-contributor", 1, 1, "", ""]],
+      currentOffset: 0,
+      cachedTaskPages: [
+        ["tasks", "dev-contributor", 0, 1, "", ""],
+        ["tasks", "dev-contributor", 1, 1, "", ""],
+      ],
     });
   });
 
