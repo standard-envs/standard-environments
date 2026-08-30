@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import suppress
+from ipaddress import ip_address
 from typing import Any
 from uuid import UUID
 
@@ -43,7 +45,7 @@ class LiteLlmProxyClient:
         http: httpx.AsyncClient | None = None,
         timeout_seconds: float = 10.0,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = self._validated_base_url(base_url)
         self._master_key = master_key
         self._http = http
         self._timeout = timeout_seconds
@@ -71,16 +73,21 @@ class LiteLlmProxyClient:
         }
         response = await self._request("POST", "/key/generate", json=payload)
         data = self._json_object(response, endpoint="/key/generate")
-        secret = data.get("key") or data.get("token")
-        token_id = data.get("token_id")
-        if not isinstance(secret, str) or not secret:
-            raise LiteLlmProxyContractError(
-                "LiteLLM /key/generate returned no recoverable key"
-            )
-        if not isinstance(token_id, str) or not token_id:
-            raise LiteLlmProxyContractError(
-                "LiteLLM /key/generate returned no token identifier"
-            )
+        secret = self._nonempty_string(data.get("key")) or self._nonempty_string(
+            data.get("token")
+        )
+        token_id = self._nonempty_string(data.get("token_id"))
+        contract_error: str | None = None
+        if secret is None:
+            contract_error = "LiteLLM /key/generate returned no recoverable key"
+        elif token_id is None:
+            contract_error = "LiteLLM /key/generate returned no token identifier"
+        if contract_error is not None:
+            cleanup_identifier = secret or token_id
+            if cleanup_identifier is not None:
+                await self._best_effort_revoke(cleanup_identifier)
+            raise LiteLlmProxyContractError(contract_error)
+        assert secret is not None and token_id is not None
         return VirtualKeyGrant(
             secret=SecretStr(secret),
             token_id=token_id,
@@ -92,6 +99,10 @@ class LiteLlmProxyClient:
         await self._request(
             "POST", "/key/delete", json={"keys": [key]}, accept_not_found=True
         )
+
+    async def _best_effort_revoke(self, identifier: str) -> None:
+        with suppress(LiteLlmProxyError):
+            await self.revoke_virtual_key(identifier)
 
     def runtime_env(self, key: str) -> dict[str, str]:
         return {
@@ -155,3 +166,32 @@ class LiteLlmProxyClient:
                 f"LiteLLM {endpoint} returned a non-object payload"
             )
         return payload
+
+    @staticmethod
+    def _nonempty_string(value: object) -> str | None:
+        return value if isinstance(value, str) and value else None
+
+    @staticmethod
+    def _validated_base_url(base_url: str) -> str:
+        sanitized_error = "LiteLLM proxy base URL must use HTTPS outside loopback"
+        try:
+            parsed = httpx.URL(base_url)
+        except httpx.InvalidURL:
+            raise LiteLlmProxyContractError(sanitized_error) from None
+        host = parsed.host
+        if host is None:
+            raise LiteLlmProxyContractError(sanitized_error)
+        if parsed.scheme == "https":
+            return base_url.rstrip("/")
+        if parsed.scheme == "http" and LiteLlmProxyClient._is_loopback_host(host):
+            return base_url.rstrip("/")
+        raise LiteLlmProxyContractError(sanitized_error)
+
+    @staticmethod
+    def _is_loopback_host(host: str) -> bool:
+        if host.casefold() == "localhost":
+            return True
+        try:
+            return ip_address(host).is_loopback
+        except ValueError:
+            return False
