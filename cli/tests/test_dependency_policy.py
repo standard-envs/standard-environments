@@ -127,3 +127,73 @@ def test_pnpm_cooldown_must_remain_fourteen_days(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "minimumReleaseAge must be 20160" in result.stderr
+
+
+def test_lockless_standalone_uv_project_must_have_its_own_cooldown(
+    tmp_path: Path,
+) -> None:
+    _write_valid_repository(tmp_path)
+    gateway = tmp_path / "infra" / "gateway"
+    gateway.mkdir(parents=True)
+    (gateway / "pyproject.toml").write_text(
+        """[project]
+name = "gateway"
+version = "0.1.0"
+dependencies = ["httpx==0.28.1"]
+
+[tool.uv]
+package = false
+"""
+    )
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"'
+        in result.stderr
+    )
+
+
+def test_excluded_uv_workspace_project_must_have_its_own_cooldown(
+    tmp_path: Path,
+) -> None:
+    _write_valid_repository(tmp_path)
+    root_project = tmp_path / "pyproject.toml"
+    root_project.write_text(
+        root_project.read_text()
+        + '\n[tool.uv.workspace]\nmembers = ["infra/*"]\n'
+        + 'exclude = ["infra/gateway"]\n'
+    )
+    gateway = tmp_path / "infra" / "gateway"
+    gateway.mkdir(parents=True)
+    (gateway / "pyproject.toml").write_text(
+        """[project]
+name = "gateway"
+version = "0.1.0"
+dependencies = ["httpx==0.28.1"]
+
+[tool.uv]
+package = false
+"""
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"'
+        in result.stderr
+    )
+
+
+def test_legacy_uv_development_dependency_must_be_exactly_pinned(
+    tmp_path: Path,
+) -> None:
+    _write_valid_repository(tmp_path)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(project.read_text() + 'dev-dependencies = ["pytest>=9"]\n')
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "dependency is not exactly pinned: pytest>=9" in result.stderr

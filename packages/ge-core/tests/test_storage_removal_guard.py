@@ -28,6 +28,21 @@ FORBIDDEN = re.compile(
     r"|\b(?:bundle_bucket|artifact_bucket)\b"
     r"|\b(?:boto3|botocore)\b"
 )
+FIXED_UV_CUTOFF = re.compile(
+    r'^[A-Za-z0-9_.-]+\s*=\s*"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\s*$'
+)
+
+
+def _forbidden_surface_match(line: str, toml_section: str) -> re.Match[str] | None:
+    match = FORBIDDEN.search(line)
+    if (
+        match is not None
+        and toml_section == "[tool.uv.exclude-newer-package]"
+        and FIXED_UV_CUTOFF.fullmatch(line)
+        and match.end() < line.index("=")
+    ):
+        return None
+    return match
 
 
 def _owned_surfaces() -> list[Path]:
@@ -83,8 +98,11 @@ def test_s3_minio_and_boto_surfaces_are_fully_removed() -> None:
             lines = path.read_text().splitlines()
         except (UnicodeDecodeError, OSError):
             continue
+        toml_section = ""
         for line_number, line in enumerate(lines, 1):
-            if match := FORBIDDEN.search(line):
+            if line.startswith("["):
+                toml_section = line.strip()
+            if match := _forbidden_surface_match(line, toml_section):
                 findings.append(
                     f"{path.relative_to(REPO_ROOT)}:{line_number}: {match.group(0)}"
                 )
@@ -92,3 +110,12 @@ def test_s3_minio_and_boto_surfaces_are_fully_removed() -> None:
     assert findings == [], "legacy object-store surface remains:\n" + "\n".join(
         findings
     )
+
+
+def test_uv_cutoff_exemption_does_not_hide_forbidden_values() -> None:
+    section = "[tool.uv.exclude-newer-package]"
+
+    assert _forbidden_surface_match('boto3 = "2026-08-30T15:53:00Z"', section) is None
+    match = _forbidden_surface_match('note = "boto3"', section)
+    assert match is not None
+    assert match.group(0) == "boto3"

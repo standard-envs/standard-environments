@@ -36,6 +36,9 @@ def _python_dependencies(document: dict[str, Any]) -> list[str]:
         dependencies.extend(values)
     for values in document.get("dependency-groups", {}).values():
         dependencies.extend(value for value in values if isinstance(value, str))
+    dependencies.extend(
+        document.get("tool", {}).get("uv", {}).get("dev-dependencies", [])
+    )
     dependencies.extend(document.get("build-system", {}).get("requires", []))
     return dependencies
 
@@ -54,28 +57,41 @@ def _check_python(root: Path, errors: list[str]) -> None:
         if isinstance(name, str):
             workspace_names.add(name.lower())
 
-    root_config = next(
+    root_document = next(
         (document for path, document in documents if path == root / "pyproject.toml"),
         {},
     )
-    uv_config = root_config.get("tool", {}).get("uv", {})
-    if uv_config.get("exclude-newer") != PYTHON_COOLDOWN:
-        errors.append('pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"')
-    for name, cutoff in uv_config.get("exclude-newer-package", {}).items():
-        try:
-            parsed = datetime.strptime(cutoff, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-        except (TypeError, ValueError):
-            parsed = None
-        if (
-            not isinstance(cutoff, str)
-            or not RFC3339_UTC.fullmatch(cutoff)
-            or parsed is None
-            or parsed > datetime.now(UTC)
-        ):
-            errors.append(
-                "pyproject.toml: "
-                f"exclude-newer-package.{name} must be a fixed RFC 3339 cutoff"
-            )
+    workspace_config = root_document.get("tool", {}).get("uv", {}).get("workspace", {})
+    member_patterns = workspace_config.get("members", [])
+    exclude_patterns = workspace_config.get("exclude", [])
+    for path, document in documents:
+        relative_parent = path.parent.relative_to(root)
+        inherits_root_lock = any(
+            relative_parent.match(pattern) for pattern in member_patterns
+        ) and not any(relative_parent.match(pattern) for pattern in exclude_patterns)
+        if path != root / "pyproject.toml" and inherits_root_lock:
+            continue
+        relative_path = path.relative_to(root)
+        uv_config = document.get("tool", {}).get("uv", {})
+        if uv_config.get("exclude-newer") != PYTHON_COOLDOWN:
+            errors.append(f'{relative_path}: [tool.uv] exclude-newer must be "2 weeks"')
+        for name, cutoff in uv_config.get("exclude-newer-package", {}).items():
+            try:
+                parsed = datetime.strptime(cutoff, "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=UTC
+                )
+            except (TypeError, ValueError):
+                parsed = None
+            if (
+                not isinstance(cutoff, str)
+                or not RFC3339_UTC.fullmatch(cutoff)
+                or parsed is None
+                or parsed > datetime.now(UTC)
+            ):
+                errors.append(
+                    f"{relative_path}: exclude-newer-package.{name} must be a fixed "
+                    "RFC 3339 cutoff"
+                )
 
     for path, document in documents:
         for requirement in _python_dependencies(document):
