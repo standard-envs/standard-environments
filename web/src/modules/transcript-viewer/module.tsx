@@ -372,36 +372,50 @@ function Step({
   const glyph = GLYPH[step.kind];
   const hasPayload = Boolean(step.payload);
   const dense = config.density === "dense";
+  const payloadId = `${instanceId}-${step.id}-payload`;
+  const content = (
+    <>
+      <Glyph tone={glyph.tone} size="lg" className="mt-px font-normal">
+        {glyph.char}
+      </Glyph>
+      <div className="min-w-0 flex-1">
+        <div className="font-mono text-[12px]">{step.name}</div>
+        <div
+          className={cn(
+            "mt-0.5 font-mono text-[11.5px] text-faint",
+            !open && "truncate",
+          )}
+        >
+          {step.detail}
+        </div>
+      </div>
+      <Meta step={step} config={config} />
+    </>
+  );
+  const rowClass = cn(
+    "flex w-full gap-2.5 px-3 text-left text-[12.5px]",
+    dense ? "py-1.5" : "py-2",
+    hasPayload && "cursor-pointer hover:bg-elev",
+  );
 
   return (
     <div className="border-b border-border-soft">
-      <div
-        className={cn(
-          "flex gap-2.5 px-3 text-[12.5px]",
-          dense ? "py-1.5" : "py-2",
-          hasPayload && "cursor-pointer hover:bg-elev",
-        )}
-        onClick={hasPayload ? () => setOpen((v) => !v) : undefined}
-      >
-        <Glyph tone={glyph.tone} size="lg" className="mt-px font-normal">
-          {glyph.char}
-        </Glyph>
-        <div className="min-w-0 flex-1">
-          <div className="font-mono text-[12px]">{step.name}</div>
-          <div
-            className={cn(
-              "mt-0.5 font-mono text-[11.5px] text-faint",
-              !open && "truncate",
-            )}
-          >
-            {step.detail}
-          </div>
-        </div>
-        <Meta step={step} config={config} />
-      </div>
+      {hasPayload ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={payloadId}
+          className={rowClass}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className={rowClass}>{content}</div>
+      )}
 
       {open && step.payload ? (
-        <div className="pl-3">
+        <div id={payloadId} className="pl-3">
           <Payload instanceId={instanceId} step={step} />
         </div>
       ) : null}

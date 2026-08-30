@@ -153,6 +153,27 @@ describe("step filtering", () => {
     expect(screen.getByText("plan the reconciliation")).toBeInTheDocument();
   });
 
+  it("exposes payload disclosure as a keyboard-operable button", async () => {
+    const user = userEvent.setup();
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "payload",
+          kind: "tool",
+          name: "sheets.read",
+          detail: "Read the workbook",
+          payload: "row 1",
+        }),
+      ]),
+    );
+    const disclosure = screen.getByRole("button", { name: /sheets\.read/i });
+
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await user.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("row 1")).toBeInTheDocument();
+  });
+
   it("drops only thinking steps when showThinking is off", () => {
     renderViewer(transcriptWith(steps), { showThinking: false });
     expect(screen.queryByText("plan the reconciliation")).not.toBeInTheDocument();
