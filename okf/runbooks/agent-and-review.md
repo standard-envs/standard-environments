@@ -13,7 +13,7 @@ timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
   - ".notes/runbooks/agent-and-review.md"
-  - ".notes/issues/code-review-excellence-monorepo.md"
+  - ".notes/tickets/functional/141-best-practices-scrub.md"
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"
