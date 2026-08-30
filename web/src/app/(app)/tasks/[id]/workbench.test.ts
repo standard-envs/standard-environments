@@ -10,6 +10,18 @@ import {
 } from "@/components/run-setup";
 import { judgeEnvironment, selectPreferredCredential } from "@/data/run-setup";
 
+import { showAuthorRunStatus } from "./workbench";
+
+describe("authored run status", () => {
+  it("hides the not-applicable sentinel while retaining real run states", () => {
+    expect(showAuthorRunStatus("not_applicable")).toBe(false);
+    expect(showAuthorRunStatus("not_run")).toBe(true);
+    expect(showAuthorRunStatus("running")).toBe(true);
+    expect(showAuthorRunStatus("failed")).toBe(true);
+    expect(showAuthorRunStatus("completed")).toBe(true);
+  });
+});
+
 describe("judgeEnvironment", () => {
   it("leaves Codex on the model default unless an override is explicit", () => {
     expect(
