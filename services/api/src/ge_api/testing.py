@@ -27,10 +27,13 @@ import os
 import re
 import shutil
 import time
+from argparse import Namespace
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -178,6 +181,64 @@ def recreate_worker_database(url: str, worker: str) -> None:
     ensure_database(url)
 
 
+@contextmanager
+def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]:
+    """Yield a migrated sibling database and always destroy it afterward."""
+    from alembic import command
+    from alembic.config import Config
+
+    base = sa.engine.make_url(base_url)
+    if (
+        not base.database
+        or re.fullmatch(r"ge_test[a-z0-9_]*", base.database) is None
+        or re.fullmatch(r"[a-z0-9-]{1,42}", purpose) is None
+    ):
+        raise ValueError("temporary database requires a database and safe purpose")
+    suffix = f"_{purpose.replace('-', '_')}_{uuid4().hex[:12]}"
+    database_name = f"{base.database[: 63 - len(suffix)]}{suffix}"
+    temporary = base.set(database=database_name)
+    admin = base.set(database="postgres", drivername="postgresql+psycopg")
+    admin_engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    created = False
+    try:
+        with admin_engine.connect() as connection:
+            connection.execute(
+                sa.text(  # noqa: S608 - generated safe test-only identifier
+                    f'CREATE DATABASE "{database_name}"'
+                )
+            )
+            created = True
+
+        config = Config(str(API_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(API_ROOT / "migrations"))
+        sync_url = temporary.set(drivername="postgresql+psycopg").render_as_string(
+            hide_password=False
+        )
+        config.set_main_option("sqlalchemy.url", sync_url)
+        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+        command.upgrade(config, "head")
+        yield temporary.render_as_string(hide_password=False)
+    finally:
+        try:
+            if created:
+                with admin_engine.connect() as connection:
+                    connection.execute(
+                        sa.text(
+                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                            "WHERE datname = :name AND backend_type = 'client backend' "
+                            "AND pid <> pg_backend_pid()"
+                        ),
+                        {"name": database_name},
+                    )
+                    connection.execute(
+                        sa.text(  # noqa: S608 - generated safe test-only identifier
+                            f'DROP DATABASE IF EXISTS "{database_name}"'
+                        )
+                    )
+        finally:
+            admin_engine.dispose()
+
+
 def configure_test_database_url(url: str) -> None:
     """Point settings at the isolated test database, even after early imports."""
     from ge_api.settings import get_api_settings
@@ -228,6 +289,19 @@ def migrated_database(database_url: str) -> str:
     config.set_main_option("sqlalchemy.url", sync_url)
     command.upgrade(config, "head")
     return database_url
+
+
+@pytest.fixture
+async def isolated_engine(
+    database_url: str,
+) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
+    """A migrated physical database for tests that commit or alter schema."""
+    with temporary_migrated_database(database_url, purpose="destructive") as url:
+        isolated = create_async_engine(url, poolclass=sa.pool.NullPool)
+        try:
+            yield isolated
+        finally:
+            await isolated.dispose()
 
 
 @pytest.fixture(scope="session")

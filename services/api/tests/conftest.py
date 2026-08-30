@@ -16,6 +16,7 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     client,
     database_url,
     engine,
+    isolated_engine,
     migrated_database,
     pass_gate,
     session,
