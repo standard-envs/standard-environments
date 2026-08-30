@@ -148,7 +148,6 @@ async def stream_trial(
 
     async def events():
         nonlocal cursor
-        previous_meta = resolved.meta
         degraded_announced = False
         watcher = awatch(
             resolved.trial_dir,
@@ -158,9 +157,6 @@ async def stream_trial(
             yield_on_timeout=True,
         )
         next_change = asyncio.create_task(anext(watcher))
-        await asyncio.sleep(0)
-        files_changed = True
-        initial_snapshot = True
 
         async def reauthorize() -> bool:
             async with stream_sessionmaker() as authorization_session:
@@ -168,8 +164,18 @@ async def stream_trial(
                     authorization_session, principal, resolved
                 )
 
-        yield _sse("state", _public_meta(previous_meta))
         try:
+            await asyncio.sleep(0)
+            initial_snapshot = await asyncio.to_thread(read_meta, resolved.trial_dir)
+            if initial_snapshot is None:
+                yield _sse(
+                    "failed",
+                    {"state": "failed", "detail": "live preview unavailable"},
+                )
+                return
+            previous_meta = initial_snapshot
+            files_changed = True
+            yield _sse("state", _public_meta(previous_meta))
             while True:
                 if (
                     resolved.draft_id is not None
@@ -179,9 +185,9 @@ async def stream_trial(
                 ):
                     return
                 if files_changed:
-                    if initial_snapshot:
-                        meta = resolved.meta
-                        initial_snapshot = False
+                    if initial_snapshot is not None:
+                        meta = initial_snapshot
+                        initial_snapshot = None
                     else:
                         refreshed = await asyncio.to_thread(
                             read_meta, resolved.trial_dir

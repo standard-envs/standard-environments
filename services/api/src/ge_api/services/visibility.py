@@ -40,8 +40,10 @@ from __future__ import annotations
 from typing import Any, cast
 
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from ge_api.db.tables import Task, TaskShare, Trial
 from ge_api.services.trial_stream_auth_cache import (
@@ -59,6 +61,25 @@ class VisibilityForbidden(PermissionError):
     contributor reads this message and "forbidden" with no alternatives is a
     support ticket.
     """
+
+
+_TRIAL_STREAM_INVALIDATION_PENDING = "trial_stream_invalidation_pending"
+
+
+@event.listens_for(Session, "after_commit")
+def _invalidate_trial_stream_authorization_after_commit(session: Session) -> None:
+    if session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, False):
+        invalidate_trial_stream_authorization()
+
+
+@event.listens_for(Session, "after_rollback")
+def _discard_trial_stream_authorization_after_rollback(session: Session) -> None:
+    session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, None)
+
+
+def _invalidate_trial_stream_authorization_for_write(session: AsyncSession) -> None:
+    invalidate_trial_stream_authorization()
+    session.sync_session.info[_TRIAL_STREAM_INVALIDATION_PENDING] = True
 
 
 def visible_to(principal: Principal) -> sa.ColumnElement[bool]:
@@ -281,7 +302,7 @@ async def grant_share(
         share.can_edit = can_edit
         share.granted_by = principal.user_id
     await session.flush()
-    invalidate_trial_stream_authorization()
+    _invalidate_trial_stream_authorization_for_write(session)
     return share
 
 
@@ -300,5 +321,5 @@ async def revoke_share(
         )
     )
     await session.flush()
-    invalidate_trial_stream_authorization()
+    _invalidate_trial_stream_authorization_for_write(session)
     return bool(cast(CursorResult[Any], result).rowcount)

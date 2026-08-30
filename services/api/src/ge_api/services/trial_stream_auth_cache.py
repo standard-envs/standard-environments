@@ -27,8 +27,13 @@ class TrialStreamAuthorizationCache:
         check: Callable[[], Awaitable[bool]],
     ) -> bool:
         now = time.monotonic()
+        self._entries = {
+            cached_key: entry
+            for cached_key, entry in self._entries.items()
+            if entry.expires_at > now
+        }
         cached = self._entries.get(key)
-        if cached is not None and cached.expires_at > now:
+        if cached is not None:
             return cached.allowed
         allowed = await check()
         self._entries[key] = _Entry(
