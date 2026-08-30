@@ -108,8 +108,14 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
     calls: list[str] = []
 
     class RefusingSecrets:
-        async def put(self, _secret: str) -> str:
+        def reference_for(self, _scope: str) -> str:
+            return "file:" + "0" * 32
+
+        async def put_at(self, _ref: str, _secret: str) -> None:
             raise OSError("disk full")
+
+        async def put(self, _secret: str) -> str:  # pragma: no cover
+            raise AssertionError
 
         async def get(self, _ref: str) -> str:
             raise AssertionError
@@ -143,6 +149,43 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
             )
 
     assert calls == ["/key/delete", "/key/generate", "/key/delete"]
+
+
+async def test_prepare_reuses_the_durable_job_scoped_secret_reference(
+    tmp_path: Path,
+) -> None:
+    generated = iter(
+        [
+            {"key": "sk-first", "token_id": "first-token"},
+            {"key": "sk-second", "token_id": "second-token"},
+        ]
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json=next(generated))
+        return httpx.Response(200)
+
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    request = GatewayRouteRequest(
+        job_id=JOB_ID,
+        user_id="contributor-7",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=2.5,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        first = await lifecycle.prepare(request)
+        second = await lifecycle.prepare(request)
+
+    assert first.secret_ref == second.secret_ref == lifecycle.secret_ref(JOB_ID)
+    assert await secrets.get(second.secret_ref) == "sk-second"
+    assert len(list((tmp_path / "secrets").iterdir())) == 1
 
 
 def test_gateway_runtime_requires_complete_typed_inputs() -> None:
@@ -215,3 +258,36 @@ async def test_release_refuses_an_untrusted_gateway_identity_after_rotation(
             )
 
     assert requested_urls == []
+
+
+async def test_release_uses_an_explicitly_retained_gateway_after_rotation(
+    tmp_path: Path,
+) -> None:
+    requested_urls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        old_proxy = LiteLlmProxyClient(
+            base_url="https://old-gateway.test", master_key="sk-master", http=http
+        )
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://new-gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+            retired_proxies=[old_proxy],
+        )
+        await lifecycle.release(
+            GatewayRoute(
+                job_id=JOB_ID,
+                gateway_id=old_proxy.base_url,
+                key_alias=f"ge-job-{JOB_ID}",
+                token_id="old-token-id",
+                secret_ref="file:" + "0" * 32,
+            )
+        )
+
+    assert requested_urls == ["https://old-gateway.test/key/delete"]

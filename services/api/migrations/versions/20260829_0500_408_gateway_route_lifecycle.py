@@ -20,7 +20,7 @@ def upgrade() -> None:
         sa.Column("model", sa.Text(), nullable=False),
         sa.Column("max_budget_usd", sa.Float(), nullable=False),
         sa.Column("token_id", sa.Text()),
-        sa.Column("secret_ref", sa.Text()),
+        sa.Column("secret_ref", sa.Text(), nullable=False),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -35,7 +35,7 @@ def upgrade() -> None:
             name=op.f("ck_job_gateway_routes_token_id_bounded"),
         ),
         sa.CheckConstraint(
-            "secret_ref IS NULL OR length(secret_ref) BETWEEN 1 AND 1000",
+            "length(secret_ref) BETWEEN 1 AND 1000",
             name=op.f("ck_job_gateway_routes_secret_ref_bounded"),
         ),
         sa.CheckConstraint(
@@ -53,10 +53,6 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "max_budget_usd > 0",
             name=op.f("ck_job_gateway_routes_max_budget_positive"),
-        ),
-        sa.CheckConstraint(
-            "(token_id IS NULL) = (secret_ref IS NULL)",
-            name=op.f("ck_job_gateway_routes_activation_complete"),
         ),
         sa.CheckConstraint(
             "release_attempts >= 0",

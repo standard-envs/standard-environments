@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from uuid import UUID
+
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, VirtualKeyRequest
 from ge_core.ports.gateway_route import (
     GatewayRoute,
@@ -12,13 +15,31 @@ from ge_core.ports.secrets import SecretStore
 
 
 class LiteLlmRouteLifecycle:
-    def __init__(self, *, proxy: LiteLlmProxyClient, secrets: SecretStore) -> None:
+    def __init__(
+        self,
+        *,
+        proxy: LiteLlmProxyClient,
+        secrets: SecretStore,
+        retired_proxies: Sequence[LiteLlmProxyClient] = (),
+    ) -> None:
         self._proxy = proxy
         self._secrets = secrets
+        self._proxies = {
+            candidate.base_url: candidate for candidate in (*retired_proxies, proxy)
+        }
 
     @property
     def gateway_id(self) -> str:
         return self._proxy.base_url
+
+    def secret_ref(self, job_id: UUID) -> str:
+        return self._secrets.reference_for(f"gateway:{self.gateway_id}:{job_id}")
+
+    def _proxy_for(self, gateway_id: str) -> LiteLlmProxyClient:
+        try:
+            return self._proxies[gateway_id]
+        except KeyError:
+            raise ValueError("gateway route manager is unavailable") from None
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         key_alias = f"ge-job-{request.job_id}"
@@ -34,7 +55,8 @@ class LiteLlmRouteLifecycle:
             )
         )
         try:
-            secret_ref = await self._secrets.put(grant.secret.get_secret_value())
+            secret_ref = self.secret_ref(request.job_id)
+            await self._secrets.put_at(secret_ref, grant.secret.get_secret_value())
         except BaseException:
             await self._proxy.revoke_virtual_key(grant.token_id)
             raise
@@ -47,19 +69,16 @@ class LiteLlmRouteLifecycle:
         )
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
-        if route.gateway_id != self.gateway_id:
-            raise ValueError("gateway route manager is unavailable")
-        if route.secret_ref is None:
+        proxy = self._proxy_for(route.gateway_id)
+        if route.token_id is None:
             raise ValueError("gateway route is not active")
         key = await self._secrets.get(route.secret_ref)
-        return self._proxy.runtime(key)
+        return proxy.runtime(key)
 
     async def release(self, route: GatewayRoute) -> None:
-        if route.gateway_id != self.gateway_id:
-            raise ValueError("gateway route manager is unavailable")
+        proxy = self._proxy_for(route.gateway_id)
         if route.token_id is not None:
-            await self._proxy.revoke_virtual_key(route.token_id)
+            await proxy.revoke_virtual_key(route.token_id)
         else:
-            await self._proxy.revoke_virtual_key_alias(route.key_alias)
-        if route.secret_ref is not None:
-            await self._secrets.delete(route.secret_ref)
+            await proxy.revoke_virtual_key_alias(route.key_alias)
+        await self._secrets.delete(route.secret_ref)

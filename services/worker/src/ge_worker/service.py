@@ -414,6 +414,8 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             raise RuntimeError("job requires a platform gateway route")
+        if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
+            raise RuntimeError("gateway route manager is unavailable")
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
@@ -429,12 +431,11 @@ class JobService:
                 activated.gateway_id != row.gateway_id
                 or activated.key_alias != row.key_alias
                 or activated.token_id is None
-                or activated.secret_ref is None
+                or activated.secret_ref != row.secret_ref
             ):
                 await lifecycle.release(activated)
                 raise RuntimeError("gateway activation disagreed with durable intent")
             row.token_id = activated.token_id
-            row.secret_ref = activated.secret_ref
         return await lifecycle.runtime(self._gateway_route(row))
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
@@ -473,6 +474,7 @@ class JobService:
                     JobGatewayRoute.created_at.asc(),
                 )
                 .limit(100)
+                .with_for_update(skip_locked=True)
             )
         )
         for job in jobs:

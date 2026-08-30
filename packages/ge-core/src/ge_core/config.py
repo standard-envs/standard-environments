@@ -195,6 +195,8 @@ class MeterSettings(BaseModel):
     default_balance_usd: float | None = None
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
+    #: Trusted prior endpoints kept available until their retained routes close.
+    litellm_retired_base_urls: list[str] = Field(default_factory=list)
 
 
 class GcpBatchSettings(BaseModel):

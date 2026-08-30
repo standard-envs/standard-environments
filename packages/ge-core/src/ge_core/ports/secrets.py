@@ -10,11 +10,10 @@ for "plaintext".
     LocalFileSecretStore  -> mode-0600 files under `.ge-data/secrets`  (POC)
     KmsSecretStore        -> Secret Manager / KMS resource name        (cloud)
 
-The protocol is deliberately three methods and no update. Rotating a credential
-is `put` a new one and `revoke` the old row (revocation is a timestamp, not a
-delete -- a past trial's provenance has to survive its credential), so an
-in-place mutation would have no caller and would give the cloud adapter a
-version-management problem it does not otherwise have.
+Ordinary credentials use random references and no update. Durable external
+allocations may reserve an opaque scoped reference before material exists, then
+atomically fill it; this closes the crash window between mint and row update.
+Rotating a user credential remains `put` a new one and revoke the old row.
 
 **The honest security property, stated once.** SPEC 8.4j says "the platform
 never handles the credential in plaintext outside the container", and that is
@@ -60,6 +59,14 @@ class SecretStore(Protocol):
 
     async def put(self, secret: str) -> str:
         """Store *secret* and return the reference that resolves it."""
+        ...
+
+    def reference_for(self, scope: str) -> str:
+        """Return the stable opaque reference reserved for *scope*."""
+        ...
+
+    async def put_at(self, ref: str, secret: str) -> None:
+        """Atomically store *secret* at a reference this store reserved."""
         ...
 
     async def get(self, ref: str) -> str:

@@ -145,6 +145,9 @@ class _RecordingGatewayRouteLifecycle:
     def gateway_id(self) -> str:
         return "https://gateway.example"
 
+    def secret_ref(self, job_id: UUID) -> str:
+        return f"secret://gateway/{job_id}"
+
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         self.prepared.append(request)
         return GatewayRoute(
@@ -152,7 +155,7 @@ class _RecordingGatewayRouteLifecycle:
             gateway_id=self.gateway_id,
             key_alias=f"ge-job-{request.job_id}",
             token_id=f"token-{request.job_id}",
-            secret_ref=f"secret://gateway/{request.job_id}",
+            secret_ref=self.secret_ref(request.job_id),
         )
 
     async def runtime(self, route):  # pragma: no cover - worker concern
@@ -274,7 +277,7 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     assert route.gateway_id == lifecycle.gateway_id
     assert route.key_alias == f"ge-job-{route.job_id}"
     assert route.model == "openrouter/openai/gpt-4.1"
-    assert route.secret_ref is None
+    assert route.secret_ref == lifecycle.secret_ref(route.job_id)
     assert route.token_id is None
     assert (
         await session.scalar(

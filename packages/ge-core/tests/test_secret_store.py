@@ -101,6 +101,19 @@ async def test_put_then_get_round_trips(tmp_path: Path) -> None:
     assert await store.get(ref) == FAKE_ANTHROPIC_KEY
 
 
+async def test_reserved_reference_is_stable_and_atomically_replaceable(
+    tmp_path: Path,
+) -> None:
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    ref = store.reference_for("gateway:job-7")
+
+    await store.put_at(ref, "first-secret")
+    await store.put_at(ref, "replacement-secret")
+
+    assert ref == store.reference_for("gateway:job-7")
+    assert await store.get(ref) == "replacement-secret"
+
+
 async def test_the_reference_leaks_nothing_about_the_secret(tmp_path: Path) -> None:
     """A `secret_ref` is stored in Postgres and printed in errors.
 

@@ -152,6 +152,7 @@ class PlatformGatewayIntent:
             key_alias=f"ge-job-{job_id}",
             model=self.model,
             max_budget_usd=max_budget_usd,
+            secret_ref=self.lifecycle.secret_ref(job_id),
         )
 
 

@@ -26,6 +26,7 @@ nothing but the protocol -- which is the point of having a protocol.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import secrets as _secrets
@@ -65,11 +66,16 @@ class LocalFileSecretStore:
 
     # -- put -------------------------------------------------------------
 
-    def _put_sync(self, secret: str) -> str:
+    def reference_for(self, scope: str) -> str:
+        if not scope:
+            raise ValueError("secret scope must be nonempty")
+        digest = hashlib.blake2b(scope.encode(), digest_size=16).hexdigest()
+        return f"file:{digest}"
+
+    def _put_at_sync(self, ref: str, secret: str) -> None:
         root = self._ensure_root()
-        ref = f"file:{_secrets.token_hex(16)}"
-        target = root / ref.removeprefix("file:")
-        tmp = target.with_suffix(".tmp")
+        target = self._path(ref)
+        tmp = root / f".{target.name}.{_secrets.token_hex(8)}.tmp"
         # O_EXCL so a reference collision fails rather than overwriting another
         # user's credential; 0o600 in the open so the file is never briefly
         # readable between creation and chmod.
@@ -83,10 +89,17 @@ class LocalFileSecretStore:
             tmp.unlink(missing_ok=True)
             raise
         os.replace(tmp, target)
+
+    def _put_sync(self, secret: str) -> str:
+        ref = f"file:{_secrets.token_hex(16)}"
+        self._put_at_sync(ref, secret)
         return ref
 
     async def put(self, secret: str) -> str:
         return await asyncio.to_thread(self._put_sync, secret)
+
+    async def put_at(self, ref: str, secret: str) -> None:
+        await asyncio.to_thread(self._put_at_sync, ref, secret)
 
     # -- get -------------------------------------------------------------
 

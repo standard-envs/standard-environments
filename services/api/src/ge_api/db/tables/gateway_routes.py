@@ -23,7 +23,7 @@ class JobGatewayRoute(Base):
             name="token_id_bounded",
         ),
         sa.CheckConstraint(
-            "secret_ref IS NULL OR length(secret_ref) BETWEEN 1 AND 1000",
+            "length(secret_ref) BETWEEN 1 AND 1000",
             name="secret_ref_bounded",
         ),
         sa.CheckConstraint(
@@ -34,9 +34,6 @@ class JobGatewayRoute(Base):
         ),
         sa.CheckConstraint("length(model) BETWEEN 1 AND 500", name="model_bounded"),
         sa.CheckConstraint("max_budget_usd > 0", name="max_budget_positive"),
-        sa.CheckConstraint(
-            "(token_id IS NULL) = (secret_ref IS NULL)", name="activation_complete"
-        ),
         sa.CheckConstraint(
             "release_attempts >= 0", name="release_attempts_non_negative"
         ),
@@ -61,7 +58,7 @@ class JobGatewayRoute(Base):
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
     max_budget_usd: Mapped[float] = mapped_column(sa.Float, nullable=False)
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
-    secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     created_at: Mapped[datetime] = created_at()
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
     release_attempts: Mapped[int] = mapped_column(

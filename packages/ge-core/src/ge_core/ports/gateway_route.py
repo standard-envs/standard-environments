@@ -20,8 +20,8 @@ class GatewayRoute:
     job_id: UUID
     gateway_id: str
     key_alias: str
+    secret_ref: str
     token_id: str | None = None
-    secret_ref: str | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -50,6 +50,8 @@ class GatewayRuntime:
 class GatewayRouteLifecycle(Protocol):
     @property
     def gateway_id(self) -> str: ...
+
+    def secret_ref(self, job_id: UUID) -> str: ...
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
 

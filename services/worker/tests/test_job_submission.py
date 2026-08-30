@@ -188,6 +188,9 @@ class RecordingGatewayRoutes:
     def gateway_id(self) -> str:
         return "https://gateway.test"
 
+    def secret_ref(self, job_id: UUID) -> str:
+        return f"vault:gateway:{job_id}"
+
     async def prepare(self, request):
         self.prepared.append(request)
         return GatewayRoute(
@@ -195,11 +198,11 @@ class RecordingGatewayRoutes:
             gateway_id=self.gateway_id,
             key_alias=f"ge-job-{request.job_id}",
             token_id="hashed-token-id",
-            secret_ref="vault:opaque-run-key",
+            secret_ref=self.secret_ref(request.job_id),
         )
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
-        assert route.secret_ref == "vault:opaque-run-key"
+        assert route.secret_ref == self.secret_ref(route.job_id)
         return GatewayRuntime(key="sk-runtime-only", base_url="https://gateway.test")
 
     async def release(self, route: GatewayRoute) -> None:
@@ -341,12 +344,12 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert duplicate.job_id == job.job_id
     assert lifecycle.prepared == []
     assert job.gateway_route is not None
-    assert job.gateway_route.secret_ref is None
+    assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
     await service.tick()
 
     assert len(lifecycle.prepared) == 1
     assert lifecycle.prepared[0].job_id == job.job_id
-    assert job.gateway_route.secret_ref == "vault:opaque-run-key"
+    assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
     assert runner.submissions[0].gateway_runtime is not None
     assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
     assert job.credential_source is CredentialSource.PLATFORM
@@ -480,6 +483,7 @@ async def test_failed_gateway_releases_do_not_starve_newer_orphans(
                     key_alias=f"ge-job-{job_id}",
                     model="openrouter/openai/gpt-4.1",
                     max_budget_usd=1.0,
+                    secret_ref=lifecycle.secret_ref(job_id),
                 ),
             )
         )
