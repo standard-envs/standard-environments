@@ -96,6 +96,12 @@ async def test_operator_smoke_records_only_a_successful_sanitized_trial(
     trial.mkdir(parents=True)
     (output / "result.json").write_text("{}")
     (trial / "result.json").write_text(json.dumps(_trial_result()))
+    step = trial / "steps" / "1"
+    step.mkdir(parents=True)
+    (step / "result.json").write_text(json.dumps(_trial_result()))
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "result.json").write_text(json.dumps(_trial_result()))
     runner = _Runner(output)
     monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
     monkeypatch.setattr(
@@ -230,6 +236,53 @@ async def test_task_cancellation_terminates_running_smoke_before_cleanup(
     )
     await polling.wait()
     execution.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await execution
+
+    assert runner.cancelled is True
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_submit_cancellation_waits_for_handle_then_terminates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_submit(spec):
+        runner.spec = spec
+        started.set()
+        await release.wait()
+        return RunHandle(
+            job_id=spec.job_id,
+            status=RunStatus.RUNNING,
+            output_dir=runner.output,
+        )
+
+    runner.submit = delayed_submit
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    execution = asyncio.create_task(
+        _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+    )
+    await started.wait()
+    execution.cancel()
+    await asyncio.sleep(0)
+    assert execution.done() is False
+    release.set()
 
     with pytest.raises(asyncio.CancelledError):
         await execution

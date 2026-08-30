@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from uuid import uuid4
 
+from ge_cli._harbor import resolve_trial_dirs
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (
@@ -34,6 +35,21 @@ async def _terminate_active_smoke(runner, handle) -> None:
                 return
             await asyncio.sleep(0.25)
             current = await runner.status(current)
+
+
+async def _submit_despite_cancellation(runner, spec):
+    """Finish the submit handshake before propagating task cancellation."""
+    submission = asyncio.create_task(runner.submit(spec))
+    cancelled = False
+    while True:
+        try:
+            handle = await asyncio.shield(submission)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+            if submission.done() and submission.cancelled():
+                raise
+    return handle, cancelled
 
 
 async def run_gateway_smoke(
@@ -82,9 +98,11 @@ async def run_gateway_smoke(
             protocol=plan.protocol,
         ),
     )
-    handle = await runner.submit(spec)
+    handle, cancelled_during_submit = await _submit_despite_cancellation(runner, spec)
     failure: BaseException | None = None
     try:
+        if cancelled_during_submit:
+            raise asyncio.CancelledError
         try:
             async with asyncio.timeout(timeout_seconds):
                 while handle.status in (RunStatus.PENDING, RunStatus.RUNNING):
@@ -99,16 +117,11 @@ async def run_gateway_smoke(
                 f"gateway smoke failed: {handle.error or handle.status.value}"
             )
         await runner.collect(handle)
-        root_result = handle.output_dir / "result.json"
-        trials = [
-            path
-            for path in handle.output_dir.rglob("result.json")
-            if path != root_result
-        ]
+        trials = resolve_trial_dirs(handle.output_dir)
         if len(trials) != 1:
             raise ValueError(f"gateway smoke produced {len(trials)} trial results")
         proof = gateway_smoke_proof_from_trial_result(
-            trials[0].read_bytes(),
+            (trials[0] / "result.json").read_bytes(),
             harness=harness,
             gateway_model=gateway_model,
             protocol=GatewayProtocol(plan.protocol),
