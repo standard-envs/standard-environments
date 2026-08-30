@@ -16,6 +16,8 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ge_okf.models import (
+    InlineLink,
+    MarkdownHeading,
     OKFConceptType,
     OKFDocument,
     OKFFrontmatter,
@@ -260,6 +262,8 @@ class OKFValidator:
         active_section: list[str | int | bool] | None = None
         tokens = MarkdownIt().parse(body)
         for index, token in enumerate(tokens):
+            if token.type == "heading_open" and token.tag in {"h1", "h2"}:
+                active_section = None
             if token.type == "heading_open" and token.tag == "h2":
                 heading_text = ""
                 if index + 1 < len(tokens) and tokens[index + 1].type == "inline":
@@ -273,21 +277,48 @@ class OKFValidator:
             (str(text), int(line), bool(has_list)) for text, line, has_list in sections
         ]
 
+    @staticmethod
+    def _computation_fence_count(body: str) -> int:
+        """Count fences inside level-one Computation sections."""
+        in_computation = False
+        fence_count = 0
+        tokens = MarkdownIt().parse(body)
+        for index, token in enumerate(tokens):
+            if token.type == "heading_open" and token.tag == "h1":
+                heading_text = ""
+                if index + 1 < len(tokens) and tokens[index + 1].type == "inline":
+                    heading_text = tokens[index + 1].content.strip()
+                in_computation = heading_text.casefold() == "computation"
+            elif in_computation and token.type == "fence":
+                fence_count += 1
+        return fence_count
+
     def _ensure_repo_root(self, target_path: Path) -> Path:
         if self.repo_root is None:
             self.repo_root = find_repo_root(target_path)
         return self.repo_root
 
+    def _bookkeeping_path(self, path: Path, bundle_root: Path | None = None) -> str:
+        """Return a canonical bundle path or legacy GE repository path."""
+        repo_root = self._ensure_repo_root(path)
+        root = (
+            bundle_root
+            if self.profile == ValidationProfile.OKF_V02 and bundle_root
+            else repo_root
+        )
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError:
+            return path.as_posix()
+
     def validate_file_schema(
-        self, file_path: str | Path
+        self,
+        file_path: str | Path,
+        bundle_root: Path | None = None,
     ) -> tuple[OKFDocument | None, list[ValidationErrorItem]]:
         """Validate single file against VAL-S01 through VAL-S09 rules."""
         path_obj = Path(file_path).resolve()
-        root = self._ensure_repo_root(path_obj)
-        try:
-            rel_path = path_obj.relative_to(root).as_posix()
-        except ValueError:
-            rel_path = path_obj.as_posix()
+        rel_path = self._bookkeeping_path(path_obj, bundle_root=bundle_root)
 
         errors: list[ValidationErrorItem] = []
 
@@ -435,13 +466,12 @@ class OKFValidator:
             self.profile == ValidationProfile.OKF_V02
             and frontmatter.type.casefold() == "attested computation"
         ):
-            has_inline_computation = bool(
-                re.search(
-                    r"(?ms)^#\s+Computation\s*$.*?^\s*```[^\n]*$.*?^\s*```\s*$",
-                    body,
-                )
+            fence_count = self._computation_fence_count(body)
+            has_path_computation = bool(frontmatter.computation)
+            valid_computation = (has_path_computation and fence_count == 0) or (
+                not has_path_computation and fence_count == 1
             )
-            if bool(frontmatter.computation) == has_inline_computation:
+            if not valid_computation:
                 errors.append(
                     ValidationErrorItem(
                         rule_id="VAL-A02",
@@ -503,10 +533,7 @@ class OKFValidator:
         """Validate the reserved index.md and log.md structures."""
         path_obj = Path(file_path).resolve()
         root = Path(bundle_root).resolve()
-        try:
-            rel_path = path_obj.relative_to(self._ensure_repo_root(path_obj)).as_posix()
-        except ValueError:
-            rel_path = path_obj.as_posix()
+        rel_path = self._bookkeeping_path(path_obj, bundle_root=root)
         items: list[ValidationErrorItem] = []
 
         def error(rule_id: str, message: str, line: int = 1) -> None:
@@ -558,6 +585,15 @@ class OKFValidator:
                         "VAL-I01",
                         "Root index.md frontmatter may contain only okf_version",
                     )
+            items.extend(
+                self._reserved_link_items(
+                    path_obj,
+                    parsed_index.headings,
+                    parsed_index.inline_links,
+                    root,
+                    rel_path,
+                )
+            )
             return items
 
         if has_frontmatter:
@@ -592,31 +628,42 @@ class OKFValidator:
                 )
         if parsed_log.entry_dates != sorted(parsed_log.entry_dates, reverse=True):
             error("VAL-L01", "Log entry headings must be newest first")
+        items.extend(
+            self._reserved_link_items(
+                path_obj,
+                parsed_log.headings,
+                parsed_log.inline_links,
+                root,
+                rel_path,
+            )
+        )
         return items
 
-    def _resolve_target_path(
+    def _resolve_reference_path(
         self,
-        source_doc: OKFDocument,
+        source_path: Path,
         target_ref: str,
         bundle_root: Path | None = None,
     ) -> Path | None:
-        """Resolve a referenced path relative to repo root or doc directory."""
+        """Resolve a reference using canonical or GE profile semantics."""
         clean_ref = target_ref.split("#")[0].strip()
         if not clean_ref:
             return None
 
-        root = self._ensure_repo_root(source_doc.path)
+        root = self._ensure_repo_root(source_path)
+
+        if self.profile == ValidationProfile.OKF_V02 and bundle_root:
+            base = bundle_root if clean_ref.startswith("/") else source_path.parent
+            candidate = Path(os.path.normpath(base / clean_ref.lstrip("/")))
+            if candidate.exists() and candidate.is_relative_to(bundle_root):
+                return candidate
+            return None
 
         # A leading slash is bundle-absolute in canonical OKF, while the GE graph
         # profile retains its established repository-root interpretation.
         if clean_ref.startswith("/"):
-            absolute_root = (
-                bundle_root
-                if self.profile == ValidationProfile.OKF_V02 and bundle_root
-                else root
-            )
-            p = Path(os.path.normpath(absolute_root / clean_ref.lstrip("/")))
-            if p.exists() and p.is_relative_to(absolute_root):
+            p = Path(os.path.normpath(root / clean_ref.lstrip("/")))
+            if p.exists() and p.is_relative_to(root):
                 return p
             return None
 
@@ -626,11 +673,97 @@ class OKFValidator:
             return p1
 
         # 2. Check relative to source document directory
-        p2 = Path(os.path.normpath(source_doc.path.parent / clean_ref))
+        p2 = Path(os.path.normpath(source_path.parent / clean_ref))
         if p2.exists() and p2.is_relative_to(root):
             return p2
 
         return None
+
+    def _resolve_target_path(
+        self,
+        source_doc: OKFDocument,
+        target_ref: str,
+        bundle_root: Path | None = None,
+    ) -> Path | None:
+        """Resolve a concept reference."""
+        return self._resolve_reference_path(
+            source_doc.path,
+            target_ref,
+            bundle_root=bundle_root,
+        )
+
+    @staticmethod
+    def _heading_slugs(path: Path) -> set[str]:
+        """Read Markdown heading slugs from a target file."""
+        content = path.read_text(encoding="utf-8")
+        try:
+            _, body, fm_lines = extract_frontmatter_raw(content)
+        except ParserError:
+            body = content.removeprefix("\ufeff")
+            fm_lines = 0
+        headings, _ = parse_markdown_ast(body, fm_lines)
+        return {heading.slug for heading in headings}
+
+    def _reserved_link_items(
+        self,
+        path: Path,
+        headings: list[MarkdownHeading],
+        links: list[InlineLink],
+        bundle_root: Path,
+        rel_path: str,
+    ) -> list[ValidationErrorItem]:
+        """Validate canonical links emitted by a reserved file."""
+        items: list[ValidationErrorItem] = []
+        own_slugs = {heading.slug for heading in headings}
+
+        def warning(rule_id: str, message: str, line: int) -> None:
+            items.append(
+                ValidationErrorItem(
+                    rule_id=rule_id,
+                    message=message,
+                    file_path=rel_path,
+                    line=line,
+                    severity=ValidationSeverity.WARNING,
+                )
+            )
+
+        for link in links:
+            if link.is_external:
+                continue
+            if not link.target_path:
+                if link.target_anchor and link.target_anchor not in own_slugs:
+                    warning(
+                        "LNK-003",
+                        f"Anchor '#{link.target_anchor}' not found in reserved file",
+                        link.line,
+                    )
+                continue
+            resolved = self._resolve_reference_path(
+                path,
+                link.target_path,
+                bundle_root=bundle_root,
+            )
+            if not resolved:
+                warning(
+                    "LNK-002",
+                    f"Reserved-file link target does not exist: '{link.target_path}'",
+                    link.line,
+                )
+                continue
+            if link.target_anchor:
+                try:
+                    target_slugs = (
+                        self._heading_slugs(resolved) if resolved.is_file() else set()
+                    )
+                except (OSError, UnicodeDecodeError):
+                    target_slugs = set()
+                if link.target_anchor not in target_slugs:
+                    warning(
+                        "LNK-003",
+                        f"Anchor '#{link.target_anchor}' not found in target",
+                        link.line,
+                    )
+        return items
 
     def validate_link_integrity(
         self,
@@ -673,6 +806,26 @@ class OKFValidator:
                 )
             if fm.superseded_by:
                 rel_fields.append(("superseded_by", [fm.superseded_by]))
+            if (
+                self.profile == ValidationProfile.OKF_V02
+                and fm.type.casefold() == "attested computation"
+            ):
+                attested_assets = [
+                    ("Attested Computation computation", fm.computation),
+                    (
+                        "Attested Computation executor.resource",
+                        fm.executor.resource if fm.executor else None,
+                    ),
+                    (
+                        "Attested Computation attester.resource",
+                        fm.attester.resource if fm.attester else None,
+                    ),
+                ]
+                rel_fields.extend(
+                    (field_name, [target])
+                    for field_name, target in attested_assets
+                    if target
+                )
 
             for field_name, targets in rel_fields:
                 for target in targets:
@@ -696,7 +849,10 @@ class OKFValidator:
                             )
                         )
                     else:
-                        t_rel = resolved.relative_to(root).as_posix()
+                        t_rel = self._bookkeeping_path(
+                            resolved,
+                            bundle_root=bundle_root,
+                        )
                         adj_graph[rel_path].add(t_rel)
                         if field_name in ("depends_on", "supersedes"):
                             dependency_graph[rel_path].add(t_rel)
@@ -727,7 +883,10 @@ class OKFValidator:
                         )
                         continue
 
-                    t_rel = resolved.relative_to(root).as_posix()
+                    t_rel = self._bookkeeping_path(
+                        resolved,
+                        bundle_root=bundle_root,
+                    )
                     adj_graph[rel_path].add(t_rel)
 
                     if self.check_anchors and link.target_anchor:
@@ -941,6 +1100,7 @@ class OKFValidator:
             )
         )
         self._ensure_repo_root(target_obj)
+        bundle_root = target_obj if target_obj.is_dir() else target_obj.parent
 
         all_errors: list[ValidationErrorItem] = []
         all_warnings: list[ValidationErrorItem] = []
@@ -956,7 +1116,10 @@ class OKFValidator:
                 doc = None
                 items = self.validate_reserved_file(target_obj, target_obj.parent)
             else:
-                doc, items = self.validate_file_schema(target_obj)
+                doc, items = self.validate_file_schema(
+                    target_obj,
+                    bundle_root=bundle_root,
+                )
                 if doc:
                     documents[doc.relative_path] = doc
             for it in items:
@@ -988,7 +1151,10 @@ class OKFValidator:
                         else:
                             all_warnings.append(it)
                     continue
-                doc, items = self.validate_file_schema(md_file)
+                doc, items = self.validate_file_schema(
+                    md_file,
+                    bundle_root=bundle_root,
+                )
                 checked_files.append(str(md_file))
                 if doc:
                     documents[doc.relative_path] = doc
@@ -1019,7 +1185,7 @@ class OKFValidator:
         link_items = self.validate_link_integrity(
             documents,
             legacy_dirs=legacy_dirs,
-            bundle_root=target_obj if target_obj.is_dir() else target_obj.parent,
+            bundle_root=bundle_root,
         )
         if self.profile == ValidationProfile.OKF_V02:
             for item in link_items:

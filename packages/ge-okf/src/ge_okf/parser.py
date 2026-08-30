@@ -275,7 +275,7 @@ def parse_okf_index_file(
 def parse_okf_log_file(file_path: str | Path) -> OKFLogDocument:
     """Parse a reserved log.md and collect ISO date entry headings."""
     path_obj = Path(file_path).resolve()
-    body = path_obj.read_text(encoding="utf-8")
+    body = path_obj.read_text(encoding="utf-8").removeprefix("\ufeff")
     headings, inline_links = parse_markdown_ast(body)
     entry_dates = [
         heading.text
