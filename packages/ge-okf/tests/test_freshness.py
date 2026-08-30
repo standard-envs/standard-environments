@@ -326,3 +326,25 @@ def test_freshness_includes_lowercase_ge_index_document(tmp_path: Path):
     )
 
     assert report.total_concepts_evaluated == 1
+
+
+def test_freshness_includes_canonical_reserved_index(tmp_path: Path):
+    okf_root = tmp_path / "okf"
+    okf_root.mkdir()
+    (okf_root / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Catalog\n\n* [Concept](concept.md)\n',
+        encoding="utf-8",
+    )
+    (okf_root / "concept.md").write_text(
+        "---\ntype: Concept\n---\n\n# Concept\n",
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        okf_root,
+        as_of="2026-08-30T00:00:00Z",
+        workspace_root=tmp_path,
+        check_git=False,
+    )
+
+    assert report.total_concepts_evaluated == 2

@@ -291,6 +291,61 @@ def parse_okf_log_file(file_path: str | Path) -> OKFLogDocument:
     )
 
 
+def _parse_index_as_graph_document(
+    file_path: Path,
+    bundle_root: Path,
+    repo_root: str | Path | None,
+) -> OKFDocument:
+    """Adapt a canonical reserved index to the graph's concept representation."""
+    parsed = parse_okf_index_file(file_path, bundle_root=bundle_root)
+    raw_bytes = file_path.read_bytes()
+    content = raw_bytes.decode("utf-8").removeprefix("\ufeff")
+    raw_frontmatter = ""
+    frontmatter_line_count = 0
+    if content.startswith(("---\n", "---\r\n")):
+        raw_frontmatter, _, frontmatter_line_count = extract_frontmatter_raw(content)
+        frontmatter_data = yaml.load(raw_frontmatter, Loader=yaml.SafeLoader) or {}
+        if file_path.parent != bundle_root or not isinstance(frontmatter_data, dict):
+            raise ParserError("Only the bundle-root index.md may have frontmatter")
+        if set(frontmatter_data) != {"okf_version"}:
+            raise ParserError(
+                "Canonical index frontmatter may contain only okf_version"
+            )
+
+    root_path = Path(repo_root).resolve() if repo_root else Path.cwd().resolve()
+    try:
+        relative_path = file_path.relative_to(root_path).as_posix()
+    except ValueError:
+        relative_path = file_path.as_posix()
+    title = next(
+        (heading.text for heading in parsed.headings if heading.text.strip()),
+        file_path.parent.name.replace("-", " ").title() or "Index",
+    )
+
+    return OKFDocument(
+        path=file_path,
+        relative_path=relative_path,
+        frontmatter=OKFFrontmatter(
+            type="Index",
+            title=title,
+            description=None,
+            resource=None,
+            timestamp=None,
+            generated=None,
+            verified=None,
+            stale_after=None,
+            superseded_by=None,
+        ),
+        body=parsed.body,
+        raw_frontmatter=raw_frontmatter,
+        headings=parsed.headings,
+        inline_links=parsed.inline_links,
+        line_count=len(content.splitlines()),
+        frontmatter_line_count=frontmatter_line_count,
+        sha256=hashlib.sha256(raw_bytes).hexdigest(),
+    )
+
+
 def parse_okf_directory(
     directory: str | Path,
     repo_root: str | Path | None = None,
@@ -316,7 +371,12 @@ def parse_okf_directory(
         if md_file.name.lower() in reserved | excluded:
             continue
         try:
-            doc = parse_okf_file(md_file, repo_root=repo_root)
+            try:
+                doc = parse_okf_file(md_file, repo_root=repo_root)
+            except ParserError:
+                if md_file.name.lower() != "index.md":
+                    raise
+                doc = _parse_index_as_graph_document(md_file, dir_path, repo_root)
             documents.append(doc)
         except (OSError, ParserError, ValidationError) as exc:
             raise ParserError(

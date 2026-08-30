@@ -186,6 +186,16 @@ def test_parse_directory_can_include_ge_index_document(tmp_path: Path):
     assert [document.path for document in documents] == [index.resolve()]
 
 
+def test_parse_directory_does_not_adapt_invalid_ge_index(tmp_path: Path):
+    (tmp_path / "index.md").write_text(
+        "---\ntitle: Missing Type\n---\n\n# Invalid GE Index\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ParserError, match="may contain only okf_version"):
+        parse_okf_directory(tmp_path, include_index_documents=True)
+
+
 def test_parse_directory_skips_generated_reports_unless_included(tmp_path: Path):
     report = tmp_path / "GRAPH_REPORT.md"
     report.write_text(

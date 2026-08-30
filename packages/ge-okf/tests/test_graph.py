@@ -35,6 +35,29 @@ def test_graph_includes_lowercase_ge_index_document(tmp_path: Path):
     assert [node.id for node in graph.nodes] == ["okf/index.md"]
 
 
+def test_graph_adapts_canonical_root_and_nested_indexes(tmp_path: Path):
+    okf_root = tmp_path / "okf"
+    nested = okf_root / "metrics"
+    nested.mkdir(parents=True)
+    (okf_root / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Catalog\n\n* [Metrics](metrics/)\n',
+        encoding="utf-8",
+    )
+    (nested / "index.md").write_text(
+        "# Metrics\n\n* [Latency](latency.md)\n",
+        encoding="utf-8",
+    )
+    (nested / "latency.md").write_text(
+        "---\ntype: Metric\n---\n\n# Latency\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(okf_root, workspace_root=tmp_path)
+
+    node_ids = {node.id for node in graph.nodes}
+    assert {"okf/index.md", "okf/metrics/index.md"} <= node_ids
+
+
 def test_graph_reports_disconnected_components(
     temp_okf_workspace: Path, tmp_path: Path
 ):
