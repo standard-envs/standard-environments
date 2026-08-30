@@ -22,6 +22,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
+from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
     JobSubmission,
     Task,
@@ -132,6 +133,9 @@ async def stream_trial(
     # Authorization is complete and the generator reads bounded scrubbed files.
     # Release the database connection before a potentially long-lived stream.
     await session.close()
+    stream_sessionmaker = (
+        getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    )
     try:
         cursor = max(int(request.headers.get("last-event-id", "0")), 0)
     except ValueError:
@@ -147,10 +151,11 @@ async def stream_trial(
             # Re-authorize every 2nd tick (1s): halves per-stream connection
             # churn (Devin, PR 102) inside the <=2s revocation bound its test pins.
             if tick % 2 == 0:
-                if not await may_continue_trial_stream(session, principal, resolved):
-                    await session.close()
-                    return
-                await session.close()
+                async with stream_sessionmaker() as authorization_session:
+                    if not await may_continue_trial_stream(
+                        authorization_session, principal, resolved
+                    ):
+                        return
             tick += 1
             meta = await asyncio.to_thread(read_meta, resolved.trial_dir)
             if meta is None:

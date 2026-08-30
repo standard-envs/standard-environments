@@ -187,21 +187,41 @@ async def test_stream_auth_failures_are_private_and_do_not_poison_owner_read(
 
 
 async def test_draft_gate_stream_follows_current_editor_authorization(
-    api_app, client, session, users, bundle_storage, tmp_path
+    api_app, client, session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     from ge_api.deps import get_session
+
+    request_session_closes = 0
+    auth_sessions_opened = 0
+    auth_sessions_closed = 0
 
     class _NoCloseSession:
         def __getattr__(self, name):
             return getattr(session, name)
 
         async def close(self) -> None:
+            nonlocal request_session_closes
+            request_session_closes += 1
             return None
 
     async def stream_session():
         yield _NoCloseSession()
 
+    class _AuthSessionScope:
+        async def __aenter__(self):
+            nonlocal auth_sessions_opened
+            auth_sessions_opened += 1
+            return session
+
+        async def __aexit__(self, *exc) -> None:
+            nonlocal auth_sessions_closed
+            auth_sessions_closed += 1
+
+    def auth_sessionmaker():
+        return _AuthSessionScope()
+
     api_app.dependency_overrides[get_session] = stream_session
+    monkeypatch.setattr(api_app.state, "sessionmaker", auth_sessionmaker, raising=False)
     task = (
         await ingest_bundle(
             session,
@@ -289,6 +309,9 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
                 await active_stream
 
     assert revoked_open_stream.status_code == 200
+    assert request_session_closes == 1
+    assert auth_sessions_opened >= 1
+    assert auth_sessions_closed == auth_sessions_opened
     assert '"state":"running"' in revoked_open_stream.text
     assert "event: complete" not in revoked_open_stream.text
     revoked_gate = await client.get(gate_path, headers=as_user("dev-reviewer"))
