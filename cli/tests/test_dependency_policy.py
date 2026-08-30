@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CHECKER = REPO_ROOT / "scripts" / "check_dependency_policy.py"
+
+
+def _write_valid_repository(root: Path) -> None:
+    (root / "pyproject.toml").write_text(
+        """[project]
+name = "fixture"
+version = "0.1.0"
+dependencies = ["httpx==0.28.1"]
+
+[tool.uv]
+exclude-newer = "2 weeks"
+"""
+    )
+    web = root / "web"
+    web.mkdir()
+    (web / "pnpm-workspace.yaml").write_text("minimumReleaseAge: 20160\n")
+    (web / "package.json").write_text(
+        '{"dependencies":{"react":"19.2.0"},"devDependencies":{},'
+        '"packageManager":"pnpm@10.32.1"}\n'
+    )
+
+
+def _run_policy(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(CHECKER), str(root)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+
+def test_valid_exact_pins_and_fourteen_day_cooldowns_pass(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "dependency policy ok: exact pins, 14-day cooldowns\n"
+
+
+def test_package_manager_itself_must_be_exactly_pinned(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    package = tmp_path / "web" / "package.json"
+    package.write_text(package.read_text().replace("pnpm@10.32.1", "pnpm@latest"))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "web/package.json: packageManager is not exactly pinned" in result.stderr
+
+
+def test_python_cooldown_cannot_have_a_broad_bypass(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        project.read_text() + "exclude-newer-package = { httpx = false }\n"
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        "exclude-newer-package.httpx must be a fixed RFC 3339 cutoff" in result.stderr
+    )
+
+
+def test_existing_young_python_lock_can_use_a_fixed_cutoff(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        project.read_text()
+        + 'exclude-newer-package = { httpx = "2025-01-01T00:00:00Z" }\n'
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_python_dependency_must_be_exactly_pinned(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(project.read_text().replace("httpx==0.28.1", "httpx>=0.28.1"))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "dependency is not exactly pinned: httpx>=0.28.1" in result.stderr
+
+
+def test_node_dependency_must_be_exactly_pinned(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    package = tmp_path / "web" / "package.json"
+    package.write_text(package.read_text().replace('"19.2.0"', '"^19.2.0"'))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "dependencies.react is not exactly pinned: ^19.2.0" in result.stderr
+
+
+def test_python_cooldown_must_remain_fourteen_days(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(project.read_text().replace('"2 weeks"', '"1 day"'))
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert '[tool.uv] exclude-newer must be "2 weeks"' in result.stderr
+
+
+def test_pnpm_cooldown_must_remain_fourteen_days(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    workspace = tmp_path / "web" / "pnpm-workspace.yaml"
+    workspace.write_text("minimumReleaseAge: 1440\n")
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "minimumReleaseAge must be 20160" in result.stderr
+
+
+def test_lockless_standalone_uv_project_must_have_its_own_cooldown(
+    tmp_path: Path,
+) -> None:
+    _write_valid_repository(tmp_path)
+    gateway = tmp_path / "infra" / "gateway"
+    gateway.mkdir(parents=True)
+    (gateway / "pyproject.toml").write_text(
+        """[project]
+name = "gateway"
+version = "0.1.0"
+dependencies = ["httpx==0.28.1"]
+
+[tool.uv]
+package = false
+"""
+    )
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"'
+        in result.stderr
+    )
+
+
+def test_excluded_uv_workspace_project_must_have_its_own_cooldown(
+    tmp_path: Path,
+) -> None:
+    _write_valid_repository(tmp_path)
+    root_project = tmp_path / "pyproject.toml"
+    root_project.write_text(
+        root_project.read_text()
+        + '\n[tool.uv.workspace]\nmembers = ["infra/*"]\n'
+        + 'exclude = ["infra/gateway"]\n'
+    )
+    gateway = tmp_path / "infra" / "gateway"
+    gateway.mkdir(parents=True)
+    (gateway / "pyproject.toml").write_text(
+        """[project]
+name = "gateway"
+version = "0.1.0"
+dependencies = ["httpx==0.28.1"]
+
+[tool.uv]
+package = false
+"""
+    )
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert (
+        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"'
+        in result.stderr
+    )
+
+
+def test_legacy_uv_development_dependency_must_be_exactly_pinned(
+    tmp_path: Path,
+) -> None:
+    _write_valid_repository(tmp_path)
+    project = tmp_path / "pyproject.toml"
+    project.write_text(project.read_text() + 'dev-dependencies = ["pytest>=9"]\n')
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "dependency is not exactly pinned: pytest>=9" in result.stderr

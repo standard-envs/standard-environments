@@ -13,7 +13,9 @@ check-py: lint-py type-py test-py
 check-full: check test-e2e
 
 contracts:
+	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
 	uv lock --check
+	uv lock --project infra/litellm --check
 	uv run python services/api/scripts/export_openapi.py --check
 	@heads="$$(cd services/api && uv run alembic heads)" || { \
 		status=$$?; \

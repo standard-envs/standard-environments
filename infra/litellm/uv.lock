@@ -6,6 +6,34 @@ resolution-markers = [
     "python_full_version < '3.13'",
 ]
 
+[options]
+exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer-span = "P2W"
+
+[options.exclude-newer-package]
+granian = "2026-08-30T15:53:00Z"
+pygments = "2026-08-30T15:53:00Z"
+restrictedpython = "2026-08-30T15:53:00Z"
+azure-storage-blob = "2026-08-30T15:53:00Z"
+msal = "2026-08-30T15:53:00Z"
+cryptography = "2026-08-30T15:53:00Z"
+pydantic = "2026-08-30T15:53:00Z"
+boto3 = "2026-08-30T15:53:00Z"
+click = "2026-08-30T15:53:00Z"
+huggingface-hub = "2026-08-30T15:53:00Z"
+idna = "2026-08-30T15:53:00Z"
+pydantic-core = "2026-08-30T15:53:00Z"
+rq = "2026-08-30T15:53:00Z"
+uvicorn = "2026-08-30T15:53:00Z"
+python-dotenv = "2026-08-30T15:53:00Z"
+polars = "2026-08-30T15:53:00Z"
+botocore = "2026-08-30T15:53:00Z"
+tiktoken = "2026-08-30T15:53:00Z"
+mcp = "2026-08-30T15:53:00Z"
+filelock = "2026-08-30T15:53:00Z"
+wcwidth = "2026-08-30T15:53:00Z"
+polars-runtime-32 = "2026-08-30T15:53:00Z"
+
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"

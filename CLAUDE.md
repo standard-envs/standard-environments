@@ -150,3 +150,10 @@ way these decide.
 11. **No comment or docstring body over 2 lines (principal ruling, 2026-08-27).**
     State the constraint, cite the ruling/PR if needed, stop. History and
     reasoning essays belong in tickets and commit messages, not the code.
+
+12. **Quarantine registry releases for 14 days.** Every new or updated Python
+    and pnpm package, including transitives, must be at least two weeks old when
+    resolved. Keep `uv`'s `exclude-newer = "2 weeks"` and pnpm's
+    `minimumReleaseAge: 20160`; `scripts/check_dependency_policy.py` enforces
+    both settings and exact direct pins. Existing young locks may use a fixed,
+    past RFC 3339 package cutoff; rolling or disabled bypasses are forbidden.
