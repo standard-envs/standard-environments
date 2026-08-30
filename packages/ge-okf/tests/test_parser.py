@@ -174,6 +174,18 @@ def test_parse_okf_file_and_directory(sample_populated_kb: Path, tmp_path: Path)
     assert len(p_docs) == 3
 
 
+def test_parse_directory_can_include_ge_index_document(tmp_path: Path):
+    index = tmp_path / "index.md"
+    index.write_text(
+        "---\ntype: index\ntitle: GE Index\n---\n\n# GE Index\n",
+        encoding="utf-8",
+    )
+
+    documents = parse_okf_directory(tmp_path, include_index_documents=True)
+
+    assert [document.path for document in documents] == [index.resolve()]
+
+
 def test_parse_directory_skips_generated_reports_unless_included(tmp_path: Path):
     report = tmp_path / "GRAPH_REPORT.md"
     report.write_text(

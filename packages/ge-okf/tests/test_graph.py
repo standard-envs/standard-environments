@@ -14,10 +14,25 @@ from ge_okf.graph import (
 
 def test_build_knowledge_graph(sample_populated_kb: Path, tmp_path: Path):
     kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
-    assert len(kg.nodes) >= 4
+    assert len(kg.nodes) >= 5
     assert len(kg.edges) >= 3
     assert kg.graph.is_dag
     assert "architectures" in kg.graph.domains
+    assert "okf/INDEX.md" in {node.id for node in kg.nodes}
+
+
+def test_graph_includes_lowercase_ge_index_document(tmp_path: Path):
+    okf_root = tmp_path / "okf"
+    okf_root.mkdir()
+    index = okf_root / "index.md"
+    index.write_text(
+        "---\ntype: index\ntitle: GE Index\n---\n\n# GE Index\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(okf_root, workspace_root=tmp_path)
+
+    assert [node.id for node in graph.nodes] == ["okf/index.md"]
 
 
 def test_graph_reports_disconnected_components(

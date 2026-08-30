@@ -308,3 +308,21 @@ def test_freshness_strict_mode_exit_code(temp_okf_workspace: Path, tmp_path: Pat
 
     rep_strict = auditor.audit(kg, as_of="2026-08-29T16:00:00Z", strict=True)
     assert rep_strict.exit_code == 2
+
+
+def test_freshness_includes_lowercase_ge_index_document(tmp_path: Path):
+    okf_root = tmp_path / "okf"
+    okf_root.mkdir()
+    (okf_root / "index.md").write_text(
+        "---\ntype: index\ntitle: GE Index\n---\n\n# GE Index\n",
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        okf_root,
+        as_of="2026-08-30T00:00:00Z",
+        workspace_root=tmp_path,
+        check_git=False,
+    )
+
+    assert report.total_concepts_evaluated == 1

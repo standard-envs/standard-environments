@@ -297,6 +297,7 @@ def parse_okf_directory(
     recursive: bool = True,
     exclude_names: set[str] | None = None,
     include_generated_reports: bool = False,
+    include_index_documents: bool = False,
 ) -> list[OKFDocument]:
     """Parse concept Markdown, excluding generated reports by default."""
     dir_path = Path(directory).resolve()
@@ -309,7 +310,10 @@ def parse_okf_directory(
     if not include_generated_reports:
         excluded.update(GENERATED_REPORT_NAMES)
     for md_file in sorted(dir_path.glob(pattern)):
-        if md_file.name.lower() in {"index.md", "log.md"} | excluded:
+        reserved = {"log.md"}
+        if not include_index_documents:
+            reserved.add("index.md")
+        if md_file.name.lower() in reserved | excluded:
             continue
         try:
             doc = parse_okf_file(md_file, repo_root=repo_root)
@@ -339,6 +343,7 @@ class OKFParser:
         recursive: bool = True,
         exclude_names: set[str] | None = None,
         include_generated_reports: bool = False,
+        include_index_documents: bool = False,
     ) -> list[OKFDocument]:
         """Parse all OKF documents in a directory."""
         return parse_okf_directory(
@@ -347,4 +352,5 @@ class OKFParser:
             recursive=recursive,
             exclude_names=exclude_names,
             include_generated_reports=include_generated_reports,
+            include_index_documents=include_index_documents,
         )

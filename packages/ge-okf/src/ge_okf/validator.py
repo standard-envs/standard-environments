@@ -659,8 +659,8 @@ class OKFValidator:
                 return candidate
             return None
 
-        # A leading slash is bundle-absolute in canonical OKF, while the GE graph
-        # profile retains its established repository-root interpretation.
+        # Canonical OKF uses bundle-absolute leading slashes; the GE graph profile
+        # retains its established repository-root interpretation.
         if clean_ref.startswith("/"):
             p = Path(os.path.normpath(root / clean_ref.lstrip("/")))
             if p.exists() and p.is_relative_to(root):

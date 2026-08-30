@@ -70,6 +70,7 @@ class KnowledgeGraphBuilder:
                 "FRESHNESS_REPORT.md",
                 "VALIDATION_REPORT.md",
             },
+            include_index_documents=True,
         )
         return self.build_from_documents(documents)
 
