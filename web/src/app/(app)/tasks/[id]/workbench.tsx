@@ -19,12 +19,18 @@ import { submitTaskForReview } from "@/data/authoring-client";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
-import type { GateCheck } from "@/contracts";
+import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
+
+export function showAuthorRunStatus(
+  status: AuthorRunStatus | null | undefined,
+): status is Exclude<AuthorRunStatus, "not_applicable"> {
+  return status != null && status !== "not_applicable";
+}
 
 export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
@@ -147,7 +153,7 @@ export function Workbench({ taskId }: { taskId: string }) {
         <StateChip state={task.state} provenance={task.provenance} />
 
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
-        {task.authorRunStatus ? (
+        {showAuthorRunStatus(task.authorRunStatus) ? (
           <Chip>authored run: {task.authorRunStatus.replaceAll("_", " ")}</Chip>
         ) : null}
         <div className="flex-1" />
