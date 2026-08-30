@@ -776,6 +776,9 @@ class P1109Harness:
                     "storage_removed": state == "cleaned"
                     and not self.storage_root.exists(),
                     "recorded_process_groups": self._recorded_process_groups,
+                    "api_port": self.api_port,
+                    "proxy_port": self.proxy_port,
+                    "next_port": self.next_port,
                     "startup_phase": self._startup_phase,
                     "cancelled_by_signal": self._cancelled_signal,
                 },
