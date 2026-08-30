@@ -334,16 +334,9 @@ _TRIAL_RESULT_KEYS = frozenset(
 
 def resolve_trial_dir(job_dir: Path) -> Path:
     """Resolve the newest completed Harbor trial before reading its artifacts."""
-    for result_path in _newest_first(job_dir.rglob("result.json")):
-        relative = result_path.relative_to(job_dir)
-        if "steps" in relative.parts or "verifier" in relative.parts:
-            continue
-        try:
-            payload = json.loads(result_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            continue
-        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
-            return result_path.parent
+    trials = resolve_trial_dirs(job_dir)
+    if trials:
+        return trials[0]
 
     # Unit fixtures and interrupted Harbor versions may lack a result document.
     # In that compatibility case only, anchor to the newest verifier artifact.
@@ -356,6 +349,22 @@ def resolve_trial_dir(job_dir: Path) -> Path:
     if artifacts:
         return _trial_dir_for(artifacts[0], job_dir)
     return job_dir
+
+
+def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
+    """Resolve completed Harbor trial roots, newest first."""
+    trials: list[Path] = []
+    for result_path in _newest_first(job_dir.rglob("result.json")):
+        relative = result_path.relative_to(job_dir)
+        if "steps" in relative.parts or "verifier" in relative.parts:
+            continue
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
+            trials.append(result_path.parent)
+    return tuple(trials)
 
 
 def _newest_first(paths: Iterable[Path]) -> list[Path]:
@@ -397,6 +406,7 @@ __all__ = [
     "read_reward",
     "read_reward_errors",
     "resolve_trial_dir",
+    "resolve_trial_dirs",
     "require",
     "rewardkit",
     "secure_gate_run",

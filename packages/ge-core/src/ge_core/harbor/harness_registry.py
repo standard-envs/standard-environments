@@ -36,6 +36,7 @@ from ge_core.ports.gateway_route import (
 )
 
 SCHEMA_VERSION = 3
+SMOKE_PROOF_SCHEMA_VERSION = 1
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
 
@@ -59,6 +60,75 @@ class HarnessRegistryRefresh:
 
 
 @dataclass(frozen=True)
+class GatewaySmokeProof:
+    """One successful real harness run through the platform gateway."""
+
+    recorded_at: datetime
+    harness: str
+    harness_source_sha256: str
+    provider: str
+    gateway_model: str
+    harbor_model: str
+    protocol: GatewayProtocol
+    harbor_source: Mapping[str, str | None]
+    trial_id: str
+    trial_result_sha256: str
+
+    def __post_init__(self) -> None:
+        if self.recorded_at.tzinfo is None or self.recorded_at.utcoffset() is None:
+            raise ValueError("gateway smoke timestamp must be timezone-aware")
+        if self.provider != "openrouter":
+            raise ValueError("gateway smoke provider must be openrouter")
+        if not self.gateway_model.startswith("openrouter/"):
+            raise ValueError("gateway smoke model must be an OpenRouter route")
+        expected = gateway_protocol_definition(self.protocol).harbor_model(
+            self.gateway_model
+        )
+        if self.harbor_model != expected:
+            raise ValueError("gateway smoke model mapping is incoherent")
+        if len(self.harness_source_sha256) != 64:
+            raise ValueError("gateway smoke harness source digest is invalid")
+        if not self.trial_id or not self.trial_result_sha256.startswith("sha256:"):
+            raise ValueError("gateway smoke trial evidence is incomplete")
+
+    def as_mapping(self) -> dict[str, Any]:
+        return {
+            "recorded_at": self.recorded_at.astimezone(UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "harness": self.harness,
+            "harness_source_sha256": self.harness_source_sha256,
+            "provider": self.provider,
+            "gateway_model": self.gateway_model,
+            "harbor_model": self.harbor_model,
+            "protocol": self.protocol.value,
+            "harbor_source": dict(self.harbor_source),
+            "trial_id": self.trial_id,
+            "trial_result_sha256": self.trial_result_sha256,
+        }
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> GatewaySmokeProof:
+        source = value.get("harbor_source")
+        if not isinstance(source, Mapping):
+            raise ValueError("gateway smoke Harbor source is missing")
+        return cls(
+            recorded_at=datetime.fromisoformat(
+                str(value["recorded_at"]).replace("Z", "+00:00")
+            ),
+            harness=str(value["harness"]),
+            harness_source_sha256=str(value["harness_source_sha256"]),
+            provider=str(value["provider"]),
+            gateway_model=str(value["gateway_model"]),
+            harbor_model=str(value["harbor_model"]),
+            protocol=GatewayProtocol(str(value["protocol"])),
+            harbor_source={str(key): item for key, item in source.items()},
+            trial_id=str(value["trial_id"]),
+            trial_result_sha256=str(value["trial_result_sha256"]),
+        )
+
+
+@dataclass(frozen=True)
 class HarnessRegistryRow:
     """Typed routing evidence retained for one pinned Harbor harness."""
 
@@ -71,6 +141,7 @@ class HarnessRegistryRow:
     source_sha256: str | None
     gateway_protocol: GatewayProtocol
     gateway_smoke_proven: bool
+    gateway_smoke_model: str | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
@@ -99,6 +170,11 @@ class HarnessRegistryRow:
                 str(value.get("gateway_protocol", GatewayProtocol.UNPROVEN))
             ),
             gateway_smoke_proven=value.get("gateway_smoke_proven") is True,
+            gateway_smoke_model=(
+                value["gateway_smoke_model"]
+                if isinstance(value.get("gateway_smoke_model"), str)
+                else None
+            ),
         )
 
 
@@ -164,10 +240,24 @@ class HarnessRegistryView:
             source_sha256=None,
             gateway_protocol=GatewayProtocol.UNPROVEN,
             gateway_smoke_proven=False,
+            gateway_smoke_model=None,
         )
 
     def platform_litellm_plan(
         self, harnesses: tuple[str, ...], gateway_model: str
+    ) -> GatewayRoutePlan:
+        return self._litellm_plan(harnesses, gateway_model, require_smoke=True)
+
+    def gateway_smoke_plan(self, harness: str, gateway_model: str) -> GatewayRoutePlan:
+        """Build the operator-only bootstrap route from source evidence."""
+        return self._litellm_plan((harness,), gateway_model, require_smoke=False)
+
+    def _litellm_plan(
+        self,
+        harnesses: tuple[str, ...],
+        gateway_model: str,
+        *,
+        require_smoke: bool,
     ) -> GatewayRoutePlan:
         now = _utcnow()
         age = (
@@ -209,9 +299,12 @@ class HarnessRegistryView:
                 raise ValueError(
                     f"{harness} cannot receive the platform LiteLLM gateway credential"
                 )
-            if not row.gateway_smoke_proven:
+            if require_smoke and (
+                not row.gateway_smoke_proven or row.gateway_smoke_model != gateway_model
+            ):
                 raise ValueError(
-                    f"{harness} source route is awaiting a retained LiteLLM smoke run"
+                    f"{harness} route to {gateway_model} is awaiting a retained "
+                    "LiteLLM smoke run"
                 )
             plans.add(
                 GatewayRoutePlan(
@@ -259,6 +352,144 @@ def _snapshot_digest(snapshot: dict[str, Any]) -> str:
     measured = {key: value for key, value in snapshot.items() if key != "digest"}
     value = json.dumps(measured, sort_keys=True, separators=(",", ":"))
     return f"sha256:{hashlib.sha256(value.encode('utf-8')).hexdigest()}"
+
+
+def _proof_ledger_digest(ledger: dict[str, Any]) -> str:
+    measured = {key: value for key, value in ledger.items() if key != "digest"}
+    value = json.dumps(measured, sort_keys=True, separators=(",", ":"))
+    return f"sha256:{hashlib.sha256(value.encode()).hexdigest()}"
+
+
+def _read_gateway_smoke_proofs(
+    path: Path,
+) -> tuple[tuple[GatewaySmokeProof, ...], str | None]:
+    try:
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return (), None
+    if (
+        not isinstance(ledger, dict)
+        or ledger.get("schema_version") != SMOKE_PROOF_SCHEMA_VERSION
+        or ledger.get("digest") != _proof_ledger_digest(ledger)
+    ):
+        return (), None
+    rows = ledger.get("proofs")
+    if not isinstance(rows, list):
+        return (), None
+    try:
+        proofs = tuple(
+            GatewaySmokeProof.from_mapping(row)
+            for row in rows
+            if isinstance(row, Mapping)
+        )
+    except (KeyError, TypeError, ValueError):
+        return (), None
+    if len(proofs) != len(rows):
+        return (), None
+    return proofs, str(ledger["digest"])
+
+
+def record_gateway_smoke_proof(path: Path, proof: GatewaySmokeProof) -> None:
+    """Atomically retain one smoke, replacing its exact route key."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _registry_refresh_lock(path):
+        retained, digest = _read_gateway_smoke_proofs(path)
+        if path.exists() and digest is None:
+            raise ValueError("existing gateway smoke ledger is invalid")
+        key = (proof.harness, proof.provider, proof.gateway_model, proof.protocol)
+        proofs = [
+            item
+            for item in retained
+            if (item.harness, item.provider, item.gateway_model, item.protocol) != key
+        ]
+        proofs.append(proof)
+        ledger = {
+            "schema_version": SMOKE_PROOF_SCHEMA_VERSION,
+            "proofs": [item.as_mapping() for item in proofs],
+        }
+        ledger["digest"] = _proof_ledger_digest(ledger)
+        write_harness_registry(path, ledger)
+
+
+def gateway_smoke_proof_from_trial_result(
+    payload: bytes,
+    *,
+    harness: str,
+    gateway_model: str,
+    protocol: GatewayProtocol,
+) -> GatewaySmokeProof:
+    """Validate one Harbor trial result and bind it to current source."""
+    try:
+        trial = json.loads(payload)
+        finished_at = datetime.fromisoformat(
+            str(trial["finished_at"]).replace("Z", "+00:00")
+        )
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("gateway smoke trial result is invalid") from exc
+    if (
+        not isinstance(trial, dict)
+        or finished_at.tzinfo is None
+        or finished_at.utcoffset() is None
+        or trial.get("exception_info") is not None
+        or not isinstance(trial.get("agent_result"), dict)
+    ):
+        raise ValueError("gateway smoke trial did not succeed")
+    agent_info = trial.get("agent_info")
+    config = trial.get("config")
+    configured = config.get("agent") if isinstance(config, dict) else None
+    if not isinstance(agent_info, dict) or agent_info.get("name") != harness:
+        raise ValueError("gateway smoke trial harness identity does not match")
+    definition = gateway_protocol_definition(protocol)
+    expected_harbor_model = definition.harbor_model(gateway_model)
+    model_info = agent_info.get("model_info")
+    if (
+        not isinstance(configured, dict)
+        or configured.get("name") != harness
+        or configured.get("model_name") != expected_harbor_model
+        or not isinstance(model_info, dict)
+        or model_info.get("provider") != definition.harbor_provider
+        or model_info.get("name") != gateway_model
+    ):
+        raise ValueError("gateway smoke trial model identity does not match")
+    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if support is None or support.gateway_protocol is not protocol:
+        raise ValueError("gateway smoke harness has no matching source protocol")
+    trial_id = trial.get("id")
+    if not isinstance(trial_id, str) or not trial_id:
+        raise ValueError("gateway smoke trial identity is missing")
+    return GatewaySmokeProof(
+        recorded_at=_utcnow(),
+        harness=harness,
+        harness_source_sha256=support.source_sha256,
+        provider="openrouter",
+        gateway_model=gateway_model,
+        harbor_model=expected_harbor_model,
+        protocol=protocol,
+        harbor_source=_current_source(),
+        trial_id=trial_id,
+        trial_result_sha256=f"sha256:{hashlib.sha256(payload).hexdigest()}",
+    )
+
+
+def _apply_gateway_smoke_proofs(
+    snapshot: dict[str, Any], proofs: tuple[GatewaySmokeProof, ...]
+) -> None:
+    current_source = _current_source()
+    for row in snapshot["harnesses"]:
+        matches = [
+            proof
+            for proof in proofs
+            if proof.harness == row["name"]
+            and proof.harbor_source == current_source
+            and proof.harness_source_sha256 == row["source_sha256"]
+            and proof.provider == "openrouter"
+            and proof.gateway_model.startswith("openrouter/")
+            and proof.protocol.value == row["gateway_protocol"]
+        ]
+        if matches:
+            newest = max(matches, key=lambda proof: proof.recorded_at)
+            row["gateway_smoke_proven"] = True
+            row["gateway_smoke_model"] = newest.gateway_model
 
 
 def discover_harness_registry(
@@ -359,7 +590,9 @@ def _read_valid_snapshot(path: Path) -> dict[str, Any] | None:
     return snapshot
 
 
-def _read_current_snapshot(path: Path, *, now: datetime) -> dict[str, Any] | None:
+def _read_current_snapshot(
+    path: Path, *, now: datetime, smoke_proofs_digest: str | None = None
+) -> dict[str, Any] | None:
     snapshot = _read_valid_snapshot(path)
     if snapshot is None or snapshot.get("freshness") != "fresh":
         return None
@@ -370,6 +603,8 @@ def _read_current_snapshot(path: Path, *, now: datetime) -> dict[str, Any] | Non
     if age < 0 or age >= MAX_SNAPSHOT_AGE_SECONDS:
         return None
     if snapshot.get("source") != _current_source():
+        return None
+    if snapshot.get("smoke_proofs_digest") != smoke_proofs_digest:
         return None
     return snapshot
 
@@ -393,24 +628,48 @@ def _registry_refresh_lock(path: Path) -> Iterator[None]:
 
 
 def refresh_harness_registry(
-    path: Path, *, force: bool = False, now: datetime | None = None
+    path: Path,
+    *,
+    smoke_proof_path: Path | None = None,
+    force: bool = False,
+    now: datetime | None = None,
 ) -> HarnessRegistryRefresh:
     """Reuse a current snapshot or atomically refresh it from Harbor."""
     observed = (now or datetime.now(UTC)).astimezone(UTC)
-    if not force and (snapshot := _read_current_snapshot(path, now=observed)):
+    proof_path = smoke_proof_path or path.with_name("gateway-smokes.json")
+    proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
+    if not force and (
+        snapshot := _read_current_snapshot(
+            path, now=observed, smoke_proofs_digest=proof_digest
+        )
+    ):
         return HarnessRegistryRefresh(snapshot=snapshot, status="current")
     before_lock = _read_valid_snapshot(path)
     with _registry_refresh_lock(path):
         locked_observed = (now or datetime.now(UTC)).astimezone(UTC)
+        proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
         if not force and (
-            snapshot := _read_current_snapshot(path, now=locked_observed)
+            snapshot := _read_current_snapshot(
+                path,
+                now=locked_observed,
+                smoke_proofs_digest=proof_digest,
+            )
         ):
             return HarnessRegistryRefresh(snapshot=snapshot, status="current")
         retained = _read_valid_snapshot(path)
         try:
             snapshot = discover_harness_registry(generated_at=locked_observed)
+            proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
+            _apply_gateway_smoke_proofs(snapshot, proofs)
+            snapshot["smoke_proofs_digest"] = proof_digest
+            snapshot["digest"] = _snapshot_digest(snapshot)
         except Exception as exc:
-            latest = _read_valid_snapshot(path)
+            _, current_proof_digest = _read_gateway_smoke_proofs(proof_path)
+            latest = _read_current_snapshot(
+                path,
+                now=locked_observed,
+                smoke_proofs_digest=current_proof_digest,
+            )
             changed_while_waiting = latest is not None and (
                 before_lock is None or latest.get("digest") != before_lock.get("digest")
             )
@@ -443,11 +702,15 @@ def refresh_harness_registry(
 
 __all__ = [
     "SCHEMA_VERSION",
+    "SMOKE_PROOF_SCHEMA_VERSION",
     "SOURCE_COMMAND",
+    "GatewaySmokeProof",
     "HarnessRegistryRefresh",
     "HarnessRegistryRow",
     "HarnessRegistryView",
     "discover_harness_registry",
+    "gateway_smoke_proof_from_trial_result",
+    "record_gateway_smoke_proof",
     "refresh_harness_registry",
     "write_harness_registry",
 ]

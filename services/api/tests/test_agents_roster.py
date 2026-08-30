@@ -331,6 +331,8 @@ async def test_agents_expose_retained_harness_routing_facts(
         "model_name_separator": "/",
         "credential_channel": "undetermined",
         "source_sha256": None,
+        "gateway_smoke_proven": False,
+        "gateway_smoke_model": None,
         "evidence_freshness": "fresh",
         "evidence_error": None,
     }
@@ -343,6 +345,8 @@ async def test_agents_expose_retained_harness_routing_facts(
         "model_name_separator": "/",
         "credential_channel": "harbor_env",
         "source_sha256": "grok-proof",
+        "gateway_smoke_proven": False,
+        "gateway_smoke_model": None,
         "evidence_freshness": "fresh",
         "evidence_error": None,
     }

@@ -232,6 +232,11 @@ def _with_gateway_registry(api_app, *, smoke_proven: bool) -> None:
             source_sha256=support.source_sha256,
             gateway_protocol=support.gateway_protocol,
             gateway_smoke_proven=(smoke_proven and support.harness == "goose"),
+            gateway_smoke_model=(
+                "openrouter/openai/gpt-4.1"
+                if smoke_proven and support.harness == "goose"
+                else None
+            ),
         )
         for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
     )
@@ -483,7 +488,8 @@ async def test_explicit_litellm_gateway_refuses_unretained_smoke(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "goose source route is awaiting a retained LiteLLM smoke run"
+        "goose route to openrouter/openai/gpt-4.1 is awaiting a retained "
+        "LiteLLM smoke run"
     )
 
 

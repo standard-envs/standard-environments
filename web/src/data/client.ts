@@ -269,6 +269,8 @@ const harnessRoutingWireSchema = z.object({
     "undetermined",
   ]),
   source_sha256: z.string().min(1).nullable(),
+  gateway_smoke_proven: z.boolean(),
+  gateway_smoke_model: z.string().min(1).nullable(),
   evidence_freshness: z.enum(["fresh", "stale", "unavailable"]),
   evidence_error: z.string().min(1).nullable(),
 });
@@ -792,6 +794,10 @@ export async function fetchAgentRoster(
         credentialChannel: agent.routing.credential_channel,
         ...(agent.routing.source_sha256
           ? { sourceSha256: agent.routing.source_sha256 }
+          : {}),
+        gatewaySmokeProven: agent.routing.gateway_smoke_proven,
+        ...(agent.routing.gateway_smoke_model
+          ? { gatewaySmokeModel: agent.routing.gateway_smoke_model }
           : {}),
         evidenceFreshness: agent.routing.evidence_freshness,
         ...(agent.routing.evidence_error

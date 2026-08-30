@@ -17,8 +17,11 @@ export function harnessOptionLabel(
   agent: AgentRosterEntry,
   reason?: string,
 ): string {
+  const smoke = agent.routing.gatewaySmokeProven
+    ? `gateway proven${agent.routing.gatewaySmokeModel ? ` via ${agent.routing.gatewaySmokeModel}` : ""}`
+    : "smoke unproven";
   const providers = agent.routing.acceptedProviders.length
-    ? `source accepts ${agent.routing.acceptedProviders.join(", ")}; smoke unproven`
+    ? `source accepts ${agent.routing.acceptedProviders.join(", ")}; ${smoke}`
     : (agent.credentialProvider ?? "no proven provider");
   const route = routingLabel(agent.routing.classification);
   const mechanism = mechanismLabel(agent.routing.routingMechanism);

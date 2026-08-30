@@ -10,11 +10,13 @@ from typer.testing import CliRunner
 
 from ge_cli.main import app
 from ge_core.harbor import harness_registry
+from ge_core.harbor.harness_registry import GatewaySmokeProof
 from ge_core.harbor.pin import (
     harbor_pin,
     installed_harbor_commit,
     pinned_harbor_version,
 )
+from ge_core.ports.gateway_route import GatewayProtocol
 
 
 def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) -> None:
@@ -84,3 +86,66 @@ def test_refresh_failure_retains_and_labels_last_good_snapshot(
     assert retained["freshness"] == "stale"
     assert retained["refresh_error"] == "RuntimeError: factory unavailable"
     assert retained["harnesses"] == old["harnesses"]
+
+
+def test_smoke_gateway_uses_the_sanitized_operator_runner(
+    tmp_path: Path, monkeypatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n", encoding="utf-8")
+    observed = {}
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+    proof = GatewaySmokeProof(
+        recorded_at=datetime(2026, 8, 30, 15, tzinfo=UTC),
+        harness="goose",
+        harness_source_sha256=source_sha256,
+        provider="openrouter",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        harbor_model="openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        harbor_source=harness_registry._current_source(),
+        trial_id="72f348f9-0c98-4ee0-85df-70d84b31b6ab",
+        trial_result_sha256="sha256:" + "a" * 64,
+    )
+
+    async def smoke(**kwargs):
+        observed.update(kwargs)
+        return proof
+
+    monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)
+    result = CliRunner().invoke(
+        app,
+        ["registry", "smoke-gateway", "--task", str(task)],
+        env={"GE_DATA_DIR": str(tmp_path / "data")},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed["task"] == task
+    assert observed["harness"] == "goose"
+    assert observed["gateway_model"] == proof.gateway_model
+    assert observed["proof_path"] == tmp_path / "data/registry/gateway-smokes.json"
+    assert "proven goose" in result.output
+
+
+def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "registry",
+            "smoke-gateway",
+            "--task",
+            str(task),
+            "--output",
+            str(tmp_path / "other.json"),
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "No such option: --output" in result.output
