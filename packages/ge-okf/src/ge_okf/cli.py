@@ -18,7 +18,7 @@ from ge_okf.graph import (
     export_all,
     export_graph_report,
 )
-from ge_okf.validator import validate_directory, validate_file
+from ge_okf.validator import ValidationProfile, validate_directory, validate_file
 
 app = typer.Typer(
     name="ge-okf",
@@ -43,6 +43,13 @@ def validate_cmd(
             help="Directory containing OKF concepts or path to a Markdown file."
         ),
     ] = Path("okf"),
+    profile: Annotated[
+        ValidationProfile,
+        typer.Option(
+            "--profile",
+            help="Validation contract: Google OKF conformance or GE graph quality.",
+        ),
+    ] = ValidationProfile.GE_GRAPH,
     strict: Annotated[
         bool,
         typer.Option(
@@ -103,6 +110,7 @@ def validate_cmd(
             strict=strict,
             check_sources=check_sources,
             check_anchors=check_anchors,
+            profile=profile,
         )
     else:
         report = validate_directory(
@@ -111,11 +119,13 @@ def validate_cmd(
             check_sources=check_sources,
             check_anchors=check_anchors,
             legacy_dirs=legacy_dirs,
+            profile=profile,
         )
+    fail_on_warnings = strict and profile == ValidationProfile.GE_GRAPH
 
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
-        if not report.is_valid or (strict and report.warning_count > 0):
+        if not report.is_valid or (fail_on_warnings and report.warning_count > 0):
             raise typer.Exit(code=1)
         return
 
@@ -128,6 +138,7 @@ def validate_cmd(
         )
     )
     console.print(f"Target: [bold]{path}[/bold] ({report.file_count} files scanned)\n")
+    console.print(f"Profile: [bold]{profile.value}[/bold]\n")
 
     if report.errors or (verbose and report.warnings):
         table = Table(
@@ -164,7 +175,7 @@ def validate_cmd(
 
     summary_color = (
         "green"
-        if report.is_valid and (not strict or report.warning_count == 0)
+        if report.is_valid and (not fail_on_warnings or report.warning_count == 0)
         else "red"
     )
     err_color = "bold red" if report.error_count else "bold green"
@@ -176,7 +187,7 @@ def validate_cmd(
     )
     verdict = (
         "[bold green]PASSED[/bold green]"
-        if report.is_valid and (not strict or report.warning_count == 0)
+        if report.is_valid and (not fail_on_warnings or report.warning_count == 0)
         else "[bold red]FAILED[/bold red]"
     )
     console.print(
@@ -187,7 +198,7 @@ def validate_cmd(
         )
     )
 
-    if not report.is_valid or (strict and report.warning_count > 0):
+    if not report.is_valid or (fail_on_warnings and report.warning_count > 0):
         raise typer.Exit(code=1)
 
 

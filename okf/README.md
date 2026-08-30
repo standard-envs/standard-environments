@@ -2,25 +2,26 @@
 type: index
 title: "Open Knowledge Format (OKF v0.2) Knowledge Base"
 description: "Graph-validated OKF foundation for selected general-environments architecture, operations, dataset, and research knowledge."
-resource: "packages/ge-okf/src/ge_okf/models.py"
 tags:
   - okf
   - knowledge-base
   - index
   - architecture
   - documentation
-timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - "docs/benchmark-onboarding.md"
-  - "docs/beast-wheel-validation.md"
-  - "docs/harbor-harness-provider-matrix.md"
+  - resource: "docs/benchmark-onboarding.md"
+  - resource: "docs/beast-wheel-validation.md"
+  - resource: "docs/harbor-harness-provider-matrix.md"
+generated:
+  by: "process:okf-protocol-sync"
+  at: "2026-08-30T12:31:48-04:00"
 verified:
-  by: "tool:ge-okf-validator"
+  by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
   method: "automated-schema-check"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-08-29T00:00:00Z"
 related:
   - "okf/architectures/conversion-import-boundary.md"
   - "okf/architectures/two-vm-gcp-batch.md"
@@ -105,8 +106,9 @@ Formal JSON and TOML contracts, data models, and specification standards:
 The OKF knowledge base is managed and verified using the repository's `ge-okf` toolchain:
 
 ```bash
-# Validate frontmatter schemas and cross-reference links
-uv run ge-okf validate okf/
+# Validate portable OKF and the stricter GE graph profile independently
+uv run ge-okf validate okf/ --profile okf-v0.2
+uv run ge-okf validate okf/ --profile ge-graph --strict
 
 # Extract and export knowledge graph (JSON, JSONL, GraphML, Markdown)
 uv run ge-okf graph okf/ -o okf/ --format all

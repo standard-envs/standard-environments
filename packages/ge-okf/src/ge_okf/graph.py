@@ -60,9 +60,18 @@ class KnowledgeGraphBuilder:
             if target_dir
             else Path(self.okf_root_param).resolve()
         )
+        self.okf_root_param = t_path
         ws_root = self._ensure_workspace_root(t_path)
         parser = OKFParser(workspace_root=ws_root)
-        documents = parser.parse_directory(t_path)
+        documents = parser.parse_directory(
+            t_path,
+            exclude_names={
+                "GRAPH_REPORT.md",
+                "FRESHNESS_REPORT.md",
+                "VALIDATION_REPORT.md",
+            },
+            include_index_documents=True,
+        )
         return self.build_from_documents(documents)
 
     def build_from_documents(
@@ -179,6 +188,17 @@ class KnowledgeGraphBuilder:
                 if hasattr(fm.generated, "model_dump")
                 else fm.generated
             )
+        source_descriptors = []
+        for source in fm.sources:
+            source_ref = source.resource if hasattr(source, "resource") else str(source)
+            if not self._is_followable_source(source_ref, doc):
+                source_descriptors.append(
+                    source.model_dump(mode="json", exclude_none=True)
+                    if hasattr(source, "model_dump")
+                    else source_ref
+                )
+        if source_descriptors:
+            metadata["source_descriptors"] = source_descriptors
 
         return GraphNode(
             id=rel_path,
@@ -191,7 +211,9 @@ class KnowledgeGraphBuilder:
             tags=fm.tags or [],
             description=fm.description or "",
             resource=fm.resource,
-            timestamp=fm.timestamp,
+            timestamp=(
+                fm.generated.at if fm.generated and fm.generated.at else fm.timestamp
+            ),
             stale_after=fm.stale_after,
             is_stale=False,
             trust_tier=trust_tier,
@@ -271,6 +293,28 @@ class KnowledgeGraphBuilder:
                 return p.as_posix()
         return p.as_posix()
 
+    def _is_followable_source(self, source_ref: str, source_doc: OKFDocument) -> bool:
+        """Return whether a source resource names a path or URL."""
+        candidate = source_ref.strip()
+        if not candidate:
+            return False
+        if candidate.startswith(("http://", "https://", "mailto:")):
+            return True
+
+        clean_target = candidate.split("#", 1)[0]
+        ws = self.workspace_root or Path.cwd().resolve()
+        if (ws / clean_target).exists() or (
+            source_doc.path.parent / clean_target
+        ).exists():
+            return True
+        if clean_target.startswith(("/", "./", "../")):
+            return True
+        if "/" in clean_target or "\\" in clean_target:
+            return True
+        return not any(char.isspace() for char in clean_target) and bool(
+            Path(clean_target).suffix
+        )
+
     def _resolve_target_path(self, target_ref: str, source_doc: OKFDocument) -> str:
         if target_ref.startswith(("http://", "https://", "mailto:")):
             return target_ref
@@ -280,13 +324,34 @@ class KnowledgeGraphBuilder:
             return source_doc.relative_path
 
         ws = self.workspace_root or Path.cwd().resolve()
+
+        def graph_path(path: Path) -> str:
+            resolved = path.resolve()
+            if resolved.is_dir():
+                index = next(
+                    (
+                        child
+                        for child in resolved.iterdir()
+                        if child.is_file() and child.name.lower() == "index.md"
+                    ),
+                    None,
+                )
+                if index is not None:
+                    resolved = index
+            return self._to_rel_path(resolved)
+
+        if clean_target.startswith("/"):
+            bundle_root = Path(self.okf_root_param)
+            if not bundle_root.is_absolute():
+                bundle_root = ws / bundle_root
+            return graph_path(bundle_root / clean_target.lstrip("/"))
         if (ws / clean_target).exists():
-            return clean_target
+            candidate = ws / clean_target
+            return graph_path(candidate) if candidate.is_dir() else clean_target
 
         source_dir = source_doc.path.parent
         if (source_dir / clean_target).exists():
-            resolved = (source_dir / clean_target).resolve()
-            return self._to_rel_path(resolved)
+            return graph_path(source_dir / clean_target)
 
         if any(
             clean_target.startswith(prefix)
@@ -412,7 +477,10 @@ class KnowledgeGraphBuilder:
 
         # 5. sources
         for src in fm.sources:
-            target_id = self._resolve_target_path(src, doc)
+            source_ref = src.resource if hasattr(src, "resource") else str(src)
+            if not self._is_followable_source(source_ref, doc):
+                continue
+            target_id = self._resolve_target_path(source_ref, doc)
             self._add_edge(
                 GraphEdge(
                     source=source_id,

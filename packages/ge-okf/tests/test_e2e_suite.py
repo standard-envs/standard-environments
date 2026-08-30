@@ -630,10 +630,6 @@ class TestTier2BoundaryCases:
                 "---\ntype: concept\ntitle: Title\ndescription: desc\n"
                 "status: invalid_status\n---\n# Bad Status"
             ),
-            "extra_fields.md": (
-                "---\ntype: concept\ntitle: Title\ndescription: desc\n"
-                "unknown_extra: value\n---\n# Extra"
-            ),
         }
 
         for filename, content in cases.items():

@@ -14,10 +14,53 @@ from ge_okf.graph import (
 
 def test_build_knowledge_graph(sample_populated_kb: Path, tmp_path: Path):
     kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
-    assert len(kg.nodes) >= 4
+    assert len(kg.nodes) >= 5
     assert len(kg.edges) >= 3
     assert kg.graph.is_dag
     assert "architectures" in kg.graph.domains
+    assert "okf/INDEX.md" in {node.id for node in kg.nodes}
+
+
+def test_graph_includes_lowercase_ge_index_document(tmp_path: Path):
+    okf_root = tmp_path / "okf"
+    okf_root.mkdir()
+    index = okf_root / "index.md"
+    index.write_text(
+        "---\ntype: index\ntitle: GE Index\n---\n\n# GE Index\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(okf_root, workspace_root=tmp_path)
+
+    assert [node.id for node in graph.nodes] == ["okf/index.md"]
+
+
+def test_graph_adapts_canonical_root_and_nested_indexes(tmp_path: Path):
+    okf_root = tmp_path / "okf"
+    nested = okf_root / "metrics"
+    nested.mkdir(parents=True)
+    (okf_root / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Catalog\n\n* [Metrics](metrics/)\n',
+        encoding="utf-8",
+    )
+    (nested / "index.md").write_text(
+        "# Metrics\n\n* [Latency](latency.md)\n",
+        encoding="utf-8",
+    )
+    (nested / "latency.md").write_text(
+        "---\ntype: Metric\n---\n\n# Latency\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(okf_root, workspace_root=tmp_path)
+
+    node_ids = {node.id for node in graph.nodes}
+    assert {"okf/index.md", "okf/metrics/index.md"} <= node_ids
+    assert any(
+        edge.source == "okf/index.md" and edge.target == "okf/metrics/index.md"
+        for edge in graph.edges
+    )
+    assert graph.graph.connected_components_count == 1
 
 
 def test_graph_reports_disconnected_components(
@@ -38,6 +81,66 @@ def test_graph_reports_disconnected_components(
     kg = build_knowledge_graph(temp_okf_workspace, workspace_root=tmp_path)
 
     assert kg.graph.connected_components_count == 2
+
+
+def test_graph_preserves_source_scopes_without_filesystem_edges(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    source_file = temp_okf_workspace / "references" / "query.sql"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("SELECT 1;\n", encoding="utf-8")
+    concept = temp_okf_workspace / "architectures" / "scoped-source.md"
+    concept.write_text(
+        "---\n"
+        "type: Architecture\n"
+        "title: Scoped Source\n"
+        "sources:\n"
+        "  - id: query-population\n"
+        "    resource: all queries in BigQuery project X\n"
+        "  - resource: ../references/query.sql\n"
+        "  - resource: https://example.com/source\n"
+        "---\n\n"
+        "# Scoped Source\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(temp_okf_workspace, workspace_root=tmp_path)
+    concept_node = next(node for node in graph.nodes if node.id.endswith(concept.name))
+    source_targets = {
+        edge.target
+        for edge in graph.edges
+        if edge.source == concept_node.id and edge.relation == "sources_from"
+    }
+
+    assert "all queries in BigQuery project X" not in source_targets
+    assert "okf/references/query.sql" in source_targets
+    assert "https://example.com/source" in source_targets
+    assert concept_node.metadata["source_descriptors"] == [
+        {"id": "query-population", "resource": "all queries in BigQuery project X"}
+    ]
+
+
+def test_graph_resolves_bundle_absolute_source_in_nested_bundle(tmp_path: Path):
+    bundle = tmp_path / "fixtures" / "nested-bundle"
+    concept = bundle / "architecture" / "concept.md"
+    concept.parent.mkdir(parents=True)
+    (bundle / "shared.txt").write_text("source\n", encoding="utf-8")
+    concept.write_text(
+        "---\n"
+        "type: Architecture\n"
+        "sources:\n"
+        "  - resource: /shared.txt\n"
+        "---\n\n"
+        "# Concept\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(bundle, workspace_root=tmp_path)
+    source_edges = [edge for edge in graph.edges if edge.relation == "sources_from"]
+
+    assert [edge.target for edge in source_edges] == [
+        "fixtures/nested-bundle/shared.txt"
+    ]
 
 
 def test_graph_algorithms(sample_populated_kb: Path, tmp_path: Path):

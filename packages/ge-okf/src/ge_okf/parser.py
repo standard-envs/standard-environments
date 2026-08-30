@@ -16,6 +16,12 @@ from ge_okf.models import (
     MarkdownHeading,
     OKFDocument,
     OKFFrontmatter,
+    OKFIndexDocument,
+    OKFLogDocument,
+)
+
+GENERATED_REPORT_NAMES = frozenset(
+    {"graph_report.md", "freshness_report.md", "validation_report.md"}
 )
 
 
@@ -45,10 +51,7 @@ def slugify_heading(text: str) -> str:
 
 
 def extract_frontmatter_raw(content: str) -> tuple[str, str, int]:
-    """Split raw markdown into (raw_frontmatter, body, frontmatter_line_count).
-
-    Raises ParserError if frontmatter delimiter is missing or unclosed.
-    """
+    """Split Markdown into frontmatter, body, and frontmatter line count."""
     # Strip UTF-8 BOM if present
     if content.startswith("\ufeff"):
         content = content[1:]
@@ -229,27 +232,156 @@ def parse_okf_file(
     )
 
 
+def parse_okf_index_file(
+    file_path: str | Path,
+    bundle_root: str | Path,
+) -> OKFIndexDocument:
+    """Parse a reserved index.md, including optional root version metadata."""
+    path_obj = Path(file_path).resolve()
+    root = Path(bundle_root).resolve()
+    try:
+        content = path_obj.read_text(encoding="utf-8").removeprefix("\ufeff")
+    except UnicodeDecodeError as exc:
+        raise ParserError(
+            f"File is not valid UTF-8: {exc}", line=1, file_path=str(path_obj)
+        ) from exc
+    body = content
+    okf_version: str | None = None
+
+    if content.startswith(("---\n", "---\r\n")):
+        raw_fm, body, fm_lines = extract_frontmatter_raw(content)
+        try:
+            fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
+        except (yaml.YAMLError, ValueError) as exc:
+            raise ParserError(
+                f"YAML Syntax Error: {exc}", line=1, file_path=str(path_obj)
+            ) from exc
+        if not isinstance(fm_data, dict):
+            raise ParserError(
+                "Index frontmatter must be a YAML mapping/dictionary",
+                line=1,
+                file_path=str(path_obj),
+            )
+        if path_obj.parent == root and fm_data.get("okf_version") is not None:
+            okf_version = str(fm_data["okf_version"])
+    else:
+        fm_lines = 0
+
+    headings, inline_links = parse_markdown_ast(body, frontmatter_line_count=fm_lines)
+    return OKFIndexDocument(
+        path=path_obj,
+        body=body,
+        okf_version=okf_version,
+        headings=headings,
+        inline_links=inline_links,
+    )
+
+
+def parse_okf_log_file(file_path: str | Path) -> OKFLogDocument:
+    """Parse a reserved log.md and collect ISO date entry headings."""
+    path_obj = Path(file_path).resolve()
+    body = path_obj.read_text(encoding="utf-8").removeprefix("\ufeff")
+    headings, inline_links = parse_markdown_ast(body)
+    entry_dates = [
+        heading.text
+        for heading in headings
+        if heading.level == 2 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", heading.text)
+    ]
+    return OKFLogDocument(
+        path=path_obj,
+        body=body,
+        entry_dates=entry_dates,
+        headings=headings,
+        inline_links=inline_links,
+    )
+
+
+def _parse_index_as_graph_document(
+    file_path: Path,
+    bundle_root: Path,
+    repo_root: str | Path | None,
+) -> OKFDocument:
+    """Adapt a canonical reserved index to the graph's concept representation."""
+    parsed = parse_okf_index_file(file_path, bundle_root=bundle_root)
+    raw_bytes = file_path.read_bytes()
+    content = raw_bytes.decode("utf-8").removeprefix("\ufeff")
+    raw_frontmatter = ""
+    frontmatter_line_count = 0
+    if content.startswith(("---\n", "---\r\n")):
+        raw_frontmatter, _, frontmatter_line_count = extract_frontmatter_raw(content)
+        frontmatter_data = yaml.load(raw_frontmatter, Loader=yaml.SafeLoader) or {}
+        if file_path.parent != bundle_root or not isinstance(frontmatter_data, dict):
+            raise ParserError("Only the bundle-root index.md may have frontmatter")
+        if set(frontmatter_data) != {"okf_version"}:
+            raise ParserError(
+                "Canonical index frontmatter may contain only okf_version"
+            )
+
+    root_path = Path(repo_root).resolve() if repo_root else Path.cwd().resolve()
+    try:
+        relative_path = file_path.relative_to(root_path).as_posix()
+    except ValueError:
+        relative_path = file_path.as_posix()
+    title = next(
+        (heading.text for heading in parsed.headings if heading.text.strip()),
+        file_path.parent.name.replace("-", " ").title() or "Index",
+    )
+
+    return OKFDocument(
+        path=file_path,
+        relative_path=relative_path,
+        frontmatter=OKFFrontmatter(
+            type="Index",
+            title=title,
+            description=None,
+            resource=None,
+            timestamp=None,
+            generated=None,
+            verified=None,
+            stale_after=None,
+            superseded_by=None,
+        ),
+        body=parsed.body,
+        raw_frontmatter=raw_frontmatter,
+        headings=parsed.headings,
+        inline_links=parsed.inline_links,
+        line_count=len(content.splitlines()),
+        frontmatter_line_count=frontmatter_line_count,
+        sha256=hashlib.sha256(raw_bytes).hexdigest(),
+    )
+
+
 def parse_okf_directory(
     directory: str | Path,
     repo_root: str | Path | None = None,
     recursive: bool = True,
+    exclude_names: set[str] | None = None,
+    include_generated_reports: bool = False,
+    include_index_documents: bool = False,
 ) -> list[OKFDocument]:
-    """Parse all .md files in directory into OKFDocument instances."""
+    """Parse concept Markdown, excluding generated reports by default."""
     dir_path = Path(directory).resolve()
     if not dir_path.is_dir():
         return []
 
     pattern = "**/*.md" if recursive else "*.md"
     documents: list[OKFDocument] = []
+    excluded = {name.lower() for name in (exclude_names or set())}
+    if not include_generated_reports:
+        excluded.update(GENERATED_REPORT_NAMES)
     for md_file in sorted(dir_path.glob(pattern)):
-        if md_file.name.lower() in {
-            "graph_report.md",
-            "freshness_report.md",
-            "validation_report.md",
-        }:
+        reserved = {"log.md"}
+        if not include_index_documents:
+            reserved.add("index.md")
+        if md_file.name.lower() in reserved | excluded:
             continue
         try:
-            doc = parse_okf_file(md_file, repo_root=repo_root)
+            try:
+                doc = parse_okf_file(md_file, repo_root=repo_root)
+            except ParserError:
+                if md_file.name.lower() != "index.md":
+                    raise
+                doc = _parse_index_as_graph_document(md_file, dir_path, repo_root)
             documents.append(doc)
         except (OSError, ParserError, ValidationError) as exc:
             raise ParserError(
@@ -271,9 +403,19 @@ class OKFParser:
         return parse_okf_file(file_path, repo_root=self.workspace_root)
 
     def parse_directory(
-        self, directory: str | Path, recursive: bool = True
+        self,
+        directory: str | Path,
+        recursive: bool = True,
+        exclude_names: set[str] | None = None,
+        include_generated_reports: bool = False,
+        include_index_documents: bool = False,
     ) -> list[OKFDocument]:
         """Parse all OKF documents in a directory."""
         return parse_okf_directory(
-            directory, repo_root=self.workspace_root, recursive=recursive
+            directory,
+            repo_root=self.workspace_root,
+            recursive=recursive,
+            exclude_names=exclude_names,
+            include_generated_reports=include_generated_reports,
+            include_index_documents=include_index_documents,
         )

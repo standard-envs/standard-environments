@@ -120,7 +120,7 @@ class StalenessReason(StrEnum):
 class GeneratedRecord(BaseModel):
     """Record of generation actor and timestamp."""
 
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
 
     by: str = Field(..., description="Actor or tool that generated entry")
     at: datetime | date | None = Field(
@@ -135,7 +135,7 @@ class GeneratedRecord(BaseModel):
 class VerificationRecord(BaseModel):
     """Verification assertion recorded by reviewers or automated tooling."""
 
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
 
     by: str = Field(..., description="Verifier identity, e.g. 'tool:okf-validator'")
     at: datetime | date | None = Field(
@@ -152,28 +152,80 @@ class VerificationRecord(BaseModel):
     )
 
 
+class UsageWindow(BaseModel):
+    """Time window associated with a source usage count."""
+
+    model_config = ConfigDict(
+        extra="allow", str_strip_whitespace=True, populate_by_name=True
+    )
+
+    from_: datetime | date = Field(..., alias="from")
+    to: datetime | date
+
+
+class SourceRecord(BaseModel):
+    """Canonical OKF v0.2 provenance source."""
+
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
+
+    resource: str = Field(..., min_length=1)
+    id: str | None = None
+    title: str | None = None
+    author: str | None = None
+    usage_count: int | None = Field(default=None, ge=0)
+    last_modified: datetime | date | None = None
+    usage_window: UsageWindow | None = None
+
+
+class ComputationParameter(BaseModel):
+    """Named, typed value accepted by an Attested Computation."""
+
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1)
+    type: str = Field(..., min_length=1)
+    required: bool
+
+
+class ExecutorRecord(BaseModel):
+    """Instructions and receipt fields for an Attested Computation."""
+
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
+
+    resource: str = Field(..., min_length=1)
+    receipt: list[str] = Field(default_factory=list)
+
+
+class AttesterRecord(BaseModel):
+    """Deterministic verifier for an Attested Computation receipt."""
+
+    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
+
+    resource: str = Field(..., min_length=1)
+
+
 class OKFFrontmatter(BaseModel):
     """Pydantic model validating OKF v0.2 YAML frontmatter."""
 
     model_config = ConfigDict(
-        extra="forbid",
+        extra="allow",
         str_strip_whitespace=True,
         validate_default=True,
     )
 
-    # Required core metadata (VAL-S02, VAL-S03, VAL-S04)
-    type: OKFConceptType = Field(
+    # OKF v0.2 requires only a non-empty, open type string.
+    type: str = Field(
         ...,
         min_length=1,
         description="Concept type/domain (e.g. 'Architecture', 'ADR', 'Schema')",
     )
-    title: str = Field(
-        ...,
+    title: str | None = Field(
+        None,
         min_length=1,
         description="Human-readable concept title",
     )
-    description: str = Field(
-        ...,
+    description: str | None = Field(
+        None,
         min_length=1,
         description="1-3 sentence summary of concept scope and purpose",
     )
@@ -192,18 +244,18 @@ class OKFFrontmatter(BaseModel):
     )
 
     # OKF v0.2 Trust Signals
-    status: OKFStatus = Field(
-        default=OKFStatus.STABLE,
+    status: str = Field(
+        default=OKFStatus.STABLE.value,
         description="Lifecycle state (draft, stable, deprecated, archived)",
     )
-    sources: list[str] = Field(
+    sources: list[SourceRecord | str] = Field(
         default_factory=list,
         description="Provenance sources (legacy files, tickets, repos)",
     )
     generated: GeneratedRecord | None = Field(
         None, description="Record of generation actor and timestamp"
     )
-    verified: list[VerificationRecord] | VerificationRecord | None = Field(
+    verified: list[VerificationRecord] | None = Field(
         None, description="List of verification assertions"
     )
     stale_after: datetime | date | None = Field(
@@ -235,6 +287,13 @@ class OKFFrontmatter(BaseModel):
         description="Supplementary external or internal links",
     )
 
+    usage_window: UsageWindow | None = None
+    runtime: str | None = None
+    parameters: list[ComputationParameter] = Field(default_factory=list)
+    computation: str | None = None
+    executor: ExecutorRecord | None = None
+    attester: AttesterRecord | None = None
+
     @field_validator("type", mode="before")
     @classmethod
     def validate_type_string(cls, v: Any) -> str:
@@ -244,21 +303,24 @@ class OKFFrontmatter(BaseModel):
 
     @field_validator("title", mode="before")
     @classmethod
-    def validate_title_string(cls, v: Any) -> str:
+    def validate_title_string(cls, v: Any) -> str | None:
+        if v is None:
+            return None
         if not isinstance(v, str) or not v.strip():
             raise ValueError("Field 'title' must be a non-empty string")
         return v.strip()
 
     @field_validator("description", mode="before")
     @classmethod
-    def validate_description_string(cls, v: Any) -> str:
+    def validate_description_string(cls, v: Any) -> str | None:
+        if v is None:
+            return None
         if not isinstance(v, str) or not v.strip():
             raise ValueError("Field 'description' must be a non-empty string")
         return v.strip()
 
     @field_validator(
         "tags",
-        "sources",
         "related",
         "depends_on",
         "implements",
@@ -282,20 +344,38 @@ class OKFFrontmatter(BaseModel):
             str(item).strip() for item in v if item is not None and str(item).strip()
         ]
 
+    @field_validator("sources", mode="before")
+    @classmethod
+    def validate_sources(cls, v: Any) -> list[Any]:
+        if v is None:
+            return []
+        if isinstance(v, str) or not isinstance(v, (list, tuple)):
+            raise ValueError("Field 'sources' must be a list")
+        return list(v)
+
+    @field_validator("verified", mode="before")
+    @classmethod
+    def normalize_verified(cls, v: Any) -> list[Any] | None:
+        if v is None:
+            return None
+        if isinstance(v, dict):
+            return [v]
+        if not isinstance(v, (list, tuple)):
+            raise ValueError("Field 'verified' must be a mapping or list of mappings")
+        return list(v)
+
     @field_validator("status", mode="before")
     @classmethod
     def validate_status_value(cls, v: Any) -> Any:
         if v is None:
-            return OKFStatus.STABLE
+            return OKFStatus.STABLE.value
         if isinstance(v, OKFStatus):
-            return v
+            return v.value
         if isinstance(v, str):
             val_lower = v.strip().lower()
-            valid_vals = {s.value: s for s in OKFStatus}
-            if val_lower in valid_vals:
-                return valid_vals[val_lower]
-            valids_str = ", ".join(valid_vals.keys())
-            raise ValueError(f"Invalid status: '{v}'. Must be one of: {valids_str}")
+            if not val_lower:
+                raise ValueError("Field 'status' must be a non-empty string")
+            return val_lower
         return v
 
 
@@ -339,6 +419,30 @@ class InlineLink(BaseModel):
     def line_number(self) -> int:
         """Alias for line."""
         return self.line
+
+
+class OKFIndexDocument(BaseModel):
+    """Parsed reserved index.md document."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    path: Path
+    body: str
+    okf_version: str | None = None
+    headings: list[MarkdownHeading] = Field(default_factory=list)
+    inline_links: list[InlineLink] = Field(default_factory=list)
+
+
+class OKFLogDocument(BaseModel):
+    """Parsed reserved log.md document."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    path: Path
+    body: str
+    entry_dates: list[str] = Field(default_factory=list)
+    headings: list[MarkdownHeading] = Field(default_factory=list)
+    inline_links: list[InlineLink] = Field(default_factory=list)
 
 
 class OKFDocument(BaseModel):

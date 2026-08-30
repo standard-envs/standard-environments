@@ -9,6 +9,7 @@ from rich.console import Console
 from ge_okf.validator import (
     OKFValidator,
     RichValidationFormatter,
+    ValidationProfile,
     validate_directory,
     validate_file,
 )
@@ -18,6 +19,507 @@ def test_validator_clean_pass(sample_populated_kb: Path, tmp_path: Path):
     report = validate_directory(sample_populated_kb, repo_root=tmp_path, strict=False)
     assert report.valid
     assert report.error_count == 0
+
+
+def test_v02_profile_accepts_type_only_unknown_type_and_extensions(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "minimal.md"
+    concept.write_text(
+        "---\ntype: Bespoke Knowledge\ncustom:\n  retained: true\n---\n\nBody.\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+
+
+def test_v02_profile_reports_broken_links_without_failing(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "minimal.md"
+    concept.write_text(
+        "---\ntype: Metric\n---\n\nSee [future concept](missing.md).\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+    assert any(item.rule_id == "LNK-002" for item in report.warnings)
+
+
+def test_v02_profile_warns_for_legacy_source_and_date_only_staleness(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "legacy.md"
+    concept.write_text(
+        "---\ntype: Metric\nsources: [docs/policy.md]\nstale_after: 2027-08-30\n---\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+    assert {item.rule_id for item in report.warnings} >= {"VAL-S06", "VAL-S08"}
+
+
+def test_v02_profile_warns_for_malformed_optional_fields(tmp_path: Path):
+    concept = tmp_path / "concept.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: Metric
+        title: []
+        status: 42
+        sources: malformed
+        verified:
+          by: human:djb
+          at: not-a-timestamp
+        related: {not: a-list}
+        ---
+
+        Body.
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert report.valid
+    assert not report.errors
+    assert {item.rule_id for item in report.warnings} >= {
+        "VAL-S03",
+        "VAL-S07",
+        "VAL-S08",
+    }
+
+
+def test_v02_profile_normalizes_bare_verified_mapping(tmp_path: Path):
+    concept = tmp_path / "concept.md"
+    concept.write_text(
+        "---\ntype: Metric\nverified:\n  by: human:djb\n"
+        '  at: "2026-08-30T12:00:00Z"\n---\n',
+        encoding="utf-8",
+    )
+    validator = OKFValidator(
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    doc, items = validator.validate_file_schema(concept)
+
+    assert not items
+    assert doc is not None
+    assert doc.frontmatter.verified is not None
+    assert len(doc.frontmatter.verified) == 1
+    assert doc.frontmatter.verified[0].by == "human:djb"
+
+
+def test_reserved_index_and_log_validation(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    nested = okf_dir / "nested"
+    nested.mkdir(parents=True)
+    (okf_dir / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Catalog\n',
+        encoding="utf-8",
+    )
+    (nested / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Nested\n',
+        encoding="utf-8",
+    )
+    (okf_dir / "log.md").write_text(
+        "# Log\n\n## August 30, 2026\n* Changed.\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not report.valid
+    assert {item.rule_id for item in report.errors} >= {"VAL-I01", "VAL-L01"}
+
+
+def test_v02_profile_requires_dated_log_sections_with_list_entries(tmp_path: Path):
+    log = tmp_path / "log.md"
+    log.write_text("# Log\n\n* Undated change.\n", encoding="utf-8")
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-L01" for item in report.errors)
+
+    log.write_text("# Log\n\n## 2026-08-30\n\nNo list entry.\n", encoding="utf-8")
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-L01" for item in report.errors)
+
+    log.write_text("# Log\n\n## 2026-08-30\n\n* Added a concept.\n", encoding="utf-8")
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "VAL-L01" for item in report.errors)
+
+
+def test_v02_log_section_stops_at_equal_or_higher_heading(tmp_path: Path):
+    log = tmp_path / "log.md"
+    log.write_text(
+        "# Log\n\n## 2026-08-30\n\nNo list entry.\n\n"
+        "# Unrelated appendix\n\n* This must not satisfy the date section.\n",
+        encoding="utf-8",
+    )
+
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert any(item.rule_id == "VAL-L01" for item in report.errors)
+
+
+def test_v02_profile_detects_bom_prefixed_reserved_frontmatter(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    nested = okf_dir / "nested"
+    nested.mkdir(parents=True)
+    (nested / "index.md").write_text(
+        '\ufeff---\nokf_version: "0.2"\n---\n\n# Nested\n\n* [Metric](metric.md)\n',
+        encoding="utf-8",
+    )
+    (nested / "log.md").write_text(
+        "\ufeff---\ncustom: forbidden\n---\n\n# Log\n\n## 2026-08-30\n\n* Changed.\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert {item.rule_id for item in report.errors} >= {"VAL-I01", "VAL-L01"}
+
+
+def test_v02_leading_slash_sources_are_bundle_absolute(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    nested = okf_dir / "nested"
+    nested.mkdir(parents=True)
+    (okf_dir / "shared.txt").write_text("source", encoding="utf-8")
+    concept = nested / "concept.md"
+    concept.write_text(
+        "---\ntype: concept\ntitle: Bundle source\n"
+        "description: Tests bundle-absolute source resolution.\n"
+        "sources:\n  - resource: /shared.txt\n---\n",
+        encoding="utf-8",
+    )
+
+    canonical = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "LNK-001" for item in canonical.warnings)
+
+    graph = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.GE_GRAPH,
+    )
+    assert any(item.rule_id == "LNK-001" for item in graph.errors)
+
+
+def test_v02_external_bundle_uses_bundle_relative_link_bookkeeping(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    bundle = tmp_path / "external" / "bundle"
+    nested = bundle / "nested"
+    nested.mkdir(parents=True)
+    (bundle / "target.md").write_text(
+        "---\ntype: Concept\n---\n\n# Target\n",
+        encoding="utf-8",
+    )
+    (nested / "source.md").write_text(
+        "---\ntype: Concept\nrelated: [/target.md]\n---\n\n"
+        "See [target](/target.md#target).\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        bundle,
+        repo_root=repo_root,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert report.valid
+    assert not any(item.rule_id.startswith("LNK-") for item in report.warnings)
+
+
+def test_v02_attested_computation_asset_references_are_advisory(tmp_path: Path):
+    bundle = tmp_path / "okf"
+    bundle_references = bundle / "references"
+    nested_references = bundle / "nested" / "references"
+    bundle_references.mkdir(parents=True)
+    nested_references.mkdir(parents=True)
+    (bundle_references / "execute.txt").write_text("asset\n", encoding="utf-8")
+    for name in ("query.sql", "attest.py"):
+        (nested_references / name).write_text("asset\n", encoding="utf-8")
+    concept = bundle / "nested" / "metric.md"
+    concept.write_text(
+        "---\ntype: Attested Computation\nruntime: sql\n"
+        "computation: references/query.sql\n"
+        "executor:\n  resource: /references/execute.txt\n"
+        "attester:\n  resource: references/attest.py\n---\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        bundle,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "LNK-001" for item in report.warnings)
+
+    concept.write_text(
+        "---\ntype: Attested Computation\nruntime: sql\n"
+        "computation: references/missing.sql\n"
+        "executor:\n  resource: /references/missing.txt\n"
+        "attester:\n  resource: references/missing.py\n---\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        bundle,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    missing_assets = [
+        item
+        for item in report.warnings
+        if item.rule_id == "LNK-001" and "Attested Computation" in item.message
+    ]
+    assert len(missing_assets) == 3
+
+
+def test_v02_attested_computation_uses_section_boundaries_and_fence_ast(
+    tmp_path: Path,
+):
+    concept = tmp_path / "metric.md"
+    prefix = "---\ntype: Attested Computation\nruntime: sql\n---\n\n"
+
+    concept.write_text(
+        prefix + "# Computation\n\n~~~sql\nSELECT 1\n~~~\n",
+        encoding="utf-8",
+    )
+    report = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "VAL-A02" for item in report.warnings)
+
+    concept.write_text(
+        prefix + "# Computation\n\nNo query.\n\n# Example\n\n```sql\nSELECT 1\n```\n",
+        encoding="utf-8",
+    )
+    report = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-A02" for item in report.warnings)
+
+    concept.write_text(
+        prefix + "# Computation\n\n```sql\nSELECT 1\n```\n\n~~~sql\nSELECT 2\n~~~\n",
+        encoding="utf-8",
+    )
+    report = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-A02" for item in report.warnings)
+
+
+def test_v02_reserved_file_links_are_advisory(tmp_path: Path):
+    bundle = tmp_path / "okf"
+    bundle.mkdir()
+    (bundle / "target.md").write_text(
+        "---\ntype: Concept\n---\n\n# Target\n",
+        encoding="utf-8",
+    )
+    index = bundle / "index.md"
+    log = bundle / "log.md"
+    index.write_text("# Catalog\n\n* [Target](/target.md#target)\n", encoding="utf-8")
+    log.write_text(
+        "# Log\n\n## 2026-08-30\n\n* Updated [target](/target.md#target).\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        bundle,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id in {"LNK-002", "LNK-003"} for item in report.warnings)
+
+    index.write_text(
+        "# Catalog\n\n* [Target](/target.md#missing-anchor)\n",
+        encoding="utf-8",
+    )
+    log.write_text(
+        "# Log\n\n## 2026-08-30\n\n* Updated [missing](/missing.md).\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        bundle,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert {item.rule_id for item in report.warnings} >= {"LNK-002", "LNK-003"}
+
+
+def test_v02_profile_requires_structured_index_body(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text("---\ntype: Metric\n---\n", encoding="utf-8")
+
+    index = okf_dir / "index.md"
+    index.write_text("", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text("# Catalog\n\nNo concept list.\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text("* [Metric](concept.md)\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text(
+        "# Catalog\n\n* [External](https://example.com/concept.md)\n"
+        "* [Not a concept](asset.json)\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-I01" for item in report.errors)
+
+    index.write_text("# Catalog\n\n* [Metric](concept.md)\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "VAL-I01" for item in report.errors)
+
+
+def test_validate_reserved_file_outside_repo_root_returns_report(tmp_path: Path):
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    outside = tmp_path / "outside" / "index.md"
+    outside.parent.mkdir()
+    outside.write_text("# Catalog\n\n* [Metric](metric.md)\n", encoding="utf-8")
+
+    report = validate_file(
+        outside,
+        repo_root=repo_root,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert report.file_count == 1
+    assert report.errors == []
+
+
+def test_v02_profile_scans_non_reserved_generated_markdown(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "GRAPH_REPORT.md").write_text("# Generated graph\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not report.valid
+    assert any(item.rule_id == "VAL-S01" for item in report.errors)
+
+
+def test_v02_attested_computation_contract(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    valid = okf_dir / "revenue.md"
+    valid.write_text(
+        textwrap.dedent("""
+        ---
+        type: Attested Computation
+        runtime: bigquery
+        parameters:
+          - {name: year, type: integer, required: true}
+        executor:
+          resource: references/run.md
+          receipt: [job_id, executed_sql, result]
+        attester:
+          resource: references/attest.py
+        ---
+        # Computation
+
+        ```sql
+        SELECT @year
+        ```
+        """).strip(),
+        encoding="utf-8",
+    )
+    report = validate_file(
+        valid,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+
+    invalid = okf_dir / "missing-runtime.md"
+    invalid.write_text(
+        "---\ntype: Attested Computation\ncomputation: query.sql\n---\n",
+        encoding="utf-8",
+    )
+    report = validate_file(
+        invalid,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+    assert any(item.rule_id == "VAL-A01" for item in report.warnings)
 
 
 def test_validator_schema_rule_s01_yaml_syntax(

@@ -77,11 +77,6 @@ from ge_okf.validator import OKFValidator, validate_directory, validate_file
             "VAL-S04",
         ),
         (
-            "forbidden_extra_field",
-            "---\ntype: concept\ntitle: T\ndescription: d\nunknown_key: b\n---\n# T",
-            "VAL-S01",
-        ),
-        (
             "invalid_status_enum",
             "---\ntype: concept\ntitle: T\ndescription: d\nstatus: inv\n---\n# T",
             "VAL-S07",
