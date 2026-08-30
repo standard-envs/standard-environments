@@ -173,6 +173,36 @@ def test_freshness_broken_reference_frs005(temp_okf_workspace: Path, tmp_path: P
     assert any(it.reason == "BROKEN_REFERENCE" for it in report.items)
 
 
+def test_freshness_ignores_source_scope_descriptors(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    (temp_okf_workspace / "shared.txt").write_text("source\n", encoding="utf-8")
+    concept = temp_okf_workspace / "architectures" / "scoped-source.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: Architecture
+        title: Scoped Source
+        status: draft
+        sources:
+          - resource: all queries in BigQuery project X
+          - resource: /shared.txt
+          - resource: https://example.com/source
+        ---
+        # Scoped Source
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+    )
+
+    assert not any(item.reason == "BROKEN_REFERENCE" for item in report.items)
+
+
 def test_freshness_can_disable_source_drift(temp_okf_workspace: Path, tmp_path: Path):
     source = tmp_path / "source.py"
     source.write_text("# current\n", encoding="utf-8")

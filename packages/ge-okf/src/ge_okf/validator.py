@@ -253,6 +253,26 @@ class OKFValidator:
                     return True
         return False
 
+    @staticmethod
+    def _log_sections(body: str) -> list[tuple[str, int, bool]]:
+        """Return level-two log headings and whether each contains a list item."""
+        sections: list[list[str | int | bool]] = []
+        active_section: list[str | int | bool] | None = None
+        tokens = MarkdownIt().parse(body)
+        for index, token in enumerate(tokens):
+            if token.type == "heading_open" and token.tag == "h2":
+                heading_text = ""
+                if index + 1 < len(tokens) and tokens[index + 1].type == "inline":
+                    heading_text = tokens[index + 1].content.strip()
+                line = token.map[0] + 1 if token.map else 1
+                active_section = [heading_text, line, False]
+                sections.append(active_section)
+            elif token.type == "list_item_open" and active_section is not None:
+                active_section[2] = True
+        return [
+            (str(text), int(line), bool(has_list)) for text, line, has_list in sections
+        ]
+
     def _ensure_repo_root(self, target_path: Path) -> Path:
         if self.repo_root is None:
             self.repo_root = find_repo_root(target_path)
@@ -506,7 +526,8 @@ class OKFValidator:
             error("VAL-S01", f"Cannot read reserved file: {exc}")
             return items
 
-        has_frontmatter = content.startswith(("---\n", "---\r\n"))
+        normalized_content = content.removeprefix("\ufeff")
+        has_frontmatter = normalized_content.startswith(("---\n", "---\r\n"))
         if path_obj.name.lower() == "index.md":
             try:
                 parsed_index = parse_okf_index_file(path_obj, bundle_root=root)
@@ -523,7 +544,7 @@ class OKFValidator:
                 )
             if has_frontmatter:
                 try:
-                    raw_fm, _, _ = extract_frontmatter_raw(content)
+                    raw_fm, _, _ = extract_frontmatter_raw(normalized_content)
                     fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
                 except (ParserError, yaml.YAMLError, ValueError) as exc:
                     error("VAL-I01", f"Invalid index frontmatter: {exc}")
@@ -547,27 +568,37 @@ class OKFValidator:
         except (ParserError, OSError) as exc:
             error("VAL-L01", str(exc))
             return items
-        date_headings = [
-            heading for heading in parsed_log.headings if heading.level == 2
-        ]
-        for heading in date_headings:
-            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", heading.text):
+        log_sections = self._log_sections(parsed_log.body)
+        if not log_sections:
+            error("VAL-L01", "log.md must contain at least one YYYY-MM-DD section")
+        for heading_text, heading_line, has_list_entry in log_sections:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", heading_text):
                 error(
                     "VAL-L01",
                     "Log entry headings must use YYYY-MM-DD",
-                    heading.line,
+                    heading_line,
                 )
                 continue
             try:
-                date.fromisoformat(heading.text)
+                date.fromisoformat(heading_text)
             except ValueError:
-                error("VAL-L01", "Log entry heading is not a valid date", heading.line)
+                error("VAL-L01", "Log entry heading is not a valid date", heading_line)
+            if not has_list_entry:
+                error(
+                    "VAL-L01",
+                    "Each log date section must contain at least one Markdown "
+                    "list entry",
+                    heading_line,
+                )
         if parsed_log.entry_dates != sorted(parsed_log.entry_dates, reverse=True):
             error("VAL-L01", "Log entry headings must be newest first")
         return items
 
     def _resolve_target_path(
-        self, source_doc: OKFDocument, target_ref: str
+        self,
+        source_doc: OKFDocument,
+        target_ref: str,
+        bundle_root: Path | None = None,
     ) -> Path | None:
         """Resolve a referenced path relative to repo root or doc directory."""
         clean_ref = target_ref.split("#")[0].strip()
@@ -576,10 +607,16 @@ class OKFValidator:
 
         root = self._ensure_repo_root(source_doc.path)
 
-        # Disallow absolute paths outside root
+        # A leading slash is bundle-absolute in canonical OKF, while the GE graph
+        # profile retains its established repository-root interpretation.
         if clean_ref.startswith("/"):
-            p = Path(os.path.normpath(root / clean_ref.lstrip("/")))
-            if p.exists() and p.is_relative_to(root):
+            absolute_root = (
+                bundle_root
+                if self.profile == ValidationProfile.OKF_V02 and bundle_root
+                else root
+            )
+            p = Path(os.path.normpath(absolute_root / clean_ref.lstrip("/")))
+            if p.exists() and p.is_relative_to(absolute_root):
                 return p
             return None
 
@@ -599,6 +636,7 @@ class OKFValidator:
         self,
         documents: dict[str, OKFDocument],
         legacy_dirs: list[str | Path] | None = None,
+        bundle_root: Path | None = None,
     ) -> list[ValidationErrorItem]:
         """Validate LNK-001 through LNK-006 rules across all loaded documents."""
         errors: list[ValidationErrorItem] = []
@@ -640,7 +678,11 @@ class OKFValidator:
                 for target in targets:
                     if target.startswith(("http://", "https://", "mailto:")):
                         continue
-                    resolved = self._resolve_target_path(doc, target)
+                    resolved = self._resolve_target_path(
+                        doc,
+                        target,
+                        bundle_root=bundle_root,
+                    )
                     if not resolved:
                         errors.append(
                             ValidationErrorItem(
@@ -665,7 +707,11 @@ class OKFValidator:
                     continue
 
                 if link.target_path:
-                    resolved = self._resolve_target_path(doc, link.target_path)
+                    resolved = self._resolve_target_path(
+                        doc,
+                        link.target_path,
+                        bundle_root=bundle_root,
+                    )
                     if not resolved:
                         errors.append(
                             ValidationErrorItem(
@@ -973,6 +1019,7 @@ class OKFValidator:
         link_items = self.validate_link_integrity(
             documents,
             legacy_dirs=legacy_dirs,
+            bundle_root=target_obj if target_obj.is_dir() else target_obj.parent,
         )
         if self.profile == ValidationProfile.OKF_V02:
             for item in link_items:

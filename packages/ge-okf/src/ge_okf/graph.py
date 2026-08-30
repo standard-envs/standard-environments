@@ -60,6 +60,7 @@ class KnowledgeGraphBuilder:
             if target_dir
             else Path(self.okf_root_param).resolve()
         )
+        self.okf_root_param = t_path
         ws_root = self._ensure_workspace_root(t_path)
         parser = OKFParser(workspace_root=ws_root)
         documents = parser.parse_directory(
@@ -186,6 +187,17 @@ class KnowledgeGraphBuilder:
                 if hasattr(fm.generated, "model_dump")
                 else fm.generated
             )
+        source_descriptors = []
+        for source in fm.sources:
+            source_ref = source.resource if hasattr(source, "resource") else str(source)
+            if not self._is_followable_source(source_ref, doc):
+                source_descriptors.append(
+                    source.model_dump(mode="json", exclude_none=True)
+                    if hasattr(source, "model_dump")
+                    else source_ref
+                )
+        if source_descriptors:
+            metadata["source_descriptors"] = source_descriptors
 
         return GraphNode(
             id=rel_path,
@@ -280,6 +292,28 @@ class KnowledgeGraphBuilder:
                 return p.as_posix()
         return p.as_posix()
 
+    def _is_followable_source(self, source_ref: str, source_doc: OKFDocument) -> bool:
+        """Return whether a source resource names a path or URL."""
+        candidate = source_ref.strip()
+        if not candidate:
+            return False
+        if candidate.startswith(("http://", "https://", "mailto:")):
+            return True
+
+        clean_target = candidate.split("#", 1)[0]
+        ws = self.workspace_root or Path.cwd().resolve()
+        if (ws / clean_target).exists() or (
+            source_doc.path.parent / clean_target
+        ).exists():
+            return True
+        if clean_target.startswith(("/", "./", "../")):
+            return True
+        if "/" in clean_target or "\\" in clean_target:
+            return True
+        return not any(char.isspace() for char in clean_target) and bool(
+            Path(clean_target).suffix
+        )
+
     def _resolve_target_path(self, target_ref: str, source_doc: OKFDocument) -> str:
         if target_ref.startswith(("http://", "https://", "mailto:")):
             return target_ref
@@ -289,6 +323,11 @@ class KnowledgeGraphBuilder:
             return source_doc.relative_path
 
         ws = self.workspace_root or Path.cwd().resolve()
+        if clean_target.startswith("/"):
+            bundle_root = Path(self.okf_root_param)
+            if not bundle_root.is_absolute():
+                bundle_root = ws / bundle_root
+            return self._to_rel_path(bundle_root / clean_target.lstrip("/"))
         if (ws / clean_target).exists():
             return clean_target
 
@@ -422,6 +461,8 @@ class KnowledgeGraphBuilder:
         # 5. sources
         for src in fm.sources:
             source_ref = src.resource if hasattr(src, "resource") else str(src)
+            if not self._is_followable_source(source_ref, doc):
+                continue
             target_id = self._resolve_target_path(source_ref, doc)
             self._add_edge(
                 GraphEdge(

@@ -239,7 +239,7 @@ def parse_okf_index_file(
     """Parse a reserved index.md, including optional root version metadata."""
     path_obj = Path(file_path).resolve()
     root = Path(bundle_root).resolve()
-    content = path_obj.read_text(encoding="utf-8")
+    content = path_obj.read_text(encoding="utf-8").removeprefix("\ufeff")
     body = content
     okf_version: str | None = None
 

@@ -202,6 +202,19 @@ def test_parse_root_index_with_version(tmp_path: Path):
     assert parsed.headings[0].text == "Catalog"
 
 
+def test_parse_root_index_with_bom_and_version(tmp_path: Path):
+    index = tmp_path / "index.md"
+    index.write_text(
+        '\ufeff---\nokf_version: "0.2"\n---\n\n# Catalog\n\n* [Metric](metric.md)\n',
+        encoding="utf-8",
+    )
+
+    parsed = parse_okf_index_file(index, bundle_root=tmp_path)
+
+    assert parsed.okf_version == "0.2"
+    assert parsed.headings[0].text == "Catalog"
+
+
 def test_parse_log_date_headings(tmp_path: Path):
     log = tmp_path / "log.md"
     log.write_text(

@@ -40,6 +40,66 @@ def test_graph_reports_disconnected_components(
     assert kg.graph.connected_components_count == 2
 
 
+def test_graph_preserves_source_scopes_without_filesystem_edges(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    source_file = temp_okf_workspace / "references" / "query.sql"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("SELECT 1;\n", encoding="utf-8")
+    concept = temp_okf_workspace / "architectures" / "scoped-source.md"
+    concept.write_text(
+        "---\n"
+        "type: Architecture\n"
+        "title: Scoped Source\n"
+        "sources:\n"
+        "  - id: query-population\n"
+        "    resource: all queries in BigQuery project X\n"
+        "  - resource: ../references/query.sql\n"
+        "  - resource: https://example.com/source\n"
+        "---\n\n"
+        "# Scoped Source\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(temp_okf_workspace, workspace_root=tmp_path)
+    concept_node = next(node for node in graph.nodes if node.id.endswith(concept.name))
+    source_targets = {
+        edge.target
+        for edge in graph.edges
+        if edge.source == concept_node.id and edge.relation == "sources_from"
+    }
+
+    assert "all queries in BigQuery project X" not in source_targets
+    assert "okf/references/query.sql" in source_targets
+    assert "https://example.com/source" in source_targets
+    assert concept_node.metadata["source_descriptors"] == [
+        {"id": "query-population", "resource": "all queries in BigQuery project X"}
+    ]
+
+
+def test_graph_resolves_bundle_absolute_source_in_nested_bundle(tmp_path: Path):
+    bundle = tmp_path / "fixtures" / "nested-bundle"
+    concept = bundle / "architecture" / "concept.md"
+    concept.parent.mkdir(parents=True)
+    (bundle / "shared.txt").write_text("source\n", encoding="utf-8")
+    concept.write_text(
+        "---\n"
+        "type: Architecture\n"
+        "sources:\n"
+        "  - resource: /shared.txt\n"
+        "---\n\n"
+        "# Concept\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(bundle, workspace_root=tmp_path)
+    source_edges = [edge for edge in graph.edges if edge.relation == "sources_from"]
+
+    assert [edge.target for edge in source_edges] == [
+        "fixtures/nested-bundle/shared.txt"
+    ]
+
+
 def test_graph_algorithms(sample_populated_kb: Path, tmp_path: Path):
     builder = KnowledgeGraphBuilder(
         workspace_root=tmp_path, okf_root=sample_populated_kb

@@ -152,6 +152,83 @@ def test_reserved_index_and_log_validation(tmp_path: Path):
     assert {item.rule_id for item in report.errors} >= {"VAL-I01", "VAL-L01"}
 
 
+def test_v02_profile_requires_dated_log_sections_with_list_entries(tmp_path: Path):
+    log = tmp_path / "log.md"
+    log.write_text("# Log\n\n* Undated change.\n", encoding="utf-8")
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-L01" for item in report.errors)
+
+    log.write_text("# Log\n\n## 2026-08-30\n\nNo list entry.\n", encoding="utf-8")
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert any(item.rule_id == "VAL-L01" for item in report.errors)
+
+    log.write_text("# Log\n\n## 2026-08-30\n\n* Added a concept.\n", encoding="utf-8")
+    report = validate_file(
+        log,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "VAL-L01" for item in report.errors)
+
+
+def test_v02_profile_detects_bom_prefixed_reserved_frontmatter(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    nested = okf_dir / "nested"
+    nested.mkdir(parents=True)
+    (nested / "index.md").write_text(
+        '\ufeff---\nokf_version: "0.2"\n---\n\n# Nested\n\n* [Metric](metric.md)\n',
+        encoding="utf-8",
+    )
+    (nested / "log.md").write_text(
+        "\ufeff---\ncustom: forbidden\n---\n\n# Log\n\n## 2026-08-30\n\n* Changed.\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert {item.rule_id for item in report.errors} >= {"VAL-I01", "VAL-L01"}
+
+
+def test_v02_leading_slash_sources_are_bundle_absolute(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    nested = okf_dir / "nested"
+    nested.mkdir(parents=True)
+    (okf_dir / "shared.txt").write_text("source", encoding="utf-8")
+    concept = nested / "concept.md"
+    concept.write_text(
+        "---\ntype: concept\ntitle: Bundle source\n"
+        "description: Tests bundle-absolute source resolution.\n"
+        "sources:\n  - resource: /shared.txt\n---\n",
+        encoding="utf-8",
+    )
+
+    canonical = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not any(item.rule_id == "LNK-001" for item in canonical.warnings)
+
+    graph = validate_file(
+        concept,
+        repo_root=tmp_path,
+        profile=ValidationProfile.GE_GRAPH,
+    )
+    assert any(item.rule_id == "LNK-001" for item in graph.errors)
+
+
 def test_v02_profile_requires_structured_index_body(tmp_path: Path):
     okf_dir = tmp_path / "okf"
     okf_dir.mkdir()
