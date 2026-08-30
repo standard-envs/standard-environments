@@ -82,6 +82,19 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_catalog_app_slug_has_one_uniqueness_rule(migrated_database: str) -> None:
+    """Catalog ownership is global by slug, not separately versioned."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    try:
+        constraints = sa.inspect(engine).get_unique_constraints("catalog_apps")
+    finally:
+        engine.dispose()
+
+    unique_columns = {tuple(item["column_names"]) for item in constraints}
+    assert unique_columns == {("slug",)}
+
+
 def test_pipeline_git_evidence_nullability_round_trips(
     migrated_database: str,
 ) -> None:
