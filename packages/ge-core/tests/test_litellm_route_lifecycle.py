@@ -106,9 +106,6 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
     assert route.secret_ref.startswith("file:")
     assert "sk-run-secret" not in repr(route)
     assert runtime.as_env() == {
-        "ANTHROPIC_API_KEY": "sk-run-secret",
-        "ANTHROPIC_BASE_URL": "https://gateway.test",
-        "LITELLM_KEY": "sk-run-secret",
         "OPENAI_API_KEY": "sk-run-secret",
         "OPENAI_BASE_URL": "https://gateway.test/v1",
     }

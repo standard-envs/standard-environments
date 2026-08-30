@@ -403,15 +403,12 @@ async def test_job_scoped_mint_pins_identity_model_user_and_budget() -> None:
     )
 
 
-def test_runtime_env_routes_openai_and_anthropic_protocols_through_proxy() -> None:
+def test_runtime_env_exposes_only_the_admitted_openai_protocol() -> None:
     client = LiteLlmProxyClient(
         base_url="https://gateway.example/proxy/", master_key="sk-master"
     )
 
     assert client.runtime_env("sk-run-secret") == {
-        "ANTHROPIC_API_KEY": "sk-run-secret",
-        "ANTHROPIC_BASE_URL": "https://gateway.example/proxy",
-        "LITELLM_KEY": "sk-run-secret",
         "OPENAI_API_KEY": "sk-run-secret",
         "OPENAI_BASE_URL": "https://gateway.example/proxy/v1",
     }

@@ -29,8 +29,13 @@ from ge_core.harbor.provider_support import (
     rederive_harness_provider_support,
 )
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
+from ge_core.ports.gateway_route import (
+    GatewayProtocol,
+    GatewayRoutePlan,
+    gateway_protocol_definition,
+)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
 
@@ -60,6 +65,8 @@ class HarnessRegistryRow:
     model_name_separator: str | None
     credential_channel: KeyResolution
     source_sha256: str | None
+    gateway_protocol: GatewayProtocol
+    gateway_smoke_proven: bool
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
@@ -84,6 +91,10 @@ class HarnessRegistryRow:
                 if isinstance(value.get("source_sha256"), str)
                 else None
             ),
+            gateway_protocol=GatewayProtocol(
+                str(value.get("gateway_protocol", GatewayProtocol.UNPROVEN))
+            ),
+            gateway_smoke_proven=value.get("gateway_smoke_proven") is True,
         )
 
 
@@ -145,7 +156,61 @@ class HarnessRegistryView:
             model_name_separator=None,
             credential_channel=KeyResolution.UNDETERMINED,
             source_sha256=None,
+            gateway_protocol=GatewayProtocol.UNPROVEN,
+            gateway_smoke_proven=False,
         )
+
+    def platform_litellm_plan(
+        self, harnesses: tuple[str, ...], gateway_model: str
+    ) -> GatewayRoutePlan:
+        if self.freshness != "fresh":
+            raise ValueError("retained harness routing evidence is not fresh")
+        plans: set[GatewayRoutePlan] = set()
+        rows = self.by_name()
+        required = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+        for harness in harnesses:
+            row = rows.get(harness)
+            if row is None:
+                raise ValueError(f"{harness} has no retained Harbor routing evidence")
+            if (
+                row.classification is not HarnessRoutingClass.SHARED_ROUTING
+                or row.routing_mechanism
+                is not HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION
+            ):
+                raise ValueError(
+                    f"{harness} uses {row.classification.value}/"
+                    f"{row.routing_mechanism.value}; the platform LiteLLM gateway "
+                    "requires shared-routing/resolved_model_connection"
+                )
+            if required.harbor_provider not in row.accepted_providers:
+                raise ValueError(
+                    f"{harness} does not accept provider "
+                    f"{required.harbor_provider} required by the platform "
+                    "LiteLLM gateway"
+                )
+            if row.gateway_protocol is GatewayProtocol.UNPROVEN:
+                raise ValueError(
+                    f"{harness} has no source-proven OpenAI-compatible model handoff"
+                )
+            definition = gateway_protocol_definition(row.gateway_protocol)
+            if row.credential_channel is not KeyResolution.MODEL_CONNECTION:
+                raise ValueError(
+                    f"{harness} cannot receive the platform LiteLLM gateway credential"
+                )
+            if not row.gateway_smoke_proven:
+                raise ValueError(
+                    f"{harness} source route is awaiting a retained LiteLLM smoke run"
+                )
+            plans.add(
+                GatewayRoutePlan(
+                    gateway_model=gateway_model,
+                    harbor_model=definition.harbor_model(gateway_model),
+                    protocol=row.gateway_protocol,
+                )
+            )
+        if len(plans) != 1:
+            raise ValueError("one platform gateway job must use one route plan")
+        return next(iter(plans))
 
 
 def _routing_profile(
@@ -215,6 +280,12 @@ def discover_harness_registry(
                         support.key_resolution.value if support else "undetermined"
                     ),
                     "source_sha256": support.source_sha256 if support else None,
+                    "gateway_protocol": (
+                        support.gateway_protocol.value
+                        if support
+                        else GatewayProtocol.UNPROVEN.value
+                    ),
+                    "gateway_smoke_proven": False,
                 }
             )
     source = _current_source()

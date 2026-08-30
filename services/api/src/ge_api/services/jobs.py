@@ -85,6 +85,7 @@ from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -96,6 +97,7 @@ from ge_core.models.credential import (
 from ge_core.models.model_shapes import is_openrouter_judge_route
 from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
+    GatewayRoutePlan,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
@@ -142,11 +144,11 @@ class ActiveJobInvariantError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class PlatformGatewayIntent:
     lifecycle: GatewayRouteLifecycle
-    model: str
+    plan: GatewayRoutePlan
 
     @property
     def identity(self) -> tuple[str, str]:
-        return (self.lifecycle.gateway_id, self.model)
+        return (self.lifecycle.gateway_id, self.plan.gateway_model)
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
         if not math.isfinite(max_budget_usd):
@@ -158,7 +160,8 @@ class PlatformGatewayIntent:
         return JobGatewayRoute(
             gateway_id=self.lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
-            model=self.model,
+            model=self.plan.gateway_model,
+            protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
         )
@@ -167,7 +170,9 @@ class PlatformGatewayIntent:
 def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
+    registry: HarnessRegistryView | None,
     targets: Sequence[ModelTarget],
+    agents: Sequence[str],
     models: Sequence[str] | None,
     submitted_by: str | None,
     credential_id: UUID | None,
@@ -176,6 +181,8 @@ def _platform_gateway_intent(
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
         return None
+    if registry is None:
+        raise JobSubmissionRefused("retained harness routing evidence is unavailable")
     if submitted_by is None:
         raise JobSubmissionRefused("platform gateway routing requires a submitter")
     if credential_id is not None or litellm_key is not None:
@@ -199,7 +206,18 @@ def _platform_gateway_intent(
         raise JobSubmissionRefused(
             "platform gateway model must be an openrouter/<provider>/<model> route"
         )
-    return PlatformGatewayIntent(lifecycle=lifecycle, model=model)
+    harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
+        dict.fromkeys(agents)
+    )
+    if any(harness in ZERO_COST_NATIVE_AGENTS for harness in harnesses):
+        raise JobSubmissionRefused(
+            "zero-cost harnesses do not use the platform model gateway"
+        )
+    try:
+        plan = registry.platform_litellm_plan(harnesses, model)
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    return PlatformGatewayIntent(lifecycle=lifecycle, plan=plan)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1166,6 +1184,7 @@ async def submit_task_job(
     max_attempts: int = 3,
     litellm_key: str | None = None,
     platform_gateway: GatewayRouteLifecycle | None = None,
+    harness_registry: HarnessRegistryView | None = None,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     env: dict[str, str] | None = None,
@@ -1193,13 +1212,15 @@ async def submit_task_job(
         normalized_targets = selection.targets
     gateway_intent = _platform_gateway_intent(
         platform_gateway,
+        registry=harness_registry,
         targets=normalized_targets,
+        agents=agents,
         models=models,
         submitted_by=submitted_by,
         credential_id=credential_id,
         litellm_key=litellm_key,
     )
-    gateway_model = gateway_intent.model if gateway_intent is not None else None
+    gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))
         if normalized_targets
@@ -1354,9 +1375,9 @@ async def submit_task_job(
     config = task_job_config(
         bundle_root,
         task,
-        agents=agents,
-        models=[gateway_model] if gateway_model is not None else models,
-        targets=normalized_targets,
+        agents=effective_agents if gateway_model is not None else agents,
+        models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
+        targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
     )
     if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:

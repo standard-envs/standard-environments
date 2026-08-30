@@ -40,6 +40,7 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
+from ge_api.deps import get_harness_registry
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.gate import GATE_KIND
@@ -58,6 +59,8 @@ from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
+from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -65,7 +68,11 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
+from ge_core.ports.gateway_route import (
+    GatewayProtocol,
+    GatewayRoute,
+    GatewayRouteRequest,
+)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
 
@@ -213,6 +220,29 @@ def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
     )
 
 
+def _with_gateway_registry(api_app, *, smoke_proven: bool) -> None:
+    rows = tuple(
+        HarnessRegistryRow(
+            name=support.harness,
+            classification=support.routing_class,
+            routing_mechanism=support.routing_mechanism,
+            accepted_providers=tuple(sorted(support.accepted_providers)),
+            model_name_separator=support.model_name_separator,
+            credential_channel=support.key_resolution,
+            source_sha256=support.source_sha256,
+            gateway_protocol=support.gateway_protocol,
+            gateway_smoke_proven=(smoke_proven and support.harness == "goose"),
+        )
+        for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
+    )
+    view = HarnessRegistryView(rows=rows, freshness="fresh")
+
+    async def registry() -> HarnessRegistryView:
+        return view
+
+    api_app.dependency_overrides[get_harness_registry] = registry
+
+
 async def test_launch_enqueues_and_returns_job_id(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -253,13 +283,14 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     client, api_app, session, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
     lifecycle = _RecordingGatewayRouteLifecycle()
     api_app.state.services = replace(
         api_app.state.services, gateway_route_lifecycle=lifecycle
     )
     payload = {
         "task_id": str(task.task_id),
-        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
         "gateway": "litellm",
     }
 
@@ -277,6 +308,7 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     assert route.gateway_id == lifecycle.gateway_id
     assert route.key_alias == f"ge-job-{route.job_id}"
     assert route.model == "openrouter/openai/gpt-4.1"
+    assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
     assert route.secret_ref == lifecycle.secret_ref(route.job_id)
     assert route.token_id is None
     assert (
@@ -293,11 +325,12 @@ async def test_explicit_litellm_gateway_normalizes_exact_targets(
     client, api_app, session, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=100.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
     api_app.state.services = replace(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
     )
-    target = {"harness": "aider", "provider_model_id": "openai/gpt-4.1"}
+    target = {"harness": "goose", "provider_model_id": "openai/gpt-4.1"}
 
     response = await client.post(
         "/jobs",
@@ -314,7 +347,7 @@ async def test_explicit_litellm_gateway_normalizes_exact_targets(
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
     assert job.harbor_job_config["agents"] == [
-        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+        {"name": "goose", "model_name": "openai/openrouter/openai/gpt-4.1"}
     ]
     assert job.harbor_job_config["n_attempts"] == 8
 
@@ -323,6 +356,88 @@ async def test_explicit_litellm_gateway_enforces_selection_attempt_limit(
     client, api_app, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=100.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "n_attempts": 9,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "selection attempts must be between 1 and 8"
+
+
+async def test_explicit_litellm_gateway_refuses_external_cli_harness(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "codex uses subscription-cli/external_cli; the platform LiteLLM gateway "
+        "requires shared-routing/resolved_model_connection"
+    )
+
+
+async def test_explicit_litellm_gateway_refuses_incompatible_wire_provider(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "gemini-cli", "provider_model_id": "google/gemini-3"}
+            ],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "gemini-cli does not accept provider openai required by the platform "
+        "LiteLLM gateway"
+    )
+
+
+async def test_explicit_litellm_gateway_refuses_unproven_model_handoff(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
     api_app.state.services = replace(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
@@ -334,13 +449,40 @@ async def test_explicit_litellm_gateway_enforces_selection_attempt_limit(
             "task_id": str(task.task_id),
             "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
             "gateway": "litellm",
-            "n_attempts": 9,
         },
         headers=as_user("dev-contributor"),
     )
 
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == "selection attempts must be between 1 and 8"
+    assert response.json()["detail"] == (
+        "aider has no source-proven OpenAI-compatible model handoff"
+    )
+
+
+async def test_explicit_litellm_gateway_refuses_unretained_smoke(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=False)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "goose source route is awaiting a retained LiteLLM smoke run"
+    )
 
 
 async def test_explicit_litellm_gateway_refuses_when_not_configured(
@@ -352,7 +494,7 @@ async def test_explicit_litellm_gateway_refuses_when_not_configured(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
             "gateway": "litellm",
         },
         headers=as_user("dev-contributor"),
@@ -366,6 +508,7 @@ async def test_explicit_litellm_gateway_refuses_a_zero_budget_target(
     client, api_app, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
     api_app.state.services = replace(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
@@ -391,6 +534,7 @@ async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
     client, api_app, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
     api_app.state.services = replace(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
@@ -400,7 +544,7 @@ async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "agents": ["aider"],
+            "agents": ["goose"],
             "models": ["gpt-4.1"],
             "gateway": "litellm",
         },
@@ -417,6 +561,7 @@ async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
     client, api_app, session, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
     api_app.state.services = replace(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
@@ -426,7 +571,7 @@ async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "agents": ["aider"],
+            "agents": ["goose"],
             "models": ["openai/gpt-4.1"],
             "gateway": "litellm",
         },
@@ -437,11 +582,12 @@ async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
     route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
     assert route is not None
     assert route.model == "openrouter/openai/gpt-4.1"
+    assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
     assert response.json()["estimated_usd"] == route.max_budget_usd
     job = await session.get(JobSubmission, route.job_id)
     assert job is not None
     assert job.harbor_job_config["agents"] == [
-        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+        {"name": "goose", "model_name": "openai/openrouter/openai/gpt-4.1"}
     ]
 
 
@@ -449,6 +595,7 @@ async def test_explicit_litellm_gateway_refuses_an_infinite_legacy_estimate(
     client, api_app, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=float("inf"))
+    _with_gateway_registry(api_app, smoke_proven=True)
     api_app.state.services = replace(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
@@ -459,7 +606,7 @@ async def test_explicit_litellm_gateway_refuses_an_infinite_legacy_estimate(
         content=(
             '{"task_id":"'
             + str(task.task_id)
-            + '","agents":["aider"],"models":["openai/gpt-4.1"],'
+            + '","agents":["goose"],"models":["openai/gpt-4.1"],'
             '"gateway":"litellm","estimated_usd":Infinity}'
         ),
         headers={
