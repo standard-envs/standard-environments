@@ -353,7 +353,6 @@ export function useTaskList(
   limit: number,
   filters?: api.TaskListFilters,
 ) {
-  const queryClient = useQueryClient();
   const contributorId = filters?.contributorId;
   const provenance = filters?.provenance;
   const queryKey = useMemo(
@@ -364,26 +363,16 @@ export function useTaskList(
       }),
     [contributorId, devUserId, limit, offset, provenance],
   );
-  const query = useQuery({
+  return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       api.fetchTaskList(devUserId, offset, limit, signal, {
         contributorId,
         provenance,
       }),
-    gcTime: 0,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
   });
-
-  useEffect(() => {
-    if (!query.isSuccess) return;
-    queryClient.removeQueries({
-      predicate: (candidate) =>
-        candidate.queryKey[0] === "tasks" &&
-        candidate.queryKey.some((part, index) => part !== queryKey[index]),
-    });
-  }, [query.isSuccess, queryKey, queryClient]);
-
-  return query;
 }
 
 /* ── corpus browsing ──────────────────────────────────────────────────── */

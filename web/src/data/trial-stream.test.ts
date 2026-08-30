@@ -572,9 +572,47 @@ describe("trial traces", () => {
     ).toBe("embedded");
   });
 
-  /* 140.C3: a tail is not a document, but the page used to render nothing at
-     all for it — which is how a 40 MiB trajectory looked like a missing one. */
-  it("reports a truncated trajectory as a tail instead of as nothing", async () => {
+  it("loads a truncated trajectory envelope through the whole-file route", async () => {
+    const trajectory = {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "codex" },
+      steps: [{ step_id: 1, source: "agent", message: "the whole file" }],
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const payloads: Record<string, unknown> = {
+        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 9_000_000,
+          modified_at: "2026-08-27T02:20:00Z",
+          truncated: true,
+          text: '…,{"step_id":41,"source":"agent","message":"the tail"}]}',
+        },
+      };
+      if (path.endsWith("/download")) {
+        return new Response(JSON.stringify(trajectory), { status: 200 });
+      }
+      if (!(path in payloads)) return new Response("null", { status: 404 });
+      return new Response(JSON.stringify(payloads[path]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(source?.kind).toBe("trajectory");
+    expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
+      "the whole file",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/artifacts/agent/trajectory.json/download"),
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("keeps the retained tail when the whole-file route is unavailable", async () => {
     vi.stubGlobal(
       "fetch",
       routed({
@@ -586,16 +624,18 @@ describe("trial traces", () => {
           size_bytes: 9_000_000,
           modified_at: "2026-08-27T02:20:00Z",
           truncated: true,
-          text: '…,{"step_id":41,"source":"agent","message":"the tail"}]}',
+          text: "the retained tail",
         },
       }),
     );
 
     const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
 
-    expect(source?.kind).toBe("truncated");
-    expect(source?.kind === "truncated" && source.sizeBytes).toBe(9_000_000);
-    expect(source?.kind === "truncated" && source.text).toContain("the tail");
+    expect(source).toEqual({
+      kind: "truncated",
+      sizeBytes: 9_000_000,
+      text: "the retained tail",
+    });
   });
 
   it("names a download the way the API's Content-Disposition does", async () => {

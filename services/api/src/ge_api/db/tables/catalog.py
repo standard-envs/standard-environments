@@ -50,7 +50,6 @@ class CatalogApp(Base):
 
     __tablename__ = "catalog_apps"
     __table_args__ = (
-        sa.UniqueConstraint("slug", "version"),
         digest_check("seed_data_digest"),
         # stdio needs something to execute; a URL transport needs somewhere to
         # reach. An app that declares neither cannot be started, and finding

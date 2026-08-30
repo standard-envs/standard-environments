@@ -18,7 +18,11 @@ beforeEach(() => {
 describe("AppShell narrow-screen controls", () => {
   it("keeps palette, theme, and identity controls on a click path", async () => {
     const user = userEvent.setup();
-    render(<AppShell><p>workspace</p></AppShell>);
+    render(
+      <AppShell>
+        <p>workspace</p>
+      </AppShell>,
+    );
 
     const palette = screen.getByRole("button", { name: "Open command palette" });
     const theme = screen.getByRole("button", { name: "Toggle theme" });
@@ -36,5 +40,26 @@ describe("AppShell narrow-screen controls", () => {
         name: "Switch identity role; current role lab",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("opens a labelled modal palette and returns focus on escape", async () => {
+    const user = userEvent.setup();
+    render(<AppShell><p>workspace</p></AppShell>);
+    const trigger = screen.getByRole("button", { name: "Open command palette" });
+
+    await user.click(trigger);
+
+    expect(
+      screen.getByRole("dialog", { name: "Command palette" }),
+    ).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByRole("combobox", { name: "Search commands" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getAllByRole("option").at(-1)).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("combobox", { name: "Search commands" })).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });

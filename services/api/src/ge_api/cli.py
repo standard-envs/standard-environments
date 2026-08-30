@@ -132,7 +132,6 @@ from ge_api.services.harbor_dataset_publish import (
 )
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
-    DEFAULT_CATALOG_ROOT,
     ComposeError,
     compose_image,
     format_selection,
@@ -933,10 +932,10 @@ def build_parser() -> argparse.ArgumentParser:
     compose.add_argument(
         "--catalog",
         type=Path,
-        default=DEFAULT_CATALOG_ROOT,
+        default=None,
         help=(
             "Directory of selectable MCP components, one per subdirectory "
-            f"(default: {DEFAULT_CATALOG_ROOT})."
+            "(default: GE_API_MCP_CATALOG_ROOT)."
         ),
     )
     compose.add_argument(
@@ -1511,7 +1510,7 @@ async def _run_image_compose(args: argparse.Namespace) -> int:
     try:
         result = await compose_image(
             args.spec,
-            catalog_root=args.catalog,
+            catalog_root=args.catalog or get_api_settings().mcp_catalog_root,
             rebuild=args.rebuild,
             build_timeout=args.timeout,
             certify=not args.no_certify,

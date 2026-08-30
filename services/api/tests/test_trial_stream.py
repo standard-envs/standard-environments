@@ -20,7 +20,11 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.trial_stream import resolve_trial_stream
-from ge_api.services.visibility import revoke_share
+from ge_api.services.trial_stream_auth_cache import (
+    TrialStreamAuthorizationCache,
+    trial_stream_authorization_cache,
+)
+from ge_api.services.visibility import grant_share, revoke_share
 from ge_api.testing import as_user, write_bundle
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -40,6 +44,45 @@ CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
 OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+
+
+async def test_stream_authorization_cache_is_ttl_bounded_and_invalidatable() -> None:
+    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
+    checks = 0
+
+    async def check() -> bool:
+        nonlocal checks
+        checks += 1
+        return True
+
+    key = ("dev-reviewer", uuid4())
+    assert await cache.authorize(key, check)
+    assert await cache.authorize(key, check)
+    assert checks == 1
+
+    cache.invalidate()
+    assert await cache.authorize(key, check)
+    assert checks == 2
+
+
+async def test_stream_authorization_cache_discards_expired_entries(monkeypatch) -> None:
+    import ge_api.services.trial_stream_auth_cache as auth_cache_module
+
+    now = 100.0
+    monkeypatch.setattr(auth_cache_module.time, "monotonic", lambda: now)
+    cache = TrialStreamAuthorizationCache(ttl_seconds=1)
+    expired_key = ("dev-reviewer", uuid4())
+    current_key = ("dev-reviewer", uuid4())
+
+    async def allowed() -> bool:
+        return True
+
+    assert await cache.authorize(expired_key, allowed)
+    now += 2
+    assert await cache.authorize(current_key, allowed)
+
+    assert expired_key not in cache._entries
+    assert current_key in cache._entries
 
 
 @pytest.fixture
@@ -187,21 +230,41 @@ async def test_stream_auth_failures_are_private_and_do_not_poison_owner_read(
 
 
 async def test_draft_gate_stream_follows_current_editor_authorization(
-    api_app, client, session, users, bundle_storage, tmp_path
+    api_app, client, session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     from ge_api.deps import get_session
+
+    request_session_closes = 0
+    auth_sessions_opened = 0
+    auth_sessions_closed = 0
 
     class _NoCloseSession:
         def __getattr__(self, name):
             return getattr(session, name)
 
         async def close(self) -> None:
+            nonlocal request_session_closes
+            request_session_closes += 1
             return None
 
     async def stream_session():
         yield _NoCloseSession()
 
+    class _AuthSessionScope:
+        async def __aenter__(self):
+            nonlocal auth_sessions_opened
+            auth_sessions_opened += 1
+            return session
+
+        async def __aexit__(self, *exc) -> None:
+            nonlocal auth_sessions_closed
+            auth_sessions_closed += 1
+
+    def auth_sessionmaker():
+        return _AuthSessionScope()
+
     api_app.dependency_overrides[get_session] = stream_session
+    monkeypatch.setattr(api_app.state, "sessionmaker", auth_sessionmaker, raising=False)
     task = (
         await ingest_bundle(
             session,
@@ -289,12 +352,98 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
                 await active_stream
 
     assert revoked_open_stream.status_code == 200
+    assert request_session_closes == 1
+    assert auth_sessions_opened >= 1
+    assert auth_sessions_closed == auth_sessions_opened
     assert '"state":"running"' in revoked_open_stream.text
     assert "event: complete" not in revoked_open_stream.text
     revoked_gate = await client.get(gate_path, headers=as_user("dev-reviewer"))
     revoked_stream = await client.get(stream_path, headers=as_user("dev-reviewer"))
     assert revoked_gate.status_code == 404
     assert revoked_stream.status_code == 404
+
+
+async def test_share_cache_is_invalidated_again_after_commit_and_not_rollback(
+    session, users, stream_task
+) -> None:
+    stream_task.visibility = TaskVisibility.COLLABORATIVE
+    session.add(
+        TaskShare(
+            task_id=stream_task.task_id,
+            user_id="dev-reviewer",
+            can_edit=True,
+            granted_by="dev-contributor",
+        )
+    )
+    await session.commit()
+    key = ("dev-reviewer", stream_task.task_id)
+
+    async def allowed() -> bool:
+        return True
+
+    async def denied() -> bool:
+        return False
+
+    trial_stream_authorization_cache.invalidate()
+    try:
+        assert await revoke_share(session, stream_task, CONTRIBUTOR, "dev-reviewer")
+        assert await trial_stream_authorization_cache.authorize(key, allowed)
+        await session.commit()
+        assert not await trial_stream_authorization_cache.authorize(key, denied)
+
+        await grant_share(
+            session, stream_task, CONTRIBUTOR, "dev-reviewer", can_edit=True
+        )
+        await session.rollback()
+        assert await trial_stream_authorization_cache.authorize(key, allowed)
+        await session.commit()
+        assert await trial_stream_authorization_cache.authorize(key, denied)
+    finally:
+        trial_stream_authorization_cache.invalidate()
+
+
+async def test_nested_share_boundaries_leave_invalidation_for_outer_transaction(
+    session, users, stream_task
+) -> None:
+    stream_task.visibility = TaskVisibility.COLLABORATIVE
+    session.add(
+        TaskShare(
+            task_id=stream_task.task_id,
+            user_id="dev-reviewer",
+            can_edit=True,
+            granted_by="dev-contributor",
+        )
+    )
+    await session.commit()
+    key = ("dev-reviewer", stream_task.task_id)
+
+    async def allowed() -> bool:
+        return True
+
+    async def denied() -> bool:
+        return False
+
+    trial_stream_authorization_cache.invalidate()
+    try:
+        savepoint = await session.begin_nested()
+        assert await revoke_share(session, stream_task, CONTRIBUTOR, "dev-reviewer")
+        assert await trial_stream_authorization_cache.authorize(key, allowed)
+        await savepoint.commit()
+        assert await trial_stream_authorization_cache.authorize(key, denied)
+        await session.commit()
+        assert not await trial_stream_authorization_cache.authorize(key, denied)
+
+        savepoint = await session.begin_nested()
+        await grant_share(
+            session, stream_task, CONTRIBUTOR, "dev-reviewer", can_edit=True
+        )
+        assert await trial_stream_authorization_cache.authorize(key, allowed)
+        await savepoint.rollback()
+        assert await trial_stream_authorization_cache.authorize(key, denied)
+        await session.commit()
+        assert not await trial_stream_authorization_cache.authorize(key, denied)
+    finally:
+        trial_stream_authorization_cache.invalidate()
 
 
 async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
@@ -524,8 +673,17 @@ async def test_degraded_stream_recovers_on_the_same_connection(
     complete = running.model_copy(
         update={"state": LiveStreamState.COMPLETE, "trial_id": FINAL_TRIAL_ID}
     )
-    states = iter((degraded, running, complete))
-    monkeypatch.setattr(trials_router, "read_meta", lambda _trial: next(states))
+
+    async def changed_files(*_args, **_kwargs):
+        yield {(object(), "watcher-ready")}
+        await asyncio.sleep(0.01)
+        write_meta(trial, running)
+        yield {(object(), "meta.json")}
+        await asyncio.sleep(0.01)
+        write_meta(trial, complete)
+        yield {(object(), "meta.json")}
+
+    monkeypatch.setattr(trials_router, "awatch", changed_files)
 
     response = await client.get(
         f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
@@ -536,6 +694,70 @@ async def test_degraded_stream_recovers_on_the_same_connection(
     assert '"state":"running"' in response.text
     assert "event: complete" in response.text
     assert '"message":"authoritative answer"' in response.text
+
+
+async def test_stream_reads_terminal_meta_after_watcher_starts(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    running = read_meta(trial)
+    assert running is not None
+    complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
+
+    async def changed_during_startup(*_args, **_kwargs):
+        write_meta(trial, complete)
+        yield {(object(), "meta.json")}
+
+    monkeypatch.setattr(trials_router, "awatch", changed_during_startup)
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert '"state":"running"' not in response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+async def test_running_stream_reads_files_only_when_they_change(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    running = read_meta(trial)
+    assert running is not None
+    complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
+    reads = 0
+    original_read_meta = trials_router.read_meta
+
+    def counted_read_meta(path):
+        nonlocal reads
+        reads += 1
+        return original_read_meta(path)
+
+    monkeypatch.setattr(trials_router, "read_meta", counted_read_meta)
+
+    async def finish_stream() -> None:
+        await asyncio.sleep(1.1)
+        write_meta(trial, complete)
+
+    finish = asyncio.create_task(finish_stream())
+    try:
+        response = await client.get(
+            f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+        )
+    finally:
+        await finish
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert reads <= 2
 
 
 def test_stream_openapi_declares_only_sse_response(api_app) -> None:

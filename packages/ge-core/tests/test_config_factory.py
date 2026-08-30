@@ -66,6 +66,22 @@ def test_defaults_are_fully_local(local_settings: Settings) -> None:
     assert local_settings.meter.backend is MeterBackend.NOOP
 
 
+def test_nonlocal_environment_refuses_dev_header_identity(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="dev_header identity is local-only"):
+        Settings(data_dir=tmp_path, environment_name="production")
+
+
+def test_local_environment_can_use_remote_infrastructure(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path,
+        environment_name="local",
+        runner={"environment": "gke"},
+    )
+
+    assert settings.identity.backend is IdentityBackend.DEV_HEADER
+    assert not settings.is_local
+
+
 def test_paths_follow_data_dir(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path / "elsewhere")
 

@@ -91,14 +91,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         core_settings.identity.backend.value,
         core_settings.runner.environment.value,
     )
-    if not core_settings.is_local:
-        # D2's dev identity provider trusts a header completely. Saying so
-        # loudly at startup is the only guard there is until a real provider
-        # lands (P3), and a silent one is how it ships to production.
-        logger.warning(
-            "non-local configuration detected while identity backend is %s",
-            core_settings.identity.backend.value,
-        )
     try:
         yield
     finally:

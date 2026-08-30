@@ -706,10 +706,18 @@ export async function fetchRecordedTrajectory(
     devUserId,
   );
   if (artifact === null) return null;
-  // A tail is not a document, but it is what the run left behind: reporting it
-  // as `truncated` is what lets the page render the tail plus a download link
-  // rather than an empty timeline (140.C3).
   if (artifact.truncated) {
+    try {
+      const full = await fetchTrialTraceDownload(
+        trialId,
+        "agent/trajectory.json",
+        devUserId,
+      );
+      const trajectory = parseRecordedTrajectoryText(await full.blob.text());
+      if (trajectory) return { kind: "trajectory", trajectory };
+    } catch {
+      // The retained tail still explains that evidence exists when download fails.
+    }
     return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
   }
   const trajectory = parseRecordedTrajectoryText(artifact.text);

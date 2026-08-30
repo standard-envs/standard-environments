@@ -28,7 +28,6 @@ from ge_core.ports.runner import RunStatus
 from ge_worker import store
 
 IMAGE_BUILD_KIND = "image_build"
-WORKER_CATALOG_ROOT = Path(__file__).resolve().parents[4] / "catalog" / "mcp"
 
 
 class ImageBuildJobError(RuntimeError):
@@ -66,7 +65,9 @@ async def _load_spec_row(session: AsyncSession, job: JobSubmission) -> ImageBuil
     return row
 
 
-async def _resolve_spec(session: AsyncSession, row: ImageBuildSpec) -> BuildSpec:
+async def _resolve_spec(
+    session: AsyncSession, row: ImageBuildSpec, *, catalog_root: Path
+) -> BuildSpec:
     if row.schema_version != SPEC_SCHEMA:
         raise ImageBuildJobError(
             f"image_build spec uses unsupported schema {row.schema_version!r}"
@@ -108,7 +109,7 @@ async def _resolve_spec(session: AsyncSession, row: ImageBuildSpec) -> BuildSpec
 
         component = resolve_catalog_component(
             selection.name,
-            catalog_root=WORKER_CATALOG_ROOT,
+            catalog_root=catalog_root,
             version=selection.version,
         )
         if component.source.content_digest != selection.content_digest:
@@ -150,7 +151,9 @@ async def fail_exhausted_image_build(
         await session.flush()
 
 
-async def process_image_build(session: AsyncSession, job: JobSubmission) -> None:
+async def process_image_build(
+    session: AsyncSession, job: JobSubmission, *, catalog_root: Path
+) -> None:
     """Resolve, compose, record, and acknowledge one leased image-build job."""
     if job.kind != IMAGE_BUILD_KIND:
         raise ImageBuildJobError(
@@ -163,7 +166,7 @@ async def process_image_build(session: AsyncSession, job: JobSubmission) -> None
     row: ImageBuildSpec | None = None
     try:
         row = await _load_spec_row(session, job)
-        spec = await _resolve_spec(session, row)
+        spec = await _resolve_spec(session, row, catalog_root=catalog_root)
         if row.status is ImageBuildStatus.BUILT:
             await store.ack(session, job)
             return

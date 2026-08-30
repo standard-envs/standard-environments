@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { useIdentity } from "@/lib/identity";
@@ -27,6 +27,9 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const router = useRouter();
   const { identity, capabilities, setRole } = useIdentity();
 
@@ -56,7 +59,12 @@ export function CommandPalette() {
 
   useEffect(() => {
     const show = () => {
-      setOpen((v) => !v);
+      setOpen((current) => {
+        if (!current && document.activeElement instanceof HTMLElement) {
+          returnFocus.current = document.activeElement;
+        }
+        return !current;
+      });
       setQuery("");
       setSelected(0);
     };
@@ -75,6 +83,15 @@ export function CommandPalette() {
     };
   }, []);
 
+  useEffect(() => {
+    if (open) {
+      inputRef.current?.focus();
+      return;
+    }
+    returnFocus.current?.focus();
+    returnFocus.current = null;
+  }, [open]);
+
   if (!open) return null;
 
   const runAt = (index: number) => {
@@ -91,9 +108,42 @@ export function CommandPalette() {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="surface-card w-[min(560px,92vw)] overflow-hidden shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="command-palette-title"
+        onKeyDown={(event) => {
+          if (event.key !== "Tab") return;
+          const focusable = Array.from(
+            dialogRef.current?.querySelectorAll<HTMLElement>("input, button") ?? [],
+          );
+          const first = focusable[0];
+          const last = focusable.at(-1);
+          if (!first || !last) return;
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+        className="surface-card w-[min(560px,92vw)] overflow-hidden shadow-2xl"
+      >
+        <h2 id="command-palette-title" className="sr-only">
+          Command palette
+        </h2>
         <input
+          ref={inputRef}
           autoFocus
+          role="combobox"
+          aria-label="Search commands"
+          aria-expanded="true"
+          aria-controls="command-palette-options"
+          aria-activedescendant={
+            filtered[selected] ? `command-${filtered[selected].id}` : undefined
+          }
           value={query}
           placeholder="Run a command…"
           onChange={(e) => {
@@ -116,11 +166,19 @@ export function CommandPalette() {
           }}
           className="w-full border-b border-border bg-transparent px-4 py-4 text-[15px] text-text outline-none"
         />
-        <div className="max-h-[46vh] overflow-y-auto py-1">
+        <div
+          id="command-palette-options"
+          role="listbox"
+          aria-label="Commands"
+          className="max-h-[46vh] overflow-y-auto py-1"
+        >
           {filtered.map((command, i) => (
             <button
               key={command.id}
+              id={`command-${command.id}`}
               type="button"
+              role="option"
+              aria-selected={i === selected}
               onMouseEnter={() => setSelected(i)}
               onClick={() => runAt(i)}
               className={cn(

@@ -40,6 +40,9 @@ from ge_worker.verifier_parity import (
 PARITY_IMAGE = "ge-verifier:0.4.0"
 
 REFERENCE = "ge-verifier:test"
+GE_CRITERIA_PYPROJECT = (
+    Path(__file__).parents[3] / "packages" / "ge-criteria" / "pyproject.toml"
+)
 
 
 def _labels(judges: str, **extra: str) -> dict[str, str]:
@@ -275,6 +278,16 @@ def test_the_build_reads_the_commit_ge_core_declares() -> None:
     inputs = build_script.resolve("0.4.0", "ge-verifier", stage=False)
     assert inputs.rewardkit_commit == declared.commit
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
+
+
+def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
+    """Criteria and the verifier must execute against one RewardKit tree."""
+    build_script = _build_script()
+
+    assert (
+        build_script.declared_rewardkit_spec(GE_CRITERIA_PYPROJECT)
+        == build_script.declared_rewardkit_spec()
+    )
 
 
 def test_the_dockerfile_names_no_rewardkit_version() -> None:

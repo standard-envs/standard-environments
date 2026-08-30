@@ -53,7 +53,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pathspec
 import sqlalchemy as sa
@@ -714,32 +714,38 @@ async def _write_gate(
 
 
 def extract_upload(archive_bytes: bytes, target: Path) -> Path:
-    """Unpack an uploaded tar.gz and return the bundle root.
-
-    Contributors reasonably pack either the bundle's contents or the directory
-    containing them. Both are accepted: if the archive has exactly one top-level
-    directory and no `task.toml` beside it, that directory is the bundle. The
-    alternative is rejecting half of all first uploads over a `tar` flag.
-    """
-    import gzip
+    """Unpack an in-memory upload and return its bundle root."""
     import io
+
+    return _extract_upload(io.BytesIO(archive_bytes), target)
+
+
+def extract_upload_file(archive: Path, target: Path) -> Path:
+    """Unpack a file-backed upload without loading it into memory."""
+    try:
+        with archive.open("rb") as handle:
+            return _extract_upload(handle, target)
+    except OSError as exc:
+        raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
+
+
+def _extract_upload(archive: IO[bytes], target: Path) -> Path:
     import tarfile
 
     target.mkdir(parents=True, exist_ok=True)
     try:
-        with (
-            gzip.GzipFile(fileobj=io.BytesIO(archive_bytes), mode="rb") as gz,
-            tarfile.open(fileobj=gz, mode="r") as tar,
-        ):
-            # filter="data" rejects absolute paths, parent traversal, and
-            # special files. This is an untrusted-input path by definition.
+        with tarfile.open(fileobj=archive, mode="r:gz") as tar:
             tar.extractall(path=target, filter="data")
     except (OSError, tarfile.TarError, EOFError) as exc:
         raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
 
+    return _uploaded_bundle_root(target)
+
+
+def _uploaded_bundle_root(target: Path) -> Path:
     if (target / "task.toml").is_file():
         return target
-    entries = [p for p in target.iterdir() if not p.name.startswith(".")]
+    entries = [path for path in target.iterdir() if not path.name.startswith(".")]
     if len(entries) == 1 and entries[0].is_dir():
         return entries[0]
     raise BundleError("bundle has no task.toml at its root")
