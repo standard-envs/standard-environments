@@ -374,6 +374,15 @@ class Settings(BaseSettings):
             raise ValueError("OpenRouter base URL literal must be globally routable")
         return value.rstrip("/")
 
+    @model_validator(mode="after")
+    def dev_header_is_local_only(self) -> Settings:
+        if (
+            self.environment_name.casefold() != "local"
+            and self.identity.backend is IdentityBackend.DEV_HEADER
+        ):
+            raise ValueError("dev_header identity is local-only")
+        return self
+
     @property
     def secrets_root(self) -> Path:
         """Where credential material lives. Never inside `storage_root`.
