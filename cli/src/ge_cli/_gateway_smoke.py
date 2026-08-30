@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,6 +19,21 @@ from ge_core.harbor.harness_registry import (
 )
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec, RunStatus
+
+logger = logging.getLogger(__name__)
+_TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+
+
+async def _terminate_active_smoke(runner, handle) -> None:
+    """Request cancellation and require bounded terminal acknowledgement."""
+    async with asyncio.timeout(15):
+        current = handle
+        while current.status not in _TERMINAL:
+            current = await runner.cancel(current)
+            if current.status in _TERMINAL:
+                return
+            await asyncio.sleep(0.25)
+            current = await runner.status(current)
 
 
 async def run_gateway_smoke(
@@ -67,6 +83,7 @@ async def run_gateway_smoke(
         ),
     )
     handle = await runner.submit(spec)
+    failure: BaseException | None = None
     try:
         try:
             async with asyncio.timeout(timeout_seconds):
@@ -74,7 +91,6 @@ async def run_gateway_smoke(
                     await asyncio.sleep(1)
                     handle = await runner.status(handle)
         except TimeoutError:
-            await runner.cancel(handle)
             raise ValueError(
                 f"gateway smoke timed out after {timeout_seconds:g}s"
             ) from None
@@ -97,10 +113,22 @@ async def run_gateway_smoke(
             gateway_model=gateway_model,
             protocol=GatewayProtocol(plan.protocol),
         )
+    except BaseException as exc:
+        failure = exc
+        try:
+            await _terminate_active_smoke(runner, handle)
+        except BaseException:
+            logger.exception("gateway smoke termination also failed")
+        raise
     finally:
-        cleanup = await asyncio.to_thread(runner.discard_secrets, job_id)
-        if not cleanup.complete:
-            raise ValueError("gateway smoke credential cleanup did not complete")
+        try:
+            cleanup = await asyncio.to_thread(runner.discard_secrets, job_id)
+            if not cleanup.complete:
+                raise ValueError("gateway smoke credential cleanup did not complete")
+        except BaseException:
+            if failure is None:
+                raise
+            logger.exception("gateway smoke credential cleanup also failed")
     record_gateway_smoke_proof(proof_path, proof)
     refresh_harness_registry(
         registry_path,

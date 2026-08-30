@@ -17,6 +17,7 @@ import pytest
 
 from ge_core.harbor import harness_registry, import_environment
 from ge_core.harbor.harness_registry import (
+    SMOKE_PROOF_SCHEMA_VERSION,
     GatewaySmokeProof,
     HarnessRegistryView,
     discover_harness_registry,
@@ -427,6 +428,39 @@ def test_gateway_smoke_refuses_an_invalid_route_identity(change, message) -> Non
         replace(_goose_smoke_proof(source_sha256=source_sha256), **change)
 
 
+@pytest.mark.parametrize("corruption", ["json", "digest", "schema", "row"])
+def test_record_gateway_smoke_refuses_to_replace_an_invalid_ledger(
+    tmp_path: Path, corruption: str
+) -> None:
+    path = tmp_path / "gateway-smokes.json"
+    if corruption == "json":
+        path.write_text("{")
+    else:
+        ledger = {
+            "schema_version": SMOKE_PROOF_SCHEMA_VERSION,
+            "proofs": [],
+        }
+        if corruption == "schema":
+            ledger["schema_version"] = 999
+        if corruption == "row":
+            ledger["proofs"] = [{"harness": "goose"}]
+        ledger["digest"] = harness_registry._proof_ledger_digest(ledger)
+        if corruption == "digest":
+            ledger["digest"] = "sha256:" + "0" * 64
+        path.write_text(json.dumps(ledger))
+    original = path.read_bytes()
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+
+    with pytest.raises(ValueError, match="existing gateway smoke ledger is invalid"):
+        record_gateway_smoke_proof(
+            path, _goose_smoke_proof(source_sha256=source_sha256)
+        )
+
+    assert path.read_bytes() == original
+
+
 def _successful_goose_trial() -> bytes:
     return json.dumps(
         {
@@ -453,7 +487,11 @@ def _successful_goose_trial() -> bytes:
     ).encode()
 
 
-def test_successful_trial_result_becomes_digest_bound_smoke_proof() -> None:
+def test_successful_trial_result_becomes_digest_bound_smoke_proof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded_at = datetime(2026, 8, 30, 16, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: recorded_at)
     proof = gateway_smoke_proof_from_trial_result(
         _successful_goose_trial(),
         harness="goose",
@@ -462,8 +500,29 @@ def test_successful_trial_result_becomes_digest_bound_smoke_proof() -> None:
     )
 
     assert proof.trial_id == "72f348f9-0c98-4ee0-85df-70d84b31b6ab"
+    assert proof.recorded_at == recorded_at
     assert proof.trial_result_sha256.startswith("sha256:")
     assert proof.harbor_source == harness_registry._current_source()
+
+
+def test_refresh_reloads_proofs_after_acquiring_registry_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "harnesses.json"
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+    proof = _goose_smoke_proof(source_sha256=source_sha256)
+    reads = iter([((), None), ((proof,), "sha256:new"), ((proof,), "sha256:new")])
+    monkeypatch.setattr(
+        harness_registry, "_read_gateway_smoke_proofs", lambda _path: next(reads)
+    )
+
+    result = refresh_harness_registry(path, force=True)
+
+    goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
+    assert goose["gateway_smoke_proven"] is True
+    assert result.snapshot["smoke_proofs_digest"] == "sha256:new"
 
 
 @pytest.mark.parametrize(

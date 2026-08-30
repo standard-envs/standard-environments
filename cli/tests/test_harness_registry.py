@@ -128,3 +128,24 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     assert observed["gateway_model"] == proof.gateway_model
     assert observed["proof_path"] == tmp_path / "data/registry/gateway-smokes.json"
     assert "proven goose" in result.output
+
+
+def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "registry",
+            "smoke-gateway",
+            "--task",
+            str(task),
+            "--output",
+            str(tmp_path / "other.json"),
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "No such option: --output" in result.output

@@ -393,7 +393,9 @@ def record_gateway_smoke_proof(path: Path, proof: GatewaySmokeProof) -> None:
     """Atomically retain one smoke, replacing its exact route key."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with _registry_refresh_lock(path):
-        retained, _ = _read_gateway_smoke_proofs(path)
+        retained, digest = _read_gateway_smoke_proofs(path)
+        if path.exists() and digest is None:
+            raise ValueError("existing gateway smoke ledger is invalid")
         key = (proof.harness, proof.provider, proof.gateway_model, proof.protocol)
         proofs = [
             item
@@ -426,6 +428,8 @@ def gateway_smoke_proof_from_trial_result(
         raise ValueError("gateway smoke trial result is invalid") from exc
     if (
         not isinstance(trial, dict)
+        or finished_at.tzinfo is None
+        or finished_at.utcoffset() is None
         or trial.get("exception_info") is not None
         or not isinstance(trial.get("agent_result"), dict)
     ):
@@ -454,7 +458,7 @@ def gateway_smoke_proof_from_trial_result(
     if not isinstance(trial_id, str) or not trial_id:
         raise ValueError("gateway smoke trial identity is missing")
     return GatewaySmokeProof(
-        recorded_at=finished_at,
+        recorded_at=_utcnow(),
         harness=harness,
         harness_source_sha256=support.source_sha256,
         provider="openrouter",
@@ -643,6 +647,7 @@ def refresh_harness_registry(
     before_lock = _read_valid_snapshot(path)
     with _registry_refresh_lock(path):
         locked_observed = (now or datetime.now(UTC)).astimezone(UTC)
+        proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
         if not force and (
             snapshot := _read_current_snapshot(
                 path,
@@ -654,11 +659,17 @@ def refresh_harness_registry(
         retained = _read_valid_snapshot(path)
         try:
             snapshot = discover_harness_registry(generated_at=locked_observed)
+            proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
             _apply_gateway_smoke_proofs(snapshot, proofs)
             snapshot["smoke_proofs_digest"] = proof_digest
             snapshot["digest"] = _snapshot_digest(snapshot)
         except Exception as exc:
-            latest = _read_valid_snapshot(path)
+            _, current_proof_digest = _read_gateway_smoke_proofs(proof_path)
+            latest = _read_current_snapshot(
+                path,
+                now=locked_observed,
+                smoke_proofs_digest=current_proof_digest,
+            )
             changed_while_waiting = latest is not None and (
                 before_lock is None or latest.get("digest") != before_lock.get("digest")
             )

@@ -111,11 +111,6 @@ def registry_smoke_gateway(
         "--model",
         help="Exact platform gateway model.",
     ),
-    output: Path | None = typer.Option(
-        None,
-        "--output",
-        help="Proof ledger; defaults to GE_DATA_DIR/registry/gateway-smokes.json.",
-    ),
     timeout_seconds: float = typer.Option(
         1200.0, "--timeout-seconds", min=1, help="Whole Harbor smoke timeout."
     ),
@@ -123,7 +118,7 @@ def registry_smoke_gateway(
     """Run one sanitized gateway canary and retain its exact proof."""
     settings = Settings()
     registry_dir = settings.data_dir / "registry"
-    proof_path = output or registry_dir / "gateway-smokes.json"
+    proof_path = registry_dir / "gateway-smokes.json"
     registry_path = registry_dir / "harnesses.json"
     try:
         proof = asyncio.run(

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -38,31 +40,38 @@ def _trial_result() -> dict:
 class _Runner:
     def __init__(self, output: Path, *, status: RunStatus = RunStatus.SUCCEEDED):
         self.output = output
-        self.status = status
+        self.initial_status = status
         self.spec = None
         self.cleaned = False
+        self.cleanup_complete = True
+        self.cancelled = False
+        self.cancel_calls = 0
 
     async def submit(self, spec):
         self.spec = spec
         return RunHandle(
             job_id=spec.job_id,
-            status=self.status,
+            status=self.initial_status,
             output_dir=self.output,
-            error="agent failed" if self.status is RunStatus.FAILED else None,
+            error=("agent failed" if self.initial_status is RunStatus.FAILED else None),
         )
 
     async def status(self, handle):
         return handle
 
     async def cancel(self, handle):
-        return handle
+        self.cancel_calls += 1
+        self.cancelled = True
+        return handle.model_copy(update={"status": RunStatus.CANCELLED})
 
     async def collect(self, handle):
         return json.loads((self.output / "result.json").read_text())
 
     def discard_secrets(self, job_id):
         self.cleaned = True
-        return EvidenceCleanupResult(complete=True, progressed=True)
+        return EvidenceCleanupResult(
+            complete=self.cleanup_complete, progressed=self.cleanup_complete
+        )
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -141,3 +150,89 @@ async def test_failed_operator_smoke_cleans_up_without_recording(
 
     assert runner.cleaned is True
     assert not proof_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_polling_failure_cancels_running_smoke_before_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+    runner.cleanup_complete = False
+
+    async def broken_status(handle):
+        raise RuntimeError("poll failed")
+
+    runner.status = broken_status
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+
+    with pytest.raises(RuntimeError, match="poll failed"):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+
+    assert runner.cancelled is True
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_termination_retries_until_cancel_is_acknowledged(tmp_path: Path) -> None:
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING)
+
+    async def delayed_cancel(current):
+        runner.cancel_calls += 1
+        if runner.cancel_calls == 1:
+            return current
+        return current.model_copy(update={"status": RunStatus.CANCELLED})
+
+    runner.cancel = delayed_cancel
+
+    await _gateway_smoke._terminate_active_smoke(runner, handle)
+
+    assert runner.cancel_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_task_cancellation_terminates_running_smoke_before_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+    polling = asyncio.Event()
+
+    async def waiting_status(handle):
+        polling.set()
+        await asyncio.Event().wait()
+
+    runner.status = waiting_status
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    execution = asyncio.create_task(
+        _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+    )
+    await polling.wait()
+    execution.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await execution
+
+    assert runner.cancelled is True
+    assert runner.cleaned is True
