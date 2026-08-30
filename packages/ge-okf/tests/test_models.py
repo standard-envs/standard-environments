@@ -17,6 +17,7 @@ from ge_okf.models import (
     OKFFrontmatter,
     OKFStatus,
     RelationType,
+    SourceRecord,
     StalenessItem,
     StalenessReason,
     TrustTier,
@@ -52,7 +53,7 @@ def test_okf_frontmatter_valid():
     assert len(fm.depends_on) == 1
 
 
-def test_okf_frontmatter_missing_required():
+def test_okf_frontmatter_only_requires_type():
     # Missing type
     with pytest.raises(ValidationError):
         OKFFrontmatter(
@@ -60,42 +61,28 @@ def test_okf_frontmatter_missing_required():
             description="Desc",
         )
 
-    # Empty title
-    with pytest.raises(ValidationError):
-        OKFFrontmatter(
-            type="architecture",
-            title="   ",
-            description="Desc",
-        )
-
-    # Empty description
-    with pytest.raises(ValidationError):
-        OKFFrontmatter(
-            type="architecture",
-            title="Title",
-            description="",
-        )
+    fm = OKFFrontmatter(type="Unregistered Domain Type")
+    assert fm.type == "Unregistered Domain Type"
+    assert fm.title is None
+    assert fm.description is None
 
 
-def test_okf_frontmatter_invalid_status():
-    with pytest.raises(ValidationError) as exc_info:
-        OKFFrontmatter(
-            type="architecture",
-            title="Title",
-            description="Desc",
-            status="invalid_status_enum",
-        )
-    assert "Invalid status" in str(exc_info.value)
+def test_okf_frontmatter_preserves_open_status_for_profile_validation():
+    fm = OKFFrontmatter(
+        type="architecture",
+        title="Title",
+        description="Desc",
+        status="future_status",
+    )
+    assert fm.status == "future_status"
 
 
-def test_okf_frontmatter_extra_fields_forbidden():
-    with pytest.raises(ValidationError):
-        OKFFrontmatter(
-            type="architecture",
-            title="Title",
-            description="Desc",
-            unknown_extra_field="disallowed",
-        )
+def test_okf_frontmatter_preserves_extension_fields():
+    fm = OKFFrontmatter(
+        type="architecture",
+        unknown_extra_field={"nested": "preserved"},
+    )
+    assert fm.model_dump()["unknown_extra_field"] == {"nested": "preserved"}
 
 
 def test_okf_frontmatter_sequence_validation():
@@ -128,6 +115,28 @@ def test_okf_frontmatter_trust_signals():
     )
     assert fm.generated is not None
     assert fm.verified is not None
+
+
+def test_okf_frontmatter_structured_sources_and_bare_verifier():
+    fm = OKFFrontmatter(
+        type="Metric",
+        sources=[
+            {
+                "id": "policy",
+                "resource": "https://example.com/policy",
+                "usage_count": 12,
+                "usage_window": {
+                    "from": "2026-08-01T00:00:00Z",
+                    "to": "2026-09-01T00:00:00Z",
+                },
+            }
+        ],
+        verified={"by": "human:djb", "at": "2026-08-30T12:00:00Z"},
+    )
+    assert isinstance(fm.sources[0], SourceRecord)
+    assert fm.sources[0].resource == "https://example.com/policy"
+    assert isinstance(fm.verified, list)
+    assert fm.verified[0].by == "human:djb"
 
 
 def test_verification_requires_an_identity():

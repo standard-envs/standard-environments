@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
+from datetime import date, datetime
+from enum import StrEnum
 from pathlib import Path
 
 import yaml
@@ -12,8 +15,10 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ge_okf.models import (
+    OKFConceptType,
     OKFDocument,
     OKFFrontmatter,
+    SourceRecord,
     ValidationErrorItem,
     ValidationReport,
     ValidationSeverity,
@@ -22,7 +27,16 @@ from ge_okf.parser import (
     ParserError,
     extract_frontmatter_raw,
     parse_markdown_ast,
+    parse_okf_index_file,
+    parse_okf_log_file,
 )
+
+
+class ValidationProfile(StrEnum):
+    """Validation contracts supported by ge-okf."""
+
+    OKF_V02 = "okf-v0.2"
+    GE_GRAPH = "ge-graph"
 
 
 def find_repo_root(path: str | Path | None = None) -> Path:
@@ -53,13 +67,119 @@ class OKFValidator:
         strict: bool = False,
         check_sources: bool = True,
         check_anchors: bool = True,
+        profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
     ) -> None:
         self.repo_root = Path(repo_root).resolve() if repo_root else None
         self.strict = strict
         self.check_sources = check_sources
         self.check_anchors = check_anchors
+        self.profile = ValidationProfile(profile)
         self.documents: dict[str, OKFDocument] = {}
         self.doc_headings: dict[str, set[str]] = {}
+
+    @staticmethod
+    def _is_offset_datetime(value: datetime | date | None) -> bool:
+        return (
+            isinstance(value, datetime)
+            and value.tzinfo is not None
+            and value.utcoffset() is not None
+        )
+
+    def _profile_frontmatter_items(
+        self,
+        frontmatter: OKFFrontmatter,
+        rel_path: str,
+    ) -> list[ValidationErrorItem]:
+        items: list[ValidationErrorItem] = []
+
+        def error(rule_id: str, message: str) -> None:
+            items.append(
+                ValidationErrorItem(
+                    rule_id=rule_id,
+                    message=message,
+                    file_path=rel_path,
+                    line=2,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+
+        if self.profile == ValidationProfile.GE_GRAPH:
+            if not frontmatter.title:
+                error("VAL-S03", "Field 'title' is required by the ge-graph profile")
+            if not frontmatter.description:
+                error(
+                    "VAL-S04",
+                    "Field 'description' is required by the ge-graph profile",
+                )
+            known_types = {item.value for item in OKFConceptType}
+            if frontmatter.type.lower() not in known_types:
+                error(
+                    "VAL-S02",
+                    f"Unknown ge-graph concept type: '{frontmatter.type}'",
+                )
+            legacy_statuses = {
+                "draft",
+                "stable",
+                "deprecated",
+                "superseded",
+                "archived",
+            }
+            if frontmatter.status not in legacy_statuses:
+                error("VAL-S07", f"Invalid status: '{frontmatter.status}'")
+            return items
+
+        if frontmatter.status not in {"draft", "stable", "deprecated"}:
+            error(
+                "VAL-S07",
+                "OKF v0.2 status must be draft, stable, or deprecated",
+            )
+        for source in frontmatter.sources:
+            if not isinstance(source, SourceRecord):
+                error(
+                    "VAL-S08",
+                    "OKF v0.2 sources entries must be mappings with resource",
+                )
+        timestamp_values: list[tuple[str, datetime | date | None]] = [
+            ("stale_after", frontmatter.stale_after),
+        ]
+        if frontmatter.generated:
+            timestamp_values.append(("generated.at", frontmatter.generated.at))
+        for verification in frontmatter.verified or []:
+            timestamp_values.append(("verified.at", verification.at))
+            if verification.at is None:
+                error("VAL-S06", "OKF v0.2 verified events require 'at'")
+        if frontmatter.usage_window:
+            timestamp_values.extend(
+                [
+                    ("usage_window.from", frontmatter.usage_window.from_),
+                    ("usage_window.to", frontmatter.usage_window.to),
+                ]
+            )
+        for source in frontmatter.sources:
+            if not isinstance(source, SourceRecord):
+                continue
+            timestamp_values.append(("sources[].last_modified", source.last_modified))
+            if source.usage_window:
+                timestamp_values.extend(
+                    [
+                        ("sources[].usage_window.from", source.usage_window.from_),
+                        ("sources[].usage_window.to", source.usage_window.to),
+                    ]
+                )
+        for field_name, value in timestamp_values:
+            if value is not None and not self._is_offset_datetime(value):
+                error(
+                    "VAL-S06",
+                    f"Field '{field_name}' must be an ISO 8601 datetime with offset",
+                )
+        if frontmatter.type.casefold() == "attested computation" and not (
+            frontmatter.runtime and frontmatter.runtime.strip()
+        ):
+            error(
+                "VAL-A01",
+                "Attested Computation concepts require a non-empty runtime",
+            )
+        return items
 
     def _ensure_repo_root(self, target_path: Path) -> Path:
         if self.repo_root is None:
@@ -166,8 +286,10 @@ class OKFValidator:
                 "supersedes": "VAL-S08",
                 "links": "VAL-S08",
             }
+            reported_fields: set[str] = set()
             for issue in exc.errors(include_url=False):
                 field = str(issue["loc"][0]) if issue["loc"] else "frontmatter"
+                reported_fields.add(field)
                 errors.append(
                     ValidationErrorItem(
                         rule_id=rule_by_field.get(field, "VAL-S01"),
@@ -177,15 +299,63 @@ class OKFValidator:
                         severity=ValidationSeverity.ERROR,
                     )
                 )
+            if self.profile == ValidationProfile.GE_GRAPH:
+                for field, rule_id in (
+                    ("title", "VAL-S03"),
+                    ("description", "VAL-S04"),
+                ):
+                    if field not in fm_data and field not in reported_fields:
+                        errors.append(
+                            ValidationErrorItem(
+                                rule_id=rule_id,
+                                message=(
+                                    f"Field '{field}' is required by the "
+                                    "ge-graph profile"
+                                ),
+                                file_path=rel_path,
+                                line=2,
+                                severity=ValidationSeverity.ERROR,
+                            )
+                        )
             return None, errors
+
+        errors.extend(self._profile_frontmatter_items(frontmatter, rel_path))
 
         headings, inline_links = parse_markdown_ast(
             body, frontmatter_line_count=fm_lines
         )
 
-        # VAL-S09: H1 Heading Alignment
+        if (
+            self.profile == ValidationProfile.OKF_V02
+            and frontmatter.type.casefold() == "attested computation"
+        ):
+            has_inline_computation = bool(
+                re.search(
+                    r"(?ms)^#\s+Computation\s*$.*?^\s*```[^\n]*$.*?^\s*```\s*$",
+                    body,
+                )
+            )
+            if bool(frontmatter.computation) == has_inline_computation:
+                errors.append(
+                    ValidationErrorItem(
+                        rule_id="VAL-A02",
+                        message=(
+                            "Attested Computation must use exactly one computation "
+                            "path or fenced # Computation block"
+                        ),
+                        file_path=rel_path,
+                        line=2,
+                        severity=ValidationSeverity.ERROR,
+                    )
+                )
+
+        # VAL-S09: H1 Heading Alignment is a GE graph quality rule.
         h1_headings = [h for h in headings if h.level == 1]
-        if h1_headings:
+        if (
+            self.profile == ValidationProfile.GE_GRAPH
+            and frontmatter.title
+            and h1_headings
+        ):
             first_h1 = h1_headings[0].text.strip()
             if first_h1.lower() != frontmatter.title.strip().lower():
                 errors.append(
@@ -214,6 +384,84 @@ class OKFValidator:
         )
 
         return doc, errors
+
+    def validate_reserved_file(
+        self,
+        file_path: str | Path,
+        bundle_root: str | Path,
+    ) -> list[ValidationErrorItem]:
+        """Validate the reserved index.md and log.md structures."""
+        path_obj = Path(file_path).resolve()
+        root = Path(bundle_root).resolve()
+        rel_path = path_obj.relative_to(self._ensure_repo_root(path_obj)).as_posix()
+        items: list[ValidationErrorItem] = []
+
+        def error(rule_id: str, message: str, line: int = 1) -> None:
+            items.append(
+                ValidationErrorItem(
+                    rule_id=rule_id,
+                    message=message,
+                    file_path=rel_path,
+                    line=line,
+                    severity=ValidationSeverity.ERROR,
+                )
+            )
+
+        try:
+            content = path_obj.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            error("VAL-S01", f"Cannot read reserved file: {exc}")
+            return items
+
+        has_frontmatter = content.startswith(("---\n", "---\r\n"))
+        if path_obj.name.lower() == "index.md":
+            try:
+                parse_okf_index_file(path_obj, bundle_root=root)
+            except (ParserError, OSError) as exc:
+                error("VAL-I01", str(exc))
+                return items
+            if has_frontmatter:
+                try:
+                    raw_fm, _, _ = extract_frontmatter_raw(content)
+                    fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
+                except (ParserError, yaml.YAMLError, ValueError) as exc:
+                    error("VAL-I01", f"Invalid index frontmatter: {exc}")
+                    return items
+                if path_obj.parent != root:
+                    error(
+                        "VAL-I01", "Only the bundle-root index.md may have frontmatter"
+                    )
+                elif not isinstance(fm_data, dict) or set(fm_data) != {"okf_version"}:
+                    error(
+                        "VAL-I01",
+                        "Root index.md frontmatter may contain only okf_version",
+                    )
+            return items
+
+        if has_frontmatter:
+            error("VAL-L01", "Reserved log.md must not contain frontmatter")
+            return items
+        try:
+            parsed = parse_okf_log_file(path_obj)
+        except (ParserError, OSError) as exc:
+            error("VAL-L01", str(exc))
+            return items
+        date_headings = [heading for heading in parsed.headings if heading.level == 2]
+        for heading in date_headings:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", heading.text):
+                error(
+                    "VAL-L01",
+                    "Log entry headings must use YYYY-MM-DD",
+                    heading.line,
+                )
+                continue
+            try:
+                date.fromisoformat(heading.text)
+            except ValueError:
+                error("VAL-L01", "Log entry heading is not a valid date", heading.line)
+        if parsed.entry_dates != sorted(parsed.entry_dates, reverse=True):
+            error("VAL-L01", "Log entry headings must be newest first")
+        return items
 
     def _resolve_target_path(
         self, source_doc: OKFDocument, target_ref: str
@@ -271,7 +519,17 @@ class OKFValidator:
                 ("supersedes", fm.supersedes),
             ]
             if self.check_sources:
-                rel_fields.append(("sources", fm.sources))
+                rel_fields.append(
+                    (
+                        "sources",
+                        [
+                            source.resource
+                            if isinstance(source, SourceRecord)
+                            else source
+                            for source in fm.sources
+                        ],
+                    )
+                )
             if fm.superseded_by:
                 rel_fields.append(("superseded_by", [fm.superseded_by]))
 
@@ -541,10 +799,17 @@ class OKFValidator:
         documents: dict[str, OKFDocument] = {}
 
         if target_obj.is_file():
-            doc, items = self.validate_file_schema(target_obj)
             checked_files.append(str(target_obj))
-            if doc:
-                documents[doc.relative_path] = doc
+            if (
+                self.profile == ValidationProfile.OKF_V02
+                and target_obj.name.lower() in {"index.md", "log.md"}
+            ):
+                doc = None
+                items = self.validate_reserved_file(target_obj, target_obj.parent)
+            else:
+                doc, items = self.validate_file_schema(target_obj)
+                if doc:
+                    documents[doc.relative_path] = doc
             for it in items:
                 if it.severity == ValidationSeverity.ERROR:
                     all_errors.append(it)
@@ -552,11 +817,27 @@ class OKFValidator:
                     all_warnings.append(it)
         elif target_obj.is_dir():
             for md_file in sorted(target_obj.glob("**/*.md")):
-                if md_file.name.lower() in (
-                    "graph_report.md",
-                    "freshness_report.md",
-                    "validation_report.md",
+                if (
+                    self.profile == ValidationProfile.GE_GRAPH
+                    and md_file.name.lower()
+                    in (
+                        "graph_report.md",
+                        "freshness_report.md",
+                        "validation_report.md",
+                    )
                 ):
+                    continue
+                if (
+                    self.profile == ValidationProfile.OKF_V02
+                    and md_file.name.lower() in {"index.md", "log.md"}
+                ):
+                    items = self.validate_reserved_file(md_file, target_obj)
+                    checked_files.append(str(md_file))
+                    for it in items:
+                        if it.severity == ValidationSeverity.ERROR:
+                            all_errors.append(it)
+                        else:
+                            all_warnings.append(it)
                     continue
                 doc, items = self.validate_file_schema(md_file)
                 checked_files.append(str(md_file))
@@ -586,14 +867,20 @@ class OKFValidator:
                 )
             )
 
-        link_items = self.validate_link_integrity(documents, legacy_dirs=legacy_dirs)
+        link_items = self.validate_link_integrity(
+            documents,
+            legacy_dirs=legacy_dirs,
+        )
+        if self.profile == ValidationProfile.OKF_V02:
+            for item in link_items:
+                item.severity = ValidationSeverity.WARNING
         for it in link_items:
             if it.severity == ValidationSeverity.ERROR:
                 all_errors.append(it)
             else:
                 all_warnings.append(it)
 
-        if self.strict:
+        if self.strict and self.profile == ValidationProfile.GE_GRAPH:
             for w in all_warnings:
                 w.severity = ValidationSeverity.ERROR
                 all_errors.append(w)
@@ -613,6 +900,7 @@ def validate_file(
     strict: bool = False,
     check_sources: bool = True,
     check_anchors: bool = True,
+    profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
 ) -> ValidationReport:
     """Validate a single OKF document."""
     validator = OKFValidator(
@@ -620,6 +908,7 @@ def validate_file(
         strict=strict,
         check_sources=check_sources,
         check_anchors=check_anchors,
+        profile=profile,
     )
     return validator.validate_knowledge_base(target_path=file_path)
 
@@ -631,6 +920,7 @@ def validate_directory(
     check_sources: bool = True,
     check_anchors: bool = True,
     legacy_dirs: list[str | Path] | None = None,
+    profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
 ) -> ValidationReport:
     """Validate an entire OKF directory."""
     validator = OKFValidator(
@@ -638,6 +928,7 @@ def validate_directory(
         strict=strict,
         check_sources=check_sources,
         check_anchors=check_anchors,
+        profile=profile,
     )
     return validator.validate_knowledge_base(
         target_path=directory, legacy_dirs=legacy_dirs

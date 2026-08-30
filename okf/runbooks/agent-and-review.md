@@ -2,24 +2,26 @@
 type: runbook
 title: "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review"
 description: "Standard operating procedures for running implementation agents, invoking LLM judges, generating proof packets, and executing code reviews."
-resource: "packages/ge-okf/src/ge_okf/validator.py"
+resource: ".notes/runbooks/agent-and-review.md"
 tags:
   - runbook
   - code-review
   - llm-judge
   - proof-packets
   - engineering-standards
-timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - ".notes/runbooks/agent-and-review.md"
-  - ".notes/tickets/functional/141-best-practices-scrub.md"
+  - resource: ".notes/runbooks/agent-and-review.md"
+  - resource: ".notes/tickets/functional/141-best-practices-scrub.md"
+generated:
+  by: "process:okf-protocol-sync"
+  at: "2026-08-30T12:31:48-04:00"
 verified:
-  by: "tool:ge-okf-validator"
+  by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
   method: "automated-schema-check"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-08-29T00:00:00Z"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/schemas/ctrf-test-results.md"

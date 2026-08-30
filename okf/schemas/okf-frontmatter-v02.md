@@ -1,7 +1,7 @@
 ---
 type: schema
 title: "Schema: OKF v0.2 YAML Frontmatter Specification"
-description: "Formal specification for OKF v0.2 YAML frontmatter fields, type validation, trust signals, and validation rules (VAL-S01..VAL-S09, LNK-001..LNK-006)."
+description: "Google OKF v0.2 interoperability fields plus the separate General Environments graph validation profile."
 resource: "packages/ge-okf/src/ge_okf/models.py"
 tags:
   - schema
@@ -9,17 +9,20 @@ tags:
   - frontmatter
   - validation-rules
   - pydantic
-timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - "packages/ge-okf/src/ge_okf/models.py"
-  - "packages/ge-okf/src/ge_okf/validator.py"
+  - resource: "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md"
+  - resource: "packages/ge-okf/src/ge_okf/models.py"
+  - resource: "packages/ge-okf/src/ge_okf/validator.py"
+generated:
+  by: "process:okf-protocol-sync"
+  at: "2026-08-30T12:31:48-04:00"
 verified:
-  by: "tool:ge-okf-validator"
+  by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
   method: "automated-schema-check"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-08-29T00:00:00Z"
 related:
   - "okf/schemas/graphify-knowledge-graph.md"
 depends_on: []
@@ -31,18 +34,21 @@ supersedes: []
 
 ## Specification Overview
 
-The Open Knowledge Format version 0.2 (OKF v0.2) specifies a machine-verifiable, graph-extractable YAML frontmatter block positioned at the beginning of UTF-8 Markdown documentation files.
+The Open Knowledge Format version 0.2 specifies UTF-8 Markdown concepts with
+YAML frontmatter. A non-empty, open-ended `type` string is the only universally
+required field. General Environments adds a separate graph quality profile; its
+extra requirements are not part of Google's portability contract.
 
 ## YAML Frontmatter Fields and Pydantic Schema
 
 ```yaml
 ---
 # ==============================================================================
-# REQUIRED CORE METADATA (VAL-S02, VAL-S03, VAL-S04)
+# OKF v0.2 INTEROPERABILITY METADATA
 # ==============================================================================
-type: architecture               # Required: concept domain type
-title: "Architecture Document"   # Required: Non-empty string matching H1 (VAL-S09)
-description: "1-3 sentence summary of concept scope and purpose." # Required
+type: architecture               # Required open string; unknown values are valid
+title: "Architecture Document"   # Recommended
+description: "One-sentence summary." # Recommended
 
 # ==============================================================================
 # OPTIONAL METADATA & TAXONOMY
@@ -51,23 +57,26 @@ resource: "packages/core/...py"  # Optional: Canonical source code or schema fil
 tags:                            # Optional list of domain and indexing keywords
   - tag1
   - tag2
-timestamp: "2026-08-29T12:00:00Z" # ISO 8601 creation/update timestamp (VAL-S05)
 
 # ==============================================================================
 # TRUST SIGNALS & PROVENANCE (VAL-S06, VAL-S07)
 # ==============================================================================
-status: stable                   # Lifecycle: draft | stable | deprecated | archived
-sources:                         # Provenance tracking: exact legacy doc paths
-  - docs/...
+status: stable                   # draft | stable | deprecated
+sources:
+  - id: implementation
+    resource: packages/core/example.py
+generated:
+  by: process:documentation-sync
+  at: "2026-08-30T12:31:48-04:00"
 verified:                        # Trust assertion block
-  by: "tool:ge-okf-validator"
+  by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
   method: "automated-schema-check"
   status: pass
-stale_after: "2027-08-29"        # Hard expiration date for freshness checks (VAL-S06)
+stale_after: "2027-08-29T00:00:00Z"
 
 # ==============================================================================
-# GRAPH CROSS-REFERENCES (LNK-001..LNK-006)
+# GENERAL ENVIRONMENTS GRAPH EXTENSIONS
 # ==============================================================================
 related:                         # Symmetric concept relationships
   - okf/...
@@ -83,16 +92,27 @@ links:                           # Supplementary internal or external references
 ---
 ```
 
-## Validation Rules Catalog
+Unknown types and extension keys must be preserved. A bare `verified` mapping
+normalizes to a one-element list. Every timestamp-valued v0.2 field uses an ISO
+8601 datetime with an explicit UTC offset. `index.md` and `log.md` are reserved
+files and follow their own structures.
+
+## Validation Profiles
+
+`okf-v0.2` enforces the portable protocol contract:
 
 - **`VAL-S01`**: YAML syntax parsing and structure verification.
 - **`VAL-S02`**: Non-empty `type` string.
+- **`VAL-S06`**: Offset-aware ISO 8601 timestamp-valued fields.
+- **`VAL-S07`**: Canonical lifecycle state.
+- **`VAL-S08`**: Structured provenance and list shapes.
+- **`VAL-I01` / `VAL-L01`**: Reserved index and log structures.
+- **`VAL-A01` / `VAL-A02`**: Attested Computation contract.
+
+`ge-graph` additionally enforces local quality and graph integrity:
+
 - **`VAL-S03`**: Non-empty `title` string.
 - **`VAL-S04`**: Non-empty `description` string.
-- **`VAL-S05`**: Valid ISO 8601 timestamp.
-- **`VAL-S06`**: Valid ISO 8601 expiration date (`stale_after`).
-- **`VAL-S07`**: Valid `status` enum (`draft`, `stable`, `deprecated`, `superseded`, `archived`).
-- **`VAL-S08`**: List field sequence validation (`tags`, `sources`, `related`, `depends_on`, `implements`, `supersedes`).
 - **`VAL-S09`**: Document's first `# Heading` text must match frontmatter `title`.
 - **`LNK-001`**: Frontmatter target existence check.
 - **`LNK-002`**: Inline Markdown link target existence check.

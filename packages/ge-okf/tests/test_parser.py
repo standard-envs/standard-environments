@@ -11,6 +11,8 @@ from ge_okf.parser import (
     parse_markdown_ast,
     parse_okf_directory,
     parse_okf_file,
+    parse_okf_index_file,
+    parse_okf_log_file,
     slugify_heading,
 )
 
@@ -163,11 +165,31 @@ def test_parse_okf_file_and_directory(sample_populated_kb: Path, tmp_path: Path)
     assert len(doc.headings) == 1
     assert len(doc.inline_links) == 1
 
-    # Directory parse
+    # Reserved index.md is parsed through its dedicated parser.
     docs = parse_okf_directory(sample_populated_kb, repo_root=tmp_path)
-    assert len(docs) == 4  # architectures, schemas, adrs, INDEX.md
+    assert len(docs) == 3
 
-    # High-level parser class
     parser = OKFParser(workspace_root=tmp_path)
     p_docs = parser.parse_directory(sample_populated_kb)
-    assert len(p_docs) == 4
+    assert len(p_docs) == 3
+
+
+def test_parse_root_index_with_version(tmp_path: Path):
+    index = tmp_path / "index.md"
+    index.write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Catalog\n\n* [Metric](metric.md)\n',
+        encoding="utf-8",
+    )
+    parsed = parse_okf_index_file(index, bundle_root=tmp_path)
+    assert parsed.okf_version == "0.2"
+    assert parsed.headings[0].text == "Catalog"
+
+
+def test_parse_log_date_headings(tmp_path: Path):
+    log = tmp_path / "log.md"
+    log.write_text(
+        "# Update Log\n\n## 2026-08-30\n* Added a concept.\n",
+        encoding="utf-8",
+    )
+    parsed = parse_okf_log_file(log)
+    assert parsed.entry_dates == ["2026-08-30"]

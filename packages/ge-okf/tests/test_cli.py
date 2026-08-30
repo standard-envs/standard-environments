@@ -15,6 +15,21 @@ runner = CliRunner()
 def test_cli_validate_success(sample_populated_kb: Path):
     result = runner.invoke(app, ["validate", str(sample_populated_kb), "--no-strict"])
     assert result.exit_code == 0
+
+
+def test_cli_validate_v02_profile_accepts_minimal_concept(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "minimal.md").write_text(
+        "---\ntype: Custom Type\n---\n\nSee [future](missing.md).\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        app,
+        ["validate", str(okf_dir), "--profile", "okf-v0.2", "--strict"],
+    )
+    assert result.exit_code == 0
+    assert "okf-v0.2" in result.stdout
     assert "PASSED" in result.stdout
 
 

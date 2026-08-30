@@ -10,17 +10,19 @@ tags:
   - graphml
   - jsonl
   - network-analysis
-timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - "packages/ge-okf/src/ge_okf/models.py"
-  - "packages/ge-okf/src/ge_okf/graph.py"
+  - resource: "packages/ge-okf/src/ge_okf/models.py"
+  - resource: "packages/ge-okf/src/ge_okf/graph.py"
+generated:
+  by: "process:okf-protocol-sync"
+  at: "2026-08-30T12:31:48-04:00"
 verified:
-  by: "tool:ge-okf-validator"
+  by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
   method: "automated-schema-check"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-08-29T00:00:00Z"
 related:
   - "okf/schemas/okf-frontmatter-v02.md"
 depends_on: []
@@ -32,7 +34,11 @@ supersedes: []
 
 ## Data Models for Graphify Structural Knowledge Graph
 
-The `ge-okf` graph extraction engine converts parsed OKF documents and relational edges into a rich topological graph. The core entities are defined in `packages/ge-okf/src/ge_okf/models.py`:
+The `ge-okf` graph extraction engine is an optional General Environments
+enhancement over OKF v0.2. Canonical relationships remain untyped Markdown
+links; this profile additionally converts typed GE frontmatter relations into a
+rich topological graph. The core entities are defined in
+`packages/ge-okf/src/ge_okf/models.py`:
 
 ```python
 class GraphNode(BaseModel):

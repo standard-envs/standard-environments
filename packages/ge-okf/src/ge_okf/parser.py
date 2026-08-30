@@ -16,6 +16,8 @@ from ge_okf.models import (
     MarkdownHeading,
     OKFDocument,
     OKFFrontmatter,
+    OKFIndexDocument,
+    OKFLogDocument,
 )
 
 
@@ -229,10 +231,70 @@ def parse_okf_file(
     )
 
 
+def parse_okf_index_file(
+    file_path: str | Path,
+    bundle_root: str | Path,
+) -> OKFIndexDocument:
+    """Parse a reserved index.md, including optional root version metadata."""
+    path_obj = Path(file_path).resolve()
+    root = Path(bundle_root).resolve()
+    content = path_obj.read_text(encoding="utf-8")
+    body = content
+    okf_version: str | None = None
+
+    if content.startswith(("---\n", "---\r\n")):
+        raw_fm, body, fm_lines = extract_frontmatter_raw(content)
+        try:
+            fm_data = yaml.load(raw_fm, Loader=yaml.SafeLoader) or {}
+        except (yaml.YAMLError, ValueError) as exc:
+            raise ParserError(
+                f"YAML Syntax Error: {exc}", line=1, file_path=str(path_obj)
+            ) from exc
+        if not isinstance(fm_data, dict):
+            raise ParserError(
+                "Index frontmatter must be a YAML mapping/dictionary",
+                line=1,
+                file_path=str(path_obj),
+            )
+        if path_obj.parent == root and fm_data.get("okf_version") is not None:
+            okf_version = str(fm_data["okf_version"])
+    else:
+        fm_lines = 0
+
+    headings, inline_links = parse_markdown_ast(body, frontmatter_line_count=fm_lines)
+    return OKFIndexDocument(
+        path=path_obj,
+        body=body,
+        okf_version=okf_version,
+        headings=headings,
+        inline_links=inline_links,
+    )
+
+
+def parse_okf_log_file(file_path: str | Path) -> OKFLogDocument:
+    """Parse a reserved log.md and collect ISO date entry headings."""
+    path_obj = Path(file_path).resolve()
+    body = path_obj.read_text(encoding="utf-8")
+    headings, inline_links = parse_markdown_ast(body)
+    entry_dates = [
+        heading.text
+        for heading in headings
+        if heading.level == 2 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", heading.text)
+    ]
+    return OKFLogDocument(
+        path=path_obj,
+        body=body,
+        entry_dates=entry_dates,
+        headings=headings,
+        inline_links=inline_links,
+    )
+
+
 def parse_okf_directory(
     directory: str | Path,
     repo_root: str | Path | None = None,
     recursive: bool = True,
+    exclude_names: set[str] | None = None,
 ) -> list[OKFDocument]:
     """Parse all .md files in directory into OKFDocument instances."""
     dir_path = Path(directory).resolve()
@@ -241,12 +303,9 @@ def parse_okf_directory(
 
     pattern = "**/*.md" if recursive else "*.md"
     documents: list[OKFDocument] = []
+    excluded = {name.lower() for name in (exclude_names or set())}
     for md_file in sorted(dir_path.glob(pattern)):
-        if md_file.name.lower() in {
-            "graph_report.md",
-            "freshness_report.md",
-            "validation_report.md",
-        }:
+        if md_file.name.lower() in {"index.md", "log.md"} | excluded:
             continue
         try:
             doc = parse_okf_file(md_file, repo_root=repo_root)
@@ -271,9 +330,15 @@ class OKFParser:
         return parse_okf_file(file_path, repo_root=self.workspace_root)
 
     def parse_directory(
-        self, directory: str | Path, recursive: bool = True
+        self,
+        directory: str | Path,
+        recursive: bool = True,
+        exclude_names: set[str] | None = None,
     ) -> list[OKFDocument]:
         """Parse all OKF documents in a directory."""
         return parse_okf_directory(
-            directory, repo_root=self.workspace_root, recursive=recursive
+            directory,
+            repo_root=self.workspace_root,
+            recursive=recursive,
+            exclude_names=exclude_names,
         )

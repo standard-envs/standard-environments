@@ -9,6 +9,7 @@ from rich.console import Console
 from ge_okf.validator import (
     OKFValidator,
     RichValidationFormatter,
+    ValidationProfile,
     validate_directory,
     validate_file,
 )
@@ -18,6 +19,140 @@ def test_validator_clean_pass(sample_populated_kb: Path, tmp_path: Path):
     report = validate_directory(sample_populated_kb, repo_root=tmp_path, strict=False)
     assert report.valid
     assert report.error_count == 0
+
+
+def test_v02_profile_accepts_type_only_unknown_type_and_extensions(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "minimal.md"
+    concept.write_text(
+        "---\ntype: Bespoke Knowledge\ncustom:\n  retained: true\n---\n\nBody.\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+
+
+def test_v02_profile_reports_broken_links_without_failing(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "minimal.md"
+    concept.write_text(
+        "---\ntype: Metric\n---\n\nSee [future concept](missing.md).\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+    assert any(item.rule_id == "LNK-002" for item in report.warnings)
+
+
+def test_v02_profile_rejects_legacy_source_and_date_only_staleness(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "legacy.md"
+    concept.write_text(
+        "---\ntype: Metric\nsources: [docs/policy.md]\nstale_after: 2027-08-30\n---\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not report.valid
+    assert {item.rule_id for item in report.errors} >= {"VAL-S06", "VAL-S08"}
+
+
+def test_reserved_index_and_log_validation(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    nested = okf_dir / "nested"
+    nested.mkdir(parents=True)
+    (okf_dir / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Catalog\n',
+        encoding="utf-8",
+    )
+    (nested / "index.md").write_text(
+        '---\nokf_version: "0.2"\n---\n\n# Nested\n',
+        encoding="utf-8",
+    )
+    (okf_dir / "log.md").write_text(
+        "# Log\n\n## August 30, 2026\n* Changed.\n",
+        encoding="utf-8",
+    )
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not report.valid
+    assert {item.rule_id for item in report.errors} >= {"VAL-I01", "VAL-L01"}
+
+
+def test_v02_profile_scans_non_reserved_generated_markdown(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "GRAPH_REPORT.md").write_text("# Generated graph\n", encoding="utf-8")
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not report.valid
+    assert any(item.rule_id == "VAL-S01" for item in report.errors)
+
+
+def test_v02_attested_computation_contract(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    valid = okf_dir / "revenue.md"
+    valid.write_text(
+        textwrap.dedent("""
+        ---
+        type: Attested Computation
+        runtime: bigquery
+        parameters:
+          - {name: year, type: integer, required: true}
+        executor:
+          resource: references/run.md
+          receipt: [job_id, executed_sql, result]
+        attester:
+          resource: references/attest.py
+        ---
+        # Computation
+
+        ```sql
+        SELECT @year
+        ```
+        """).strip(),
+        encoding="utf-8",
+    )
+    report = validate_file(
+        valid,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert report.valid
+
+    invalid = okf_dir / "missing-runtime.md"
+    invalid.write_text(
+        "---\ntype: Attested Computation\ncomputation: query.sql\n---\n",
+        encoding="utf-8",
+    )
+    report = validate_file(
+        invalid,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    assert not report.valid
+    assert any(item.rule_id == "VAL-A01" for item in report.errors)
 
 
 def test_validator_schema_rule_s01_yaml_syntax(

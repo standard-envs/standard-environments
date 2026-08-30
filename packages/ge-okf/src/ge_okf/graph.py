@@ -62,7 +62,14 @@ class KnowledgeGraphBuilder:
         )
         ws_root = self._ensure_workspace_root(t_path)
         parser = OKFParser(workspace_root=ws_root)
-        documents = parser.parse_directory(t_path)
+        documents = parser.parse_directory(
+            t_path,
+            exclude_names={
+                "GRAPH_REPORT.md",
+                "FRESHNESS_REPORT.md",
+                "VALIDATION_REPORT.md",
+            },
+        )
         return self.build_from_documents(documents)
 
     def build_from_documents(
@@ -191,7 +198,9 @@ class KnowledgeGraphBuilder:
             tags=fm.tags or [],
             description=fm.description or "",
             resource=fm.resource,
-            timestamp=fm.timestamp,
+            timestamp=(
+                fm.generated.at if fm.generated and fm.generated.at else fm.timestamp
+            ),
             stale_after=fm.stale_after,
             is_stale=False,
             trust_tier=trust_tier,
@@ -412,7 +421,8 @@ class KnowledgeGraphBuilder:
 
         # 5. sources
         for src in fm.sources:
-            target_id = self._resolve_target_path(src, doc)
+            source_ref = src.resource if hasattr(src, "resource") else str(src)
+            target_id = self._resolve_target_path(source_ref, doc)
             self._add_edge(
                 GraphEdge(
                     source=source_id,
