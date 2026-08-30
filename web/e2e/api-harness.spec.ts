@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-const API = "http://127.0.0.1:8109";
-const PROXY = "http://127.0.0.1:9109";
+const API = process.env.GE_P1_109_API_URL as string;
+const PROXY = process.env.GE_P1_109_PROXY_URL as string;
 const PATH = "/tasks?offset=0&limit=50";
-const CONTRIBUTOR = "dev-contributor";
-const READ_ONLY = "dev-lab";
+const CONTRIBUTOR = process.env.GE_P1_109_CONTRIBUTOR_ID as string;
+const READ_ONLY = process.env.GE_P1_109_READ_ONLY_ID as string;
 const BENCHMARK_TASK_ID = "10900000-0000-4000-8000-000000000001";
 const CONTRIBUTOR_TASK_ID = "10900000-0000-4000-8000-000000000002";
 

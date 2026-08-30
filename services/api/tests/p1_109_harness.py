@@ -1,10 +1,5 @@
 """Isolated live HTTP harness for ticket 109 B1a.
-
-This module is test infrastructure, not an application adapter.  It owns one
-literal database, one temporary local-storage root, and only the process groups
-it starts.  The reverse proxy is a real TCP hop and implements the shared-cache
-rules R0 is meant to exercise: ``private``/``no-store`` responses are never
-stored and ``Vary`` selects cached representations by request header.
+It owns one test database, temporary storage root, and its process groups.
 """
 
 from __future__ import annotations
@@ -42,8 +37,12 @@ from sqlalchemy.engine import URL, make_url
 _WORKER_SUFFIX = os.environ.get("GE_TEST_WORKER_SUFFIX", "")
 if re.fullmatch(r"(?:_gw\d+)?", _WORKER_SUFFIX) is None:
     raise RuntimeError(f"unsafe test worker suffix: {_WORKER_SUFFIX!r}")
+_PLAYWRIGHT_SUFFIX = os.environ.get("GE_P1_109_DATABASE_SUFFIX", "")
+if re.fullmatch(r"(?:_pw_[0-9a-f]{12})?", _PLAYWRIGHT_SUFFIX) is None:
+    raise RuntimeError(f"unsafe Playwright database suffix: {_PLAYWRIGHT_SUFFIX!r}")
 
-DATABASE_NAME = f"ge_test_p1_109_b1a{_WORKER_SUFFIX}"
+DATABASE_PREFIX = "ge_test_p1_109_b1a"
+DATABASE_NAME = f"{DATABASE_PREFIX}{_WORKER_SUFFIX}{_PLAYWRIGHT_SUFFIX}"
 CONTRIBUTOR = "dev-contributor"
 READ_ONLY = "dev-lab"
 BENCHMARK_TASK_ID = "10900000-0000-4000-8000-000000000001"
@@ -357,6 +356,35 @@ class P1109Harness:
         self.storage_root = Path(
             tempfile.mkdtemp(prefix=f"ge-p1-109-b1a{_WORKER_SUFFIX}-")
         )
+        self.identity_fixtures_path = self.storage_root / "identity-fixtures.json"
+        self.identity_fixtures_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "user_id": CONTRIBUTOR,
+                        "role": "contributor",
+                        "display_name": "Harness Contributor",
+                    },
+                    {
+                        "user_id": "dev-reviewer",
+                        "role": "contributor",
+                        "capabilities": ["can_review"],
+                        "display_name": "Harness Reviewer",
+                    },
+                    {
+                        "user_id": READ_ONLY,
+                        "role": "lab",
+                        "display_name": "Harness Read Only",
+                    },
+                    {
+                        "user_id": "dev-admin",
+                        "role": "admin",
+                        "display_name": "Harness Admin",
+                    },
+                ]
+            )
+            + "\n"
+        )
         self._processes: list[subprocess.Popen[bytes]] = []
         self._recorded_process_groups: list[int] = []
         self._proxy: SharedCachingProxy | None = None
@@ -587,10 +615,23 @@ class P1109Harness:
         environment = os.environ.copy()
         environment.update(
             {
+                "GE_ENVIRONMENT_NAME": "local",
                 "GE_API_DATABASE_URL": self.database_url.render_as_string(
                     hide_password=False
                 ),
                 "GE_DATA_DIR": str(self.storage_root),
+                "GE_STORAGE__BACKEND": "local",
+                "GE_STORAGE__ROOT": str(self.storage_root / "blobs"),
+                "GE_IDENTITY__BACKEND": "dev_header",
+                "GE_IDENTITY__DEV_HEADER": "X-Dev-User",
+                "GE_IDENTITY__DEV_DEFAULT_USER_ID": CONTRIBUTOR,
+                "GE_IDENTITY__DEV_FIXTURES_PATH": str(self.identity_fixtures_path),
+                "GE_RUNNER__ENVIRONMENT": "docker",
+                "GE_RUNNER__WORK_DIR": str(self.storage_root / "runs"),
+                "GE_QUEUE__BACKEND": "memory",
+                "GE_METER__BACKEND": "noop",
+                "GE_SECRETS__BACKEND": "file",
+                "GE_SECRETS__ROOT": str(self.storage_root / "secrets"),
                 "GE_API_CORS_ORIGINS": json.dumps(
                     [f"http://127.0.0.1:{self.next_port}"]
                 ),
@@ -730,6 +771,9 @@ class P1109Harness:
                     "storage_removed": state == "cleaned"
                     and not self.storage_root.exists(),
                     "recorded_process_groups": self._recorded_process_groups,
+                    "api_port": self.api_port,
+                    "proxy_port": self.proxy_port,
+                    "next_port": self.next_port,
                     "startup_phase": self._startup_phase,
                     "cancelled_by_signal": self._cancelled_signal,
                 },
