@@ -17,6 +17,7 @@ class _InterruptedTest(RuntimeError):
     (
         ("postgresql+asyncpg://ge:ge@localhost:5432/ge", "destructive"),
         ("postgresql+asyncpg://ge:ge@localhost:5432/ge_test", "unsafe_purpose"),
+        ("postgresql+asyncpg://ge:ge@localhost:5432/ge_test", "x" * 43),
     ),
 )
 def test_temporary_database_refuses_an_unsafe_target(
@@ -59,6 +60,14 @@ def _database_exists(database_url: str) -> bool:
             )
     finally:
         engine.dispose()
+
+
+async def test_api_suite_exports_the_isolated_engine(isolated_engine) -> None:
+    async with isolated_engine.connect() as connection:
+        database = await connection.scalar(sa.text("SELECT current_database()"))
+
+    assert database is not None
+    assert "_destructive_" in database
 
 
 def test_temporary_database_is_destroyed_after_an_interrupted_destructive_change(

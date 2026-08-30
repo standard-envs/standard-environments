@@ -191,7 +191,7 @@ def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]
     if (
         not base.database
         or re.fullmatch(r"ge_test[a-z0-9_]*", base.database) is None
-        or re.fullmatch(r"[a-z0-9-]+", purpose) is None
+        or re.fullmatch(r"[a-z0-9-]{1,42}", purpose) is None
     ):
         raise ValueError("temporary database requires a database and safe purpose")
     suffix = f"_{purpose.replace('-', '_')}_{uuid4().hex[:12]}"
