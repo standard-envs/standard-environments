@@ -39,6 +39,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Subquery
 
@@ -229,37 +230,26 @@ def agent_filter(agent: str) -> sa.ColumnElement[bool]:
 
 
 def text_search(q: str) -> sa.ColumnElement[bool]:
-    """`?q=` -- the one box above the table, over the four things a human types.
+    """Match task identity, job ID, and agent/model values without JSON keys.
 
-    Task org, task name, task title, and the agent/model matrix. Case
-    insensitive substring, mirroring `routers/tasks.py::list_tasks` down to its
-    caveat: good enough for a POC catalog, and when it stops being, the
-    replacement is a tsvector column here rather than a search service.
-
-    It has to be a server-side filter and not a client one over a page already
-    fetched, which is the whole reason it exists: filtering after pagination
-    filters one page and leaves `total` describing a different set, so the
-    table reports "1-12 of 340" over three rows that matched.
-
-    **The agent half is a substring of the serialized `agents` array**, not the
-    structural `@>` that `agent_filter` uses. Two consequences, both
-    deliberate. It matches model names as well as agent names, which is what a
-    single search box should do. And it matches the array's own keys, so
-    `?q=model_name` matches everything -- the honest trade for a filter that
-    can never raise on a historical row whose `agents` is not the shape we
-    expect, which is the same tolerance `config_agents` is written for. When
-    precision matters, `?agent=` is next door and exact.
-
-    The bundle path is not in the haystack: it lives under `tasks`, a different
-    key, and is never part of any projection or filter here.
+    Server-side filtering keeps the page rows and total under one predicate.
     """
     pattern = f"%{q}%"
+    agent_names = sa.func.jsonb_path_query_array(
+        JobSubmission.harbor_job_config,
+        sa.cast(sa.literal("$.agents[*].name"), JSONPATH),
+    )
+    model_names = sa.func.jsonb_path_query_array(
+        JobSubmission.harbor_job_config,
+        sa.cast(sa.literal("$.agents[*].model_name"), JSONPATH),
+    )
     return sa.or_(
         Task.org.ilike(pattern),
         Task.name.ilike(pattern),
         Task.title.ilike(pattern),
         sa.cast(JobSubmission.job_id, sa.String).ilike(pattern),
-        JobSubmission.harbor_job_config["agents"].astext.ilike(pattern),
+        sa.cast(agent_names, sa.String).ilike(pattern),
+        sa.cast(model_names, sa.String).ilike(pattern),
     )
 
 

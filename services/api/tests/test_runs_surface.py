@@ -790,6 +790,8 @@ async def test_q_searches_the_task_and_the_agent_matrix(client, corpus) -> None:
     by_model = await _page(client, RUNNER, "?q=gpt-5.4")
     assert _ids(by_model) == {str(corpus["own_running"].job_id)}
 
+    assert (await _page(client, RUNNER, "?q=name"))["total"] == 0
+    assert (await _page(client, RUNNER, "?q=model_name"))["total"] == 0
     assert (await _page(client, RUNNER, "?q=nothing-matches-this"))["total"] == 0
 
 
@@ -802,6 +804,15 @@ async def test_q_cannot_reach_the_bundle_path(client, corpus) -> None:
     """
     assert (await _page(client, RUNNER, f"?q={BUNDLE_PATH}"))["total"] == 0
     assert (await _page(client, RUNNER, "?q=datasets/bundles"))["total"] == 0
+
+
+async def test_q_tolerates_a_legacy_non_array_agent_shape(
+    client, session, corpus
+) -> None:
+    corpus["own_running"].harbor_job_config = {"agents": "codex"}
+    await session.flush()
+
+    assert (await _page(client, RUNNER, "?q=codex"))["total"] == 0
 
 
 async def test_q_and_the_visibility_predicate_compose(client, corpus) -> None:
