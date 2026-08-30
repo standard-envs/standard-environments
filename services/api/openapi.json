@@ -4855,6 +4855,7 @@
       "HarnessRoutingMechanism": {
         "description": "The pinned source seam Harbor uses to configure one harness.",
         "enum": [
+          "direct_litellm",
           "resolved_model_connection",
           "agent_env",
           "external_cli",

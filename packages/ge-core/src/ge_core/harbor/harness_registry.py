@@ -18,18 +18,11 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.harbor.provider_support import (
-    HARBOR_MODEL_NAME_SEPARATOR,
     PINNED_HARNESS_PROVIDER_SUPPORT,
-    PLATFORM_REACHABLE_KEY_RESOLUTIONS,
     KeyResolution,
     rederive_harness_provider_support,
 )
-from ge_core.models.agent_roster import (
-    CREDENTIALLESS_NATIVE_AGENTS,
-    SUBSCRIPTION_CLI_NATIVE_AGENTS,
-    HarnessRoutingClass,
-    HarnessRoutingMechanism,
-)
+from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 
 SCHEMA_VERSION = 2
 SOURCE_COMMAND = "ge registry refresh-harnesses"
@@ -152,33 +145,10 @@ class HarnessRegistryView:
 def _routing_profile(
     harness: str,
 ) -> tuple[HarnessRoutingClass, HarnessRoutingMechanism]:
-    if harness in CREDENTIALLESS_NATIVE_AGENTS:
-        return (
-            HarnessRoutingClass.CREDENTIALLESS,
-            HarnessRoutingMechanism.CREDENTIALLESS,
-        )
-    if harness in SUBSCRIPTION_CLI_NATIVE_AGENTS:
-        return (
-            HarnessRoutingClass.SUBSCRIPTION_CLI,
-            HarnessRoutingMechanism.EXTERNAL_CLI,
-        )
     support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
     if support is None:
         return HarnessRoutingClass.UNPROVEN, HarnessRoutingMechanism.UNDETERMINED
-    proven_shape = (
-        bool(support.accepted_providers)
-        and support.model_name_separator == HARBOR_MODEL_NAME_SEPARATOR
-        and support.key_resolution in PLATFORM_REACHABLE_KEY_RESOLUTIONS
-    )
-    if (
-        proven_shape
-        and support.routing_mechanism
-        is HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION
-    ):
-        return HarnessRoutingClass.SHARED_ROUTING, support.routing_mechanism
-    if proven_shape and support.routing_mechanism is HarnessRoutingMechanism.AGENT_ENV:
-        return HarnessRoutingClass.ADAPTER_ROUTING, support.routing_mechanism
-    return HarnessRoutingClass.UNPROVEN, support.routing_mechanism
+    return support.routing_class, support.routing_mechanism
 
 
 def _current_source() -> dict[str, str | None]:

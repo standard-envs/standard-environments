@@ -87,3 +87,5 @@ def test_discovery_retains_route_mechanism_separately_from_credential_channel() 
     assert by_name["grok-build"]["classification"] == "adapter-routing"
     assert by_name["grok-build"]["routing_mechanism"] == "agent_env"
     assert by_name["hermes"]["classification"] == "unproven"
+    assert by_name["terminus-2"]["routing_mechanism"] == "direct_litellm"
+    assert by_name["computer-1"]["routing_mechanism"] == "direct_litellm"

@@ -236,6 +236,7 @@ export interface HarnessRouting {
     | "credentialless"
     | "unproven";
   readonly routingMechanism?:
+    | "direct_litellm"
     | "resolved_model_connection"
     | "agent_env"
     | "external_cli"
@@ -243,7 +244,11 @@ export interface HarnessRouting {
     | "undetermined";
   readonly acceptedProviders: readonly string[];
   readonly modelNameSeparator?: string;
-  readonly credentialChannel: string;
+  readonly credentialChannel:
+    | "model_connection"
+    | "harbor_env"
+    | "os_environ"
+    | "undetermined";
   readonly sourceSha256?: string;
   readonly evidenceFreshness: "fresh" | "stale" | "unavailable";
   readonly evidenceError?: string;

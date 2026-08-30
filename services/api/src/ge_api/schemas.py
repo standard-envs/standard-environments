@@ -39,13 +39,13 @@ from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
 )
+from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
     HarnessRoutingClass,
     HarnessRoutingMechanism,
     ModelCatalogState,
 )
-from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,

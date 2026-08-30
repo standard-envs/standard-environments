@@ -21,7 +21,6 @@ __all__ = [
     "HarnessRoutingMechanism",
     "ModelCatalogState",
     "NativeAgentDefinition",
-    "SUBSCRIPTION_CLI_NATIVE_AGENTS",
 ]
 
 
@@ -76,7 +75,6 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
 )
 
 CREDENTIALLESS_NATIVE_AGENTS = frozenset({"nop", "oracle"})
-SUBSCRIPTION_CLI_NATIVE_AGENTS = frozenset({"antigravity-cli", "claude-code", "codex"})
 
 
 class AgentAvailability(StrEnum):
@@ -105,6 +103,7 @@ class HarnessRoutingClass(StrEnum):
 class HarnessRoutingMechanism(StrEnum):
     """The pinned source seam Harbor uses to configure one harness."""
 
+    DIRECT_LITELLM = "direct_litellm"
     RESOLVED_MODEL_CONNECTION = "resolved_model_connection"
     AGENT_ENV = "agent_env"
     EXTERNAL_CLI = "external_cli"

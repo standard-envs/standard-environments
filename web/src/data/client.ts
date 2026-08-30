@@ -253,6 +253,7 @@ const harnessRoutingWireSchema = z.object({
     "unproven",
   ]),
   routing_mechanism: z.enum([
+    "direct_litellm",
     "resolved_model_connection",
     "agent_env",
     "external_cli",
@@ -261,7 +262,12 @@ const harnessRoutingWireSchema = z.object({
   ]),
   accepted_providers: z.array(z.string().min(1)),
   model_name_separator: z.string().min(1).nullable(),
-  credential_channel: z.string().min(1),
+  credential_channel: z.enum([
+    "model_connection",
+    "harbor_env",
+    "os_environ",
+    "undetermined",
+  ]),
   source_sha256: z.string().min(1).nullable(),
   evidence_freshness: z.enum(["fresh", "stale", "unavailable"]),
   evidence_error: z.string().min(1).nullable(),

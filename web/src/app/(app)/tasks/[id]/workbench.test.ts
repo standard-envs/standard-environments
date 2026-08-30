@@ -62,7 +62,7 @@ const SHARED_ROUTING = {
   classification: "shared-routing" as const,
   acceptedProviders: ["openrouter"],
   modelNameSeparator: "/",
-  credentialChannel: "model_connection",
+  credentialChannel: "model_connection" as const,
   sourceSha256: "fixture-proof",
   evidenceFreshness: "fresh" as const,
 };
