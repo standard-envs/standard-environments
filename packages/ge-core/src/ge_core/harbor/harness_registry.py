@@ -40,6 +40,10 @@ SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
 
 
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 @dataclass(frozen=True)
 class HarnessRegistryRefresh:
     snapshot: dict[str, Any]
@@ -105,6 +109,7 @@ class HarnessRegistryView:
     rows: tuple[HarnessRegistryRow, ...]
     freshness: Literal["fresh", "stale", "unavailable"]
     error: str | None = None
+    generated_at: datetime | None = None
 
     @classmethod
     def from_snapshot(
@@ -134,6 +139,7 @@ class HarnessRegistryView:
                 if isinstance(snapshot.get("refresh_error"), str)
                 else None
             ),
+            generated_at=_snapshot_generated_at(snapshot),
         )
 
     @classmethod
@@ -163,7 +169,13 @@ class HarnessRegistryView:
     def platform_litellm_plan(
         self, harnesses: tuple[str, ...], gateway_model: str
     ) -> GatewayRoutePlan:
-        if self.freshness != "fresh":
+        now = _utcnow()
+        age = (
+            (now - self.generated_at).total_seconds()
+            if self.generated_at is not None
+            else MAX_SNAPSHOT_AGE_SECONDS
+        )
+        if self.freshness != "fresh" or not 0 <= age < MAX_SNAPSHOT_AGE_SECONDS:
             raise ValueError("retained harness routing evidence is not fresh")
         plans: set[GatewayRoutePlan] = set()
         rows = self.by_name()
@@ -229,6 +241,18 @@ def _current_source() -> dict[str, str | None]:
         "harbor_version": pinned_harbor_version(),
         "installed_harbor_commit": installed_harbor_commit(),
     }
+
+
+def _snapshot_generated_at(snapshot: Mapping[str, Any]) -> datetime | None:
+    try:
+        generated = datetime.fromisoformat(
+            str(snapshot["generated_at"]).replace("Z", "+00:00")
+        )
+    except (KeyError, ValueError):
+        return None
+    if generated.tzinfo is None or generated.utcoffset() is None:
+        return None
+    return generated.astimezone(UTC)
 
 
 def _snapshot_digest(snapshot: dict[str, Any]) -> str:
@@ -339,13 +363,10 @@ def _read_current_snapshot(path: Path, *, now: datetime) -> dict[str, Any] | Non
     snapshot = _read_valid_snapshot(path)
     if snapshot is None or snapshot.get("freshness") != "fresh":
         return None
-    try:
-        generated = datetime.fromisoformat(
-            snapshot["generated_at"].replace("Z", "+00:00")
-        )
-    except (AttributeError, KeyError, TypeError, ValueError):
+    generated = _snapshot_generated_at(snapshot)
+    if generated is None:
         return None
-    age = (now - generated.astimezone(UTC)).total_seconds()
+    age = (now - generated).total_seconds()
     if age < 0 or age >= MAX_SNAPSHOT_AGE_SECONDS:
         return None
     if snapshot.get("source") != _current_source():

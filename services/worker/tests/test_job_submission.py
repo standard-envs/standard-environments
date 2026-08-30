@@ -93,7 +93,9 @@ def _smoke_proven_gateway_registry() -> HarnessRegistryView:
         )
         for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
     )
-    return HarnessRegistryView(rows=rows, freshness="fresh")
+    return HarnessRegistryView(
+        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
+    )
 
 
 class FakeRunner:

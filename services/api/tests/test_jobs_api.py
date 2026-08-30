@@ -235,7 +235,9 @@ def _with_gateway_registry(api_app, *, smoke_proven: bool) -> None:
         )
         for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
     )
-    view = HarnessRegistryView(rows=rows, freshness="fresh")
+    view = HarnessRegistryView(
+        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
+    )
 
     async def registry() -> HarnessRegistryView:
         return view

@@ -128,6 +128,7 @@ def _failed_harness_registry_view(
             rows=retained.rows,
             freshness="stale",
             error=error,
+            generated_at=retained.generated_at,
         )
     return HarnessRegistryView.unavailable(error)
 
