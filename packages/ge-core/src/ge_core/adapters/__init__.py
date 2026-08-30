@@ -25,6 +25,7 @@ from ge_core.adapters.factory import (
     build_services,
 )
 from ge_core.adapters.gcs_storage import GcsStorage
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -40,6 +41,7 @@ __all__ = [
     "LocalFileSecretStore",
     "LocalFileStorage",
     "LocalHarborRunner",
+    "LiteLlmProxyClient",
     "NoopCostMeter",
     "Services",
     "StaleLease",

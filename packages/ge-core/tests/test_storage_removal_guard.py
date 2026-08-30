@@ -64,6 +64,8 @@ def _owned_surfaces() -> list[Path]:
             if path.is_file():
                 files.add(path)
     files.discard(Path(__file__).resolve())
+    # Third-party proxy dependencies are isolated from the application surface.
+    files.discard(REPO_ROOT / "infra" / "litellm" / "uv.lock")
     return sorted(files)
 
 

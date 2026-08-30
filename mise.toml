@@ -56,3 +56,19 @@ set -o pipefail
 mkdir -p logs
 uv run python -m ge_orchestrator.main 2>&1 | tee -a "logs/orchestrator-$(date +%F).log"
 """
+
+[tasks.litellm]
+description = "LiteLLM model gateway on :4000 (logs/litellm-<date>.log)"
+shell = "bash -c"
+run = """
+set -o pipefail
+: "${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY}"
+: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}"
+: "${LITELLM_DATABASE_URL:?set LITELLM_DATABASE_URL}"
+mkdir -p logs
+uv run --project infra/litellm python infra/litellm/bootstrap.py
+uv run --project infra/litellm litellm --config infra/litellm/config.yaml \
+  --host 127.0.0.1 --port 4000 \
+  --enforce_prisma_migration_check --use_v2_migration_resolver \
+  2>&1 | tee -a "logs/litellm-$(date +%F).log"
+"""
