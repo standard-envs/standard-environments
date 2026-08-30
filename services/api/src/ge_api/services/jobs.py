@@ -1170,29 +1170,7 @@ async def submit_task_job(
     judge_credential_id: UUID | None = None,
     env: dict[str, str] | None = None,
 ) -> JobSubmission:
-    """Queue one Harbor run against one stored task version.
-
-    **The ceiling is checked before the row is written, not before the runner is
-    started.** Those are different moments and the earlier one is the one that
-    can still be communicated: `SpendRefused` propagates out of here to the
-    caller who is still holding the connection, and nothing is enqueued -- so a
-    refused job leaves no trace to be reconciled, retried, or wondered about
-    later. That property is asserted rather than assumed
-    (`test_a_refused_job_leaves_nothing_in_the_queue`).
-
-    `SpendRefused` is not caught and degraded into a smaller run. Silently
-    shrinking a lab's job is worse than refusing it: they would not find out
-    until the results were wrong.
-
-    **The BYO credential is attached here, not at launch, and not never.** The
-    vault is only real if a submission path puts an id on the row -- before
-    this, `job_submissions.credential_id` was NULL for every job any production
-    caller created, so a contributor could register a credential, submit, and
-    watch the run go out unattributed with nothing anywhere saying why.
-    A caller may name one explicitly; otherwise `select_credential_for_agents`
-    picks the unambiguous one and returns None when there is no unambiguous
-    answer, which leaves the pre-vault behaviour exactly intact.
-    """
+    """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
