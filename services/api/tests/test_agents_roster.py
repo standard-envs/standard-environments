@@ -8,9 +8,11 @@ to prevent.
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import dataclasses
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import model_catalogs as catalogs_service
@@ -27,6 +30,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.harbor.harness_registry import HarnessRegistryRefresh, HarnessRegistryView
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -80,6 +84,90 @@ def _service_with_fake_codex(
     return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
 
 
+async def test_initial_harness_registry_failure_keeps_the_exact_error(
+    api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_api import deps
+
+    calls = 0
+
+    def fail_refresh(path):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("pinned Harbor package is unavailable")
+
+    monkeypatch.setattr(deps, "refresh_harness_registry", fail_refresh)
+    monkeypatch.setattr(deps, "_monotonic", lambda: 100.0)
+    request = Request({"type": "http", "app": api_app})
+
+    registry = await deps.get_harness_registry(request)
+    cached = await deps.get_harness_registry(request)
+
+    assert registry.freshness == "unavailable"
+    assert registry.error == "RuntimeError: pinned Harbor package is unavailable"
+    assert cached is registry
+    assert calls == 1
+
+
+async def test_harness_registry_retry_is_single_flight_and_resettable(
+    api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_api import deps
+
+    clock = [100.0]
+    retry_started = threading.Event()
+    release_retry = threading.Event()
+    calls = 0
+    stale_snapshot = {
+        "freshness": "stale",
+        "refresh_error": "RuntimeError: Harbor unavailable",
+        "harnesses": [],
+    }
+    fresh_snapshot = {"freshness": "fresh", "harnesses": []}
+
+    def refresh(path):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return HarnessRegistryRefresh(
+                snapshot=stale_snapshot,
+                status="stale",
+                error="RuntimeError: Harbor unavailable",
+            )
+        if calls == 2:
+            retry_started.set()
+            assert release_retry.wait(timeout=2)
+        return HarnessRegistryRefresh(snapshot=fresh_snapshot, status="refreshed")
+
+    monkeypatch.setattr(deps, "refresh_harness_registry", refresh)
+    monkeypatch.setattr(deps, "_monotonic", lambda: clock[0])
+    request = Request({"type": "http", "app": api_app})
+
+    stale = await deps.get_harness_registry(request)
+    assert (await deps.get_harness_registry(request)) is stale
+    assert calls == 1
+
+    clock[0] += deps.HARNESS_REGISTRY_RETRY_SECONDS
+    retrier = asyncio.create_task(deps.get_harness_registry(request))
+    assert await asyncio.to_thread(retry_started.wait, 2)
+    followers = await asyncio.gather(
+        *(deps.get_harness_registry(request) for _ in range(3))
+    )
+    assert all(view is stale for view in followers)
+    assert calls == 2
+    release_retry.set()
+    fresh = await retrier
+
+    assert fresh.freshness == "fresh"
+    assert (await deps.get_harness_registry(request)) is fresh
+    assert calls == 2
+
+    await deps.reset_harness_registry_cache(request)
+    reset = await deps.get_harness_registry(request)
+    assert reset.freshness == "fresh"
+    assert calls == 3
+
+
 def _assert_private_roster(response: httpx.Response) -> None:
     assert response.headers["cache-control"] == "private, no-store"
     vary = {
@@ -127,6 +215,125 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     )
     assert all(entry["satisfying_credential_id"] is None for entry in roster)
     assert all(entry["model_catalog"]["choices"] == [] for entry in roster)
+
+
+async def test_agents_expose_retained_harness_routing_facts(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "harnesses": [
+                    {
+                        "name": "nop",
+                        "classification": "credentialless",
+                        "routing_mechanism": "credentialless",
+                        "accepted_providers": [],
+                        "model_name_separator": "/",
+                        "credential_channel": "undetermined",
+                        "source_sha256": None,
+                    },
+                    {
+                        "name": "claude-code",
+                        "classification": "subscription-cli",
+                        "routing_mechanism": "external_cli",
+                        "accepted_providers": ["anthropic"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "claude-proof",
+                    },
+                    {
+                        "name": "grok-build",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["openai", "openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "harbor_env",
+                        "source_sha256": "grok-proof",
+                    },
+                    {
+                        "name": "hermes",
+                        "classification": "unproven",
+                        "routing_mechanism": "undetermined",
+                        "accepted_providers": ["openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "os_environ",
+                        "source_sha256": "hermes-proof",
+                    },
+                ],
+            }
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["nop"]["routing"] == {
+        "classification": "credentialless",
+        "routing_mechanism": "credentialless",
+        "accepted_providers": [],
+        "model_name_separator": "/",
+        "credential_channel": "undetermined",
+        "source_sha256": None,
+        "evidence_freshness": "fresh",
+        "evidence_error": None,
+    }
+    assert by_name["claude-code"]["routing"]["classification"] == ("subscription-cli")
+    assert by_name["claude-code"]["routing"]["routing_mechanism"] == "external_cli"
+    assert by_name["grok-build"]["routing"] == {
+        "classification": "shared-routing",
+        "routing_mechanism": "resolved_model_connection",
+        "accepted_providers": ["openai", "openrouter"],
+        "model_name_separator": "/",
+        "credential_channel": "harbor_env",
+        "source_sha256": "grok-proof",
+        "evidence_freshness": "fresh",
+        "evidence_error": None,
+    }
+    assert by_name["hermes"]["routing"]["classification"] == "unproven"
+
+
+async def test_agents_label_stale_retained_routing_evidence(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+
+    async def stale_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "stale",
+                "refresh_error": "RuntimeError: Harbor unavailable",
+                "harnesses": [
+                    {
+                        "name": "grok-build",
+                        "classification": "adapter-routing",
+                        "routing_mechanism": "agent_env",
+                        "accepted_providers": ["openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "harbor_env",
+                        "source_sha256": "grok-proof",
+                    }
+                ],
+            }
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = stale_registry
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["grok-build"]["routing"]["evidence_freshness"] == "stale"
+    assert by_name["grok-build"]["routing"]["evidence_error"] == (
+        "RuntimeError: Harbor unavailable"
+    )
 
     assert by_name["nop"]["reason"] is None
     assert by_name["oracle"]["reason"] is None

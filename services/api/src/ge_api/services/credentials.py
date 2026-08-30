@@ -36,7 +36,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.db.tables import UserCredential
-from ge_core.models.agent_roster import CREDENTIALLESS_NATIVE_AGENTS
+from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -98,7 +98,7 @@ __all__ = [
 #: These two earn the exception because their spend is the *verifier's* -- the
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
 #: identify whose credential that should be.
-SPENDLESS_AGENTS = CREDENTIALLESS_NATIVE_AGENTS
+SPENDLESS_AGENTS = credentialless_harnesses()
 
 
 class CredentialNotFound(Exception):

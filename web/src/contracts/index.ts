@@ -228,6 +228,32 @@ export interface RunTargetSelection {
   readonly credentialSource?: CredentialSource;
 }
 
+export interface HarnessRouting {
+  readonly classification:
+    | "shared-routing"
+    | "adapter-routing"
+    | "subscription-cli"
+    | "credentialless"
+    | "unproven";
+  readonly routingMechanism?:
+    | "direct_litellm"
+    | "resolved_model_connection"
+    | "agent_env"
+    | "external_cli"
+    | "credentialless"
+    | "undetermined";
+  readonly acceptedProviders: readonly string[];
+  readonly modelNameSeparator?: string;
+  readonly credentialChannel:
+    | "model_connection"
+    | "harbor_env"
+    | "os_environ"
+    | "undetermined";
+  readonly sourceSha256?: string;
+  readonly evidenceFreshness: "fresh" | "stale" | "unavailable";
+  readonly evidenceError?: string;
+}
+
 export interface AgentRosterEntry {
   readonly name: string;
   readonly state: "available" | "unavailable";
@@ -239,6 +265,7 @@ export interface AgentRosterEntry {
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;
   readonly modelCatalog: AgentModelCatalog;
+  readonly routing: HarnessRouting;
 }
 
 export interface Page<T> {

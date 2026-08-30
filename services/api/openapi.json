@@ -407,6 +407,9 @@
             ],
             "title": "Reason"
           },
+          "routing": {
+            "$ref": "#/components/schemas/HarnessRoutingRead"
+          },
           "satisfying_credential_id": {
             "anyOf": [
               {
@@ -441,7 +444,8 @@
           "satisfying_credential_id",
           "satisfying_credential_source",
           "reason",
-          "model_catalog"
+          "model_catalog",
+          "routing"
         ],
         "title": "AgentRosterRead",
         "type": "object"
@@ -4836,6 +4840,106 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HarnessRoutingClass": {
+        "description": "How the pinned harness receives model routing and credentials.",
+        "enum": [
+          "shared-routing",
+          "adapter-routing",
+          "subscription-cli",
+          "credentialless",
+          "unproven"
+        ],
+        "title": "HarnessRoutingClass",
+        "type": "string"
+      },
+      "HarnessRoutingMechanism": {
+        "description": "The pinned source seam Harbor uses to configure one harness.",
+        "enum": [
+          "direct_litellm",
+          "resolved_model_connection",
+          "agent_env",
+          "external_cli",
+          "credentialless",
+          "undetermined"
+        ],
+        "title": "HarnessRoutingMechanism",
+        "type": "string"
+      },
+      "HarnessRoutingRead": {
+        "description": "Retained pinned-Harbor route facts, never frontend inference.",
+        "properties": {
+          "accepted_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Accepted Providers",
+            "type": "array"
+          },
+          "classification": {
+            "$ref": "#/components/schemas/HarnessRoutingClass"
+          },
+          "credential_channel": {
+            "$ref": "#/components/schemas/KeyResolution"
+          },
+          "evidence_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Error"
+          },
+          "evidence_freshness": {
+            "enum": [
+              "fresh",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Evidence Freshness",
+            "type": "string"
+          },
+          "model_name_separator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name Separator"
+          },
+          "routing_mechanism": {
+            "$ref": "#/components/schemas/HarnessRoutingMechanism"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          }
+        },
+        "required": [
+          "classification",
+          "routing_mechanism",
+          "accepted_providers",
+          "model_name_separator",
+          "credential_channel",
+          "source_sha256",
+          "evidence_freshness",
+          "evidence_error"
+        ],
+        "title": "HarnessRoutingRead",
+        "type": "object"
+      },
       "HealthRead": {
         "properties": {
           "database": {
@@ -5663,6 +5767,17 @@
         ],
         "title": "JudgeSourceRead",
         "type": "object"
+      },
+      "KeyResolution": {
+        "description": "Where one agent reads its provider API key from.\n\n``BaseAgent._env_sources`` is ``(self._extra_env, os.environ)`` in that\norder, and our credential lands in ``extra_env`` only: the API writes it\ninto the agent's Harbor config ``env`` (``ge_core.harbor_process``), which\n``AgentFactory`` passes as ``extra_env``, while ``local_runner._child_env``\ndeliberately keeps provider credentials out of the Harbor process\nenvironment so a task cannot copy an agent token into its verifier.\n\nAn agent that reaches the key through ``_get_env``/``_resolve_env`` or its\n``MODEL_CONNECTION`` therefore sees ours.  One that reads ``os.environ``\ndirectly never does, however well it supports the provider.",
+        "enum": [
+          "model_connection",
+          "harbor_env",
+          "os_environ",
+          "undetermined"
+        ],
+        "title": "KeyResolution",
+        "type": "string"
       },
       "McpToolIn": {
         "properties": {

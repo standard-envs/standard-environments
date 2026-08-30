@@ -27,7 +27,7 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     assert result.exit_code == 0, result.output
     assert "refreshed 40 Harbor harnesses" in result.output
     snapshot = json.loads(output.read_text(encoding="utf-8"))
-    assert snapshot["schema_version"] == 1
+    assert snapshot["schema_version"] == 2
     assert snapshot["source"] == {
         "command": "ge registry refresh-harnesses",
         "harbor_pin": harbor_pin().identity,
@@ -39,6 +39,8 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     assert len(snapshot["harnesses"]) == 40
     assert [row["name"] for row in snapshot["harnesses"]][:2] == ["oracle", "nop"]
     assert all("load_error" in row for row in snapshot["harnesses"])
+    assert all("classification" in row for row in snapshot["harnesses"])
+    assert all("routing_mechanism" in row for row in snapshot["harnesses"])
 
 
 def test_refresh_harnesses_reuses_current_snapshot(tmp_path: Path) -> None:

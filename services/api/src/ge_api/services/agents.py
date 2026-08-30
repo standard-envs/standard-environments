@@ -16,6 +16,7 @@ from ge_api.schemas import (
     AgentCatalogModelRead,
     AgentModelCatalogRead,
     AgentRosterRead,
+    HarnessRoutingRead,
 )
 from ge_api.services.credentials import (
     credential_health,
@@ -26,17 +27,15 @@ from ge_api.services.credentials import (
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
     harness_accepts_provider,
+    harness_is_credentialless,
     harness_key_path_is_reachable,
 )
-from ge_core.models.agent_roster import (
-    CREDENTIALLESS_NATIVE_AGENTS,
-    AgentAvailability,
-    ModelCatalogState,
-)
+from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -53,8 +52,6 @@ from ge_core.ports.model_gateway import (
 __all__ = ["list_agent_roster"]
 
 _OPENROUTER = CredentialProvider.OPENROUTER.value
-
-
 _UNPROVEN_CREDENTIAL_PATH = (
     "Pinned Harbor does not declare one supported credential provider for this "
     "agent; provider-selectable models are not offered until their credential "
@@ -110,13 +107,35 @@ def _live_catalog(
     )
 
 
+def _routing_facts(
+    row: HarnessRegistryRow,
+    *,
+    registry: HarnessRegistryView,
+    evidence_error: str | None,
+) -> HarnessRoutingRead:
+    return HarnessRoutingRead(
+        classification=row.classification,
+        routing_mechanism=row.routing_mechanism,
+        accepted_providers=list(row.accepted_providers),
+        model_name_separator=row.model_name_separator,
+        credential_channel=row.credential_channel,
+        source_sha256=row.source_sha256,
+        evidence_freshness=registry.freshness,
+        evidence_error=evidence_error,
+    )
+
+
 async def list_agent_roster(
     session: AsyncSession,
     *,
     user_id: str,
     catalogs: ModelCatalogService,
     model_catalogs: Sequence[CredentialModelCatalog] = (),
+    harness_registry: HarnessRegistryView | None = None,
 ) -> list[AgentRosterRead]:
+    harness_registry = harness_registry or HarnessRegistryView.unavailable(
+        "retained harness registry not supplied"
+    )
     credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
@@ -145,6 +164,8 @@ async def list_agent_roster(
     openrouter_catalog_revoked = _OPENROUTER in revoked
 
     rows: list[AgentRosterRead] = []
+    registry_rows = harness_registry.by_name()
+    evidence_error = harness_registry.error
     for definition in native_agent_definitions():
         provider = definition.credential_provider
         candidates = [
@@ -200,7 +221,7 @@ async def list_agent_roster(
 
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
-        elif definition.name in CREDENTIALLESS_NATIVE_AGENTS:
+        elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
         elif compatible_models and not openrouter_catalog_revoked:
@@ -300,6 +321,12 @@ async def list_agent_roster(
                 satisfying_credential_source=satisfying_source,
                 reason=reason,
                 model_catalog=model_catalog,
+                routing=_routing_facts(
+                    registry_rows.get(definition.name)
+                    or harness_registry.row_for(definition.name),
+                    registry=harness_registry,
+                    evidence_error=evidence_error,
+                ),
             )
         )
     return rows

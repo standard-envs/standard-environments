@@ -22,6 +22,12 @@ function entry(
     state: "unavailable",
     ...(credentialProvider ? { credentialProvider } : {}),
     credentialKinds,
+    routing: {
+      classification: "unproven",
+      acceptedProviders: credentialProvider ? [credentialProvider] : [],
+      credentialChannel: "undetermined",
+      evidenceFreshness: "unavailable",
+    },
     modelCatalog: { state: "unknown", choices: [] },
   };
 }
@@ -198,6 +204,12 @@ describe("a provider named after a prototype member", () => {
           state: "unavailable",
           credentialProvider: "constructor",
           credentialKinds: ["api_key"],
+          routing: {
+            classification: "unproven",
+            acceptedProviders: ["constructor"],
+            credentialChannel: "undetermined",
+            evidenceFreshness: "unavailable",
+          },
           modelCatalog: { state: "unknown", choices: [] },
         },
       ]),

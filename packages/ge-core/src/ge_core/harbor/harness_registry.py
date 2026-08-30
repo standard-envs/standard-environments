@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ge_core.harbor.import_environment import (
+    local_litellm_model_cost_map,
+    serialized_harbor_imports,
+)
 from ge_core.harbor.pin import (
     harbor_pin,
     installed_harbor_commit,
@@ -18,10 +25,12 @@ from ge_core.harbor.pin import (
 )
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
+    KeyResolution,
     rederive_harness_provider_support,
 )
+from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
 
@@ -35,6 +44,117 @@ class HarnessRegistryRefresh:
     @property
     def refreshed(self) -> bool:
         return self.status == "refreshed"
+
+    def view(self) -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(self.snapshot, error=self.error)
+
+
+@dataclass(frozen=True)
+class HarnessRegistryRow:
+    """Typed routing evidence retained for one pinned Harbor harness."""
+
+    name: str
+    classification: HarnessRoutingClass
+    routing_mechanism: HarnessRoutingMechanism
+    accepted_providers: tuple[str, ...]
+    model_name_separator: str | None
+    credential_channel: KeyResolution
+    source_sha256: str | None
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
+        accepted = value.get("accepted_providers")
+        return cls(
+            name=str(value["name"]),
+            classification=HarnessRoutingClass(str(value["classification"])),
+            routing_mechanism=HarnessRoutingMechanism(str(value["routing_mechanism"])),
+            accepted_providers=tuple(item for item in accepted if isinstance(item, str))
+            if isinstance(accepted, list)
+            else (),
+            model_name_separator=(
+                value["model_name_separator"]
+                if isinstance(value.get("model_name_separator"), str)
+                else None
+            ),
+            credential_channel=KeyResolution(
+                str(value.get("credential_channel", KeyResolution.UNDETERMINED))
+            ),
+            source_sha256=(
+                value["source_sha256"]
+                if isinstance(value.get("source_sha256"), str)
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class HarnessRegistryView:
+    """Validated registry evidence presented to API consumers."""
+
+    rows: tuple[HarnessRegistryRow, ...]
+    freshness: Literal["fresh", "stale", "unavailable"]
+    error: str | None = None
+
+    @classmethod
+    def from_snapshot(
+        cls, snapshot: Mapping[str, Any], *, error: str | None = None
+    ) -> HarnessRegistryView:
+        rows = snapshot.get("harnesses")
+        freshness = snapshot.get("freshness")
+        normalized_freshness: Literal["fresh", "stale", "unavailable"]
+        if freshness == "fresh":
+            normalized_freshness = "fresh"
+        elif freshness == "stale":
+            normalized_freshness = "stale"
+        else:
+            normalized_freshness = "unavailable"
+        return cls(
+            rows=tuple(
+                HarnessRegistryRow.from_mapping(row)
+                for row in rows
+                if isinstance(row, Mapping)
+            )
+            if isinstance(rows, list)
+            else (),
+            freshness=normalized_freshness,
+            error=error
+            or (
+                snapshot["refresh_error"]
+                if isinstance(snapshot.get("refresh_error"), str)
+                else None
+            ),
+        )
+
+    @classmethod
+    def unavailable(cls, error: str) -> HarnessRegistryView:
+        return cls(rows=(), freshness="unavailable", error=error)
+
+    def by_name(self) -> dict[str, HarnessRegistryRow]:
+        return {row.name: row for row in self.rows}
+
+    def row_for(self, name: str) -> HarnessRegistryRow:
+        row = self.by_name().get(name)
+        if row is not None:
+            return row
+        classification, mechanism = _routing_profile(name)
+        return HarnessRegistryRow(
+            name=name,
+            classification=classification,
+            routing_mechanism=mechanism,
+            accepted_providers=(),
+            model_name_separator=None,
+            credential_channel=KeyResolution.UNDETERMINED,
+            source_sha256=None,
+        )
+
+
+def _routing_profile(
+    harness: str,
+) -> tuple[HarnessRoutingClass, HarnessRoutingMechanism]:
+    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if support is None:
+        return HarnessRoutingClass.UNPROVEN, HarnessRoutingMechanism.UNDETERMINED
+    return support.routing_class, support.routing_mechanism
 
 
 def _current_source() -> dict[str, str | None]:
@@ -58,10 +178,7 @@ def discover_harness_registry(
     """Inspect the pinned factory and return a serializable registry snapshot."""
     observed = (generated_at or datetime.now(UTC)).astimezone(UTC)
     rows: list[dict[str, object]] = []
-    setting = "LITELLM_LOCAL_MODEL_COST_MAP"
-    previous = os.environ.get(setting)
-    os.environ[setting] = "true"
-    try:
+    with local_litellm_model_cost_map():
         if rederive_harness_provider_support() != PINNED_HARNESS_PROVIDER_SUPPORT:
             raise RuntimeError(
                 "pinned harness provider support drifted from installed Harbor"
@@ -80,9 +197,12 @@ def discover_harness_registry(
             except Exception as exc:
                 load_error = f"{type(exc).__name__}: {exc}"
             support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+            classification, routing_mechanism = _routing_profile(harness)
             rows.append(
                 {
                     "name": harness,
+                    "classification": classification.value,
+                    "routing_mechanism": routing_mechanism.value,
                     "load_error": load_error,
                     "default_provider": default_provider,
                     "accepted_providers": (
@@ -97,12 +217,6 @@ def discover_harness_registry(
                     "source_sha256": support.source_sha256 if support else None,
                 }
             )
-    finally:
-        if previous is None:
-            os.environ.pop(setting, None)
-        else:
-            os.environ[setting] = previous
-
     source = _current_source()
     snapshot = {
         "schema_version": SCHEMA_VERSION,
@@ -168,6 +282,24 @@ def _read_current_snapshot(path: Path, *, now: datetime) -> dict[str, Any] | Non
     return snapshot
 
 
+@contextmanager
+def _registry_refresh_lock(path: Path) -> Iterator[None]:
+    """Serialize refresh state for this process and every process sharing path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(f".{path.name}.refresh.lock")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with serialized_harbor_imports():
+        descriptor = os.open(lock_path, flags, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            with suppress(OSError):
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
+
 def refresh_harness_registry(
     path: Path, *, force: bool = False, now: datetime | None = None
 ) -> HarnessRegistryRefresh:
@@ -175,27 +307,54 @@ def refresh_harness_registry(
     observed = (now or datetime.now(UTC)).astimezone(UTC)
     if not force and (snapshot := _read_current_snapshot(path, now=observed)):
         return HarnessRegistryRefresh(snapshot=snapshot, status="current")
-    retained = _read_valid_snapshot(path)
-    try:
-        snapshot = discover_harness_registry(generated_at=observed)
-    except Exception as exc:
-        if retained is None:
-            raise
-        error = f"{type(exc).__name__}: {exc}"
-        retained["freshness"] = "stale"
-        retained["refresh_attempted_at"] = observed.isoformat().replace("+00:00", "Z")
-        retained["refresh_error"] = error
-        retained["digest"] = _snapshot_digest(retained)
-        write_harness_registry(path, retained)
-        return HarnessRegistryRefresh(snapshot=retained, status="stale", error=error)
-    write_harness_registry(path, snapshot)
-    return HarnessRegistryRefresh(snapshot=snapshot, status="refreshed")
+    before_lock = _read_valid_snapshot(path)
+    with _registry_refresh_lock(path):
+        locked_observed = (now or datetime.now(UTC)).astimezone(UTC)
+        if not force and (
+            snapshot := _read_current_snapshot(path, now=locked_observed)
+        ):
+            return HarnessRegistryRefresh(snapshot=snapshot, status="current")
+        retained = _read_valid_snapshot(path)
+        try:
+            snapshot = discover_harness_registry(generated_at=locked_observed)
+        except Exception as exc:
+            latest = _read_valid_snapshot(path)
+            changed_while_waiting = latest is not None and (
+                before_lock is None or latest.get("digest") != before_lock.get("digest")
+            )
+            changed_during_discovery = latest is not None and (
+                retained is None or latest.get("digest") != retained.get("digest")
+            )
+            if (
+                latest is not None
+                and latest.get("freshness") == "fresh"
+                and latest.get("source") == _current_source()
+                and (changed_while_waiting or changed_during_discovery)
+            ):
+                return HarnessRegistryRefresh(snapshot=latest, status="current")
+            if retained is None:
+                raise
+            error = f"{type(exc).__name__}: {exc}"
+            retained["freshness"] = "stale"
+            retained["refresh_attempted_at"] = locked_observed.isoformat().replace(
+                "+00:00", "Z"
+            )
+            retained["refresh_error"] = error
+            retained["digest"] = _snapshot_digest(retained)
+            write_harness_registry(path, retained)
+            return HarnessRegistryRefresh(
+                snapshot=retained, status="stale", error=error
+            )
+        write_harness_registry(path, snapshot)
+        return HarnessRegistryRefresh(snapshot=snapshot, status="refreshed")
 
 
 __all__ = [
     "SCHEMA_VERSION",
     "SOURCE_COMMAND",
     "HarnessRegistryRefresh",
+    "HarnessRegistryRow",
+    "HarnessRegistryView",
     "discover_harness_registry",
     "refresh_harness_registry",
     "write_harness_registry",

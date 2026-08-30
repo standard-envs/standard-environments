@@ -345,9 +345,10 @@ def api_app(session: AsyncSession, bundle_storage):
     dependency commits per request, which would end the test's outer
     transaction and leak rows into the next test.
     """
-    from ge_api.deps import get_session
+    from ge_api.deps import get_harness_registry, get_session
     from ge_api.main import create_app
     from ge_core.adapters.factory import build_services
+    from ge_core.harbor.harness_registry import HarnessRegistryView
 
     app = create_app()
     app.state.services = replace(build_services(), storage=bundle_storage)
@@ -365,6 +366,11 @@ def api_app(session: AsyncSession, bundle_storage):
         yield _SuiteSession()  # type: ignore[misc]
 
     app.dependency_overrides[get_session] = _session_override
+
+    async def _no_harness_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.unavailable("harness discovery disabled in tests")
+
+    app.dependency_overrides[get_harness_registry] = _no_harness_registry
     return app
 
 

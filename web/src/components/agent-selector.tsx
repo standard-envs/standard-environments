@@ -7,6 +7,7 @@ import type {
   AgentRosterEntry,
   RunTargetSelection,
 } from "@/contracts";
+import { harnessOptionLabel } from "@/lib/harness-routing";
 
 function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   const live = agent.modelCatalog.models;
@@ -280,8 +281,7 @@ export function AgentSelector({
             disabled={Boolean(reason)}
             title={reason}
           >
-            {agent.name}
-            {reason ? ` — ${reason}` : ""}
+            {harnessOptionLabel(agent, reason)}
           </option>
         ))}
       </select>

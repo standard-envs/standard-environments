@@ -46,6 +46,12 @@ export function rosterEntry(
     state: "unavailable",
     credentialProvider,
     credentialKinds,
+    routing: {
+      classification: "unproven",
+      acceptedProviders: [credentialProvider],
+      credentialChannel: "undetermined",
+      evidenceFreshness: "unavailable",
+    },
     modelCatalog: { state: "unknown", choices: [] },
   };
 }

@@ -39,7 +39,13 @@ from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
 )
-from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
+from ge_core.harbor.provider_support import KeyResolution
+from ge_core.models.agent_roster import (
+    AgentAvailability,
+    HarnessRoutingClass,
+    HarnessRoutingMechanism,
+    ModelCatalogState,
+)
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,
@@ -1495,6 +1501,19 @@ class AgentModelCatalogRead(BaseModel):
     truncated: bool = False
 
 
+class HarnessRoutingRead(BaseModel):
+    """Retained pinned-Harbor route facts, never frontend inference."""
+
+    classification: HarnessRoutingClass
+    routing_mechanism: HarnessRoutingMechanism
+    accepted_providers: list[str]
+    model_name_separator: str | None
+    credential_channel: KeyResolution
+    source_sha256: str | None
+    evidence_freshness: Literal["fresh", "stale", "unavailable"]
+    evidence_error: str | None
+
+
 class AgentRosterRead(BaseModel):
     """One native agent resolved against the caller's credential metadata."""
 
@@ -1506,6 +1525,7 @@ class AgentRosterRead(BaseModel):
     satisfying_credential_source: CredentialSource | None
     reason: str | None
     model_catalog: AgentModelCatalogRead
+    routing: HarnessRoutingRead
 
 
 # --------------------------------------------------------------------------

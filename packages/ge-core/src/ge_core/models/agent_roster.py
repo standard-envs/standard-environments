@@ -15,8 +15,9 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 
 __all__ = [
     "AgentAvailability",
-    "CREDENTIALLESS_NATIVE_AGENTS",
     "HARBOR_0_21_NATIVE_AGENT_NAMES",
+    "HarnessRoutingClass",
+    "HarnessRoutingMechanism",
     "ModelCatalogState",
     "NativeAgentDefinition",
 ]
@@ -72,8 +73,6 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
     "vibe",
 )
 
-CREDENTIALLESS_NATIVE_AGENTS = frozenset({"nop", "oracle"})
-
 
 class AgentAvailability(StrEnum):
     AVAILABLE = "available"
@@ -86,6 +85,27 @@ class ModelCatalogState(StrEnum):
     RUNTIME_DEFAULT = "runtime_default"
     CREDENTIAL_DERIVED = "credential_derived"
     UNKNOWN = "unknown"
+
+
+class HarnessRoutingClass(StrEnum):
+    """How the pinned harness receives model routing and credentials."""
+
+    SHARED_ROUTING = "shared-routing"
+    ADAPTER_ROUTING = "adapter-routing"
+    SUBSCRIPTION_CLI = "subscription-cli"
+    CREDENTIALLESS = "credentialless"
+    UNPROVEN = "unproven"
+
+
+class HarnessRoutingMechanism(StrEnum):
+    """The pinned source seam Harbor uses to configure one harness."""
+
+    DIRECT_LITELLM = "direct_litellm"
+    RESOLVED_MODEL_CONNECTION = "resolved_model_connection"
+    AGENT_ENV = "agent_env"
+    EXTERNAL_CLI = "external_cli"
+    CREDENTIALLESS = "credentialless"
+    UNDETERMINED = "undetermined"
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,7 @@ import {
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
+import { harnessOptionLabel } from "@/lib/harness-routing";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
@@ -397,17 +398,23 @@ export function EmptyRun({
               onChange={(event) => onPickAgent(event.target.value)}
             >
               <option value="">choose an agent…</option>
-              {agents
-                .filter(
-                  (agent) =>
-                    !GATE_PROBE_AGENTS.has(agent.name) &&
-                    agent.state === "available",
-                )
-                .map((agent) => (
-                  <option key={agent.name} value={agent.name}>
-                    {agent.name}
+              {agents.map((agent) => {
+                const reason = GATE_PROBE_AGENTS.has(agent.name)
+                  ? "gate probe — use Run gate on the task"
+                  : agent.state === "unavailable"
+                    ? (agent.reason ?? "unavailable")
+                    : undefined;
+                return (
+                  <option
+                    key={agent.name}
+                    value={agent.name}
+                    disabled={Boolean(reason)}
+                    title={reason}
+                  >
+                    {harnessOptionLabel(agent, reason)}
                   </option>
-                ))}
+                );
+              })}
             </select>
           </label>
           {selectedAgent && models.length > 0 ? (
