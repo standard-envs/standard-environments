@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -82,6 +83,7 @@ def _service(
     *,
     max_attempts: int = 1,
     retry_backoff_seconds: int = 30,
+    mcp_catalog_root: Path = CATALOG_ROOT,
 ) -> tuple[JobService, _UnusedRunner]:
     from ge_core.adapters.factory import build_services
 
@@ -96,6 +98,7 @@ def _service(
                 lease_seconds=60,
                 max_attempts=max_attempts,
                 retry_backoff_seconds=retry_backoff_seconds,
+                mcp_catalog_root=mcp_catalog_root,
             ),
         ),
         runner,
@@ -200,6 +203,8 @@ async def _pending_spec_and_job(
 async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     session, users, tmp_path, monkeypatch
 ) -> None:
+    configured_catalog = tmp_path / "configured-catalog"
+    shutil.copytree(CATALOG_ROOT / "clock", configured_catalog / "clock")
     spec, row, job = await _pending_spec_and_job(session)
     binding = await session.scalar(
         sa.select(ImageBuildSpecMcp).where(ImageBuildSpecMcp.spec_id == row.spec_id)
@@ -213,7 +218,7 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
         calls.append(persisted)
         assert session.in_transaction() is False
         assert persisted.digest == spec.digest
-        assert persisted.mcps[0].local_dir == CATALOG_ROOT / "clock"
+        assert persisted.mcps[0].local_dir == configured_catalog / "clock"
         assert persisted.mcps[0].source.content_digest == directory_digest(
             CATALOG_ROOT / "clock"
         )
@@ -224,7 +229,7 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
         )
 
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
-    service, runner = _service(session, tmp_path)
+    service, runner = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
 
     touched = await service.tick()
     await service.tick()
@@ -238,7 +243,7 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     assert row.status is ImageBuildStatus.BUILT
     assert row.built_image_id is not None
     assert row.build_error is None
-    assert calls == [spec]
+    assert len(calls) == 1
     assert runner.submissions == []
 
 

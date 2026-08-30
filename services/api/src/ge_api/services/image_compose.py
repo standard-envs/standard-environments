@@ -97,9 +97,6 @@ from ge_core.models.catalog import ImageBuildStatus, ImageOrigin, McpSourceKind
 
 logger = logging.getLogger(__name__)
 
-#: Where the selector's components live, relative to the repository root.
-DEFAULT_CATALOG_ROOT = Path("catalog/mcp")
-
 #: A composed image is a base plus a handful of small layers, so this is
 #: generous rather than tight -- but bounded, because a hung `docker build`
 #: behind a dead registry should fail a submission rather than hold it forever.
@@ -454,7 +451,7 @@ class ComposeResult:
 async def resolve_build_spec(
     spec_path: Path,
     *,
-    catalog_root: Path = DEFAULT_CATALOG_ROOT,
+    catalog_root: Path,
     fetch_root: Path | None = None,
 ) -> BuildSpec:
     """Read a spec file and resolve it, touching no image.
@@ -506,7 +503,7 @@ async def resolve_build_spec(
 async def compose_image(
     spec_path: Path,
     *,
-    catalog_root: Path = DEFAULT_CATALOG_ROOT,
+    catalog_root: Path,
     rebuild: bool = False,
     build_timeout: float = DEFAULT_BUILD_TIMEOUT_SECONDS,
     certify: bool = True,

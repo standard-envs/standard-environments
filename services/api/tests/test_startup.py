@@ -75,6 +75,14 @@ async def test_api_only_process_starts_without_harbor(
         get_settings.cache_clear()
 
 
+def test_api_mcp_catalog_root_is_explicit_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GE_API_MCP_CATALOG_ROOT", str(tmp_path))
+
+    assert ApiSettings().mcp_catalog_root == tmp_path
+
+
 async def test_api_process_starts_with_configured_gcs_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

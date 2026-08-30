@@ -10,6 +10,7 @@ disagree the first time someone changed one.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,6 +41,8 @@ class WorkerSettings(BaseSettings):
     #: Harbor's `--env` provider for jobs submitted without one: "docker"
     #: locally, "gke" in cloud (D12).
     environment: str = "docker"
+    #: Reviewed MCP components mounted into this worker deployment.
+    mcp_catalog_root: Path = Path(__file__).resolve().parents[4] / "catalog" / "mcp"
 
     #: How long a claim is valid before the sweeper reclaims it. Comfortably
     #: longer than a poll interval: a lease that can expire between two polls

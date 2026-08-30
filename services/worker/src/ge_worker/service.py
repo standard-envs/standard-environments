@@ -770,7 +770,9 @@ class JobService:
         # before bundle materialisation, credentials, and runner submission.
         if job.kind == IMAGE_BUILD_KIND:
             try:
-                await process_image_build(session, job)
+                await process_image_build(
+                    session, job, catalog_root=self._settings.mcp_catalog_root
+                )
             except store.StaleLease:
                 raise
             except Exception as exc:  # noqa: BLE001 -- durable retry boundary

@@ -110,6 +110,8 @@ class ApiSettings(BaseSettings):
     #: persisted in a definition, workflow argument, manifest, or API response.
     dataset_catalog_root: Path = Path.home() / "HDD14TB/datasets/harbor-datasets"
     dataset_envelope_root: Path = Path.home() / "HDD14TB/envelopes"
+    #: Reviewed MCP components available to image composition on this host.
+    mcp_catalog_root: Path = Path(__file__).resolve().parents[4] / "catalog" / "mcp"
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
     #: with docker, the catalog and gcloud auth; None means this machine.
     image_build_host: str | None = None
