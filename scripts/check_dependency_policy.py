@@ -13,7 +13,7 @@ from typing import Any
 
 PYTHON_COOLDOWN = "2 weeks"
 PNPM_COOLDOWN_MINUTES = 14 * 24 * 60
-IGNORED_PARTS = {".git", ".venv", ".worktrees", "node_modules"}
+IGNORED_PARTS = {".git", ".next", ".venv", ".worktrees", "node_modules"}
 DEPENDENCY_SECTIONS = ("dependencies", "optionalDependencies", "devDependencies")
 EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?$")
 PINNED_GIT = re.compile(r"^.+\s@\sgit\+https://[^@]+@[0-9a-f]{40}(?:#.*)?$")

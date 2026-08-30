@@ -46,6 +46,17 @@ def test_valid_exact_pins_and_fourteen_day_cooldowns_pass(tmp_path: Path) -> Non
     assert result.stdout == "dependency policy ok: exact pins, 14-day cooldowns\n"
 
 
+def test_generated_next_packages_are_not_dependency_manifests(tmp_path: Path) -> None:
+    _write_valid_repository(tmp_path)
+    build = tmp_path / "web" / ".next" / "build"
+    build.mkdir(parents=True)
+    (build / "package.json").write_text('{"name":"generated-output"}\n')
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_package_manager_itself_must_be_exactly_pinned(tmp_path: Path) -> None:
     _write_valid_repository(tmp_path)
     package = tmp_path / "web" / "package.json"
