@@ -122,6 +122,24 @@ describe("harness routing", () => {
         modelCatalog: { state: "runtime_default", choices: [] },
       },
       {
+        name: "computer-1",
+        state: "available",
+        credentialProvider: "openrouter",
+        credentialKinds: ["api_key"],
+        satisfyingCredentialId: "8b5d42ab-2692-4787-8f92-1bc591dff778",
+        satisfyingCredentialSource: "byo_api_key",
+        routing: {
+          classification: "unproven",
+          routingMechanism: "direct_litellm",
+          acceptedProviders: ["openrouter"],
+          modelNameSeparator: "/",
+          credentialChannel: "model_connection",
+          sourceSha256: "computer-proof",
+          evidenceFreshness: "fresh",
+        },
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+      {
         name: "codex",
         state: "unavailable",
         credentialProvider: "openai",
@@ -165,12 +183,17 @@ describe("harness routing", () => {
 
     expect(
       screen.getByRole("option", {
-        name: "grok-build — source accepts openai, openrouter; smoke unproven · adapter routing",
+        name: "grok-build — source accepts openai, openrouter; smoke unproven · adapter routing · agent env",
       }),
     ).toBeEnabled();
     expect(
       screen.getByRole("option", {
-        name: new RegExp(`codex.*subscription CLI.*${reason}`),
+        name: "computer-1 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
+      }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("option", {
+        name: new RegExp(`codex.*subscription CLI.*external cli.*${reason}`),
       }),
     ).toBeDisabled();
   });

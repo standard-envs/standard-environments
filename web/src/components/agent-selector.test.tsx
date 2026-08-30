@@ -268,6 +268,29 @@ describe("AgentSelector", () => {
     ).toBeVisible();
   });
 
+  it("keeps routing classification and mechanism visible as separate facts", () => {
+    const agent = openRouterAgent("terminus-2");
+    renderSelector(
+      [
+        {
+          ...agent,
+          routing: {
+            ...agent.routing,
+            classification: "unproven",
+            routingMechanism: "direct_litellm",
+          },
+        },
+      ],
+      [],
+    );
+
+    expect(
+      screen.getByRole("option", {
+        name: "terminus-2 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
+      }),
+    ).toBeVisible();
+  });
+
   it("labels stale retained routing evidence", () => {
     const agent = openRouterAgent("aider");
     renderSelector(
