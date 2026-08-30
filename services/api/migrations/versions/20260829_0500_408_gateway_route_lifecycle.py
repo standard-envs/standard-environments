@@ -51,8 +51,9 @@ def upgrade() -> None:
             name=op.f("ck_job_gateway_routes_model_bounded"),
         ),
         sa.CheckConstraint(
-            "max_budget_usd > 0",
-            name=op.f("ck_job_gateway_routes_max_budget_positive"),
+            "max_budget_usd > 0 "
+            "AND max_budget_usd < 'Infinity'::double precision",
+            name=op.f("ck_job_gateway_routes_max_budget_finite_positive"),
         ),
         sa.CheckConstraint(
             "release_attempts >= 0",

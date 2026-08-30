@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from uuid import UUID
 
@@ -264,7 +265,9 @@ async def test_mint_without_any_cleanup_identifier_is_a_sanitized_error() -> Non
     assert calls == ["/key/generate"]
 
 
-async def test_mint_cleanup_failure_preserves_the_sanitized_contract_error() -> None:
+async def test_mint_cleanup_failure_preserves_the_sanitized_contract_error(
+    caplog, monkeypatch
+) -> None:
     calls: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -273,18 +276,25 @@ async def test_mint_cleanup_failure_preserves_the_sanitized_contract_error() -> 
             return httpx.Response(200, json={"key": "sk-orphaned-run-key"})
         return httpx.Response(500, text="cleanup leaked sk-orphaned-run-key")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test:4000", master_key="sk-master", http=http
-        )
-        with pytest.raises(
-            LiteLlmProxyContractError, match="token identifier"
-        ) as caught:
-            await client.mint_virtual_key(_request())
+    monkeypatch.setattr("ge_core.adapters.litellm_proxy.logger.disabled", False)
+    with caplog.at_level(logging.ERROR, logger="ge_core.adapters.litellm_proxy"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            client = LiteLlmProxyClient(
+                base_url="https://gateway.test:4000",
+                master_key="sk-master",
+                http=http,
+            )
+            with pytest.raises(
+                LiteLlmProxyContractError, match="token identifier"
+            ) as caught:
+                await client.mint_virtual_key(_request())
 
     assert calls == ["/key/generate", "/key/delete"]
     assert "sk-orphaned-run-key" not in str(caught.value)
     assert "cleanup leaked" not in str(caught.value)
+    assert f"ge-job-{JOB_ID}" in caplog.text
+    assert "sk-orphaned-run-key" not in caplog.text
+    assert "cleanup leaked" not in caplog.text
 
 
 async def test_revoke_is_idempotent_when_litellm_reports_an_absent_key() -> None:

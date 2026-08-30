@@ -33,7 +33,10 @@ class JobGatewayRoute(Base):
             "length(key_alias) BETWEEN 1 AND 500", name="key_alias_bounded"
         ),
         sa.CheckConstraint("length(model) BETWEEN 1 AND 500", name="model_bounded"),
-        sa.CheckConstraint("max_budget_usd > 0", name="max_budget_positive"),
+        sa.CheckConstraint(
+            "max_budget_usd > 0 AND max_budget_usd < 'Infinity'::double precision",
+            name="max_budget_finite_positive",
+        ),
         sa.CheckConstraint(
             "release_attempts >= 0", name="release_attempts_non_negative"
         ),

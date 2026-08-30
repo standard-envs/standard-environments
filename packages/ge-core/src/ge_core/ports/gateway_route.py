@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from math import isfinite
+from typing import Protocol
 from uuid import UUID
 
 
@@ -14,6 +15,12 @@ class GatewayRouteRequest:
     model: str
     max_budget_usd: float
 
+    def __post_init__(self) -> None:
+        if not self.user_id or not self.model:
+            raise ValueError("gateway route user and model must be nonempty")
+        if not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0:
+            raise ValueError("gateway route budget must be finite and positive")
+
 
 @dataclass(frozen=True)
 class GatewayRoute:
@@ -22,6 +29,12 @@ class GatewayRoute:
     key_alias: str
     secret_ref: str
     token_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.gateway_id or not self.key_alias or not self.secret_ref:
+            raise ValueError("gateway route identity fields must be nonempty")
+        if self.token_id is not None and not self.token_id:
+            raise ValueError("gateway route token ID must be nonempty when present")
 
 
 @dataclass(frozen=True, repr=False)
@@ -46,7 +59,6 @@ class GatewayRuntime:
         return f"GatewayRuntime(base_url={self.base_url!r}, key=set)"
 
 
-@runtime_checkable
 class GatewayRouteLifecycle(Protocol):
     @property
     def gateway_id(self) -> str: ...

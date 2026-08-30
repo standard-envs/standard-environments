@@ -2385,6 +2385,19 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
                 {"j": job_id},
             )
 
+        for invalid_budget in (float("nan"), float("inf"), 0.0, -1.0):
+            with (
+                pytest.raises(sa.exc.DBAPIError, match="max_budget_finite_positive"),
+                engine.begin() as connection,
+            ):
+                connection.execute(
+                    sa.text(
+                        "UPDATE job_gateway_routes SET max_budget_usd=:budget "
+                        "WHERE job_id=:j"
+                    ),
+                    {"budget": invalid_budget, "j": job_id},
+                )
+
         with (
             pytest.raises(sa.exc.DBAPIError),
             engine.begin() as connection,

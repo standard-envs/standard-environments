@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from uuid import UUID
 
@@ -297,6 +298,56 @@ def test_gateway_runtime_requires_complete_typed_inputs() -> None:
         GatewayRuntime(key="", base_url="https://gateway.test")
 
 
+@pytest.mark.parametrize("budget", [0.0, -1.0, math.nan, math.inf])
+def test_gateway_route_request_requires_a_finite_positive_budget(budget: float) -> None:
+    with pytest.raises(ValueError, match="finite and positive"):
+        GatewayRouteRequest(
+            job_id=JOB_ID,
+            user_id="contributor-7",
+            model="openrouter/openai/gpt-4.1",
+            max_budget_usd=budget,
+        )
+
+
+@pytest.mark.parametrize(("field", "value"), [("user_id", ""), ("model", "")])
+def test_gateway_route_request_requires_nonempty_identity(
+    field: str, value: str
+) -> None:
+    values = {
+        "user_id": "contributor-7",
+        "model": "openrouter/openai/gpt-4.1",
+    }
+    values[field] = value
+
+    with pytest.raises(ValueError, match="must be nonempty"):
+        GatewayRouteRequest(
+            job_id=JOB_ID,
+            user_id=values["user_id"],
+            model=values["model"],
+            max_budget_usd=1.0,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("gateway_id", ""), ("key_alias", ""), ("secret_ref", ""), ("token_id", "")],
+)
+def test_gateway_route_requires_complete_opaque_identity(
+    field: str, value: str
+) -> None:
+    values = {
+        "job_id": JOB_ID,
+        "gateway_id": "https://gateway.test",
+        "key_alias": f"ge-job-{JOB_ID}",
+        "secret_ref": "file:" + "0" * 32,
+        "token_id": "hashed-token-id",
+    }
+    values[field] = value
+
+    with pytest.raises(ValueError, match="must be nonempty"):
+        GatewayRoute(**values)
+
+
 def test_runner_spec_does_not_render_gateway_secret_material() -> None:
     secret = "sk-runtime-must-not-render"
     spec = JobSpec(
@@ -331,6 +382,22 @@ def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
     assert verifier.env == {"OPENAI_API_KEY": "sk-byo-judge"}
     assert "OPENAI_BASE_URL" not in verifier.env
     assert "LITELLM_KEY" not in verifier.env
+
+
+def test_platform_gateway_owns_mixed_run_provenance() -> None:
+    spec = JobSpec(
+        job_id=JOB_ID,
+        harbor_job_config={},
+        gateway_runtime=GatewayRuntime(
+            key="sk-platform-agent", base_url="https://gateway.test"
+        ),
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.API_KEY,
+            "sk-byo-judge",
+        ),
+    )
+
     assert spec.credential_source is CredentialSource.PLATFORM
 
 

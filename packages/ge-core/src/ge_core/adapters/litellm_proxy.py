@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
-from contextlib import suppress
 from ipaddress import ip_address
 from typing import Any
 from uuid import UUID
@@ -12,6 +12,8 @@ import httpx
 from pydantic import BaseModel, Field, SecretStr
 
 from ge_core.ports.gateway_route import GatewayRuntime
+
+logger = logging.getLogger(__name__)
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -88,7 +90,7 @@ class LiteLlmProxyClient:
         if contract_error is not None:
             cleanup_identifier = secret or token_id
             if cleanup_identifier is not None:
-                await self._best_effort_revoke(cleanup_identifier)
+                await self._best_effort_revoke(cleanup_identifier, alias=alias)
             raise LiteLlmProxyContractError(contract_error)
         assert secret is not None and token_id is not None
         return VirtualKeyGrant(
@@ -111,9 +113,13 @@ class LiteLlmProxyClient:
             accept_missing_key=True,
         )
 
-    async def _best_effort_revoke(self, identifier: str) -> None:
-        with suppress(LiteLlmProxyError):
+    async def _best_effort_revoke(self, identifier: str, *, alias: str) -> None:
+        try:
             await self.revoke_virtual_key(identifier)
+        except LiteLlmProxyError as exc:
+            logger.error(
+                "could not revoke malformed key response for %s: %s", alias, exc
+            )
 
     def runtime_env(self, key: str) -> dict[str, str]:
         return self.runtime(key).as_env()
@@ -168,6 +174,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_missing_key_response(response: httpx.Response) -> bool:
+        # Pinned LiteLLM 1.97.0 contract: key_management_endpoints.py:4111.
         if response.status_code != 404:
             return False
         try:

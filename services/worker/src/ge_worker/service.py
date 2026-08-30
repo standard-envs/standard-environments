@@ -500,7 +500,7 @@ class JobService:
     ) -> None:
         row.release_attempts += 1
         row.release_error = diagnostic
-        if row.release_attempts == self._settings.gateway_release_escalation_attempts:
+        if row.release_attempts >= self._settings.gateway_release_escalation_attempts:
             logger.error(
                 "gateway release requires operator attention for %s: %s",
                 job_id,

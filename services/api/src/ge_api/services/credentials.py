@@ -35,7 +35,7 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     native_agent_definitions,
 )
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import JobGatewayRoute, UserCredential
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -99,6 +99,20 @@ __all__ = [
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
 #: identify whose credential that should be.
 SPENDLESS_AGENTS = credentialless_harnesses()
+
+_SECRET_REFERENCE_COLUMNS = (
+    UserCredential.secret_ref,
+    JobGatewayRoute.secret_ref,
+)
+_SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
+
+
+async def _lock_secret_registry(session: AsyncSession) -> None:
+    """Serialize material creation and orphan scans until refs commit."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": _SECRET_REGISTRY_LOCK},
+    )
 
 
 class CredentialNotFound(Exception):
@@ -453,6 +467,7 @@ async def register_credential(
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
 
+    await _lock_secret_registry(session)
     printed = fingerprint(secret, salt=salt)
     existing = await session.scalar(
         sa.select(UserCredential).where(
@@ -619,36 +634,14 @@ async def revoke_credential(
 async def collect_orphaned_secrets(
     session: AsyncSession, store: SecretStore, root: Path, *, dry_run: bool = False
 ) -> list[str]:
-    """Delete secret material that no `user_credentials` row references.
+    """Sweep outside the serialized durable-reference registry.
 
-    **The residue this sweeps is real and the try/except in
-    `register_credential` does not cover it.** That closes the *flush* window,
-    which is the one a duplicate race uses; the request-scoped commit in
-    `deps.get_session` is what actually persists, so any failure between flush
-    and commit -- another handler raising, a rolled-back transaction, a process
-    killed mid-request -- leaves a mode-0600 plaintext file nothing points at
-    and nothing can ever reach, because `delete` is only called from
-    `revoke_credential` and revocation needs a row.
-
-    A sweep rather than a rollback hook, deliberately. A hook would have to fire
-    inside the session's own teardown, where the connection is already
-    unwinding and the store call is a second failure mode on an error path; and
-    it would still miss the killed-process case, which is the one that actually
-    accumulates. A sweep is idempotent, safe to run any time, and correct
-    regardless of *how* the row failed to land.
-
-    **Refuses to delete anything it cannot account for.** It reads every
-    `secret_ref` in the table first and removes only files not in that set, so
-    a store shared with something else, or a bug that empties the query, cannot
-    turn this into a shredder. `dry_run` reports without touching.
-
-    Returns the references it removed (or would remove) -- opaque handles,
-    safe to print, which is what the CLI does.
+    Returns opaque refs; dry-run reports without deleting.
     """
-    referenced = {
-        ref
-        for ref in (await session.scalars(sa.select(UserCredential.secret_ref))).all()
-    }
+    await _lock_secret_registry(session)
+    referenced: set[str] = set()
+    for column in _SECRET_REFERENCE_COLUMNS:
+        referenced.update(await session.scalars(sa.select(column)))
     root = Path(root)
     if not root.exists():
         return []
