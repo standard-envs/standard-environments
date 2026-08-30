@@ -26,7 +26,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
-from typing import Annotated, cast
+from dataclasses import dataclass, field
+from time import monotonic as _monotonic
+from typing import Annotated, Final, cast
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +50,17 @@ from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
+
+HARNESS_REGISTRY_FRESH_CACHE_SECONDS: Final[float] = 60.0
+HARNESS_REGISTRY_RETRY_SECONDS: Final[float] = 30.0
+_HARNESS_REGISTRY_CACHE_STATE: Final[str] = "_harness_registry_cache"
+
+
+@dataclass(slots=True)
+class _HarnessRegistryCache:
+    view: HarnessRegistryView | None = None
+    refresh_after: float = 0.0
+    refresh_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -99,15 +112,63 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
     return service
 
 
-async def get_harness_registry() -> HarnessRegistryView:
-    """Refresh the retained pinned-Harbor inventory outside the event loop."""
-    path = get_settings().data_dir / "registry" / "harnesses.json"
-    try:
-        result = await asyncio.to_thread(refresh_harness_registry, path)
-        return result.view()
-    except Exception as exc:
-        logger.exception("harness registry unavailable")
-        return HarnessRegistryView.unavailable(f"{type(exc).__name__}: {exc}")
+def _harness_registry_cache(request: Request) -> _HarnessRegistryCache:
+    cache = getattr(request.app.state, _HARNESS_REGISTRY_CACHE_STATE, None)
+    if cache is None:
+        cache = _HarnessRegistryCache()
+        setattr(request.app.state, _HARNESS_REGISTRY_CACHE_STATE, cache)
+    return cast(_HarnessRegistryCache, cache)
+
+
+def _failed_harness_registry_view(
+    retained: HarnessRegistryView | None, error: str
+) -> HarnessRegistryView:
+    if retained is not None and retained.freshness != "unavailable":
+        return HarnessRegistryView(
+            rows=retained.rows,
+            freshness="stale",
+            error=error,
+        )
+    return HarnessRegistryView.unavailable(error)
+
+
+async def get_harness_registry(request: Request) -> HarnessRegistryView:
+    """Return the app-scoped registry view, refreshing it outside the event loop."""
+    cache = _harness_registry_cache(request)
+    observed = _monotonic()
+    if cache.view is not None and observed < cache.refresh_after:
+        return cache.view
+    if cache.view is not None and cache.refresh_lock.locked():
+        return cache.view
+
+    async with cache.refresh_lock:
+        observed = _monotonic()
+        if cache.view is not None and observed < cache.refresh_after:
+            return cache.view
+
+        path = get_settings().data_dir / "registry" / "harnesses.json"
+        try:
+            view = (await asyncio.to_thread(refresh_harness_registry, path)).view()
+        except Exception as exc:
+            logger.exception("harness registry unavailable")
+            error = f"{type(exc).__name__}: {exc}"
+            view = _failed_harness_registry_view(cache.view, error)
+        cache.view = view
+        lifetime = (
+            HARNESS_REGISTRY_FRESH_CACHE_SECONDS
+            if view.freshness == "fresh"
+            else HARNESS_REGISTRY_RETRY_SECONDS
+        )
+        cache.refresh_after = _monotonic() + lifetime
+        return view
+
+
+async def reset_harness_registry_cache(request: Request) -> None:
+    """Clear one app's cached registry view after any active refresh completes."""
+    cache = _harness_registry_cache(request)
+    async with cache.refresh_lock:
+        cache.view = None
+        cache.refresh_after = 0.0
 
 
 async def get_current_user(
