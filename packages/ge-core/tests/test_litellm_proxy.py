@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from ge_core.adapters.litellm_proxy import (
+    LiteLlmProxyClient,
+    LiteLlmProxyContractError,
+    LiteLlmProxyError,
+    VirtualKeyRequest,
+)
+
+JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
+TRIAL_ID = UUID("22222222-2222-2222-2222-222222222222")
+ROOT = Path(__file__).parents[3]
+
+
+def _request(**overrides: object) -> VirtualKeyRequest:
+    values: dict[str, object] = {
+        "job_id": JOB_ID,
+        "trial_id": TRIAL_ID,
+        "user_id": "contributor-7",
+        "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        "max_budget_usd": 2.5,
+    }
+    values.update(overrides)
+    return VirtualKeyRequest.model_validate(values)
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    (
+        "http://localhost:4000",
+        "http://127.0.0.1:4000",
+        "http://127.42.3.9:4000",
+        "http://[::1]:4000",
+    ),
+)
+def test_proxy_permits_http_only_for_explicit_loopback_hosts(base_url: str) -> None:
+    client = LiteLlmProxyClient(base_url=base_url, master_key="sk-master")
+
+    assert client.runtime_env("sk-run-secret")["OPENAI_BASE_URL"] == f"{base_url}/v1"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    (
+        "http://gateway.example",
+        "http://0.0.0.0:4000",
+        "http://192.168.1.7:4000",
+        "http://[2001:db8::7]:4000",
+        "ftp://localhost:4000",
+    ),
+)
+async def test_proxy_rejects_unsafe_base_url_before_any_request(base_url: str) -> None:
+    calls = 0
+    management_key = "sk-master-secret"
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(LiteLlmProxyContractError, match="HTTPS") as caught:
+            LiteLlmProxyClient(
+                base_url=base_url,
+                master_key=management_key,
+                http=http,
+            )
+
+    assert calls == 0
+    assert management_key not in str(caught.value)
+
+
+def test_proxy_url_rejection_does_not_expose_embedded_credentials() -> None:
+    embedded = "embedded-url-secret"
+
+    with pytest.raises(LiteLlmProxyContractError) as caught:
+        LiteLlmProxyClient(
+            base_url=f"http://user:{embedded}@gateway.example",
+            master_key="sk-master-secret",
+        )
+
+    assert embedded not in str(caught.value)
+    assert "sk-master-secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    (
+        "https://gateway.example/proxy?tenant=secret-tenant",
+        "https://gateway.example/proxy#secret-fragment",
+    ),
+)
+async def test_proxy_rejects_query_and_fragment_before_any_request(
+    base_url: str,
+) -> None:
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(LiteLlmProxyContractError) as caught:
+            LiteLlmProxyClient(
+                base_url=base_url,
+                master_key="sk-master-secret",
+                http=http,
+            )
+
+    assert calls == 0
+    assert "secret-tenant" not in str(caught.value)
+    assert "secret-fragment" not in str(caught.value)
+    assert "sk-master-secret" not in str(caught.value)
+
+
+async def test_proxy_readiness_uses_the_pinned_public_endpoint() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url == "https://gateway.test:4000/health/readiness"
+        return httpx.Response(200, json={"status": "healthy"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000/", master_key="sk-master", http=http
+        )
+        assert await client.is_ready()
+
+
+async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/key/generate"
+        assert request.headers["authorization"] == "Bearer sk-master"
+        assert json.loads(request.read()) == {
+            "key_alias": (
+                "ge-job-11111111-1111-1111-1111-111111111111-"
+                "trial-22222222-2222-2222-2222-222222222222"
+            ),
+            "duration": "24h",
+            "models": ["openrouter/inclusionai/ling-3.0-flash-fin:free"],
+            "max_budget": 2.5,
+            "metadata": {
+                "job_id": "11111111-1111-1111-1111-111111111111",
+                "trial_id": "22222222-2222-2222-2222-222222222222",
+                "user_id": "contributor-7",
+            },
+            "key_type": "llm_api",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "key": "sk-run-secret",
+                "token_id": "hashed-token-id",
+                "key_alias": (
+                    "ge-job-11111111-1111-1111-1111-111111111111-"
+                    "trial-22222222-2222-2222-2222-222222222222"
+                ),
+                "max_budget": 2.5,
+                "spend": 0,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        grant = await client.mint_virtual_key(_request())
+
+    assert grant.secret.get_secret_value() == "sk-run-secret"
+    assert grant.token_id == "hashed-token-id"
+    assert "sk-run-secret" not in repr(grant)
+
+
+def test_virtual_key_requires_a_positive_finite_budget() -> None:
+    for invalid in (0, -1, float("inf"), float("nan")):
+        with pytest.raises(ValidationError):
+            _request(max_budget_usd=invalid)
+
+
+async def test_mint_refuses_a_response_without_a_recoverable_key() -> None:
+    calls: list[tuple[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.read())))
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"token_id": "hash-only"})
+        return httpx.Response(200, json={"deleted_keys": ["hash-only"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(
+            LiteLlmProxyContractError, match="recoverable key"
+        ) as caught:
+            await client.mint_virtual_key(_request())
+
+    assert calls[-1] == ("/key/delete", {"keys": ["hash-only"]})
+    assert "hash-only" not in str(caught.value)
+
+
+async def test_mint_revokes_plaintext_key_when_token_identifier_is_missing() -> None:
+    calls: list[tuple[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.read())))
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-orphaned-run-key"})
+        return httpx.Response(200, json={"deleted_keys": ["hashed-key"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(
+            LiteLlmProxyContractError, match="token identifier"
+        ) as caught:
+            await client.mint_virtual_key(_request())
+
+    assert calls[-1] == ("/key/delete", {"keys": ["sk-orphaned-run-key"]})
+    assert "sk-orphaned-run-key" not in str(caught.value)
+
+
+async def test_mint_malformed_json_without_an_identifier_is_sanitized() -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, text="not-json sk-orphaned-run-key")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyContractError, match="invalid JSON") as caught:
+            await client.mint_virtual_key(_request())
+
+    assert calls == ["/key/generate"]
+    assert "sk-orphaned-run-key" not in str(caught.value)
+
+
+async def test_mint_without_any_cleanup_identifier_is_a_sanitized_error() -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyContractError, match="recoverable key"):
+            await client.mint_virtual_key(_request())
+
+    assert calls == ["/key/generate"]
+
+
+async def test_mint_cleanup_failure_preserves_the_sanitized_contract_error() -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-orphaned-run-key"})
+        return httpx.Response(500, text="cleanup leaked sk-orphaned-run-key")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(
+            LiteLlmProxyContractError, match="token identifier"
+        ) as caught:
+            await client.mint_virtual_key(_request())
+
+    assert calls == ["/key/generate", "/key/delete"]
+    assert "sk-orphaned-run-key" not in str(caught.value)
+    assert "cleanup leaked" not in str(caught.value)
+
+
+async def test_revoke_is_idempotent_when_the_key_is_already_absent() -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url.path == "/key/delete"
+        assert request.read().decode() == '{"keys":["sk-run-secret"]}'
+        if calls == 1:
+            return httpx.Response(200, json={"deleted_keys": ["hashed-key"]})
+        return httpx.Response(404, json={"detail": "key not found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        await client.revoke_virtual_key("sk-run-secret")
+        await client.revoke_virtual_key("sk-run-secret")
+
+    assert calls == 2
+
+
+def test_runtime_env_routes_openai_and_anthropic_protocols_through_proxy() -> None:
+    client = LiteLlmProxyClient(
+        base_url="https://gateway.example/proxy/", master_key="sk-master"
+    )
+
+    assert client.runtime_env("sk-run-secret") == {
+        "ANTHROPIC_API_KEY": "sk-run-secret",
+        "ANTHROPIC_BASE_URL": "https://gateway.example/proxy",
+        "LITELLM_KEY": "sk-run-secret",
+        "OPENAI_API_KEY": "sk-run-secret",
+        "OPENAI_BASE_URL": "https://gateway.example/proxy/v1",
+    }
+
+
+async def test_proxy_errors_redact_management_and_run_keys() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="upstream exploded")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await client.revoke_virtual_key("sk-run-secret")
+
+    message = str(caught.value)
+    assert "sk-master" not in message
+    assert "sk-run-secret" not in message
+
+
+def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> None:
+    config = yaml.safe_load((ROOT / "infra/litellm/config.yaml").read_text())
+
+    assert config["model_list"] == [
+        {
+            "model_name": "openrouter/*",
+            "litellm_params": {
+                "model": "openrouter/*",
+                "api_key": "os.environ/OPENROUTER_API_KEY",
+            },
+        }
+    ]
+    assert config["general_settings"] == {
+        "master_key": "os.environ/LITELLM_MASTER_KEY",
+        "database_url": "os.environ/LITELLM_DATABASE_URL",
+    }

@@ -1,0 +1,13 @@
+[project]
+name = "ge-litellm-gateway"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi==0.136.3",
+    "litellm[proxy]==1.97.0",
+    "prisma==0.15.0",
+    "starlette==1.0.1",
+]
+
+[tool.uv]
+package = false
