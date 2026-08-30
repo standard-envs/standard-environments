@@ -37,6 +37,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -50,6 +52,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services import runs as runs_service
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.runs import HARBOR_RUN_KIND, config_agents, pick_reward
 from ge_api.testing import as_user
@@ -905,6 +908,15 @@ async def test_dataset_filter_uses_canonical_membership(
 # --------------------------------------------------------------------------
 # sorting and paging
 # --------------------------------------------------------------------------
+
+
+def test_reward_sort_uses_one_grouped_summary_instead_of_a_lateral_scan() -> None:
+    summary = runs_service._best_reward_summary()
+    statement = sa.select(summary.c.best_reward).select_from(summary)
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert "LATERAL" not in sql
+    assert "GROUP BY trials.job_id" in sql
 
 
 async def test_default_sort_is_newest_first(client, corpus) -> None:

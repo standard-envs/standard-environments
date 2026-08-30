@@ -40,7 +40,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.selectable import LateralFromClause
+from sqlalchemy.sql.selectable import Subquery
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -130,10 +130,11 @@ def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
 # --------------------------------------------------------------------------
 
 
-def _best_reward_lateral() -> LateralFromClause:
-    """Return `pick_reward`'s value as one nullable aggregate row per job."""
+def _best_reward_summary() -> Subquery:
+    """Aggregate `pick_reward` once for every job with authoritative rewards."""
     return (
         sa.select(
+            Trial.job_id.label("job_id"),
             sa.func.coalesce(
                 sa.func.max(
                     sa.case(
@@ -144,16 +145,15 @@ def _best_reward_lateral() -> LateralFromClause:
                     )
                 ),
                 sa.func.max(TrialReward.value),
-            ).label("best_reward")
+            ).label("best_reward"),
         )
         .select_from(TrialReward)
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
-            Trial.job_id == JobSubmission.job_id,
             authoritative_trial(Trial),
         )
-        .correlate(JobSubmission)
-        .lateral("run_reward")
+        .group_by(Trial.job_id)
+        .subquery("run_reward")
     )
 
 
@@ -440,7 +440,7 @@ async def list_runs(
     the property the table's "1-50 of 812" is reading out loud.
     """
     membership = _membership()
-    reward_summary = _best_reward_lateral()
+    reward_summary = _best_reward_summary()
     best_reward = reward_summary.c.best_reward
 
     conditions: list[sa.ColumnElement[bool]] = [
@@ -510,7 +510,7 @@ async def list_runs(
 
     statement = (
         joined(sa.select(JobSubmission, Job, Task, Dataset, best_reward))
-        .outerjoin(reward_summary, sa.true())
+        .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
         .order_by(*_order_by(sort, order, best_reward))
         .limit(limit)
         .offset(offset)
