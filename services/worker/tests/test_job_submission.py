@@ -59,6 +59,7 @@ from ge_api.services.jobs import (
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.identity import Principal, Role
@@ -183,13 +184,18 @@ class RecordingGatewayRoutes:
         self.released: list[GatewayRoute] = []
         self.failed_releases = failed_releases
 
+    @property
+    def gateway_id(self) -> str:
+        return "https://gateway.test"
+
     async def prepare(self, request):
         self.prepared.append(request)
         return GatewayRoute(
             job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
             token_id="hashed-token-id",
             secret_ref="vault:opaque-run-key",
-            base_url="https://gateway.test",
         )
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
@@ -296,6 +302,16 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
     )
+    judge = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="gateway judge",
+        secret="sk-gateway-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="gateway-judge-test",
+    )
     job = await submit_task_job(
         session,
         ingested_task,
@@ -306,6 +322,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         targets=[ModelTarget("aider", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        judge_credential_id=judge.credential_id,
     )
     duplicate = await submit_task_job(
         session,
@@ -317,18 +334,22 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         targets=[ModelTarget("aider", "openai/gpt-4.1")],
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
+        judge_credential_id=judge.credential_id,
     )
     await session.commit()
 
     assert duplicate.job_id == job.job_id
-    assert len(lifecycle.prepared) == 1
-    assert lifecycle.prepared[0].job_id == job.job_id
+    assert lifecycle.prepared == []
     assert job.gateway_route is not None
-    assert job.gateway_route.secret_ref == "vault:opaque-run-key"
+    assert job.gateway_route.secret_ref is None
     await service.tick()
 
+    assert len(lifecycle.prepared) == 1
+    assert lifecycle.prepared[0].job_id == job.job_id
+    assert job.gateway_route.secret_ref == "vault:opaque-run-key"
     assert runner.submissions[0].gateway_runtime is not None
     assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
+    assert job.credential_source is CredentialSource.PLATFORM
     assert job.litellm_key is None
     assert lifecycle.released == []
 
@@ -339,6 +360,11 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert job.status is RunStatus.SUCCEEDED
     assert job.gateway_route.released_at is not None
     assert lifecycle.released[0].token_id == "hashed-token-id"
+    stored_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == job.job_id)
+    )
+    assert stored_trial is not None
+    assert stored_trial.credential_source is CredentialSource.PLATFORM
 
 
 async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
@@ -364,9 +390,12 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
     )
     job.status = RunStatus.FAILED
     job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
         token_id="orphaned-token-id",
         secret_ref="vault:opaque-run-key",
-        base_url="https://gateway.test",
     )
     await session.commit()
 
@@ -400,9 +429,12 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     )
     job.status = RunStatus.FAILED
     job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
         token_id="retry-token-id",
         secret_ref="vault:opaque-run-key",
-        base_url="https://gateway.test",
     )
     await session.commit()
 
@@ -421,6 +453,45 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
         "retry-token-id",
         "retry-token-id",
     ]
+
+
+async def test_failed_gateway_releases_do_not_starve_newer_orphans(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=1_000)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-fair-sweep-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    jobs = []
+    for _ in range(101):
+        job_id = uuid4()
+        jobs.append(
+            JobSubmission(
+                job_id=job_id,
+                submitted_by="dev-contributor",
+                status=RunStatus.FAILED,
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=f"ge-job-{job_id}",
+                    model="openrouter/openai/gpt-4.1",
+                    max_budget_usd=1.0,
+                ),
+            )
+        )
+    session.add_all(jobs)
+    await session.commit()
+
+    await service.tick()
+    await service.tick()
+
+    attempts = list(await session.scalars(sa.select(JobGatewayRoute.release_attempts)))
+    assert len(attempts) == 101
+    assert min(attempts) == 1
 
 
 async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence(

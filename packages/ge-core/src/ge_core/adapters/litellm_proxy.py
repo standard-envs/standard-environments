@@ -103,6 +103,14 @@ class LiteLlmProxyClient:
             "POST", "/key/delete", json={"keys": [key]}, accept_not_found=True
         )
 
+    async def revoke_virtual_key_alias(self, alias: str) -> None:
+        await self._request(
+            "POST",
+            "/key/delete",
+            json={"key_aliases": [alias]},
+            accept_not_found=True,
+        )
+
     async def _best_effort_revoke(self, identifier: str) -> None:
         with suppress(LiteLlmProxyError):
             await self.revoke_virtual_key(identifier)
@@ -112,14 +120,6 @@ class LiteLlmProxyClient:
 
     def runtime(self, key: str) -> GatewayRuntime:
         return GatewayRuntime(key=key, base_url=self._base_url)
-
-    def for_base_url(self, base_url: str) -> LiteLlmProxyClient:
-        return LiteLlmProxyClient(
-            base_url=base_url,
-            master_key=self._master_key,
-            http=self._http,
-            timeout_seconds=self._timeout,
-        )
 
     @property
     def base_url(self) -> str:

@@ -93,9 +93,7 @@ from ge_core.models.credential import (
     credential_source_for,
 )
 from ge_core.ports.gateway_route import (
-    GatewayRoute,
     GatewayRouteLifecycle,
-    GatewayRouteRequest,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
@@ -139,7 +137,25 @@ class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
 
-def _platform_gateway_model(
+@dataclass(frozen=True, slots=True)
+class PlatformGatewayIntent:
+    lifecycle: GatewayRouteLifecycle
+    model: str
+
+    @property
+    def identity(self) -> tuple[str, str]:
+        return (self.lifecycle.gateway_id, self.model)
+
+    def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
+        return JobGatewayRoute(
+            gateway_id=self.lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=self.model,
+            max_budget_usd=max_budget_usd,
+        )
+
+
+def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
     targets: Sequence[ModelTarget],
@@ -147,8 +163,8 @@ def _platform_gateway_model(
     submitted_by: str | None,
     credential_id: UUID | None,
     litellm_key: str | None,
-) -> str | None:
-    """Validate explicit platform routing and return its single model."""
+) -> PlatformGatewayIntent | None:
+    """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
         return None
     if submitted_by is None:
@@ -166,7 +182,7 @@ def _platform_gateway_model(
         raise JobSubmissionRefused(
             "one platform gateway job must use one exact provider model"
         )
-    return next(iter(requested))
+    return PlatformGatewayIntent(lifecycle=lifecycle, model=next(iter(requested)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -755,13 +771,6 @@ async def _abandon_prepared_route(
     )
 
 
-async def _abandon_gateway_route(
-    lifecycle: GatewayRouteLifecycle | None, route: GatewayRoute | None
-) -> None:
-    if lifecycle is not None and route is not None:
-        await lifecycle.release(route)
-
-
 def _model_route_row(route: ModelRoute) -> JobModelRoute:
     return JobModelRoute(
         route_id=route.route_id,
@@ -937,7 +946,7 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
-    gateway_route_requested: bool = False,
+    gateway_route_identity: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
@@ -955,7 +964,12 @@ def _incompatible_active_fields(
         fields.append("max_attempts")
     if active.litellm_key != litellm_key:
         fields.append("litellm_key")
-    if (active.gateway_route is not None) != gateway_route_requested:
+    active_gateway_identity = (
+        (active.gateway_route.gateway_id, active.gateway_route.model)
+        if active.gateway_route is not None
+        else None
+    )
+    if active_gateway_identity != gateway_route_identity:
         fields.append("gateway_route")
     active_bindings = {row.role: row.credential_id for row in active.credentials}
     if active_bindings != bindings:
@@ -1163,7 +1177,7 @@ async def submit_task_job(
     answer, which leaves the pre-vault behaviour exactly intact.
     """
     normalized_targets = tuple(targets or ())
-    gateway_model = _platform_gateway_model(
+    gateway_intent = _platform_gateway_intent(
         platform_gateway,
         targets=normalized_targets,
         models=models,
@@ -1171,6 +1185,7 @@ async def submit_task_job(
         credential_id=credential_id,
         litellm_key=litellm_key,
     )
+    gateway_model = gateway_intent.model if gateway_intent is not None else None
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
             "exact targets cannot be combined with agents or models"
@@ -1352,7 +1367,6 @@ async def submit_task_job(
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("draft runs require an authenticated owner")
     job_id = uuid4()
-    prepared_gateway: GatewayRoute | None = None
     try:
         await _lock_submission_scope(
             session, submitted_by=submitted_by, task_id=subject_id
@@ -1368,7 +1382,6 @@ async def submit_task_job(
             )
     except BaseException:
         await _abandon_prepared_route(model_gateway, prepared_route)
-        await _abandon_gateway_route(platform_gateway, prepared_gateway)
         raise
     active = (
         await active_task_job(session, submitted_by=submitted_by, task_id=task.task_id)
@@ -1390,7 +1403,9 @@ async def submit_task_job(
             bindings=bindings,
             env_rows=env_rows,
             model_route=prepared_route,
-            gateway_route_requested=gateway_model is not None,
+            gateway_route_identity=(
+                gateway_intent.identity if gateway_intent is not None else None
+            ),
             environment_kwargs=environment_kwargs,
         )
         if prepared_route is not None:
@@ -1406,16 +1421,6 @@ async def submit_task_job(
 
     if prepared_route is None:
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-    if gateway_model is not None:
-        assert platform_gateway is not None and submitted_by is not None
-        prepared_gateway = await platform_gateway.prepare(
-            GatewayRouteRequest(
-                job_id=job_id,
-                user_id=submitted_by,
-                model=gateway_model,
-                max_budget_usd=estimated_usd,
-            )
-        )
 
     route_row = _model_route_row(prepared_route) if prepared_route is not None else None
 
@@ -1430,12 +1435,8 @@ async def submit_task_job(
         env=env_rows,
         model_route=route_row,
         gateway_route=(
-            JobGatewayRoute(
-                token_id=prepared_gateway.token_id,
-                secret_ref=prepared_gateway.secret_ref,
-                base_url=prepared_gateway.base_url,
-            )
-            if prepared_gateway is not None
+            gateway_intent.route_row(job_id=job_id, max_budget_usd=estimated_usd)
+            if gateway_intent is not None
             else None
         ),
         kind=HARBOR_RUN_KIND,
@@ -1467,7 +1468,6 @@ async def submit_task_job(
         # adapter call runs while a database lock remains held.
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
-        await _abandon_gateway_route(platform_gateway, prepared_gateway)
         raise
 
     if draft_revision_id is not None:
@@ -1483,7 +1483,6 @@ async def submit_task_job(
         except BaseException:
             await session.rollback()
             await _abandon_prepared_route(model_gateway, prepared_route)
-            await _abandon_gateway_route(platform_gateway, prepared_gateway)
             raise
 
     logger.info(

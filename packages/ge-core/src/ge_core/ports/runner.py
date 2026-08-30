@@ -126,13 +126,11 @@ class JobSpec(BaseModel):
         """
         if self.credential is not None:
             return self.credential.source
+        if self.gateway_runtime or self.litellm_key:
+            return CredentialSource.PLATFORM
         if self.judge_credential is not None:
             return self.judge_credential.source
-        return (
-            CredentialSource.PLATFORM
-            if self.gateway_runtime or self.litellm_key
-            else CredentialSource.UNKNOWN
-        )
+        return CredentialSource.UNKNOWN
 
 
 @runtime_checkable

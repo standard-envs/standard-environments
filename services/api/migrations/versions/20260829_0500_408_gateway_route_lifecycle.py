@@ -15,9 +15,12 @@ def upgrade() -> None:
     op.create_table(
         "job_gateway_routes",
         sa.Column("job_id", sa.Uuid(), nullable=False),
-        sa.Column("token_id", sa.Text(), nullable=False),
-        sa.Column("secret_ref", sa.Text(), nullable=False),
-        sa.Column("base_url", sa.Text(), nullable=False),
+        sa.Column("gateway_id", sa.Text(), nullable=False),
+        sa.Column("key_alias", sa.Text(), nullable=False),
+        sa.Column("model", sa.Text(), nullable=False),
+        sa.Column("max_budget_usd", sa.Float(), nullable=False),
+        sa.Column("token_id", sa.Text()),
+        sa.Column("secret_ref", sa.Text()),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -28,16 +31,32 @@ def upgrade() -> None:
         sa.Column("release_attempts", sa.Integer(), server_default="0", nullable=False),
         sa.Column("release_error", sa.Text()),
         sa.CheckConstraint(
-            "length(token_id) BETWEEN 1 AND 500",
+            "token_id IS NULL OR length(token_id) BETWEEN 1 AND 500",
             name=op.f("ck_job_gateway_routes_token_id_bounded"),
         ),
         sa.CheckConstraint(
-            "length(secret_ref) BETWEEN 1 AND 1000",
+            "secret_ref IS NULL OR length(secret_ref) BETWEEN 1 AND 1000",
             name=op.f("ck_job_gateway_routes_secret_ref_bounded"),
         ),
         sa.CheckConstraint(
-            "length(base_url) BETWEEN 1 AND 2000",
-            name=op.f("ck_job_gateway_routes_base_url_bounded"),
+            "length(gateway_id) BETWEEN 1 AND 2000",
+            name=op.f("ck_job_gateway_routes_gateway_id_bounded"),
+        ),
+        sa.CheckConstraint(
+            "length(key_alias) BETWEEN 1 AND 500",
+            name=op.f("ck_job_gateway_routes_key_alias_bounded"),
+        ),
+        sa.CheckConstraint(
+            "length(model) BETWEEN 1 AND 500",
+            name=op.f("ck_job_gateway_routes_model_bounded"),
+        ),
+        sa.CheckConstraint(
+            "max_budget_usd > 0",
+            name=op.f("ck_job_gateway_routes_max_budget_positive"),
+        ),
+        sa.CheckConstraint(
+            "(token_id IS NULL) = (secret_ref IS NULL)",
+            name=op.f("ck_job_gateway_routes_activation_complete"),
         ),
         sa.CheckConstraint(
             "release_attempts >= 0",
@@ -51,6 +70,7 @@ def upgrade() -> None:
             ["job_id"], ["job_submissions.job_id"], ondelete="RESTRICT"
         ),
         sa.PrimaryKeyConstraint("job_id"),
+        sa.UniqueConstraint("key_alias"),
         sa.UniqueConstraint("secret_ref"),
         sa.UniqueConstraint("token_id"),
     )

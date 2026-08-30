@@ -141,13 +141,18 @@ class _RecordingGatewayRouteLifecycle:
     def __init__(self) -> None:
         self.prepared: list[GatewayRouteRequest] = []
 
+    @property
+    def gateway_id(self) -> str:
+        return "https://gateway.example"
+
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         self.prepared.append(request)
         return GatewayRoute(
             job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
             token_id=f"token-{request.job_id}",
             secret_ref=f"secret://gateway/{request.job_id}",
-            base_url="https://gateway.example",
         )
 
     async def runtime(self, route):  # pragma: no cover - worker concern
@@ -263,14 +268,14 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     assert first.status_code == 202, first.text
     assert replay.status_code == 202, replay.text
     assert replay.json()["job_id"] == first.json()["job_id"]
-    assert len(lifecycle.prepared) == 1
-    request = lifecycle.prepared[0]
-    assert request.user_id == "dev-contributor"
-    assert request.model == "openrouter/openai/gpt-4.1"
+    assert lifecycle.prepared == []
     route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
     assert route is not None
-    assert route.secret_ref.startswith("secret://")
-    assert route.token_id.startswith("token-")
+    assert route.gateway_id == lifecycle.gateway_id
+    assert route.key_alias == f"ge-job-{route.job_id}"
+    assert route.model == "openrouter/openai/gpt-4.1"
+    assert route.secret_ref is None
+    assert route.token_id is None
     assert (
         await session.scalar(
             sa.select(sa.func.count())

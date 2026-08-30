@@ -11,6 +11,7 @@ from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
+from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
@@ -53,6 +54,7 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
         runtime = await lifecycle.runtime(route)
 
     assert route.token_id == "hashed-token-id"
+    assert route.secret_ref is not None
     assert route.secret_ref.startswith("file:")
     assert "sk-run-secret" not in repr(route)
     assert runtime.as_env() == {
@@ -62,9 +64,9 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
         "OPENAI_API_KEY": "sk-run-secret",
         "OPENAI_BASE_URL": "https://gateway.test/v1",
     }
-    assert calls[0][0] == "/key/generate"
-    assert b'"job_id":"11111111-1111-1111-1111-111111111111"' in calls[0][1]
-    assert b'"trial_id"' not in calls[0][1]
+    assert [call[0] for call in calls] == ["/key/delete", "/key/generate"]
+    assert b'"job_id":"11111111-1111-1111-1111-111111111111"' in calls[1][1]
+    assert b'"trial_id"' not in calls[1][1]
 
 
 async def test_release_revokes_before_destroying_local_material(tmp_path: Path) -> None:
@@ -96,7 +98,8 @@ async def test_release_revokes_before_destroying_local_material(tmp_path: Path) 
         )
         await lifecycle.release(route)
 
-    assert calls == ["/key/generate", "/key/delete"]
+    assert calls == ["/key/delete", "/key/generate", "/key/delete"]
+    assert route.secret_ref is not None
     with pytest.raises(SecretNotFound):
         await secrets.get(route.secret_ref)
 
@@ -139,7 +142,7 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
                 )
             )
 
-    assert calls == ["/key/generate", "/key/delete"]
+    assert calls == ["/key/delete", "/key/generate", "/key/delete"]
 
 
 def test_gateway_runtime_requires_complete_typed_inputs() -> None:
@@ -181,9 +184,10 @@ def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
     assert verifier.env == {"OPENAI_API_KEY": "sk-byo-judge"}
     assert "OPENAI_BASE_URL" not in verifier.env
     assert "LITELLM_KEY" not in verifier.env
+    assert spec.credential_source is CredentialSource.PLATFORM
 
 
-async def test_release_uses_the_route_endpoint_after_configuration_rotation(
+async def test_release_refuses_an_untrusted_gateway_identity_after_rotation(
     tmp_path: Path,
 ) -> None:
     requested_urls: list[str] = []
@@ -199,13 +203,15 @@ async def test_release_uses_the_route_endpoint_after_configuration_rotation(
             ),
             secrets=LocalFileSecretStore(tmp_path / "secrets"),
         )
-        await lifecycle.release(
-            GatewayRoute(
-                job_id=JOB_ID,
-                token_id="old-token-id",
-                secret_ref="already-deleted",
-                base_url="https://old-gateway.test",
+        with pytest.raises(ValueError, match="manager is unavailable"):
+            await lifecycle.release(
+                GatewayRoute(
+                    job_id=JOB_ID,
+                    gateway_id="https://old-gateway.test",
+                    key_alias=f"ge-job-{JOB_ID}",
+                    token_id="old-token-id",
+                    secret_ref="already-deleted",
+                )
             )
-        )
 
-    assert requested_urls == ["https://old-gateway.test/key/delete"]
+    assert requested_urls == []

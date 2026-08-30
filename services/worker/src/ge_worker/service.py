@@ -87,7 +87,11 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
-from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.ports.gateway_route import (
+    GatewayRoute,
+    GatewayRouteRequest,
+    GatewayRuntime,
+)
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.model_gateway import (
     GatewayKind,
@@ -397,9 +401,10 @@ class JobService:
     def _gateway_route(row: JobGatewayRoute) -> GatewayRoute:
         return GatewayRoute(
             job_id=row.job_id,
+            gateway_id=row.gateway_id,
+            key_alias=row.key_alias,
             token_id=row.token_id,
             secret_ref=row.secret_ref,
-            base_url=row.base_url,
         )
 
     async def _gateway_runtime(self, job: JobSubmission) -> GatewayRuntime | None:
@@ -409,6 +414,27 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             raise RuntimeError("job requires a platform gateway route")
+        if row.token_id is None:
+            if job.submitted_by is None:
+                raise RuntimeError("gateway route requires a submitter")
+            activated = await lifecycle.prepare(
+                GatewayRouteRequest(
+                    job_id=job.job_id,
+                    user_id=job.submitted_by,
+                    model=row.model,
+                    max_budget_usd=row.max_budget_usd,
+                )
+            )
+            if (
+                activated.gateway_id != row.gateway_id
+                or activated.key_alias != row.key_alias
+                or activated.token_id is None
+                or activated.secret_ref is None
+            ):
+                await lifecycle.release(activated)
+                raise RuntimeError("gateway activation disagreed with durable intent")
+            row.token_id = activated.token_id
+            row.secret_ref = activated.secret_ref
         return await lifecycle.runtime(self._gateway_route(row))
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
@@ -442,7 +468,10 @@ class JobService:
                         (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
                     ),
                 )
-                .order_by(JobGatewayRoute.created_at)
+                .order_by(
+                    JobGatewayRoute.release_attempts.asc(),
+                    JobGatewayRoute.created_at.asc(),
+                )
                 .limit(100)
             )
         )
@@ -1373,8 +1402,11 @@ class JobService:
         # inversion in its most likely form, because the gate is the path most
         # runs take.
         agent_credential_id = job.credential_for(CredentialRole.AGENT)
-        provenance_id = agent_credential_id or job.credential_for(CredentialRole.JUDGE)
-        if provenance_id is None or job.submitted_by is None:
+        secret_owner_id = agent_credential_id or job.credential_for(
+            CredentialRole.JUDGE
+        )
+        provenance_id = None if job.gateway_route is not None else secret_owner_id
+        if secret_owner_id is None or job.submitted_by is None:
             source = job.credential_source or CredentialSource.UNKNOWN
             return source, shape_scrub, None
 

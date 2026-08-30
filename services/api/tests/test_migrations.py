@@ -2353,8 +2353,9 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
             connection.execute(
                 sa.text(
                     "INSERT INTO job_gateway_routes "
-                    "(job_id,token_id,secret_ref,base_url) "
-                    "VALUES (:j,'hashed-token','vault:opaque','https://gateway.test')"
+                    "(job_id,gateway_id,key_alias,model,max_budget_usd) "
+                    "VALUES (:j,'litellm-primary','ge-job-' || :j,"
+                    "'openrouter/openai/gpt-4.1',1.0)"
                 ),
                 {"j": job_id},
             )
@@ -2366,8 +2367,26 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
                     )
                 )
             )
-            assert {"token_id", "secret_ref", "released_at"} <= columns
+            assert {
+                "gateway_id",
+                "key_alias",
+                "token_id",
+                "secret_ref",
+                "released_at",
+            } <= columns
             assert not {"secret", "key", "runtime_env", "payload"} & columns
+
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="activation_complete"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sa.text(
+                    "UPDATE job_gateway_routes SET token_id='partial-token' "
+                    "WHERE job_id=:j"
+                ),
+                {"j": job_id},
+            )
 
         with (
             pytest.raises(sa.exc.DBAPIError),

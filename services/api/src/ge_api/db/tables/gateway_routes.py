@@ -19,13 +19,23 @@ class JobGatewayRoute(Base):
     __tablename__ = "job_gateway_routes"
     __table_args__ = (
         sa.CheckConstraint(
-            "length(token_id) BETWEEN 1 AND 500", name="token_id_bounded"
+            "token_id IS NULL OR length(token_id) BETWEEN 1 AND 500",
+            name="token_id_bounded",
         ),
         sa.CheckConstraint(
-            "length(secret_ref) BETWEEN 1 AND 1000", name="secret_ref_bounded"
+            "secret_ref IS NULL OR length(secret_ref) BETWEEN 1 AND 1000",
+            name="secret_ref_bounded",
         ),
         sa.CheckConstraint(
-            "length(base_url) BETWEEN 1 AND 2000", name="base_url_bounded"
+            "length(gateway_id) BETWEEN 1 AND 2000", name="gateway_id_bounded"
+        ),
+        sa.CheckConstraint(
+            "length(key_alias) BETWEEN 1 AND 500", name="key_alias_bounded"
+        ),
+        sa.CheckConstraint("length(model) BETWEEN 1 AND 500", name="model_bounded"),
+        sa.CheckConstraint("max_budget_usd > 0", name="max_budget_positive"),
+        sa.CheckConstraint(
+            "(token_id IS NULL) = (secret_ref IS NULL)", name="activation_complete"
         ),
         sa.CheckConstraint(
             "release_attempts >= 0", name="release_attempts_non_negative"
@@ -46,9 +56,12 @@ class JobGatewayRoute(Base):
         sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
         primary_key=True,
     )
-    token_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
-    secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
-    base_url: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    max_budget_usd: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     created_at: Mapped[datetime] = created_at()
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
     release_attempts: Mapped[int] = mapped_column(

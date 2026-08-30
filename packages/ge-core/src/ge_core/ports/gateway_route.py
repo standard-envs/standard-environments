@@ -18,9 +18,10 @@ class GatewayRouteRequest:
 @dataclass(frozen=True)
 class GatewayRoute:
     job_id: UUID
-    token_id: str
-    secret_ref: str
-    base_url: str
+    gateway_id: str
+    key_alias: str
+    token_id: str | None = None
+    secret_ref: str | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -47,6 +48,9 @@ class GatewayRuntime:
 
 @runtime_checkable
 class GatewayRouteLifecycle(Protocol):
+    @property
+    def gateway_id(self) -> str: ...
+
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...
