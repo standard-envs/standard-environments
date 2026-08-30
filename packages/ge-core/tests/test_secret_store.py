@@ -29,7 +29,7 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
-from ge_core.ports.secrets import SecretNotFound, SecretStore
+from ge_core.ports.secrets import ReservedSecretStore, SecretNotFound, SecretStore
 from ge_core.scrubber import (
     MIN_CREDENTIAL_LENGTH,
     CredentialTooShort,
@@ -93,6 +93,7 @@ def test_scrub_structure_masks_composites_keys_and_keyed_values() -> None:
 
 def test_satisfies_the_port(tmp_path: Path) -> None:
     assert isinstance(LocalFileSecretStore(tmp_path / "secrets"), SecretStore)
+    assert isinstance(LocalFileSecretStore(tmp_path / "secrets"), ReservedSecretStore)
 
 
 async def test_put_then_get_round_trips(tmp_path: Path) -> None:
@@ -112,6 +113,20 @@ async def test_reserved_reference_is_stable_and_atomically_replaceable(
 
     assert ref == store.reference_for("gateway:job-7")
     assert await store.get(ref) == "replacement-secret"
+
+
+async def test_delete_removes_a_crash_left_reserved_write(tmp_path: Path) -> None:
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    ref = store.reference_for("gateway:job-7")
+    await store.put_at(ref, "completed-secret")
+    target = tmp_path / "secrets" / ref.removeprefix("file:")
+    pending = target.with_name(f".{target.name}.tmp")
+    pending.write_text("crash-left-plaintext", encoding="utf-8")
+
+    await store.delete(ref)
+
+    assert not target.exists()
+    assert not pending.exists()
 
 
 async def test_the_reference_leaks_nothing_about_the_secret(tmp_path: Path) -> None:

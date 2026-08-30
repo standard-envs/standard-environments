@@ -48,7 +48,7 @@ from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import ReservedSecretStore, SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -249,6 +249,8 @@ def build_services(settings: Settings | None = None) -> Services:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
     gateway_route_lifecycle = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
+        if not isinstance(secrets, ReservedSecretStore):
+            raise TypeError("LiteLLM routing requires a reserved secret store")
         gateway_route_lifecycle = LiteLlmRouteLifecycle(
             proxy=LiteLlmProxyClient(
                 base_url=resolved.meter.litellm_base_url,
@@ -257,10 +259,10 @@ def build_services(settings: Settings | None = None) -> Services:
             secrets=secrets,
             retired_proxies=[
                 LiteLlmProxyClient(
-                    base_url=base_url,
-                    master_key=resolved.meter.litellm_master_key,
+                    base_url=gateway.base_url,
+                    master_key=gateway.master_key,
                 )
-                for base_url in resolved.meter.litellm_retired_base_urls
+                for gateway in resolved.meter.litellm_retired_gateways
             ],
         )
     return Services(

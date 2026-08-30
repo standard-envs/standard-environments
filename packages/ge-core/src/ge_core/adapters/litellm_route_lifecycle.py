@@ -11,7 +11,7 @@ from ge_core.ports.gateway_route import (
     GatewayRouteRequest,
     GatewayRuntime,
 )
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import ReservedSecretStore
 
 
 class LiteLlmRouteLifecycle:
@@ -19,7 +19,7 @@ class LiteLlmRouteLifecycle:
         self,
         *,
         proxy: LiteLlmProxyClient,
-        secrets: SecretStore,
+        secrets: ReservedSecretStore,
         retired_proxies: Sequence[LiteLlmProxyClient] = (),
     ) -> None:
         self._proxy = proxy
@@ -33,7 +33,16 @@ class LiteLlmRouteLifecycle:
         return self._proxy.base_url
 
     def secret_ref(self, job_id: UUID) -> str:
-        return self._secrets.reference_for(f"gateway:{self.gateway_id}:{job_id}")
+        return self._secret_ref_for(self.gateway_id, job_id)
+
+    def _secret_ref_for(self, gateway_id: str, job_id: UUID) -> str:
+        return self._secrets.reference_for(f"gateway:{gateway_id}:{job_id}")
+
+    def _validate_route_identity(self, route: GatewayRoute) -> None:
+        if route.key_alias != f"ge-job-{route.job_id}" or route.secret_ref != (
+            self._secret_ref_for(route.gateway_id, route.job_id)
+        ):
+            raise ValueError("gateway route identity is invalid")
 
     def _proxy_for(self, gateway_id: str) -> LiteLlmProxyClient:
         try:
@@ -69,6 +78,7 @@ class LiteLlmRouteLifecycle:
         )
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        self._validate_route_identity(route)
         proxy = self._proxy_for(route.gateway_id)
         if route.token_id is None:
             raise ValueError("gateway route is not active")
@@ -76,6 +86,7 @@ class LiteLlmRouteLifecycle:
         return proxy.runtime(key)
 
     async def release(self, route: GatewayRoute) -> None:
+        self._validate_route_identity(route)
         proxy = self._proxy_for(route.gateway_id)
         if route.token_id is not None:
             await proxy.revoke_virtual_key(route.token_id)

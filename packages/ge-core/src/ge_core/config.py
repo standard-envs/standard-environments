@@ -185,6 +185,13 @@ class TemporalSettings(BaseModel):
     dataset_task_queue: str = "ge-dataset-publish"
 
 
+class RetiredLiteLlmGatewaySettings(BaseModel):
+    """Trusted retired control plane and the admin key that belongs to it."""
+
+    base_url: str = Field(min_length=1)
+    master_key: str = Field(min_length=1)
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -195,8 +202,10 @@ class MeterSettings(BaseModel):
     default_balance_usd: float | None = None
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
-    #: Trusted prior endpoints kept available until their retained routes close.
-    litellm_retired_base_urls: list[str] = Field(default_factory=list)
+    #: Trusted prior control planes kept only until their retained routes close.
+    litellm_retired_gateways: list[RetiredLiteLlmGatewaySettings] = Field(
+        default_factory=list
+    )
 
 
 class GcpBatchSettings(BaseModel):

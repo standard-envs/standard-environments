@@ -253,7 +253,9 @@ async def test_release_refuses_an_untrusted_gateway_identity_after_rotation(
                     gateway_id="https://old-gateway.test",
                     key_alias=f"ge-job-{JOB_ID}",
                     token_id="old-token-id",
-                    secret_ref="already-deleted",
+                    secret_ref=lifecycle._secret_ref_for(
+                        "https://old-gateway.test", JOB_ID
+                    ),
                 )
             )
 
@@ -286,8 +288,70 @@ async def test_release_uses_an_explicitly_retained_gateway_after_rotation(
                 gateway_id=old_proxy.base_url,
                 key_alias=f"ge-job-{JOB_ID}",
                 token_id="old-token-id",
-                secret_ref="file:" + "0" * 32,
+                secret_ref=lifecycle._secret_ref_for(old_proxy.base_url, JOB_ID),
             )
         )
 
     assert requested_urls == ["https://old-gateway.test/key/delete"]
+
+
+@pytest.mark.parametrize(
+    ("key_alias", "secret_ref"),
+    [
+        ("somebody-elses-key", "file:" + "0" * 32),
+        (f"ge-job-{JOB_ID}", "file:" + "0" * 32),
+    ],
+)
+async def test_release_refuses_corrupt_route_identity_before_external_io(
+    tmp_path: Path, key_alias: str, secret_ref: str
+) -> None:
+    requested_urls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        return httpx.Response(200)
+
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        if key_alias != f"ge-job-{JOB_ID}":
+            secret_ref = lifecycle.secret_ref(JOB_ID)
+        with pytest.raises(ValueError, match="identity is invalid"):
+            await lifecycle.release(
+                GatewayRoute(
+                    job_id=JOB_ID,
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=key_alias,
+                    token_id="token-id",
+                    secret_ref=secret_ref,
+                )
+            )
+
+    assert requested_urls == []
+
+
+async def test_runtime_refuses_corrupt_secret_identity_before_store_read(
+    tmp_path: Path,
+) -> None:
+    lifecycle = LiteLlmRouteLifecycle(
+        proxy=LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master"
+        ),
+        secrets=LocalFileSecretStore(tmp_path / "secrets"),
+    )
+
+    with pytest.raises(ValueError, match="identity is invalid"):
+        await lifecycle.runtime(
+            GatewayRoute(
+                job_id=JOB_ID,
+                gateway_id=lifecycle.gateway_id,
+                key_alias=f"ge-job-{JOB_ID}",
+                token_id="token-id",
+                secret_ref="file:" + "0" * 32,
+            )
+        )

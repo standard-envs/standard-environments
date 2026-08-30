@@ -25,10 +25,13 @@ from ge_core.adapters.factory import (
     build_identity_provider,
     build_job_queue,
 )
+from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.config import (
     IdentityBackend,
     MeterBackend,
+    MeterSettings,
     QueueBackend,
+    RetiredLiteLlmGatewaySettings,
     RunnerEnvironment,
     Settings,
     StorageBackend,
@@ -97,6 +100,33 @@ def test_factory_builds_the_local_adapters(local_settings: Settings) -> None:
     assert isinstance(services.runner, LocalHarborRunner)
     assert isinstance(services.queue, InMemoryQueue)
     assert isinstance(services.meter, NoopCostMeter)
+
+
+def test_retired_litellm_gateways_keep_their_own_admin_keys(tmp_path: Path) -> None:
+    services = build_services(
+        Settings(
+            data_dir=tmp_path,
+            meter=MeterSettings(
+                litellm_base_url="https://current-gateway.test",
+                litellm_master_key="current-master",
+                litellm_retired_gateways=[
+                    RetiredLiteLlmGatewaySettings(
+                        base_url="https://retired-gateway.test",
+                        master_key="retired-master",
+                    )
+                ],
+            ),
+        )
+    )
+
+    lifecycle = services.gateway_route_lifecycle
+    assert isinstance(lifecycle, LiteLlmRouteLifecycle)
+    assert lifecycle._proxies["https://current-gateway.test"]._master_key == (
+        "current-master"
+    )
+    assert lifecycle._proxies["https://retired-gateway.test"]._master_key == (
+        "retired-master"
+    )
 
 
 def test_factory_does_not_require_optional_harbor_at_startup(tmp_path: Path) -> None:

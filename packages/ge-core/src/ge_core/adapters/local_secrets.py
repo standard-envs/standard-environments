@@ -75,7 +75,10 @@ class LocalFileSecretStore:
     def _put_at_sync(self, ref: str, secret: str) -> None:
         root = self._ensure_root()
         target = self._path(ref)
-        tmp = root / f".{target.name}.{_secrets.token_hex(8)}.tmp"
+        tmp = root / f".{target.name}.tmp"
+        # A killed prior writer may have left plaintext here. The stable name
+        # makes both retry and explicit deletion able to discover it.
+        tmp.unlink(missing_ok=True)
         # O_EXCL so a reference collision fails rather than overwriting another
         # user's credential; 0o600 in the open so the file is never briefly
         # readable between creation and chmod.
@@ -117,7 +120,9 @@ class LocalFileSecretStore:
 
     def _delete_sync(self, ref: str) -> None:
         try:
-            self._path(ref).unlink(missing_ok=True)
+            target = self._path(ref)
+            target.unlink(missing_ok=True)
+            target.with_name(f".{target.name}.tmp").unlink(missing_ok=True)
         except SecretNotFound:
             # Deleting a reference we never issued is already the desired
             # end state. Raising would make revocation fail on a row whose

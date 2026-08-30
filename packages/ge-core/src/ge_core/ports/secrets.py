@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-__all__ = ["SecretNotFound", "SecretStore"]
+__all__ = ["ReservedSecretStore", "SecretNotFound", "SecretStore"]
 
 
 class SecretNotFound(KeyError):
@@ -61,14 +61,6 @@ class SecretStore(Protocol):
         """Store *secret* and return the reference that resolves it."""
         ...
 
-    def reference_for(self, scope: str) -> str:
-        """Return the stable opaque reference reserved for *scope*."""
-        ...
-
-    async def put_at(self, ref: str, secret: str) -> None:
-        """Atomically store *secret* at a reference this store reserved."""
-        ...
-
     async def get(self, ref: str) -> str:
         """Resolve *ref*, or raise `SecretNotFound`."""
         ...
@@ -81,4 +73,17 @@ class SecretStore(Protocol):
         trial's credential; the material does not, because a revoked token that
         is still readable is a revocation nobody performed.
         """
+        ...
+
+
+@runtime_checkable
+class ReservedSecretStore(SecretStore, Protocol):
+    """Gateway-only capability for a durable allocation reserved before mint."""
+
+    def reference_for(self, scope: str) -> str:
+        """Return the stable opaque reference reserved for *scope*."""
+        ...
+
+    async def put_at(self, ref: str, secret: str) -> None:
+        """Atomically fill a reference reserved for the same allocation."""
         ...
