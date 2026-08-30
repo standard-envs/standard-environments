@@ -2031,13 +2031,13 @@ async def test_draft_trials_do_not_auto_resolve_an_existing_task_by_same_digest(
 
 
 async def test_edit_enqueue_race_rejects_the_stale_revision(
-    engine, bundle_storage, tmp_path: Path
+    isolated_engine, bundle_storage, tmp_path: Path
 ) -> None:
     """An enqueue waiting on the draft lock must observe the winning edit."""
     contract = _draft_gate_contract()
     user_id = f"draft-gate-race-{uuid4()}"
     principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     draft_id: UUID | None = None
     old_revision_id: UUID | None = None
     enqueue_task: asyncio.Task[Any] | None = None
@@ -2120,7 +2120,7 @@ async def test_edit_enqueue_race_rejects_the_stale_revision(
             with pytest.raises(asyncio.CancelledError):
                 await enqueue_task
         if draft_id is not None:
-            async with engine.begin() as cleanup:
+            async with isolated_engine.begin() as cleanup:
                 await cleanup.execute(
                     sa.text(
                         "DELETE FROM job_submissions WHERE submitted_by = :user_id"
