@@ -92,6 +92,37 @@ def test_proxy_url_rejection_does_not_expose_embedded_credentials() -> None:
     assert "sk-master-secret" not in str(caught.value)
 
 
+@pytest.mark.parametrize(
+    "base_url",
+    (
+        "https://gateway.example/proxy?tenant=secret-tenant",
+        "https://gateway.example/proxy#secret-fragment",
+    ),
+)
+async def test_proxy_rejects_query_and_fragment_before_any_request(
+    base_url: str,
+) -> None:
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(LiteLlmProxyContractError) as caught:
+            LiteLlmProxyClient(
+                base_url=base_url,
+                master_key="sk-master-secret",
+                http=http,
+            )
+
+    assert calls == 0
+    assert "secret-tenant" not in str(caught.value)
+    assert "secret-fragment" not in str(caught.value)
+    assert "sk-master-secret" not in str(caught.value)
+
+
 async def test_proxy_readiness_uses_the_pinned_public_endpoint() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url == "https://gateway.test:4000/health/readiness"

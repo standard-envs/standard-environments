@@ -174,6 +174,7 @@ class LiteLlmProxyClient:
     @staticmethod
     def _validated_base_url(base_url: str) -> str:
         sanitized_error = "LiteLLM proxy base URL must use HTTPS outside loopback"
+        endpoint_error = "LiteLLM proxy base URL must not include a query or fragment"
         try:
             parsed = httpx.URL(base_url)
         except httpx.InvalidURL:
@@ -181,6 +182,8 @@ class LiteLlmProxyClient:
         host = parsed.host
         if host is None:
             raise LiteLlmProxyContractError(sanitized_error)
+        if parsed.query or parsed.fragment:
+            raise LiteLlmProxyContractError(endpoint_error)
         if parsed.scheme == "https":
             return base_url.rstrip("/")
         if parsed.scheme == "http" and LiteLlmProxyClient._is_loopback_host(host):
