@@ -99,7 +99,7 @@ def _build_spec(
         environment="docker",
         submitted_by=manifest.submitted_by,
         litellm_key=payload.litellm_key,
-        gateway_env=dict(payload.gateway_env),
+        gateway_runtime=payload.gateway_runtime,
         extra_env=dict(manifest.extra_env),
         credential=payload.credential,
         judge_credential=payload.judge_credential,

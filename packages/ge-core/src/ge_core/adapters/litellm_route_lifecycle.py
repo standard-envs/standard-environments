@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, VirtualKeyRequest
-from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
+from ge_core.ports.gateway_route import (
+    GatewayRoute,
+    GatewayRouteRequest,
+    GatewayRuntime,
+)
 from ge_core.ports.secrets import SecretStore
 
 
@@ -33,14 +37,11 @@ class LiteLlmRouteLifecycle:
             base_url=self._proxy.base_url,
         )
 
-    async def runtime_env(self, route: GatewayRoute) -> dict[str, str]:
-        if route.base_url != self._proxy.base_url:
-            raise ValueError("gateway route endpoint does not match this manager")
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         key = await self._secrets.get(route.secret_ref)
-        return self._proxy.runtime_env(key)
+        return self._proxy.for_base_url(route.base_url).runtime(key)
 
     async def release(self, route: GatewayRoute) -> None:
-        if route.base_url != self._proxy.base_url:
-            raise ValueError("gateway route endpoint does not match this manager")
-        await self._proxy.revoke_virtual_key(route.token_id)
+        proxy = self._proxy.for_base_url(route.base_url)
+        await proxy.revoke_virtual_key(route.token_id)
         await self._secrets.delete(route.secret_ref)

@@ -15,24 +15,40 @@ class GatewayRouteRequest:
     max_budget_usd: float
 
 
-@dataclass(frozen=True, repr=False)
+@dataclass(frozen=True)
 class GatewayRoute:
     job_id: UUID
     token_id: str
     secret_ref: str
     base_url: str
 
+
+@dataclass(frozen=True, repr=False)
+class GatewayRuntime:
+    key: str
+    base_url: str
+
+    def __post_init__(self) -> None:
+        if not self.key or not self.base_url:
+            raise ValueError("gateway runtime key and base URL must be nonempty")
+
+    def as_env(self) -> dict[str, str]:
+        return {
+            "ANTHROPIC_API_KEY": self.key,
+            "ANTHROPIC_BASE_URL": self.base_url,
+            "LITELLM_KEY": self.key,
+            "OPENAI_API_KEY": self.key,
+            "OPENAI_BASE_URL": f"{self.base_url}/v1",
+        }
+
     def __repr__(self) -> str:
-        return (
-            f"GatewayRoute(job_id={self.job_id!r}, token_id={self.token_id!r}, "
-            f"secret_ref={self.secret_ref!r}, base_url={self.base_url!r})"
-        )
+        return f"GatewayRuntime(base_url={self.base_url!r}, key=set)"
 
 
 @runtime_checkable
 class GatewayRouteLifecycle(Protocol):
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
 
-    async def runtime_env(self, route: GatewayRoute) -> dict[str, str]: ...
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...
 
     async def release(self, route: GatewayRoute) -> None: ...

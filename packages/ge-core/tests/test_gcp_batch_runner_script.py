@@ -34,6 +34,7 @@ from ge_core.gcp_batch.runner import (
 )
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import RunStatus
 
 TASK_TOML = """schema_version = "1.4"
@@ -327,6 +328,19 @@ def test_secret_payload_is_popped_from_the_environment() -> None:
     assert payload is not None and payload.litellm_key == "lk"
     assert SECRET_ENV_NAME not in env
     assert "lk" not in repr(payload)
+
+
+def test_gateway_runtime_round_trips_as_one_typed_secret() -> None:
+    canary = "gateway-secret-canary"
+    encoded = SecretPayload(
+        gateway_runtime=GatewayRuntime(key=canary, base_url="https://gateway.example")
+    ).model_dump_json()
+
+    payload = SecretPayload.model_validate_json(encoded)
+
+    assert payload.gateway_runtime is not None
+    assert payload.gateway_runtime.as_env()["OPENAI_API_KEY"] == canary
+    assert canary not in repr(payload)
 
 
 async def test_stop_event_cancels_a_running_phase(tmp_path: Path) -> None:

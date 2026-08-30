@@ -139,6 +139,36 @@ class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
 
+def _platform_gateway_model(
+    lifecycle: GatewayRouteLifecycle | None,
+    *,
+    targets: Sequence[ModelTarget],
+    models: Sequence[str] | None,
+    submitted_by: str | None,
+    credential_id: UUID | None,
+    litellm_key: str | None,
+) -> str | None:
+    """Validate explicit platform routing and return its single model."""
+    if lifecycle is None:
+        return None
+    if submitted_by is None:
+        raise JobSubmissionRefused("platform gateway routing requires a submitter")
+    if credential_id is not None or litellm_key is not None:
+        raise JobSubmissionRefused(
+            "platform gateway routing cannot be combined with another agent key"
+        )
+    requested = (
+        {f"openrouter/{target.provider_model_id}" for target in targets}
+        if targets
+        else set(models or ())
+    )
+    if len(requested) != 1:
+        raise JobSubmissionRefused(
+            "one platform gateway job must use one exact provider model"
+        )
+    return next(iter(requested))
+
+
 @dataclass(frozen=True, slots=True)
 class DraftRunSubject:
     """Stored bytes and immutable identity for one authoring revision."""
@@ -1133,25 +1163,14 @@ async def submit_task_job(
     answer, which leaves the pre-vault behaviour exactly intact.
     """
     normalized_targets = tuple(targets or ())
-    gateway_models = (
-        {f"openrouter/{target.provider_model_id}" for target in normalized_targets}
-        if platform_gateway is not None and normalized_targets
-        else set(models or ())
-        if platform_gateway is not None
-        else set()
+    gateway_model = _platform_gateway_model(
+        platform_gateway,
+        targets=normalized_targets,
+        models=models,
+        submitted_by=submitted_by,
+        credential_id=credential_id,
+        litellm_key=litellm_key,
     )
-    gateway_model = next(iter(gateway_models)) if len(gateway_models) == 1 else None
-    if platform_gateway is not None:
-        if submitted_by is None:
-            raise JobSubmissionRefused("platform gateway routing requires a submitter")
-        if credential_id is not None or litellm_key is not None:
-            raise JobSubmissionRefused(
-                "platform gateway routing cannot be combined with another agent key"
-            )
-        if gateway_model is None:
-            raise JobSubmissionRefused(
-                "one platform gateway job must use one exact provider model"
-            )
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
             "exact targets cannot be combined with agents or models"

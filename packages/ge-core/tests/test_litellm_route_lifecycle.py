@@ -11,7 +11,11 @@ from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
-from ge_core.ports.gateway_route import GatewayRouteRequest
+from ge_core.ports.gateway_route import (
+    GatewayRoute,
+    GatewayRouteRequest,
+    GatewayRuntime,
+)
 from ge_core.ports.runner import JobSpec
 from ge_core.ports.secrets import SecretNotFound
 
@@ -46,12 +50,12 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
                 max_budget_usd=2.5,
             )
         )
-        runtime = await lifecycle.runtime_env(route)
+        runtime = await lifecycle.runtime(route)
 
     assert route.token_id == "hashed-token-id"
     assert route.secret_ref.startswith("file:")
     assert "sk-run-secret" not in repr(route)
-    assert runtime == {
+    assert runtime.as_env() == {
         "ANTHROPIC_API_KEY": "sk-run-secret",
         "ANTHROPIC_BASE_URL": "https://gateway.test",
         "LITELLM_KEY": "sk-run-secret",
@@ -138,20 +142,9 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
     assert calls == ["/key/generate", "/key/delete"]
 
 
-def test_runner_refuses_a_partial_or_widened_gateway_environment() -> None:
-    for env in (
-        {"OPENAI_API_KEY": "secret"},
-        {
-            "ANTHROPIC_API_KEY": "secret",
-            "ANTHROPIC_BASE_URL": "https://gateway.test",
-            "LITELLM_KEY": "secret",
-            "OPENAI_API_KEY": "secret",
-            "OPENAI_BASE_URL": "https://gateway.test/v1",
-            "DATABASE_URL": "postgresql://must-not-cross",
-        },
-    ):
-        with pytest.raises(ValueError, match="exact runtime contract"):
-            JobSpec(job_id=JOB_ID, harbor_job_config={}, gateway_env=env)
+def test_gateway_runtime_requires_complete_typed_inputs() -> None:
+    with pytest.raises(ValueError, match="must be nonempty"):
+        GatewayRuntime(key="", base_url="https://gateway.test")
 
 
 def test_runner_spec_does_not_render_gateway_secret_material() -> None:
@@ -159,13 +152,7 @@ def test_runner_spec_does_not_render_gateway_secret_material() -> None:
     spec = JobSpec(
         job_id=JOB_ID,
         harbor_job_config={},
-        gateway_env={
-            "ANTHROPIC_API_KEY": secret,
-            "ANTHROPIC_BASE_URL": "https://gateway.test",
-            "LITELLM_KEY": secret,
-            "OPENAI_API_KEY": secret,
-            "OPENAI_BASE_URL": "https://gateway.test/v1",
-        },
+        gateway_runtime=GatewayRuntime(key=secret, base_url="https://gateway.test"),
     )
 
     assert secret not in repr(spec)
@@ -178,13 +165,7 @@ def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
     spec = JobSpec(
         job_id=JOB_ID,
         harbor_job_config={},
-        gateway_env={
-            "ANTHROPIC_API_KEY": secret,
-            "ANTHROPIC_BASE_URL": "https://gateway.test",
-            "LITELLM_KEY": secret,
-            "OPENAI_API_KEY": secret,
-            "OPENAI_BASE_URL": "https://gateway.test/v1",
-        },
+        gateway_runtime=GatewayRuntime(key=secret, base_url="https://gateway.test"),
         judge_credential=env_for(
             CredentialProvider.OPENAI,
             CredentialKind.API_KEY,
@@ -200,3 +181,31 @@ def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
     assert verifier.env == {"OPENAI_API_KEY": "sk-byo-judge"}
     assert "OPENAI_BASE_URL" not in verifier.env
     assert "LITELLM_KEY" not in verifier.env
+
+
+async def test_release_uses_the_route_endpoint_after_configuration_rotation(
+    tmp_path: Path,
+) -> None:
+    requested_urls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://new-gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.release(
+            GatewayRoute(
+                job_id=JOB_ID,
+                token_id="old-token-id",
+                secret_ref="already-deleted",
+                base_url="https://old-gateway.test",
+            )
+        )
+
+    assert requested_urls == ["https://old-gateway.test/key/delete"]

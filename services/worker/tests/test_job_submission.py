@@ -60,7 +60,7 @@ from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.review import AuthoredRunStatus
-from ge_core.ports.gateway_route import GatewayRoute
+from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -143,7 +143,7 @@ def make_service(
     data_dir: Path,
     storage,
     meter=None,
-    gateway_routes=None,
+    gateway_route_lifecycle=None,
 ) -> JobService:
     """A `JobService` whose settings point at the test's own directories.
 
@@ -165,7 +165,7 @@ def make_service(
         storage=storage,
         runner=runner,
         meter=meter or real.meter,
-        gateway_routes=gateway_routes,
+        gateway_route_lifecycle=gateway_route_lifecycle,
     )
 
     class _Sessionmaker:
@@ -192,15 +192,9 @@ class RecordingGatewayRoutes:
             base_url="https://gateway.test",
         )
 
-    async def runtime_env(self, route: GatewayRoute) -> dict[str, str]:
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         assert route.secret_ref == "vault:opaque-run-key"
-        return {
-            "OPENAI_API_KEY": "sk-runtime-only",
-            "OPENAI_BASE_URL": "https://gateway.test/v1",
-            "ANTHROPIC_API_KEY": "sk-runtime-only",
-            "ANTHROPIC_BASE_URL": "https://gateway.test",
-            "LITELLM_KEY": "sk-runtime-only",
-        }
+        return GatewayRuntime(key="sk-runtime-only", base_url="https://gateway.test")
 
     async def release(self, route: GatewayRoute) -> None:
         self.released.append(route)
@@ -300,7 +294,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         runner,
         data_dir=tmp_path / "gateway-data",
         storage=bundle_storage,
-        gateway_routes=lifecycle,
+        gateway_route_lifecycle=lifecycle,
     )
     job = await submit_task_job(
         session,
@@ -333,7 +327,8 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert job.gateway_route.secret_ref == "vault:opaque-run-key"
     await service.tick()
 
-    assert runner.submissions[0].gateway_env["OPENAI_API_KEY"] == "sk-runtime-only"
+    assert runner.submissions[0].gateway_runtime is not None
+    assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
     assert job.litellm_key is None
     assert lifecycle.released == []
 
@@ -355,7 +350,7 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
         FakeRunner(),
         data_dir=tmp_path / "gateway-sweep-data",
         storage=bundle_storage,
-        gateway_routes=lifecycle,
+        gateway_route_lifecycle=lifecycle,
     )
     job = await submit_task_job(
         session,
@@ -391,7 +386,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
         FakeRunner(),
         data_dir=tmp_path / "gateway-retry-data",
         storage=bundle_storage,
-        gateway_routes=lifecycle,
+        gateway_route_lifecycle=lifecycle,
     )
     job = await submit_task_job(
         session,

@@ -11,6 +11,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from ge_core.ports.gateway_route import GatewayRuntime
+
 
 class LiteLlmProxyError(RuntimeError):
     """A sanitized proxy transport or HTTP failure."""
@@ -106,13 +108,18 @@ class LiteLlmProxyClient:
             await self.revoke_virtual_key(identifier)
 
     def runtime_env(self, key: str) -> dict[str, str]:
-        return {
-            "ANTHROPIC_API_KEY": key,
-            "ANTHROPIC_BASE_URL": self._base_url,
-            "LITELLM_KEY": key,
-            "OPENAI_API_KEY": key,
-            "OPENAI_BASE_URL": f"{self._base_url}/v1",
-        }
+        return self.runtime(key).as_env()
+
+    def runtime(self, key: str) -> GatewayRuntime:
+        return GatewayRuntime(key=key, base_url=self._base_url)
+
+    def for_base_url(self, base_url: str) -> LiteLlmProxyClient:
+        return LiteLlmProxyClient(
+            base_url=base_url,
+            master_key=self._master_key,
+            http=self._http,
+            timeout_seconds=self._timeout,
+        )
 
     @property
     def base_url(self) -> str:

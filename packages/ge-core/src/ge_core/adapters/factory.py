@@ -226,7 +226,7 @@ class Services:
     meter: CostMeter
     secrets: SecretStore
     model_gateway: ModelGateway
-    gateway_routes: GatewayRouteLifecycle | None = None
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None
     #: Per-environment runners beyond the default (`gcpbatch` today). A job
     #: whose environment has no row here and is not the default is refused at
     #: claim time with the environment named -- never silently run locally.
@@ -247,9 +247,9 @@ def build_services(settings: Settings | None = None) -> Services:
     gcpbatch = build_gcp_batch_runner(resolved, secrets)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
-    gateway_routes = None
+    gateway_route_lifecycle = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
-        gateway_routes = LiteLlmRouteLifecycle(
+        gateway_route_lifecycle = LiteLlmRouteLifecycle(
             proxy=LiteLlmProxyClient(
                 base_url=resolved.meter.litellm_base_url,
                 master_key=resolved.meter.litellm_master_key,
@@ -265,7 +265,7 @@ def build_services(settings: Settings | None = None) -> Services:
         meter=build_cost_meter(resolved),
         secrets=secrets,
         model_gateway=build_model_gateway(resolved, secrets),
-        gateway_routes=gateway_routes,
+        gateway_route_lifecycle=gateway_route_lifecycle,
         runners=runners,
     )
 
