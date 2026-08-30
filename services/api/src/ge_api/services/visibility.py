@@ -68,12 +68,16 @@ _TRIAL_STREAM_INVALIDATION_PENDING = "trial_stream_invalidation_pending"
 
 @event.listens_for(Session, "after_commit")
 def _invalidate_trial_stream_authorization_after_commit(session: Session) -> None:
+    if session.in_nested_transaction():
+        return
     if session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, False):
         invalidate_trial_stream_authorization()
 
 
 @event.listens_for(Session, "after_rollback")
 def _discard_trial_stream_authorization_after_rollback(session: Session) -> None:
+    if session.in_nested_transaction():
+        return
     session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, None)
 
 

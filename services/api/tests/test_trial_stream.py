@@ -402,6 +402,50 @@ async def test_share_cache_is_invalidated_again_after_commit_and_not_rollback(
         trial_stream_authorization_cache.invalidate()
 
 
+async def test_nested_share_boundaries_leave_invalidation_for_outer_transaction(
+    session, users, stream_task
+) -> None:
+    stream_task.visibility = TaskVisibility.COLLABORATIVE
+    session.add(
+        TaskShare(
+            task_id=stream_task.task_id,
+            user_id="dev-reviewer",
+            can_edit=True,
+            granted_by="dev-contributor",
+        )
+    )
+    await session.commit()
+    key = ("dev-reviewer", stream_task.task_id)
+
+    async def allowed() -> bool:
+        return True
+
+    async def denied() -> bool:
+        return False
+
+    trial_stream_authorization_cache.invalidate()
+    try:
+        savepoint = await session.begin_nested()
+        assert await revoke_share(session, stream_task, CONTRIBUTOR, "dev-reviewer")
+        assert await trial_stream_authorization_cache.authorize(key, allowed)
+        await savepoint.commit()
+        assert await trial_stream_authorization_cache.authorize(key, denied)
+        await session.commit()
+        assert not await trial_stream_authorization_cache.authorize(key, denied)
+
+        savepoint = await session.begin_nested()
+        await grant_share(
+            session, stream_task, CONTRIBUTOR, "dev-reviewer", can_edit=True
+        )
+        assert await trial_stream_authorization_cache.authorize(key, allowed)
+        await savepoint.rollback()
+        assert await trial_stream_authorization_cache.authorize(key, denied)
+        await session.commit()
+        assert not await trial_stream_authorization_cache.authorize(key, denied)
+    finally:
+        trial_stream_authorization_cache.invalidate()
+
+
 async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
     client, session, users, stream_task, tmp_path
 ) -> None:
