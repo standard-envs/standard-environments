@@ -39,6 +39,16 @@ mkdir -p logs
 uv run python -m ge_worker.main 2>&1 | tee -a "logs/worker-$(date +%F).log"
 """
 
+[tasks.migrate]
+description = "Upgrade the API database to Alembic head and print its revision"
+dir = "services/api"
+shell = "bash -c"
+run = """
+set -o pipefail
+uv run alembic upgrade head
+uv run alembic current
+"""
+
 [tasks.temporal]
 description = "Temporal dev server on :7233, UI on :8233 (logs/temporal-<date>.log)"
 shell = "bash -c"
