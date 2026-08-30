@@ -126,6 +126,17 @@ def test_benchmark_specific_domain_fields_do_not_leak_to_other_datasets() -> Non
     assert extracted.domain is None
 
 
+def test_empty_metadata_key_is_not_domain_evidence() -> None:
+    extracted = extract_taxonomy(
+        task={"metadata": {"": "not a domain"}},
+        dataset=None,
+        readmes={},
+        dataset_id="example/benchmark",
+    )
+
+    assert extracted.domain is None
+
+
 def test_unmarked_prose_and_generic_tags_do_not_guess() -> None:
     extracted = extract_taxonomy(
         task={"task": {"keywords": ["sports", "research"]}},

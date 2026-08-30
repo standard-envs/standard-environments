@@ -113,7 +113,11 @@ def extract_taxonomy(
             if is_agencybench
             else ((metadata.get("upstream_domain"), "task.metadata.upstream_domain"),)
         ),
-        (metadata.get(dataset_domain_field), dataset_domain_source),
+        *(
+            ((metadata.get(dataset_domain_field), dataset_domain_source),)
+            if dataset_domain_field
+            else ()
+        ),
         (_description_domain(task_table), "task.task.description:domain-prefix"),
         (dataset_values.get("domain"), "dataset.domain"),
         (tags.get("domain"), "task.tags.domain"),
