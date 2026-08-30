@@ -32,13 +32,10 @@ from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
     harness_accepts_provider,
+    harness_is_credentialless,
     harness_key_path_is_reachable,
 )
-from ge_core.models.agent_roster import (
-    CREDENTIALLESS_NATIVE_AGENTS,
-    AgentAvailability,
-    ModelCatalogState,
-)
+from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -224,7 +221,7 @@ async def list_agent_roster(
 
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
-        elif definition.name in CREDENTIALLESS_NATIVE_AGENTS:
+        elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
         elif compatible_models and not openrouter_catalog_revoked:

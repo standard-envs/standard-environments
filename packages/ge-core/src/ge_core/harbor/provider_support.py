@@ -58,6 +58,8 @@ __all__ = [
     "HarnessProviderSupport",
     "KeyResolution",
     "harness_accepts_provider",
+    "credentialless_harnesses",
+    "harness_is_credentialless",
     "harness_key_path_is_reachable",
     "rederive_harness_provider_support",
 ]
@@ -174,6 +176,19 @@ def harness_accepts_provider(harness: str, provider: str) -> bool:
         # The gate exists but no `provider/model` route name reaches it.
         return False
     return provider in row.accepted_providers
+
+
+def harness_is_credentialless(harness: str) -> bool:
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    return row is not None and row.routing_class is HarnessRoutingClass.CREDENTIALLESS
+
+
+def credentialless_harnesses() -> frozenset[str]:
+    return frozenset(
+        harness
+        for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items()
+        if row.routing_class is HarnessRoutingClass.CREDENTIALLESS
+    )
 
 
 def harness_key_path_is_reachable(harness: str) -> bool:

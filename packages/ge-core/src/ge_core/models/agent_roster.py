@@ -15,7 +15,6 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 
 __all__ = [
     "AgentAvailability",
-    "CREDENTIALLESS_NATIVE_AGENTS",
     "HARBOR_0_21_NATIVE_AGENT_NAMES",
     "HarnessRoutingClass",
     "HarnessRoutingMechanism",
@@ -73,8 +72,6 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
     "dspy-rlm",
     "vibe",
 )
-
-CREDENTIALLESS_NATIVE_AGENTS = frozenset({"nop", "oracle"})
 
 
 class AgentAvailability(StrEnum):
