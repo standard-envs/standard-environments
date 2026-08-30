@@ -133,11 +133,7 @@ def test_group_with_exited_leader_remains_active_until_descendant_stops(
 
         os.killpg(leader.pid, signal.SIGKILL)
         deadline = 500
-        while deadline:
-            try:
-                os.killpg(leader.pid, 0)
-            except ProcessLookupError:
-                break
+        while runtime_state(runtime_path) is not RuntimeState.INACTIVE and deadline:
             deadline -= 1
             time.sleep(0.01)
         assert runtime_state(runtime_path) is RuntimeState.INACTIVE
