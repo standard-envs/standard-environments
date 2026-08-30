@@ -479,16 +479,15 @@ class LocalHarborRunner:
         values, so absence is real and no empty credential-shaped value enters
         Harbor's persisted config, scrubber, or downstream consumer.
         """
-        platform_env = (
-            spec.gateway_runtime.as_env() if spec.gateway_runtime else {}
-        ) or (
-            {
+        if spec.gateway_runtime is not None:
+            platform_env = spec.gateway_runtime.as_env()
+        elif spec.litellm_key:
+            platform_env = {
                 "OPENAI_API_KEY": spec.litellm_key,
                 "LITELLM_KEY": spec.litellm_key,
             }
-            if spec.litellm_key
-            else {}
-        )
+        else:
+            platform_env = {}
         agent_env = dict(platform_env)
         verifier_env = dict(platform_env)
         agent_unset: frozenset[str] = frozenset()

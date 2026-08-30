@@ -92,6 +92,7 @@ from ge_core.models.credential import (
     CredentialRole,
     credential_source_for,
 )
+from ge_core.models.model_shapes import is_openrouter_judge_route
 from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
 )
@@ -147,6 +148,10 @@ class PlatformGatewayIntent:
         return (self.lifecycle.gateway_id, self.model)
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
+        if max_budget_usd <= 0:
+            raise JobSubmissionRefused(
+                "zero-cost harnesses do not use the platform model gateway"
+            )
         return JobGatewayRoute(
             gateway_id=self.lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
@@ -177,13 +182,21 @@ def _platform_gateway_intent(
     requested = (
         {f"openrouter/{target.provider_model_id}" for target in targets}
         if targets
-        else set(models or ())
+        else {
+            model if model.startswith("openrouter/") else f"openrouter/{model}"
+            for model in models or ()
+        }
     )
     if len(requested) != 1:
         raise JobSubmissionRefused(
             "one platform gateway job must use one exact provider model"
         )
-    return PlatformGatewayIntent(lifecycle=lifecycle, model=next(iter(requested)))
+    model = next(iter(requested))
+    if not is_openrouter_judge_route(model):
+        raise JobSubmissionRefused(
+            "platform gateway model must be an openrouter/<provider>/<model> route"
+        )
+    return PlatformGatewayIntent(lifecycle=lifecycle, model=model)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1354,7 +1367,7 @@ async def submit_task_job(
         bundle_root,
         task,
         agents=agents,
-        models=models,
+        models=[gateway_model] if gateway_model is not None else models,
         targets=normalized_targets,
         n_attempts=n_attempts,
     )

@@ -287,7 +287,7 @@ async def test_mint_cleanup_failure_preserves_the_sanitized_contract_error() -> 
     assert "cleanup leaked" not in str(caught.value)
 
 
-async def test_revoke_is_idempotent_when_the_key_is_already_absent() -> None:
+async def test_revoke_is_idempotent_when_litellm_reports_an_absent_key() -> None:
     calls = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -297,7 +297,17 @@ async def test_revoke_is_idempotent_when_the_key_is_already_absent() -> None:
         assert request.read().decode() == '{"keys":["sk-run-secret"]}'
         if calls == 1:
             return httpx.Response(200, json={"deleted_keys": ["hashed-key"]})
-        return httpx.Response(404, json={"detail": "key not found"})
+        return httpx.Response(
+            404,
+            json={
+                "error": {
+                    "message": "{'error': 'No keys found'}",
+                    "type": "internal_server_error",
+                    "param": "None",
+                    "code": "404",
+                }
+            },
+        )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = LiteLlmProxyClient(
@@ -307,6 +317,80 @@ async def test_revoke_is_idempotent_when_the_key_is_already_absent() -> None:
         await client.revoke_virtual_key("sk-run-secret")
 
     assert calls == 2
+
+
+async def test_revoke_refuses_a_missing_management_endpoint() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError, match="/key/delete returned HTTP 404"):
+            await client.revoke_virtual_key("sk-run-secret")
+
+
+async def test_revoke_by_alias_uses_litellms_exact_management_contract() -> None:
+    captured: tuple[str, object] | None = None
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = (request.url.path, json.loads(request.read()))
+        return httpx.Response(
+            404,
+            json={
+                "error": {
+                    "message": "{'error': 'No keys found'}",
+                    "type": "internal_server_error",
+                    "param": "None",
+                    "code": "404",
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        await client.revoke_virtual_key_alias(f"ge-job-{JOB_ID}")
+
+    assert captured == (
+        "/key/delete",
+        {"key_aliases": ["ge-job-11111111-1111-1111-1111-111111111111"]},
+    )
+
+
+async def test_job_scoped_mint_pins_identity_model_user_and_budget() -> None:
+    captured: tuple[str, object] | None = None
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = (request.url.path, json.loads(request.read()))
+        return httpx.Response(
+            200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        await client.mint_virtual_key(_request(trial_id=None))
+
+    assert captured == (
+        "/key/generate",
+        {
+            "duration": "24h",
+            "key_alias": "ge-job-11111111-1111-1111-1111-111111111111",
+            "key_type": "llm_api",
+            "max_budget": 2.5,
+            "metadata": {
+                "job_id": "11111111-1111-1111-1111-111111111111",
+                "user_id": "contributor-7",
+            },
+            "models": ["openrouter/inclusionai/ling-3.0-flash-fin:free"],
+        },
+    )
 
 
 def test_runtime_env_routes_openai_and_anthropic_protocols_through_proxy() -> None:

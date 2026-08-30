@@ -76,6 +76,7 @@ from ge_api.services.trial_analysis import (
     record_trial_analysis,
 )
 from ge_core.adapters.factory import Services
+from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError, LiteLlmProxyError
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
@@ -459,7 +460,14 @@ class JobService:
                 or activated.token_id is None
                 or activated.secret_ref != row.secret_ref
             ):
-                await lifecycle.release(activated)
+                try:
+                    await lifecycle.release(activated)
+                except Exception as exc:  # noqa: BLE001 -- preserve integrity refusal
+                    logger.error(
+                        "gateway activation compensation failed for %s: %s",
+                        job.job_id,
+                        shape_scrub(f"{type(exc).__name__}: {exc}")[:1000],
+                    )
                 raise RuntimeError("gateway activation disagreed with durable intent")
             row.token_id = activated.token_id
         return await lifecycle.runtime(self._gateway_route(row))
@@ -470,19 +478,38 @@ class JobService:
             return True
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
-            row.release_attempts += 1
-            row.release_error = "platform gateway route manager is unavailable"
+            logger.warning(
+                "gateway route manager is unavailable for release of %s", job.job_id
+            )
             return False
         try:
             await lifecycle.release(self._gateway_route(row))
         except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
-            row.release_attempts += 1
-            row.release_error = type(exc).__name__
-            logger.warning("gateway route release failed for %s", job.job_id)
+            self._record_gateway_release_failure(
+                job.job_id,
+                row,
+                shape_scrub(f"{type(exc).__name__}: {exc}")[:1000],
+            )
             return False
         row.released_at = datetime.now(UTC)
         row.release_error = None
         return True
+
+    def _record_gateway_release_failure(
+        self, job_id: UUID, row: JobGatewayRoute, diagnostic: str
+    ) -> None:
+        row.release_attempts += 1
+        row.release_error = diagnostic
+        if row.release_attempts == self._settings.gateway_release_escalation_attempts:
+            logger.error(
+                "gateway release requires operator attention for %s: %s",
+                job_id,
+                diagnostic,
+            )
+        else:
+            logger.warning(
+                "gateway route release failed for %s: %s", job_id, diagnostic
+            )
 
     async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
         jobs = list(
@@ -499,12 +526,11 @@ class JobService:
                     JobGatewayRoute.release_attempts.asc(),
                     JobGatewayRoute.created_at.asc(),
                 )
-                .limit(100)
-                .with_for_update(skip_locked=True)
+                .limit(self._settings.max_gateway_releases_per_tick)
+                .with_for_update(of=JobGatewayRoute, skip_locked=True)
             )
         )
-        for job in jobs:
-            await self._release_gateway_route(job)
+        await asyncio.gather(*(self._release_gateway_route(job) for job in jobs))
         return len(jobs)
 
     # -- run -------------------------------------------------------------
@@ -893,13 +919,26 @@ class JobService:
         except store.StaleLease:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
-            await self._nack(
-                session,
-                job,
-                error=f"gateway route unusable: {type(exc).__name__}: {exc}",
-                failure_reason="credential_unusable",
-                failure_retryable=False,
+            transient = isinstance(exc, LiteLlmProxyError) and not isinstance(
+                exc, LiteLlmProxyContractError
             )
+            error = f"gateway route unusable: {type(exc).__name__}: {exc}"
+            if transient:
+                await self._nack(
+                    session,
+                    job,
+                    error=error,
+                    failure_reason="gateway_transport",
+                    failure_retryable=True,
+                )
+            else:
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=error,
+                    failure_reason="credential_unusable",
+                    failure_retryable=False,
+                )
             return job
         spec = JobSpec(
             job_id=job.job_id,

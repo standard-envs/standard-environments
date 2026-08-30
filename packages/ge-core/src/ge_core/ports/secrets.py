@@ -10,10 +10,8 @@ for "plaintext".
     LocalFileSecretStore  -> mode-0600 files under `.ge-data/secrets`  (POC)
     KmsSecretStore        -> Secret Manager / KMS resource name        (cloud)
 
-Ordinary credentials use random references and no update. Durable external
-allocations may reserve an opaque scoped reference before material exists, then
-atomically fill it; this closes the crash window between mint and row update.
-Rotating a user credential remains `put` a new one and revoke the old row.
+Ordinary credentials use random references. Durable allocations reserve and
+atomically fill opaque scoped references before persisting their identity.
 
 **The honest security property, stated once.** SPEC 8.4j says "the platform
 never handles the credential in plaintext outside the container", and that is

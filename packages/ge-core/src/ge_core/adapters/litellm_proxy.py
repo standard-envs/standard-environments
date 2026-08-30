@@ -100,7 +100,7 @@ class LiteLlmProxyClient:
 
     async def revoke_virtual_key(self, key: str) -> None:
         await self._request(
-            "POST", "/key/delete", json={"keys": [key]}, accept_not_found=True
+            "POST", "/key/delete", json={"keys": [key]}, accept_missing_key=True
         )
 
     async def revoke_virtual_key_alias(self, alias: str) -> None:
@@ -108,7 +108,7 @@ class LiteLlmProxyClient:
             "POST",
             "/key/delete",
             json={"key_aliases": [alias]},
-            accept_not_found=True,
+            accept_missing_key=True,
         )
 
     async def _best_effort_revoke(self, identifier: str) -> None:
@@ -131,7 +131,7 @@ class LiteLlmProxyClient:
         endpoint: str,
         *,
         json: Mapping[str, Any] | None = None,
-        accept_not_found: bool = False,
+        accept_missing_key: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
         try:
@@ -151,7 +151,8 @@ class LiteLlmProxyClient:
                         headers=headers,
                         json=json,
                     )
-            if not (accept_not_found and response.status_code == 404):
+            missing_key = accept_missing_key and self._is_missing_key_response(response)
+            if not missing_key:
                 response.raise_for_status()
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             status = (
@@ -164,6 +165,20 @@ class LiteLlmProxyClient:
             )
             raise LiteLlmProxyError(f"LiteLLM {endpoint}{suffix}") from None
         return response
+
+    @staticmethod
+    def _is_missing_key_response(response: httpx.Response) -> bool:
+        if response.status_code != 404:
+            return False
+        try:
+            error = response.json().get("error")
+        except (AttributeError, ValueError):
+            return False
+        return (
+            isinstance(error, dict)
+            and error.get("code") == "404"
+            and "No keys found" in str(error.get("message", ""))
+        )
 
     @staticmethod
     def _json_object(response: httpx.Response, *, endpoint: str) -> dict[str, Any]:

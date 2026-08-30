@@ -23,6 +23,53 @@ from ge_core.ports.secrets import SecretNotFound
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 
 
+def _missing_key_response() -> httpx.Response:
+    return httpx.Response(
+        404,
+        json={
+            "error": {
+                "message": "{'error': 'No keys found'}",
+                "type": "internal_server_error",
+                "param": "None",
+                "code": "404",
+            }
+        },
+    )
+
+
+async def test_first_activation_mints_after_absent_alias_cleanup(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/key/delete":
+            return _missing_key_response()
+        return httpx.Response(
+            200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        route = await lifecycle.prepare(
+            GatewayRouteRequest(
+                job_id=JOB_ID,
+                user_id="contributor-7",
+                model="openrouter/openai/gpt-4.1",
+                max_budget_usd=2.5,
+            )
+        )
+
+    assert route.token_id == "hashed-token-id"
+    assert calls == ["/key/delete", "/key/generate"]
+
+
 async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
     tmp_path: Path,
 ) -> None:
@@ -100,6 +147,58 @@ async def test_release_revokes_before_destroying_local_material(tmp_path: Path) 
 
     assert calls == ["/key/delete", "/key/generate", "/key/delete"]
     assert route.secret_ref is not None
+    with pytest.raises(SecretNotFound):
+        await secrets.get(route.secret_ref)
+
+
+async def test_release_retries_secret_deletion_after_key_is_already_absent(
+    tmp_path: Path,
+) -> None:
+    class TransientDeleteStore(LocalFileSecretStore):
+        def __init__(self, root: Path) -> None:
+            super().__init__(root)
+            self.delete_calls = 0
+
+        async def delete(self, ref: str) -> None:
+            self.delete_calls += 1
+            if self.delete_calls == 1:
+                raise OSError("secret store unavailable")
+            await super().delete(ref)
+
+    revoke_calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal revoke_calls
+        if request.url.path == "/key/generate":
+            return httpx.Response(
+                200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+            )
+        revoke_calls += 1
+        if revoke_calls == 1:
+            return httpx.Response(200, json={"deleted_keys": ["hashed-token-id"]})
+        return _missing_key_response()
+
+    secrets = TransientDeleteStore(tmp_path / "secrets")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        route = await lifecycle.prepare(
+            GatewayRouteRequest(
+                job_id=JOB_ID,
+                user_id="contributor-7",
+                model="openrouter/openai/gpt-4.1",
+                max_budget_usd=2.5,
+            )
+        )
+        with pytest.raises(OSError, match="secret store unavailable"):
+            await lifecycle.release(route)
+        await lifecycle.release(route)
+
+    assert secrets.delete_calls == 2
     with pytest.raises(SecretNotFound):
         await secrets.get(route.secret_ref)
 
