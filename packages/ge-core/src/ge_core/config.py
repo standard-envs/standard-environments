@@ -41,6 +41,11 @@ def _default_data_dir() -> Path:
     return Path.cwd() / ".ge-data"
 
 
+def default_mcp_catalog_root() -> Path:
+    """Source-checkout default for the reviewed MCP catalog."""
+    return Path(__file__).resolve().parents[4] / "catalog" / "mcp"
+
+
 class StorageBackend(StrEnum):
     LOCAL = "local"
     GCS = "gcs"

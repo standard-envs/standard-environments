@@ -25,6 +25,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.config import default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 
@@ -111,7 +112,7 @@ class ApiSettings(BaseSettings):
     dataset_catalog_root: Path = Path.home() / "HDD14TB/datasets/harbor-datasets"
     dataset_envelope_root: Path = Path.home() / "HDD14TB/envelopes"
     #: Reviewed MCP components available to image composition on this host.
-    mcp_catalog_root: Path = Path(__file__).resolve().parents[4] / "catalog" / "mcp"
+    mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
     #: with docker, the catalog and gcloud auth; None means this machine.
     image_build_host: str | None = None

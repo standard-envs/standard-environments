@@ -15,6 +15,7 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.config import default_mcp_catalog_root
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 
 
@@ -42,7 +43,7 @@ class WorkerSettings(BaseSettings):
     #: locally, "gke" in cloud (D12).
     environment: str = "docker"
     #: Reviewed MCP components mounted into this worker deployment.
-    mcp_catalog_root: Path = Path(__file__).resolve().parents[4] / "catalog" / "mcp"
+    mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
     #: How long a claim is valid before the sweeper reclaims it. Comfortably
     #: longer than a poll interval: a lease that can expire between two polls
