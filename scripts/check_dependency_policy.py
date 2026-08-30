@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Enforce exact direct pins and package-manager release cooldowns."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tomllib
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+PYTHON_COOLDOWN = "2 weeks"
+PNPM_COOLDOWN_MINUTES = 14 * 24 * 60
+IGNORED_PARTS = {".git", ".venv", ".worktrees", "node_modules"}
+DEPENDENCY_SECTIONS = ("dependencies", "optionalDependencies", "devDependencies")
+EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?$")
+PINNED_GIT = re.compile(r"^.+\s@\sgit\+https://[^@]+@[0-9a-f]{40}(?:#.*)?$")
+EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def _files(root: Path, name: str) -> list[Path]:
+    return sorted(
+        path
+        for path in root.rglob(name)
+        if not IGNORED_PARTS.intersection(path.relative_to(root).parts)
+    )
+
+
+def _python_dependencies(document: dict[str, Any]) -> list[str]:
+    dependencies = list(document.get("project", {}).get("dependencies", []))
+    for values in document.get("project", {}).get("optional-dependencies", {}).values():
+        dependencies.extend(values)
+    for values in document.get("dependency-groups", {}).values():
+        dependencies.extend(value for value in values if isinstance(value, str))
+    dependencies.extend(document.get("build-system", {}).get("requires", []))
+    return dependencies
+
+
+def _python_name(requirement: str) -> str:
+    return re.split(r"\[|==|\s@\s|[<>=!~;]", requirement, maxsplit=1)[0].lower()
+
+
+def _check_python(root: Path, errors: list[str]) -> None:
+    documents: list[tuple[Path, dict[str, Any]]] = []
+    workspace_names: set[str] = set()
+    for path in _files(root, "pyproject.toml"):
+        document = tomllib.loads(path.read_text())
+        documents.append((path, document))
+        name = document.get("project", {}).get("name")
+        if isinstance(name, str):
+            workspace_names.add(name.lower())
+
+    root_config = next(
+        (document for path, document in documents if path == root / "pyproject.toml"),
+        {},
+    )
+    uv_config = root_config.get("tool", {}).get("uv", {})
+    if uv_config.get("exclude-newer") != PYTHON_COOLDOWN:
+        errors.append('pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"')
+    for name, cutoff in uv_config.get("exclude-newer-package", {}).items():
+        try:
+            parsed = datetime.strptime(cutoff, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except (TypeError, ValueError):
+            parsed = None
+        if (
+            not isinstance(cutoff, str)
+            or not RFC3339_UTC.fullmatch(cutoff)
+            or parsed is None
+            or parsed > datetime.now(UTC)
+        ):
+            errors.append(
+                "pyproject.toml: "
+                f"exclude-newer-package.{name} must be a fixed RFC 3339 cutoff"
+            )
+
+    for path, document in documents:
+        for requirement in _python_dependencies(document):
+            if _python_name(requirement) in workspace_names:
+                continue
+            if EXACT_PYTHON.fullmatch(requirement) or PINNED_GIT.fullmatch(requirement):
+                continue
+            relative_path = path.relative_to(root)
+            errors.append(
+                f"{relative_path}: dependency is not exactly pinned: {requirement}"
+            )
+
+
+def _check_node(root: Path, errors: list[str]) -> None:
+    workspace = root / "web" / "pnpm-workspace.yaml"
+    match = re.search(r"(?m)^minimumReleaseAge:\s*(\d+)\s*$", workspace.read_text())
+    if match is None or int(match.group(1)) != PNPM_COOLDOWN_MINUTES:
+        errors.append("web/pnpm-workspace.yaml: minimumReleaseAge must be 20160")
+
+    for path in _files(root, "package.json"):
+        document = json.loads(path.read_text())
+        package_manager = document.get("packageManager")
+        if not isinstance(package_manager, str) or not EXACT_PACKAGE_MANAGER.fullmatch(
+            package_manager
+        ):
+            errors.append(
+                f"{path.relative_to(root)}: packageManager is not exactly pinned: "
+                f"{package_manager}"
+            )
+        for section in DEPENDENCY_SECTIONS:
+            for name, version in document.get(section, {}).items():
+                if isinstance(version, str) and (
+                    EXACT_NODE.fullmatch(version)
+                    or version.startswith(("workspace:", "file:", "link:"))
+                    or PINNED_GIT.fullmatch(f"{name} @ {version}")
+                ):
+                    continue
+                relative_path = path.relative_to(root)
+                dependency = f"{section}.{name}"
+                errors.append(
+                    f"{relative_path}: {dependency} is not exactly pinned: {version}"
+                )
+
+
+def main() -> int:
+    root = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else Path.cwd()
+    errors: list[str] = []
+    _check_python(root, errors)
+    _check_node(root, errors)
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        return 1
+    print("dependency policy ok: exact pins, 14-day cooldowns")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

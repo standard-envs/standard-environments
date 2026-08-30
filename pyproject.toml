@@ -19,6 +19,19 @@ dependencies = [
 
 [tool.uv]
 package = false
+exclude-newer = "2 weeks"
+
+[tool.uv.exclude-newer-package]
+google-api-core = "2026-08-30T15:30:00Z"
+google-auth = "2026-08-30T15:30:00Z"
+google-cloud-compute = "2026-08-25T00:00:00Z"
+google-cloud-core = "2026-08-30T15:30:00Z"
+grpcio = "2026-08-30T15:30:00Z"
+grpcio-status = "2026-08-30T15:30:00Z"
+protobuf = "2026-08-30T15:30:00Z"
+pygments = "2026-08-30T15:30:00Z"
+python-dotenv = "2026-08-30T15:30:00Z"
+types-protobuf = "2026-08-30T15:30:00Z"
 
 [tool.uv.workspace]
 # Globs, so a new package is a directory with a pyproject.toml and nothing
