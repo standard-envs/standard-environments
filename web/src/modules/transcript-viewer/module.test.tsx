@@ -298,7 +298,7 @@ describe("payload expansion", () => {
 
   it("scopes the payload element id to the instance, so two viewers can coexist", () => {
     const { container } = renderViewer(withPayload, { expandPayloads: true });
-    expect(container.querySelector("#tv-p-payload")).not.toBeNull();
+    expect(container.querySelectorAll("#tv-p-payload")).toHaveLength(1);
   });
 
   it("does not make a payload-less step look clickable", () => {

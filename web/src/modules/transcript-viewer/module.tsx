@@ -415,7 +415,7 @@ function Step({
       )}
 
       {open && step.payload ? (
-        <div id={payloadId} className="pl-3">
+        <div className="pl-3">
           <Payload instanceId={instanceId} step={step} />
         </div>
       ) : null}
