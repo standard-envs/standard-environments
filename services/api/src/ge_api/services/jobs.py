@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -148,6 +149,8 @@ class PlatformGatewayIntent:
         return (self.lifecycle.gateway_id, self.model)
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
+        if not math.isfinite(max_budget_usd):
+            raise JobSubmissionRefused("gateway budget must be finite and positive")
         if max_budget_usd <= 0:
             raise JobSubmissionRefused(
                 "zero-cost harnesses do not use the platform model gateway"
@@ -1191,6 +1194,25 @@ async def submit_task_job(
     answer, which leaves the pre-vault behaviour exactly intact.
     """
     normalized_targets = tuple(targets or ())
+    if normalized_targets and (agents or models):
+        raise JobSubmissionRefused(
+            "exact targets cannot be combined with agents or models"
+        )
+    if normalized_targets and estimated_usd is not None:
+        raise JobSubmissionRefused(
+            "exact targets use the server price snapshot estimate"
+        )
+    selection: ModelSelection | None = None
+    if normalized_targets:
+        try:
+            selection = ModelSelection(
+                targets=normalized_targets,
+                attempts=n_attempts,
+                token_bound=estimated_tokens_per_trial,
+            )
+        except ValueError as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
+        normalized_targets = selection.targets
     gateway_intent = _platform_gateway_intent(
         platform_gateway,
         targets=normalized_targets,
@@ -1200,14 +1222,6 @@ async def submit_task_job(
         litellm_key=litellm_key,
     )
     gateway_model = gateway_intent.model if gateway_intent is not None else None
-    if normalized_targets and (agents or models):
-        raise JobSubmissionRefused(
-            "exact targets cannot be combined with agents or models"
-        )
-    if normalized_targets and estimated_usd is not None:
-        raise JobSubmissionRefused(
-            "exact targets use the server price snapshot estimate"
-        )
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))
         if normalized_targets
@@ -1324,12 +1338,8 @@ async def submit_task_job(
                 "exact model targets require one exact runnable agent credential"
             )
         assert submitted_by is not None and model_gateway is not None
+        assert selection is not None
         try:
-            selection = ModelSelection(
-                targets=normalized_targets,
-                attempts=n_attempts,
-                token_bound=estimated_tokens_per_trial,
-            )
             ceiling = await meter.ceiling_for(submitted_by)
             spent_usd = await meter.total_spend(user_id=submitted_by)
             prepared_route = await model_gateway.prepare_run(
