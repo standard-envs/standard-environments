@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from starlette.datastructures import UploadFile
 
 from ge_api.db.tables import (
     Task,
@@ -30,6 +31,7 @@ from ge_api.db.tables import (
     TaskTaxonomyTerm,
     ValidityGateResult,
 )
+from ge_api.routers import bundles as bundles_router
 from ge_api.services.bundles import (
     BundleError,
     archive_dir,
@@ -589,6 +591,61 @@ async def test_ingest_over_http_reports_created_then_reused(
     assert second.status_code == 200, second.text
     assert second.json()["created"] is False
     assert second.json()["task"]["task_id"] == body["task"]["task_id"]
+
+
+async def test_http_ingest_reads_the_upload_in_bounded_chunks(
+    client, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requested_sizes: list[int] = []
+    original_read = UploadFile.read
+
+    async def recording_read(upload: UploadFile, size: int = -1) -> bytes:
+        requested_sizes.append(size)
+        return await original_read(upload, size)
+
+    monkeypatch.setattr(UploadFile, "read", recording_read)
+    response = await client.post(
+        "/bundles",
+        files={
+            "bundle": (
+                "bundle.tar.gz",
+                archive_dir(bundle_dir),
+                "application/gzip",
+            )
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 201, response.text
+    assert requested_sizes
+    assert -1 not in requested_sizes
+    assert max(requested_sizes) == 1024 * 1024
+
+
+async def test_http_ingest_stops_reading_when_the_size_bound_is_crossed(
+    client, users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    returned_bytes = 0
+    original_read = UploadFile.read
+
+    async def recording_read(upload: UploadFile, size: int = -1) -> bytes:
+        nonlocal returned_bytes
+        chunk = await original_read(upload, size)
+        returned_bytes += len(chunk)
+        return chunk
+
+    monkeypatch.setattr(UploadFile, "read", recording_read)
+    monkeypatch.setattr(bundles_router, "MAX_BUNDLE_BYTES", 5)
+    monkeypatch.setattr(bundles_router, "UPLOAD_READ_CHUNK_BYTES", 3)
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("bundle.tar.gz", b"0123456789", "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 413
+    assert response.json() == {"detail": "bundle exceeds 5 bytes"}
+    assert returned_bytes == 6
 
 
 async def test_ingest_rejects_a_lab(client, users, bundle_dir: Path) -> None:

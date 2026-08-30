@@ -737,9 +737,27 @@ def extract_upload(archive_bytes: bytes, target: Path) -> Path:
     except (OSError, tarfile.TarError, EOFError) as exc:
         raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
 
+    return _uploaded_bundle_root(target)
+
+
+def extract_upload_file(archive: Path, target: Path) -> Path:
+    """Unpack a file-backed upload without loading it into memory."""
+    import tarfile
+
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        with tarfile.open(archive, mode="r:gz") as tar:
+            tar.extractall(path=target, filter="data")
+    except (OSError, tarfile.TarError, EOFError) as exc:
+        raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
+
+    return _uploaded_bundle_root(target)
+
+
+def _uploaded_bundle_root(target: Path) -> Path:
     if (target / "task.toml").is_file():
         return target
-    entries = [p for p in target.iterdir() if not p.name.startswith(".")]
+    entries = [path for path in target.iterdir() if not path.name.startswith(".")]
     if len(entries) == 1 and entries[0].is_dir():
         return entries[0]
     raise BundleError("bundle has no task.toml at its root")

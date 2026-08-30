@@ -28,7 +28,7 @@ from ge_api.schemas import BundleIngestResponse, TaskRead, ValidityGateRead
 from ge_api.services.bundles import (
     BundleError,
     TaskIdentityInAuthoring,
-    extract_upload,
+    extract_upload_file,
     ingest_bundle,
 )
 from ge_api.services.visibility import visible_to
@@ -39,6 +39,7 @@ router = APIRouter(prefix="/bundles", tags=["bundles"])
 #: seed data; anything past this is either a mistake or an image that should
 #: have been a registry component (SPEC 8.4).
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
 
 
 @router.post(
@@ -74,20 +75,24 @@ async def ingest(
     received, so two contributors packing the same tree get the same digest.
     See `services.bundles` for why that is load-bearing.
     """
-    payload = await bundle.read()
-    if not payload:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
-        )
-    if len(payload) > MAX_BUNDLE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"bundle exceeds {MAX_BUNDLE_BYTES} bytes",
-        )
-
     with tempfile.TemporaryDirectory(prefix="ge-bundle-") as tmp:
+        archive = Path(tmp) / "bundle.tar.gz"
+        size = 0
+        with archive.open("wb") as staged:
+            while chunk := await bundle.read(UPLOAD_READ_CHUNK_BYTES):
+                size += len(chunk)
+                if size > MAX_BUNDLE_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"bundle exceeds {MAX_BUNDLE_BYTES} bytes",
+                    )
+                staged.write(chunk)
+        if size == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
+            )
         try:
-            root = extract_upload(payload, Path(tmp))
+            root = extract_upload_file(archive, Path(tmp) / "unpacked")
             result = await ingest_bundle(session, storage, principal, root)
         except TaskIdentityInAuthoring as exc:
             raise HTTPException(
