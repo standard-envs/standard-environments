@@ -949,6 +949,7 @@ dependencies = [
     { name = "temporalio" },
     { name = "tomlkit" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "watchfiles" },
 ]
 
 [package.dev-dependencies]
@@ -976,6 +977,7 @@ requires-dist = [
     { name = "temporalio", specifier = "==1.31.0" },
     { name = "tomlkit", specifier = "==0.13.3" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.52.3" },
+    { name = "watchfiles", specifier = "==1.2.0" },
 ]
 
 [package.metadata.requires-dev]

@@ -29,6 +29,7 @@ dependencies = [
     # tomllib can only read; naive re-serialization would clobber an author's
     # raw-file comments and ordering the moment a form field was saved.
     "tomlkit==0.13.3",
+    "watchfiles==1.2.0",
 ]
 
 [project.scripts]

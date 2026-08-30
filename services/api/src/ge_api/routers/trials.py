@@ -15,12 +15,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import suppress
 from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from watchfiles import awatch
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
@@ -81,6 +83,9 @@ from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
     may_continue_trial_stream,
     resolve_trial_stream,
+)
+from ge_api.services.trial_stream_auth_cache import (
+    trial_stream_authorization_cache,
 )
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
@@ -145,73 +150,119 @@ async def stream_trial(
         nonlocal cursor
         previous_meta = resolved.meta
         degraded_announced = False
-        tick = 0
+        watcher = awatch(
+            resolved.trial_dir,
+            debounce=50,
+            step=10,
+            rust_timeout=250,
+            yield_on_timeout=True,
+        )
+        next_change = asyncio.create_task(anext(watcher))
+        await asyncio.sleep(0)
+        files_changed = True
+        initial_snapshot = True
+
+        async def reauthorize() -> bool:
+            async with stream_sessionmaker() as authorization_session:
+                return await may_continue_trial_stream(
+                    authorization_session, principal, resolved
+                )
+
         yield _sse("state", _public_meta(previous_meta))
-        while True:
-            # Re-authorize every 2nd tick (1s): halves per-stream connection
-            # churn (Devin, PR 102) inside the <=2s revocation bound its test pins.
-            if tick % 2 == 0:
-                async with stream_sessionmaker() as authorization_session:
-                    if not await may_continue_trial_stream(
-                        authorization_session, principal, resolved
-                    ):
+        try:
+            while True:
+                if (
+                    resolved.draft_id is not None
+                    and not await trial_stream_authorization_cache.authorize(
+                        (principal.user_id, resolved.draft_id), reauthorize
+                    )
+                ):
+                    return
+                if files_changed:
+                    if initial_snapshot:
+                        meta = resolved.meta
+                        initial_snapshot = False
+                    else:
+                        refreshed = await asyncio.to_thread(
+                            read_meta, resolved.trial_dir
+                        )
+                        if refreshed is None:
+                            yield _sse(
+                                "failed",
+                                {
+                                    "state": "failed",
+                                    "detail": "live preview unavailable",
+                                },
+                            )
+                            return
+                        meta = refreshed
+                    if meta.last_step_id > cursor:
+                        steps = await asyncio.to_thread(
+                            read_steps, resolved.trial_dir, after=cursor
+                        )
+                        for step in steps:
+                            cursor = step["step_id"]
+                            yield _sse("step", step, event_id=cursor)
+                    if meta != previous_meta:
+                        yield _sse("state", _public_meta(meta))
+                        previous_meta = meta
+                    if meta.state is LiveStreamState.UNSUPPORTED:
+                        yield _sse(meta.state.value, _public_meta(meta))
                         return
-            tick += 1
-            meta = await asyncio.to_thread(read_meta, resolved.trial_dir)
-            if meta is None:
-                yield _sse(
-                    "failed", {"state": "failed", "detail": "live preview unavailable"}
-                )
-                return
-            if meta.last_step_id > cursor:
-                steps = await asyncio.to_thread(
-                    read_steps, resolved.trial_dir, after=cursor
-                )
-                for step in steps:
-                    cursor = step["step_id"]
-                    yield _sse("step", step, event_id=cursor)
-            if meta != previous_meta:
-                yield _sse("state", _public_meta(meta))
-                previous_meta = meta
-            if meta.state is LiveStreamState.UNSUPPORTED:
-                yield _sse(meta.state.value, _public_meta(meta))
-                return
-            if meta.state is LiveStreamState.DEGRADED:
-                if not degraded_announced:
-                    yield _sse(meta.state.value, _public_meta(meta))
-                    degraded_announced = True
-            else:
-                degraded_announced = False
-            if meta.state is LiveStreamState.COMPLETE:
-                trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
-                if trajectory is None:
-                    yield _sse(
-                        "failed",
-                        {
-                            "state": "failed",
-                            "detail": "authoritative trajectory unavailable",
-                        },
-                    )
-                else:
-                    yield _sse(
-                        "complete",
-                        {
-                            "state": "complete",
-                            "trial_id": str(meta.trial_id) if meta.trial_id else None,
-                            "trajectory": trajectory,
-                        },
-                    )
-                return
-            if meta.state in {LiveStreamState.FAILED, LiveStreamState.CANCELLED}:
-                payload = _public_meta(meta)
-                trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
-                if trajectory is not None:
-                    payload["trajectory"] = trajectory
-                yield _sse(meta.state.value, payload)
-                return
-            if await request.is_disconnected():
-                return
-            await asyncio.sleep(0.5)
+                    if meta.state is LiveStreamState.DEGRADED:
+                        if not degraded_announced:
+                            yield _sse(meta.state.value, _public_meta(meta))
+                            degraded_announced = True
+                    else:
+                        degraded_announced = False
+                    if meta.state is LiveStreamState.COMPLETE:
+                        trajectory = await asyncio.to_thread(
+                            resolved.authoritative_trajectory
+                        )
+                        if trajectory is None:
+                            yield _sse(
+                                "failed",
+                                {
+                                    "state": "failed",
+                                    "detail": "authoritative trajectory unavailable",
+                                },
+                            )
+                        else:
+                            yield _sse(
+                                "complete",
+                                {
+                                    "state": "complete",
+                                    "trial_id": (
+                                        str(meta.trial_id) if meta.trial_id else None
+                                    ),
+                                    "trajectory": trajectory,
+                                },
+                            )
+                        return
+                    if meta.state in {
+                        LiveStreamState.FAILED,
+                        LiveStreamState.CANCELLED,
+                    }:
+                        payload = _public_meta(meta)
+                        trajectory = await asyncio.to_thread(
+                            resolved.authoritative_trajectory
+                        )
+                        if trajectory is not None:
+                            payload["trajectory"] = trajectory
+                        yield _sse(meta.state.value, payload)
+                        return
+                if await request.is_disconnected():
+                    return
+                try:
+                    files_changed = bool(await next_change)
+                except StopAsyncIteration:
+                    return
+                next_change = asyncio.create_task(anext(watcher))
+        finally:
+            next_change.cancel()
+            with suppress(asyncio.CancelledError, StopAsyncIteration):
+                await next_change
+            await watcher.aclose()
 
     return EventStreamResponse(
         events(),

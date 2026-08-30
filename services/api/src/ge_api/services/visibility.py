@@ -44,6 +44,9 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare, Trial
+from ge_api.services.trial_stream_auth_cache import (
+    invalidate_trial_stream_authorization,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import NOT_USER_SETTABLE, SHARE_SCOPED, TaskVisibility
 from ge_core.ports.identity import Principal
@@ -278,6 +281,7 @@ async def grant_share(
         share.can_edit = can_edit
         share.granted_by = principal.user_id
     await session.flush()
+    invalidate_trial_stream_authorization()
     return share
 
 
@@ -296,4 +300,5 @@ async def revoke_share(
         )
     )
     await session.flush()
+    invalidate_trial_stream_authorization()
     return bool(cast(CursorResult[Any], result).rowcount)

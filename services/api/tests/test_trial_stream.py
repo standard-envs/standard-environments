@@ -20,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.trial_stream import resolve_trial_stream
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.visibility import revoke_share
 from ge_api.testing import as_user, write_bundle
 from ge_core.live_trajectory import (
@@ -40,6 +41,25 @@ CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
 OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+
+
+async def test_stream_authorization_cache_is_ttl_bounded_and_invalidatable() -> None:
+    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
+    checks = 0
+
+    async def check() -> bool:
+        nonlocal checks
+        checks += 1
+        return True
+
+    key = ("dev-reviewer", uuid4())
+    assert await cache.authorize(key, check)
+    assert await cache.authorize(key, check)
+    assert checks == 1
+
+    cache.invalidate()
+    assert await cache.authorize(key, check)
+    assert checks == 2
 
 
 @pytest.fixture
@@ -547,8 +567,15 @@ async def test_degraded_stream_recovers_on_the_same_connection(
     complete = running.model_copy(
         update={"state": LiveStreamState.COMPLETE, "trial_id": FINAL_TRIAL_ID}
     )
-    states = iter((degraded, running, complete))
-    monkeypatch.setattr(trials_router, "read_meta", lambda _trial: next(states))
+
+    async def changed_files(*_args, **_kwargs):
+        write_meta(trial, running)
+        yield {(object(), "meta.json")}
+        await asyncio.sleep(0.01)
+        write_meta(trial, complete)
+        yield {(object(), "meta.json")}
+
+    monkeypatch.setattr(trials_router, "awatch", changed_files)
 
     response = await client.get(
         f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
@@ -559,6 +586,43 @@ async def test_degraded_stream_recovers_on_the_same_connection(
     assert '"state":"running"' in response.text
     assert "event: complete" in response.text
     assert '"message":"authoritative answer"' in response.text
+
+
+async def test_running_stream_reads_files_only_when_they_change(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    running = read_meta(trial)
+    assert running is not None
+    complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
+    reads = 0
+    original_read_meta = trials_router.read_meta
+
+    def counted_read_meta(path):
+        nonlocal reads
+        reads += 1
+        return original_read_meta(path)
+
+    monkeypatch.setattr(trials_router, "read_meta", counted_read_meta)
+
+    async def finish_stream() -> None:
+        await asyncio.sleep(1.1)
+        write_meta(trial, complete)
+
+    finish = asyncio.create_task(finish_stream())
+    try:
+        response = await client.get(
+            f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+        )
+    finally:
+        await finish
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert reads <= 2
 
 
 def test_stream_openapi_declares_only_sse_response(api_app) -> None:
