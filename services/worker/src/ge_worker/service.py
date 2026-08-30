@@ -407,7 +407,9 @@ class JobService:
             secret_ref=row.secret_ref,
         )
 
-    async def _gateway_runtime(self, job: JobSubmission) -> GatewayRuntime | None:
+    async def _gateway_runtime(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> GatewayRuntime | None:
         row = job.gateway_route
         if row is None:
             return None
@@ -416,6 +418,30 @@ class JobService:
             raise RuntimeError("job requires a platform gateway route")
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
+        if row.token_id is None:
+            expected_lease_token = job.lease_token
+            locked_job = await session.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if (
+                locked_job is None
+                or expected_lease_token is None
+                or locked_job.lease_token != expected_lease_token
+            ):
+                raise store.StaleLease(
+                    f"lease lost before gateway activation: {job.job_id}"
+                )
+            current_route = await session.scalar(
+                sa.select(JobGatewayRoute)
+                .where(JobGatewayRoute.job_id == job.job_id)
+                .execution_options(populate_existing=True)
+            )
+            if current_route is None:
+                raise RuntimeError("gateway route disappeared before activation")
+            row = current_route
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
@@ -863,7 +889,9 @@ class JobService:
         if environment_kwargs:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
-            gateway_runtime = await self._gateway_runtime(job)
+            gateway_runtime = await self._gateway_runtime(session, job)
+        except store.StaleLease:
+            raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
             await self._nack(
                 session,

@@ -25,6 +25,7 @@ how a large on-disk corpus checkout will be run before it is ever ingested.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -35,6 +36,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CostAttribution,
@@ -42,6 +44,7 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
     Trial,
+    User,
 )
 from ge_api.services.authored_runs import authored_revision_run_status
 from ge_api.services.authoring import create_or_resume_new_draft
@@ -368,6 +371,158 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     )
     assert stored_trial is not None
     assert stored_trial.credential_source is CredentialSource.PLATFORM
+
+
+async def test_gateway_activation_refuses_a_replaced_job_lease(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-lease-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    claimed = await store.claim(session)
+    assert claimed is job
+    expected_lease = job.lease_token
+    assert expected_lease is not None
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(lease_token=uuid4())
+        .execution_options(synchronize_session=False)
+    )
+
+    with pytest.raises(store.StaleLease):
+        await service._gateway_runtime(session, job)
+
+    assert lifecycle.prepared == []
+
+
+async def test_overlapping_gateway_activation_keeps_one_token_route_pair(
+    engine, session, bundle_storage, tmp_path
+) -> None:
+    class BlockingGatewayRoutes(RecordingGatewayRoutes):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+            self.proceed = asyncio.Event()
+
+        async def prepare(self, request):
+            self.started.set()
+            await self.proceed.wait()
+            return await super().prepare(request)
+
+    job_id = uuid4()
+    user_id = f"gateway-race-{job_id}"
+    first_lease = uuid4()
+    second_lease = uuid4()
+    lifecycle = BlockingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-race-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    activation: asyncio.Task[GatewayRuntime | None] | None = None
+    try:
+        async with factory() as setup:
+            setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+            setup.add(
+                JobSubmission(
+                    job_id=job_id,
+                    submitted_by=user_id,
+                    status=RunStatus.RUNNING,
+                    harbor_job_config={},
+                    lease_token=first_lease,
+                    lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+                )
+            )
+            setup.add(
+                JobGatewayRoute(
+                    job_id=job_id,
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=f"ge-job-{job_id}",
+                    model="openrouter/openai/gpt-4.1",
+                    max_budget_usd=1.0,
+                    secret_ref=lifecycle.secret_ref(job_id),
+                )
+            )
+            await setup.commit()
+
+        async with factory() as first, factory() as replacement:
+            first_job = await first.scalar(
+                sa.select(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            assert first_job is not None
+
+            async def activate_first() -> GatewayRuntime | None:
+                runtime = await service._gateway_runtime(first, first_job)
+                await first.commit()
+                return runtime
+
+            activation = asyncio.create_task(activate_first())
+            await lifecycle.started.wait()
+
+            with pytest.raises(sa.exc.DBAPIError):
+                await replacement.execute(
+                    sa.select(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update(nowait=True)
+                )
+            await replacement.rollback()
+
+            lifecycle.proceed.set()
+            first_runtime = await activation
+            await replacement.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(lease_token=second_lease)
+            )
+            await replacement.commit()
+            replacement_job = await replacement.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .execution_options(populate_existing=True)
+            )
+            assert replacement_job is not None
+            replacement_runtime = await service._gateway_runtime(
+                replacement, replacement_job
+            )
+
+        assert len(lifecycle.prepared) == 1
+        assert first_runtime == replacement_runtime
+    finally:
+        lifecycle.proceed.set()
+        if activation is not None and not activation.done():
+            activation.cancel()
+            await asyncio.gather(activation, return_exceptions=True)
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == job_id)
+            )
+            await cleanup.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await cleanup.execute(sa.delete(User).where(User.user_id == user_id))
+            await cleanup.commit()
 
 
 async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(

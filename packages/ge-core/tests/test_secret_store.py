@@ -11,8 +11,10 @@ shaped like the real ones, which is all the code under test can distinguish.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import multiprocessing
 import os
 import stat
 from pathlib import Path
@@ -42,6 +44,17 @@ from ge_core.scrubber import (
     scrub_keyed_value,
     scrub_structure,
 )
+
+
+def _put_reserved_in_process(root, ref, secret, start, results) -> None:
+    start.wait()
+    try:
+        asyncio.run(LocalFileSecretStore(Path(root)).put_at(ref, secret))
+    except BaseException as exc:  # pragma: no cover - asserted in parent
+        results.put(f"{type(exc).__name__}: {exc}")
+    else:
+        results.put(None)
+
 
 #: Shaped like `claude setup-token` output; not one.
 FAKE_ANTHROPIC_OAUTH = "sk-ant-oat01-" + "A9x_Kd3" * 8
@@ -113,6 +126,54 @@ async def test_reserved_reference_is_stable_and_atomically_replaceable(
 
     assert ref == store.reference_for("gateway:job-7")
     assert await store.get(ref) == "replacement-secret"
+
+
+async def test_overlapping_reserved_writes_are_thread_serialized(
+    tmp_path: Path,
+) -> None:
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    ref = store.reference_for("gateway:job-7")
+    candidates = [f"secret-{index}" for index in range(8)]
+
+    await asyncio.gather(*(store.put_at(ref, secret) for secret in candidates))
+
+    assert await store.get(ref) in candidates
+    target = tmp_path / "secrets" / ref.removeprefix("file:")
+    assert not target.with_name(f".{target.name}.tmp").exists()
+
+
+async def test_reserved_writes_are_serialized_across_spawned_processes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "secrets"
+    store = LocalFileSecretStore(root)
+    ref = store.reference_for("gateway:job-7")
+    context = multiprocessing.get_context("spawn")
+    start = context.Event()
+    results = context.Queue()
+    candidates = [f"process-secret-{index}" for index in range(4)]
+    processes = [
+        context.Process(
+            target=_put_reserved_in_process,
+            args=(str(root), ref, secret, start, results),
+        )
+        for secret in candidates
+    ]
+    for process in processes:
+        process.start()
+    try:
+        start.set()
+        for process in processes:
+            process.join(timeout=10)
+        assert all(not process.is_alive() for process in processes)
+        assert [process.exitcode for process in processes] == [0] * len(processes)
+        assert [results.get(timeout=1) for _ in processes] == [None] * len(processes)
+        assert await store.get(ref) in candidates
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+            process.join(timeout=1)
 
 
 async def test_delete_removes_a_crash_left_reserved_write(tmp_path: Path) -> None:

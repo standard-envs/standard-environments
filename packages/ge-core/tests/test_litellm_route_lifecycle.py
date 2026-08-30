@@ -185,7 +185,12 @@ async def test_prepare_reuses_the_durable_job_scoped_secret_reference(
 
     assert first.secret_ref == second.secret_ref == lifecycle.secret_ref(JOB_ID)
     assert await secrets.get(second.secret_ref) == "sk-second"
-    assert len(list((tmp_path / "secrets").iterdir())) == 1
+    material = [
+        path
+        for path in (tmp_path / "secrets").iterdir()
+        if not path.name.startswith(".")
+    ]
+    assert material == [tmp_path / "secrets" / second.secret_ref.removeprefix("file:")]
 
 
 def test_gateway_runtime_requires_complete_typed_inputs() -> None:

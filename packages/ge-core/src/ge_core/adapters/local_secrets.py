@@ -14,6 +14,8 @@ Three things are deliberate and each closes a specific hole:
 * **Write-then-rename** -- a crash mid-write leaves a temp file, never a
   truncated secret that resolves to half a token and fails inside a container
   with an authentication error nobody can explain.
+* **One persistent non-secret lock beside the store** -- writes and deletion
+  serialize across worker processes without polluting material enumeration.
 * **The reference is validated on every read.** `get("../../etc/passwd")`
   reaching a `Path` join is an arbitrary-file-read; the reference format is
   checked against a regex rather than sanitised, because sanitising means
@@ -26,10 +28,13 @@ nothing but the protocol -- which is the point of having a protocol.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import os
 import re
 import secrets as _secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ge_core.ports.secrets import SecretNotFound
@@ -43,7 +48,7 @@ _REF_PATTERN = re.compile(r"^file:[0-9a-f]{32}$")
 
 
 class LocalFileSecretStore:
-    """`SecretStore` backed by one file per secret."""
+    """`SecretStore` backed by one material file per secret."""
 
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
@@ -64,6 +69,18 @@ class LocalFileSecretStore:
             raise SecretNotFound(ref)
         return self._root / ref.removeprefix("file:")
 
+    @contextmanager
+    def _locked_store(self) -> Iterator[None]:
+        lock = self._root.with_name(f".{self._root.name}.lock")
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            os.chmod(lock, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
     # -- put -------------------------------------------------------------
 
     def reference_for(self, scope: str) -> str:
@@ -76,22 +93,20 @@ class LocalFileSecretStore:
         root = self._ensure_root()
         target = self._path(ref)
         tmp = root / f".{target.name}.tmp"
-        # A killed prior writer may have left plaintext here. The stable name
-        # makes both retry and explicit deletion able to discover it.
-        tmp.unlink(missing_ok=True)
-        # O_EXCL so a reference collision fails rather than overwriting another
-        # user's credential; 0o600 in the open so the file is never briefly
-        # readable between creation and chmod.
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(secret)
-                handle.flush()
-                os.fsync(handle.fileno())
-        except BaseException:
+        with self._locked_store():
+            # A killed prior writer may have left plaintext here. The stable
+            # name makes retry and explicit deletion able to discover it.
             tmp.unlink(missing_ok=True)
-            raise
-        os.replace(tmp, target)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(secret)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            os.replace(tmp, target)
 
     def _put_sync(self, secret: str) -> str:
         ref = f"file:{_secrets.token_hex(16)}"
@@ -121,8 +136,10 @@ class LocalFileSecretStore:
     def _delete_sync(self, ref: str) -> None:
         try:
             target = self._path(ref)
-            target.unlink(missing_ok=True)
-            target.with_name(f".{target.name}.tmp").unlink(missing_ok=True)
+            self._ensure_root()
+            with self._locked_store():
+                target.unlink(missing_ok=True)
+                target.with_name(f".{target.name}.tmp").unlink(missing_ok=True)
         except SecretNotFound:
             # Deleting a reference we never issued is already the desired
             # end state. Raising would make revocation fail on a row whose
