@@ -5526,6 +5526,18 @@
             ],
             "title": "Expected Revision Id"
           },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
           "judge_credential_id": {
             "anyOf": [
               {

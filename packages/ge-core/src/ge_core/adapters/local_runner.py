@@ -479,20 +479,21 @@ class LocalHarborRunner:
         values, so absence is real and no empty credential-shaped value enters
         Harbor's persisted config, scrubber, or downstream consumer.
         """
-        platform_env = (
-            {
+        if spec.gateway_runtime is not None:
+            platform_env = spec.gateway_runtime.as_env()
+        elif spec.litellm_key:
+            platform_env = {
                 "OPENAI_API_KEY": spec.litellm_key,
                 "LITELLM_KEY": spec.litellm_key,
             }
-            if spec.litellm_key
-            else {}
-        )
+        else:
+            platform_env = {}
         agent_env = dict(platform_env)
         verifier_env = dict(platform_env)
         agent_unset: frozenset[str] = frozenset()
         verifier_unset: frozenset[str] = frozenset()
         if spec.credential is not None:
-            agent_env = spec.credential.apply(agent_env)
+            agent_env = spec.credential.apply({} if spec.gateway_runtime else agent_env)
             agent_unset = spec.credential.unset
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
         if spec.model_route is not None:
@@ -504,7 +505,9 @@ class LocalHarborRunner:
                 )
             agent_env[runtime.base_url_env] = runtime.base_url
         if spec.judge_credential is not None:
-            verifier_env = spec.judge_credential.apply(verifier_env)
+            verifier_env = spec.judge_credential.apply(
+                {} if spec.gateway_runtime else verifier_env
+            )
             verifier_unset = spec.judge_credential.unset
         return (
             RoleCredentialChannel(env=agent_env, unset=agent_unset),

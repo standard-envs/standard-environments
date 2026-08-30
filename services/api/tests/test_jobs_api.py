@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     Job,
     JobCredential,
+    JobGatewayRoute,
     JobSubmission,
     Task,
     Trial,
@@ -64,6 +65,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
 
@@ -133,6 +135,34 @@ class _PreparedOpenRouterGateway:
 
     async def finish_run(self, route, usage):
         self.finished.append((route, usage))
+
+
+class _RecordingGatewayRouteLifecycle:
+    def __init__(self) -> None:
+        self.prepared: list[GatewayRouteRequest] = []
+
+    @property
+    def gateway_id(self) -> str:
+        return "https://gateway.example"
+
+    def secret_ref(self, job_id: UUID) -> str:
+        return f"secret://gateway/{job_id}"
+
+    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+        self.prepared.append(request)
+        return GatewayRoute(
+            job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
+            token_id=f"token-{request.job_id}",
+            secret_ref=self.secret_ref(request.job_id),
+        )
+
+    async def runtime(self, route):  # pragma: no cover - worker concern
+        raise AssertionError("the API must not resolve a gateway secret")
+
+    async def release(self, route) -> None:  # pragma: no cover - rollback concern
+        raise AssertionError("a successful submission must retain its route")
 
 
 class _ValidatingOpenRouterGateway(_PreparedOpenRouterGateway):
@@ -217,6 +247,229 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.status_code == 200
     assert read_back.json()["job_id"] == body["job_id"]
     assert read_back.json()["trial_ids"] == []
+
+
+async def test_explicit_litellm_gateway_persists_one_opaque_route(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "gateway": "litellm",
+    }
+
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+    assert lifecycle.prepared == []
+    route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
+    assert route is not None
+    assert route.gateway_id == lifecycle.gateway_id
+    assert route.key_alias == f"ge-job-{route.job_id}"
+    assert route.model == "openrouter/openai/gpt-4.1"
+    assert route.secret_ref == lifecycle.secret_ref(route.job_id)
+    assert route.token_id is None
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobCredential)
+            .where(JobCredential.job_id == route.job_id)
+        )
+        == 0
+    )
+
+
+async def test_explicit_litellm_gateway_normalizes_exact_targets(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=100.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    target = {"harness": "aider", "provider_model_id": "openai/gpt-4.1"}
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [target, target],
+            "gateway": "litellm",
+            "n_attempts": 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+    ]
+    assert job.harbor_job_config["n_attempts"] == 8
+
+
+async def test_explicit_litellm_gateway_enforces_selection_attempt_limit(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=100.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "n_attempts": 9,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "selection attempts must be between 1 and 8"
+
+
+async def test_explicit_litellm_gateway_refuses_when_not_configured(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "LiteLLM gateway is not configured"
+
+
+async def test_explicit_litellm_gateway_refuses_a_zero_budget_target(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "nop", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "zero-cost harnesses do not use the platform model gateway"
+    )
+
+
+async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["aider"],
+            "models": ["gpt-4.1"],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "platform gateway model must be an openrouter/<provider>/<model> route"
+    )
+
+
+async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["aider"],
+            "models": ["openai/gpt-4.1"],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.model == "openrouter/openai/gpt-4.1"
+    assert response.json()["estimated_usd"] == route.max_budget_usd
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+    ]
+
+
+async def test_explicit_litellm_gateway_refuses_an_infinite_legacy_estimate(
+    client, api_app, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=float("inf"))
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        content=(
+            '{"task_id":"'
+            + str(task.task_id)
+            + '","agents":["aider"],"models":["openai/gpt-4.1"],'
+            '"gateway":"litellm","estimated_usd":Infinity}'
+        ),
+        headers={
+            **as_user("dev-contributor"),
+            "content-type": "application/json",
+        },
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "gateway budget must be finite and positive"
 
 
 async def test_concurrent_sessions_replay_one_active_principal_task_job(

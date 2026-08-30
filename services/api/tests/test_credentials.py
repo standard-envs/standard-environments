@@ -11,6 +11,7 @@ this machine, and no test prints one.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
@@ -20,9 +21,15 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import CostAttribution, UserCredential
+from ge_api.db.tables import (
+    CostAttribution,
+    JobGatewayRoute,
+    JobSubmission,
+    User,
+    UserCredential,
+)
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialUnusable,
@@ -41,6 +48,8 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.models.user import Role
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
 
 
@@ -1414,6 +1423,103 @@ async def test_the_sweep_deletes_material_no_row_references(
     # And the referenced one is untouched — this refuses to delete anything it
     # cannot account for, so a bug that empties the query cannot shred a store.
     assert await secret_store.get(kept.secret_ref) == FAKE_ANTHROPIC_OAUTH
+
+
+async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    job_id = uuid4()
+    gateway_ref = secret_store.reference_for(f"gateway:https://gateway.test:{job_id}")
+    await secret_store.put_at(gateway_ref, "sk-funded-gateway-key")
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            status=RunStatus.RUNNING,
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"ge-job-{job_id}",
+                model="openrouter/openai/gpt-4.1",
+                max_budget_usd=1.0,
+                token_id="gateway-token-id",
+                secret_ref=gateway_ref,
+            ),
+        )
+    )
+    await session.flush()
+    orphan = await secret_store.put(FAKE_ANTHROPIC_KEY)
+
+    swept = await collect_orphaned_secrets(session, secret_store, secret_store._root)
+
+    assert swept == [orphan]
+    assert await secret_store.get(gateway_ref) == "sk-funded-gateway-key"
+
+
+@pytest.mark.parametrize("_run", range(2))
+async def test_registration_and_gc_serialize_the_reference_registry(
+    engine, tmp_path, _run
+) -> None:
+    class BlockingStore(LocalFileSecretStore):
+        def __init__(self, root: Path) -> None:
+            super().__init__(root)
+            self.material_written = asyncio.Event()
+            self.continue_registration = asyncio.Event()
+
+        async def put(self, secret: str) -> str:
+            ref = await super().put(secret)
+            self.material_written.set()
+            await self.continue_registration.wait()
+            return ref
+
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"gc-race-{uuid4()}"
+    store = BlockingStore(tmp_path / f"gc-race-{_run}")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+
+    async def register() -> UserCredential:
+        async with factory() as isolated:
+            credential = await register_credential(
+                isolated,
+                store,
+                user_id=user_id,
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.API_KEY,
+                secret=FAKE_ANTHROPIC_KEY,
+                salt=SALT,
+            )
+            await isolated.commit()
+            return credential
+
+    async def sweep() -> list[str]:
+        async with factory() as isolated:
+            removed = await collect_orphaned_secrets(isolated, store, store._root)
+            await isolated.commit()
+            return removed
+
+    registration = asyncio.create_task(register())
+    try:
+        await asyncio.wait_for(store.material_written.wait(), timeout=2)
+        collection = asyncio.create_task(sweep())
+        await asyncio.sleep(0.05)
+        assert not collection.done()
+        store.continue_registration.set()
+        credential, removed = await asyncio.gather(registration, collection)
+
+        assert removed == []
+        assert await store.get(credential.secret_ref) == FAKE_ANTHROPIC_KEY
+    finally:
+        store.continue_registration.set()
+        if not registration.done():
+            await registration
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
 # ── two credentials per run: the gap 015 found by running the ladder ───────

@@ -25,6 +25,8 @@ how a large on-disk corpus checkout will be run before it is ever ingested.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -35,8 +37,16 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import CostAttribution, DraftRevision, JobSubmission, Trial
+from ge_api.db.tables import (
+    CostAttribution,
+    DraftRevision,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+    User,
+)
 from ge_api.services.authored_runs import authored_revision_run_status
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
@@ -53,7 +63,9 @@ from ge_api.services.jobs import (
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import AuthoredRunStatus
+from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -129,7 +141,16 @@ class _NonClosingSession:
         return None
 
 
-def make_service(session, runner, *, data_dir: Path, storage, meter=None) -> JobService:
+def make_service(
+    session,
+    runner,
+    *,
+    data_dir: Path,
+    storage,
+    meter=None,
+    gateway_route_lifecycle=None,
+    worker_settings: WorkerSettings | None = None,
+) -> JobService:
     """A `JobService` whose settings point at the test's own directories.
 
     `data_dir` rather than `bundle_root` because that is the single knob the
@@ -145,15 +166,57 @@ def make_service(session, runner, *, data_dir: Path, storage, meter=None) -> Job
     # ports over time, and a literal constructor here breaks every test in the
     # file the day someone adds one, for reasons that have nothing to do with
     # what the tests are about.
-    services = replace(real, storage=storage, runner=runner, meter=meter or real.meter)
+    services = replace(
+        real,
+        storage=storage,
+        runner=runner,
+        meter=meter or real.meter,
+        gateway_route_lifecycle=gateway_route_lifecycle,
+    )
 
     class _Sessionmaker:
         def __call__(self):
             return _NonClosingSession(session)
 
     return JobService(
-        _Sessionmaker(), services, WorkerSettings(lease_seconds=60, max_attempts=2)
+        _Sessionmaker(),
+        services,
+        worker_settings or WorkerSettings(lease_seconds=60, max_attempts=2),
     )
+
+
+class RecordingGatewayRoutes:
+    def __init__(self, *, failed_releases: int = 0) -> None:
+        self.prepared = []
+        self.released: list[GatewayRoute] = []
+        self.failed_releases = failed_releases
+
+    @property
+    def gateway_id(self) -> str:
+        return "https://gateway.test"
+
+    def secret_ref(self, job_id: UUID) -> str:
+        return f"vault:gateway:{job_id}"
+
+    async def prepare(self, request):
+        self.prepared.append(request)
+        return GatewayRoute(
+            job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
+            token_id="hashed-token-id",
+            secret_ref=self.secret_ref(request.job_id),
+        )
+
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        assert route.secret_ref == self.secret_ref(route.job_id)
+        return GatewayRuntime(key="sk-runtime-only", base_url="https://gateway.test")
+
+    async def release(self, route: GatewayRoute) -> None:
+        self.released.append(route)
+        if self.failed_releases:
+            self.failed_releases -= 1
+            raise OSError("proxy unavailable")
 
 
 @pytest.fixture
@@ -230,6 +293,821 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         ).scalars()
     )
     assert [t.agent_name for t in trials] == ["nop"]
+
+
+async def test_gateway_route_is_materialized_only_at_launch_and_released_terminally(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("aider", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="gateway judge",
+        secret="sk-gateway-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="gateway-judge-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        judge_credential_id=judge.credential_id,
+    )
+    duplicate = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        judge_credential_id=judge.credential_id,
+    )
+    await session.commit()
+
+    assert duplicate.job_id == job.job_id
+    assert lifecycle.prepared == []
+    assert job.gateway_route is not None
+    assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
+    await service.tick()
+
+    assert len(lifecycle.prepared) == 1
+    assert lifecycle.prepared[0].job_id == job.job_id
+    assert lifecycle.prepared[0].user_id == "dev-contributor"
+    assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
+    assert lifecycle.prepared[0].max_budget_usd == job.estimated_usd
+    assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
+    assert runner.submissions[0].gateway_runtime is not None
+    assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
+    assert job.credential_source is CredentialSource.PLATFORM
+    assert job.litellm_key is None
+    assert lifecycle.released == []
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+
+    await session.refresh(job.gateway_route)
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.gateway_route.released_at is not None
+    assert len(lifecycle.released) == 1
+    assert lifecycle.released[0].token_id == "hashed-token-id"
+    stored_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == job.job_id)
+    )
+    assert stored_trial is not None
+    assert stored_trial.credential_source is CredentialSource.PLATFORM
+
+
+async def test_gateway_activation_refuses_a_replaced_job_lease(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-lease-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    claimed = await store.claim(session)
+    assert claimed is job
+    expected_lease = job.lease_token
+    assert expected_lease is not None
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(lease_token=uuid4())
+        .execution_options(synchronize_session=False)
+    )
+
+    with pytest.raises(store.StaleLease):
+        await service._gateway_runtime(session, job)
+
+    assert lifecycle.prepared == []
+
+
+async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class DisagreeingGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            return GatewayRoute(
+                job_id=request.job_id,
+                gateway_id=self.gateway_id,
+                key_alias=f"wrong-{request.job_id}",
+                token_id="mismatched-token-id",
+                secret_ref=self.secret_ref(request.job_id),
+            )
+
+        async def release(self, route: GatewayRoute) -> None:
+            self.released.append(route)
+            raise OSError("cleanup unavailable")
+
+    lifecycle = DisagreeingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-disagreement-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60,
+            max_attempts=1,
+        ),
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert "gateway activation disagreed with durable intent" in (job.last_error or "")
+    assert "cleanup unavailable" not in (job.last_error or "")
+    assert len(lifecycle.released) == 1
+
+
+async def test_transient_gateway_control_plane_failure_remains_retryable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class UnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM /key/generate returned HTTP 503")
+
+    lifecycle = UnavailableGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-unavailable-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    job.max_attempts = 1
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "gateway_transport"
+    assert job.failure_retryable is True
+
+
+async def test_gateway_contract_failure_is_not_retryable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class InvalidGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyContractError("returned no token identifier")
+
+    lifecycle = InvalidGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-contract-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("aider", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "credential_unusable"
+    assert job.failure_retryable is False
+
+
+async def test_overlapping_gateway_activation_keeps_one_token_route_pair(
+    engine, session, bundle_storage, tmp_path
+) -> None:
+    class BlockingGatewayRoutes(RecordingGatewayRoutes):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+            self.proceed = asyncio.Event()
+
+        async def prepare(self, request):
+            self.started.set()
+            await self.proceed.wait()
+            return await super().prepare(request)
+
+    job_id = uuid4()
+    user_id = f"gateway-race-{job_id}"
+    first_lease = uuid4()
+    second_lease = uuid4()
+    lifecycle = BlockingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-race-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    activation: asyncio.Task[GatewayRuntime | None] | None = None
+    try:
+        async with factory() as setup:
+            setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+            setup.add(
+                JobSubmission(
+                    job_id=job_id,
+                    submitted_by=user_id,
+                    status=RunStatus.RUNNING,
+                    harbor_job_config={},
+                    lease_token=first_lease,
+                    lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+                )
+            )
+            setup.add(
+                JobGatewayRoute(
+                    job_id=job_id,
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=f"ge-job-{job_id}",
+                    model="openrouter/openai/gpt-4.1",
+                    max_budget_usd=1.0,
+                    secret_ref=lifecycle.secret_ref(job_id),
+                )
+            )
+            await setup.commit()
+
+        async with factory() as first, factory() as replacement:
+            first_job = await first.scalar(
+                sa.select(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            assert first_job is not None
+
+            async def activate_first() -> GatewayRuntime | None:
+                runtime = await service._gateway_runtime(first, first_job)
+                await first.commit()
+                return runtime
+
+            activation = asyncio.create_task(activate_first())
+            await lifecycle.started.wait()
+
+            with pytest.raises(sa.exc.DBAPIError):
+                await replacement.execute(
+                    sa.select(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update(nowait=True)
+                )
+            await replacement.rollback()
+
+            lifecycle.proceed.set()
+            first_runtime = await activation
+            await replacement.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(lease_token=second_lease)
+            )
+            await replacement.commit()
+            replacement_job = await replacement.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .execution_options(populate_existing=True)
+            )
+            assert replacement_job is not None
+            replacement_runtime = await service._gateway_runtime(
+                replacement, replacement_job
+            )
+
+        assert len(lifecycle.prepared) == 1
+        assert first_runtime == replacement_runtime
+    finally:
+        lifecycle.proceed.set()
+        if activation is not None and not activation.done():
+            activation.cancel()
+            await asyncio.gather(activation, return_exceptions=True)
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == job_id)
+            )
+            await cleanup.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await cleanup.execute(sa.delete(User).where(User.user_id == user_id))
+            await cleanup.commit()
+
+
+async def test_gateway_token_is_durable_before_runner_submit(
+    engine, session, bundle_storage, tmp_path
+) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    class ObservingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.observed_token_id: str | None = None
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            async with factory() as observer:
+                self.observed_token_id = await observer.scalar(
+                    sa.select(JobGatewayRoute.token_id).where(
+                        JobGatewayRoute.job_id == spec.job_id
+                    )
+                )
+            return await super().submit(spec)
+
+    job_id = uuid4()
+    user_id = f"gateway-durable-{job_id}"
+    lifecycle = RecordingGatewayRoutes()
+    runner = ObservingRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-durable-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    try:
+        async with factory() as setup:
+            setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+            setup.add(
+                JobSubmission(
+                    job_id=job_id,
+                    submitted_by=user_id,
+                    status=RunStatus.RUNNING,
+                    harbor_job_config={"jobs": [{"name": "acme/widget"}]},
+                    lease_token=uuid4(),
+                    lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+                    attempts=1,
+                    gateway_route=JobGatewayRoute(
+                        gateway_id=lifecycle.gateway_id,
+                        key_alias=f"ge-job-{job_id}",
+                        model="openrouter/openai/gpt-4.1",
+                        max_budget_usd=1.0,
+                        secret_ref=lifecycle.secret_ref(job_id),
+                    ),
+                )
+            )
+            await setup.commit()
+
+        async with factory() as worker:
+            job = await worker.scalar(
+                sa.select(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            assert job is not None
+            await service.claim_and_launch(worker, claimed_job=job, check_ready=False)
+            await worker.commit()
+
+        assert runner.observed_token_id == "hashed-token-id"
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == job_id)
+            )
+            await cleanup.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await cleanup.execute(sa.delete(User).where(User.user_id == user_id))
+            await cleanup.commit()
+
+
+async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-sweep-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        token_id="orphaned-token-id",
+        secret_ref="vault:opaque-run-key",
+    )
+    await session.commit()
+
+    await service.tick()
+
+    await session.refresh(job.gateway_route)
+    assert lifecycle.released[0].token_id == "orphaned-token-id"
+    assert job.gateway_route.released_at is not None
+
+
+async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=1)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-retry-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        token_id="retry-token-id",
+        secret_ref="vault:opaque-run-key",
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job.gateway_route)
+
+    assert job.gateway_route.released_at is None
+    assert job.gateway_route.release_attempts == 1
+    assert job.gateway_route.release_error == "OSError: proxy unavailable"
+
+    await service.tick()
+    await session.refresh(job.gateway_route)
+
+    assert job.gateway_route.released_at is not None
+    assert [route.token_id for route in lifecycle.released] == [
+        "retry-token-id",
+        "retry-token-id",
+    ]
+
+
+async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-unconfigured-data",
+        storage=bundle_storage,
+    )
+    job_id = uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{job_id}",
+            model="openrouter/openai/gpt-4.1",
+            max_budget_usd=1.0,
+            token_id="live-token-id",
+            secret_ref="file:" + "0" * 32,
+        ),
+    )
+    session.add(job)
+    await session.commit()
+
+    await service.tick()
+    await service.tick()
+    await session.refresh(job.gateway_route)
+    route = job.gateway_route
+
+    assert route.release_attempts == 0
+    assert route.release_error is None
+    assert route.released_at is None
+
+
+async def test_gateway_release_escalation_does_not_abandon_cleanup(
+    session, users, ingested_task, bundle_storage, tmp_path, caplog, monkeypatch
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=2)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-exhaustion-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60,
+            max_attempts=2,
+            gateway_release_escalation_attempts=2,
+        ),
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        token_id="poisoned-token-id",
+        secret_ref=lifecycle.secret_ref(job.job_id),
+    )
+    await session.commit()
+
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
+        await service.tick()
+        await service.tick()
+        await service.tick()
+
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.release_attempts == 2
+    assert job.gateway_route.released_at is not None
+    assert len(lifecycle.released) == 3
+    assert "gateway release requires operator attention" in caplog.text
+    assert str(job.job_id) in caplog.text
+
+
+async def test_permanently_failed_gateway_release_stays_escalated(
+    session, users, bundle_storage, tmp_path, caplog, monkeypatch
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=100)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-permanent-release-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60,
+            max_attempts=2,
+            gateway_release_escalation_attempts=2,
+        ),
+    )
+    job_id = uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model="openrouter/openai/gpt-4.1",
+            max_budget_usd=1.0,
+            token_id="unreleasable-token-id",
+            secret_ref=lifecycle.secret_ref(job_id),
+        ),
+    )
+    session.add(job)
+    await session.commit()
+
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
+        await service.tick()
+        await service.tick()
+        await service.tick()
+
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.release_attempts == 3
+    assert job.gateway_route.released_at is None
+    assert caplog.text.count("gateway release requires operator attention") == 2
+
+
+async def test_gateway_release_sweep_is_bounded_per_tick(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=100)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-bounded-sweep-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60,
+            max_attempts=2,
+            max_gateway_releases_per_tick=2,
+        ),
+    )
+    for _ in range(5):
+        job_id = uuid4()
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                submitted_by="dev-contributor",
+                status=RunStatus.FAILED,
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=f"ge-job-{job_id}",
+                    model="openrouter/openai/gpt-4.1",
+                    max_budget_usd=1.0,
+                    secret_ref=lifecycle.secret_ref(job_id),
+                ),
+            )
+        )
+    await session.commit()
+
+    await service.tick()
+
+    assert len(lifecycle.released) == 2
+
+
+async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    class ConcurrentGatewayRoutes(RecordingGatewayRoutes):
+        def __init__(self) -> None:
+            super().__init__()
+            self.active = 0
+            self.max_active = 0
+            self.batch_entered = asyncio.Event()
+
+        async def release(self, route: GatewayRoute) -> None:
+            self.released.append(route)
+            self.active += 1
+            try:
+                self.max_active = max(self.max_active, self.active)
+                if self.active == 2:
+                    self.batch_entered.set()
+                await asyncio.wait_for(self.batch_entered.wait(), timeout=1)
+            finally:
+                self.active -= 1
+
+    lifecycle = ConcurrentGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-concurrent-sweep-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60,
+            max_attempts=2,
+            max_gateway_releases_per_tick=2,
+        ),
+    )
+    for _ in range(2):
+        job_id = uuid4()
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                submitted_by="dev-contributor",
+                status=RunStatus.FAILED,
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=f"ge-job-{job_id}",
+                    model="openrouter/openai/gpt-4.1",
+                    max_budget_usd=1.0,
+                    secret_ref=lifecycle.secret_ref(job_id),
+                ),
+            )
+        )
+    await session.commit()
+
+    await service.tick()
+
+    assert lifecycle.max_active == 2
+    assert len(lifecycle.released) == 2
+
+
+async def test_failed_gateway_releases_do_not_starve_newer_orphans(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes(failed_releases=1_000)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-fair-sweep-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60,
+            max_attempts=2,
+            max_gateway_releases_per_tick=2,
+        ),
+    )
+    jobs = []
+    for _ in range(5):
+        job_id = uuid4()
+        jobs.append(
+            JobSubmission(
+                job_id=job_id,
+                submitted_by="dev-contributor",
+                status=RunStatus.FAILED,
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id=lifecycle.gateway_id,
+                    key_alias=f"ge-job-{job_id}",
+                    model="openrouter/openai/gpt-4.1",
+                    max_budget_usd=1.0,
+                    secret_ref=lifecycle.secret_ref(job_id),
+                ),
+            )
+        )
+    session.add_all(jobs)
+    await session.commit()
+
+    for _ in range(3):
+        await service.tick()
+
+    attempts = list(await session.scalars(sa.select(JobGatewayRoute.release_attempts)))
+    assert len(attempts) == 5
+    assert min(attempts) == 1
 
 
 async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence(

@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_core.models.credential import CredentialMaterial
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import RunStatus
 
 #: Placeholder scheme for a task bundle path inside a manifest's job config.
@@ -90,12 +91,14 @@ class SecretPayload(BaseModel):
     credential: CredentialMaterial | None = None
     judge_credential: CredentialMaterial | None = None
     litellm_key: str | None = None
+    gateway_runtime: GatewayRuntime | None = None
 
     def __repr__(self) -> str:
         return (
             f"SecretPayload(credential={self.credential!r}, "
             f"judge_credential={self.judge_credential!r}, "
-            f"litellm_key={'set' if self.litellm_key else 'unset'})"
+            f"litellm_key={'set' if self.litellm_key else 'unset'}, "
+            f"gateway_runtime={'set' if self.gateway_runtime else 'unset'})"
         )
 
     __str__ = __repr__

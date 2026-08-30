@@ -471,6 +471,7 @@ class GcpBatchRunner:
             credential=spec.credential,
             judge_credential=spec.judge_credential,
             litellm_key=spec.litellm_key,
+            gateway_runtime=spec.gateway_runtime,
         )
         secret_id = secret_id_for(spec.job_id)
         assert s.runner_service_account

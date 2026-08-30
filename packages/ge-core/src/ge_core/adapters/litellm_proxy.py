@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
-from contextlib import suppress
 from ipaddress import ip_address
 from typing import Any
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr
+
+from ge_core.ports.gateway_route import GatewayRuntime
+
+logger = logging.getLogger(__name__)
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -22,7 +26,7 @@ class LiteLlmProxyContractError(LiteLlmProxyError):
 
 class VirtualKeyRequest(BaseModel):
     job_id: UUID
-    trial_id: UUID
+    trial_id: UUID | None = None
     user_id: str = Field(min_length=1)
     model: str = Field(min_length=1)
     max_budget_usd: float = Field(gt=0, allow_inf_nan=False)
@@ -58,17 +62,18 @@ class LiteLlmProxyClient:
         return response.status_code == 200
 
     async def mint_virtual_key(self, request: VirtualKeyRequest) -> VirtualKeyGrant:
-        alias = f"ge-job-{request.job_id}-trial-{request.trial_id}"
+        alias = f"ge-job-{request.job_id}"
+        if request.trial_id is not None:
+            alias += f"-trial-{request.trial_id}"
+        metadata = {"job_id": str(request.job_id), "user_id": request.user_id}
+        if request.trial_id is not None:
+            metadata["trial_id"] = str(request.trial_id)
         payload = {
             "key_alias": alias,
             "duration": request.duration,
             "models": [request.model],
             "max_budget": request.max_budget_usd,
-            "metadata": {
-                "job_id": str(request.job_id),
-                "trial_id": str(request.trial_id),
-                "user_id": request.user_id,
-            },
+            "metadata": metadata,
             "key_type": "llm_api",
         }
         response = await self._request("POST", "/key/generate", json=payload)
@@ -85,7 +90,7 @@ class LiteLlmProxyClient:
         if contract_error is not None:
             cleanup_identifier = secret or token_id
             if cleanup_identifier is not None:
-                await self._best_effort_revoke(cleanup_identifier)
+                await self._best_effort_revoke(cleanup_identifier, alias=alias)
             raise LiteLlmProxyContractError(contract_error)
         assert secret is not None and token_id is not None
         return VirtualKeyGrant(
@@ -97,21 +102,34 @@ class LiteLlmProxyClient:
 
     async def revoke_virtual_key(self, key: str) -> None:
         await self._request(
-            "POST", "/key/delete", json={"keys": [key]}, accept_not_found=True
+            "POST", "/key/delete", json={"keys": [key]}, accept_missing_key=True
         )
 
-    async def _best_effort_revoke(self, identifier: str) -> None:
-        with suppress(LiteLlmProxyError):
+    async def revoke_virtual_key_alias(self, alias: str) -> None:
+        await self._request(
+            "POST",
+            "/key/delete",
+            json={"key_aliases": [alias]},
+            accept_missing_key=True,
+        )
+
+    async def _best_effort_revoke(self, identifier: str, *, alias: str) -> None:
+        try:
             await self.revoke_virtual_key(identifier)
+        except LiteLlmProxyError as exc:
+            logger.error(
+                "could not revoke malformed key response for %s: %s", alias, exc
+            )
 
     def runtime_env(self, key: str) -> dict[str, str]:
-        return {
-            "ANTHROPIC_API_KEY": key,
-            "ANTHROPIC_BASE_URL": self._base_url,
-            "LITELLM_KEY": key,
-            "OPENAI_API_KEY": key,
-            "OPENAI_BASE_URL": f"{self._base_url}/v1",
-        }
+        return self.runtime(key).as_env()
+
+    def runtime(self, key: str) -> GatewayRuntime:
+        return GatewayRuntime(key=key, base_url=self._base_url)
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
 
     async def _request(
         self,
@@ -119,7 +137,7 @@ class LiteLlmProxyClient:
         endpoint: str,
         *,
         json: Mapping[str, Any] | None = None,
-        accept_not_found: bool = False,
+        accept_missing_key: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
         try:
@@ -139,7 +157,8 @@ class LiteLlmProxyClient:
                         headers=headers,
                         json=json,
                     )
-            if not (accept_not_found and response.status_code == 404):
+            missing_key = accept_missing_key and self._is_missing_key_response(response)
+            if not missing_key:
                 response.raise_for_status()
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             status = (
@@ -152,6 +171,21 @@ class LiteLlmProxyClient:
             )
             raise LiteLlmProxyError(f"LiteLLM {endpoint}{suffix}") from None
         return response
+
+    @staticmethod
+    def _is_missing_key_response(response: httpx.Response) -> bool:
+        # Pinned LiteLLM 1.97.0 contract: key_management_endpoints.py:4111.
+        if response.status_code != 404:
+            return False
+        try:
+            error = response.json().get("error")
+        except (AttributeError, ValueError):
+            return False
+        return (
+            isinstance(error, dict)
+            and error.get("code") == "404"
+            and "No keys found" in str(error.get("message", ""))
+        )
 
     @staticmethod
     def _json_object(response: httpx.Response, *, endpoint: str) -> dict[str, Any]:

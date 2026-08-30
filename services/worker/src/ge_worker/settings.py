@@ -54,6 +54,11 @@ class WorkerSettings(BaseSettings):
     #: a single tick bounded so a cancellation backlog cannot stall launches
     #: and polling for minutes at a time.
     max_cancellations_per_tick: int = Field(default=4, gt=0)
+    #: Bound and parallelize terminal key cleanup so one proxy outage cannot
+    #: stall cancellation, polling, and launch lanes for a whole tick.
+    max_gateway_releases_per_tick: int = Field(default=8, gt=0, le=32)
+    #: Escalate repeated revocation failures without abandoning cleanup.
+    gateway_release_escalation_attempts: int = Field(default=3, gt=0, le=100)
     #: Deployment-wide capacity for this database and configured kind pool.
     #: Workers serialize count-and-claim through a database advisory lock;
     #: without it, the per-tick bound merely ramps toward an unbounded total.

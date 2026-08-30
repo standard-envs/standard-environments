@@ -579,6 +579,8 @@ class JobSubmitRequest(BaseModel):
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
+    #: Explicit platform route. Omitted preserves direct/BYO selection.
+    gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1)
     estimated_usd: float | None = Field(default=None, ge=0)
     #: Run on one of the caller's own stored credentials (SPEC 5.3c, D14).
@@ -623,6 +625,8 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
+        if self.gateway is not None and self.credential_id is not None:
+            raise ValueError("platform gateway cannot use an agent credential")
         return self
 
 

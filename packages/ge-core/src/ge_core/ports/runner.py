@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.model_gateway import ModelRoute
 
 
@@ -81,6 +82,9 @@ class JobSpec(BaseModel):
     environment_kwargs: dict[str, Any] = Field(default_factory=dict)
     submitted_by: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
+    #: Ephemeral, route-manager-produced provider channels. Never persisted in
+    #: Postgres; remote runners carry it only in their private secret payload.
+    gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
     #: The reviewed per-job selectors (persisted as `job_env`). The API and
     #: runner accept only exact name/value pairs from the shared registry;
     #: credentials have dedicated platform/vault layers.
@@ -122,11 +126,11 @@ class JobSpec(BaseModel):
         """
         if self.credential is not None:
             return self.credential.source
+        if self.gateway_runtime or self.litellm_key:
+            return CredentialSource.PLATFORM
         if self.judge_credential is not None:
             return self.judge_credential.source
-        return (
-            CredentialSource.PLATFORM if self.litellm_key else CredentialSource.UNKNOWN
-        )
+        return CredentialSource.UNKNOWN
 
 
 @runtime_checkable

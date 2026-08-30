@@ -222,6 +222,8 @@ async def create_job(
         )
 
     try:
+        if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
+            raise JobSubmissionRefused("LiteLLM gateway is not configured")
         environment, environment_kwargs = await resolve_sandbox(
             body.sandbox,
             settings=services.settings,
@@ -246,6 +248,9 @@ async def create_job(
                 else None
             ),
             model_gateway=services.model_gateway,
+            platform_gateway=(
+                services.gateway_route_lifecycle if body.gateway == "litellm" else None
+            ),
             catalogs=catalogs,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,

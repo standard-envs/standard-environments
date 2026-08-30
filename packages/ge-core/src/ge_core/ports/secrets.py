@@ -10,11 +10,8 @@ for "plaintext".
     LocalFileSecretStore  -> mode-0600 files under `.ge-data/secrets`  (POC)
     KmsSecretStore        -> Secret Manager / KMS resource name        (cloud)
 
-The protocol is deliberately three methods and no update. Rotating a credential
-is `put` a new one and `revoke` the old row (revocation is a timestamp, not a
-delete -- a past trial's provenance has to survive its credential), so an
-in-place mutation would have no caller and would give the cloud adapter a
-version-management problem it does not otherwise have.
+Ordinary credentials use random references. Durable allocations reserve and
+atomically fill opaque scoped references before persisting their identity.
 
 **The honest security property, stated once.** SPEC 8.4j says "the platform
 never handles the credential in plaintext outside the container", and that is
@@ -30,7 +27,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-__all__ = ["SecretNotFound", "SecretStore"]
+__all__ = ["ReservedSecretStore", "SecretNotFound", "SecretStore"]
 
 
 class SecretNotFound(KeyError):
@@ -74,4 +71,17 @@ class SecretStore(Protocol):
         trial's credential; the material does not, because a revoked token that
         is still readable is a revocation nobody performed.
         """
+        ...
+
+
+@runtime_checkable
+class ReservedSecretStore(SecretStore, Protocol):
+    """Gateway-only capability for a durable allocation reserved before mint."""
+
+    def reference_for(self, scope: str) -> str:
+        """Return the stable opaque reference reserved for *scope*."""
+        ...
+
+    async def put_at(self, ref: str, secret: str) -> None:
+        """Atomically fill a reference reserved for the same allocation."""
         ...
