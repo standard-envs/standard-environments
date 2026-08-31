@@ -184,6 +184,9 @@ describe("BenchmarkRunLauncher", () => {
       "openrouter",
     );
 
+    expect(
+      screen.getByText(/no openrouter credential in the vault/),
+    ).toBeVisible();
     expect(screen.getByText("Choose a judge model.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
@@ -269,7 +272,70 @@ describe("BenchmarkRunLauncher", () => {
     );
   });
 
-  it("does not use an unusable judge credential that arrives late", async () => {
+  it("stops using a selected judge credential when it becomes unusable", async () => {
+    const expiredCredential = {
+      ...judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      health: "expired" as const,
+      usable: false,
+      unusableReason: "credential expired",
+    };
+    vi.mocked(api.fetchCredentials)
+      .mockResolvedValueOnce([
+        judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+        judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      ])
+      .mockResolvedValue([expiredCredential]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["credentials", "dev-contributor"],
+      });
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Launch run group" }),
+      ).toBeDisabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("shows a late unusable judge credential with its remedy without selecting it", async () => {
     let finishCredentials!: (credentials: Credential[]) => void;
     vi.mocked(api.fetchCredentials).mockReturnValue(
       new Promise((resolve) => {
@@ -314,11 +380,15 @@ describe("BenchmarkRunLauncher", () => {
       ]);
     });
 
+    const credential = await screen.findByRole("option", {
+      name: /expired judge credential.*credential expired/,
+    });
+    expect(credential).toBeDisabled();
     expect(
-      await screen.findByText(/no openai credential in the vault/),
-    ).toBeVisible();
+      screen.getByRole("combobox", { name: "judge credential" }),
+    ).toHaveValue("");
     expect(
-      screen.queryByText(/judge credential: expired judge credential/),
+      screen.queryByText(/no openai credential in the vault/),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
     expect(submit).not.toHaveBeenCalled();

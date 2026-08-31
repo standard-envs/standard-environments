@@ -31,13 +31,11 @@ import {
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
 
-function usableCredentialsForProvider(
+function credentialsForProvider(
   credentials: readonly Credential[],
   provider: string | undefined,
 ): readonly Credential[] {
-  return credentials.filter(
-    (credential) => credential.usable && credential.provider === provider,
-  );
+  return credentials.filter((credential) => credential.provider === provider);
 }
 
 function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
@@ -320,18 +318,23 @@ export function useJudgeSetup(devUserId: string) {
       new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
     [judgeSources],
   );
-  const matchingJudgeCredentials = useMemo(
+  const providerJudgeCredentials = useMemo(
     () =>
-      usableCredentialsForProvider(
-        judgeChoices,
-        providerByJudge.get(judgeBackend),
-      ),
+      credentialsForProvider(judgeChoices, providerByJudge.get(judgeBackend)),
     [judgeBackend, judgeChoices, providerByJudge],
   );
+  const usableJudgeCredentials = useMemo(
+    () => providerJudgeCredentials.filter((credential) => credential.usable),
+    [providerJudgeCredentials],
+  );
   const judgeCredentialId =
-    judgeCredentialChoice ??
-    selectPreferredCredential(matchingJudgeCredentials)?.id ??
-    "";
+    judgeCredentialChoice === null
+      ? (selectPreferredCredential(usableJudgeCredentials)?.id ?? "")
+      : usableJudgeCredentials.some(
+            (credential) => credential.id === judgeCredentialChoice,
+          )
+        ? judgeCredentialChoice
+        : "";
   const setJudgeCredentialId = useCallback((credentialId: string) => {
     setJudgeCredentialChoice(credentialId);
   }, []);
@@ -340,10 +343,10 @@ export function useJudgeSetup(devUserId: string) {
       setJudgeBackend(backend);
       setJudgeModel("");
       setJudgeEffort("");
-      const matches = usableCredentialsForProvider(
+      const matches = credentialsForProvider(
         judgeChoices,
         providerByJudge.get(backend),
-      );
+      ).filter((credential) => credential.usable);
       setJudgeCredentialChoice(selectPreferredCredential(matches)?.id ?? null);
     },
     [judgeChoices, providerByJudge],
@@ -397,10 +400,14 @@ export function JudgeControls({
   const selectedJudgeModel = judgeModelChoices.find(
     (model) => model.slug === judgeModel,
   );
-  const judgeCredentialChoices = usableCredentialsForProvider(
+  const judgeCredentialChoices = credentialsForProvider(
     judgeChoices,
     judgeSource?.credentialProvider,
   );
+  const soleJudgeCredential = judgeCredentialChoices[0];
+  const showJudgeCredentialSelector =
+    judgeCredentialChoices.length > 1 ||
+    (judgeCredentialChoices.length === 1 && !soleJudgeCredential?.usable);
 
   return (
     <fieldset className="contents" aria-label="Judge configuration" disabled={disabled}>
@@ -478,7 +485,7 @@ export function JudgeControls({
           </select>
         </label>
       ) : null}
-      {judgeBackend && judgeCredentialChoices.length > 1 ? (
+      {judgeBackend && showJudgeCredentialSelector ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge credential
           <select
@@ -488,17 +495,26 @@ export function JudgeControls({
           >
             <option value="">choose a judge credential…</option>
             {judgeCredentialChoices.map((credential) => (
-              <option key={credential.id} value={credential.id}>
+              <option
+                key={credential.id}
+                value={credential.id}
+                disabled={!credential.usable}
+                title={credential.usable ? undefined : credential.unusableReason}
+              >
                 {credential.label} ({credential.provider})
+                {credential.usable
+                  ? ""
+                  : ` — ${credential.unusableReason ?? credential.health}`}
               </option>
             ))}
           </select>
         </label>
       ) : null}
-      {judgeBackend && judgeCredentialChoices.length === 1 ? (
+      {judgeBackend &&
+      judgeCredentialChoices.length === 1 &&
+      soleJudgeCredential?.usable ? (
         <span className="font-mono text-[10px] text-faint">
-          judge credential: {judgeCredentialChoices[0].label} (
-          {judgeCredentialChoices[0].provider})
+          judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider})
         </span>
       ) : null}
       {judgeBackend && judgeCredentialChoices.length === 0 ? (
