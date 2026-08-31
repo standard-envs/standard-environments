@@ -205,6 +205,28 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
     assert intentional.json()["group_id"] != first.json()["group_id"]
 
 
+async def test_run_group_reads_have_a_principal_private_cache_boundary(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="private-read"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    path = f"/run-groups/{created.json()['group_id']}"
+
+    owner = await client.get(path, headers=as_user(USER))
+    hidden = await client.get(path, headers=as_user("dev-reviewer"))
+
+    assert owner.status_code == 200, owner.text
+    assert hidden.status_code == 404, hidden.text
+    for response in (owner, hidden):
+        assert response.headers["Cache-Control"] == "private, no-store"
+        assert "X-Dev-User" in response.headers["Vary"].split(", ")
+
+
 async def test_replay_reads_frozen_group_after_selected_task_becomes_private(
     client, session, users
 ) -> None:
@@ -533,22 +555,33 @@ async def test_group_refuses_children_with_different_resolved_plans(
         )
 
 
-async def test_grouped_child_is_the_active_job_for_ordinary_submission(
+async def test_grouped_children_do_not_enter_the_ordinary_active_scope(
     client, session, users
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
-    group = await client.post(
+    first_group = await client.post(
         "/run-groups",
-        json=_request(dataset_id, tasks, key="parallel-group"),
+        json=_request(dataset_id, tasks, key="parallel-group-one"),
         headers=as_user(USER),
     )
-    assert group.status_code == 202, group.text
-    child_id = group.json()["children"][0]["job_id"]
+    second_group = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="parallel-group-two"),
+        headers=as_user(USER),
+    )
+    assert first_group.status_code == 202, first_group.text
+    assert second_group.status_code == 202, second_group.text
+    first_child = first_group.json()["children"][0]["job_id"]
+    second_child = second_group.json()["children"][0]["job_id"]
+    assert first_child != second_child
+
     active = await client.get(
         "/jobs/active",
         params={"task_id": str(tasks[0].task_id)},
         headers=as_user(USER),
     )
+    assert active.status_code == 404, active.text
+
     ordinary = await client.post(
         "/jobs",
         json={
@@ -559,8 +592,23 @@ async def test_grouped_child_is_the_active_job_for_ordinary_submission(
         },
         headers=as_user(USER),
     )
-
-    assert active.status_code == 200, active.text
-    assert active.json()["job_id"] == child_id
     assert ordinary.status_code == 202, ordinary.text
-    assert ordinary.json()["job_id"] == child_id
+    ordinary_id = ordinary.json()["job_id"]
+    assert ordinary_id not in {first_child, second_child}
+
+    resolved = await client.get(
+        "/jobs/active",
+        params={"task_id": str(tasks[0].task_id)},
+        headers=as_user(USER),
+    )
+    first_read = await client.get(
+        f"/run-groups/{first_group.json()['group_id']}", headers=as_user(USER)
+    )
+    second_read = await client.get(
+        f"/run-groups/{second_group.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["job_id"] == ordinary_id
+    assert first_read.json()["children"][0]["job_id"] == first_child
+    assert second_read.json()["children"][0]["job_id"] == second_child

@@ -202,6 +202,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path == "/tasks"
         or path.startswith("/tasks/")
         or path.startswith("/jobs/")
+        or path == "/run-groups"
+        or path.startswith("/run-groups/")
         # One URL, per-user bodies: runs and trials are visibility-scoped
         # (Devin, PR 102 flagged /runs; widened to /trials — only its stream had it).
         or path == "/runs"

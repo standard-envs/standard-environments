@@ -13784,7 +13784,7 @@
     },
     "/jobs/active": {
       "get": {
-        "description": "Resolve one nonterminal job without trusting a browser-owned pointer.",
+        "description": "Resolve one nonterminal ordinary job without a browser-owned pointer.",
         "operationId": "getActiveJob",
         "parameters": [
           {
@@ -13860,7 +13860,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The caller's active Harbor run for one task",
+        "summary": "The caller's active ordinary Harbor run for one task",
         "tags": [
           "jobs"
         ]

@@ -55,6 +55,7 @@ from ge_api.db.tables import (
     JobModelTarget,
     JobSandboxImage,
     JobSubmission,
+    RunGroupJob,
     Task,
     TaskDraft,
     Trial,
@@ -911,7 +912,7 @@ async def _validate_models_for_selected_credential(
 async def active_task_job(
     session: AsyncSession, *, submitted_by: str | None, task_id: UUID
 ) -> JobSubmission | None:
-    """Resolve the one server-authoritative active platform run for a scope."""
+    """Resolve one active ordinary run for an exact task."""
     active = list(
         await session.scalars(
             sa.select(JobSubmission)
@@ -919,6 +920,7 @@ async def active_task_job(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 JobSubmission.submitted_by == submitted_by,
                 JobSubmission.task_id == task_id,
+                ~sa.exists().where(RunGroupJob.job_id == JobSubmission.job_id),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())

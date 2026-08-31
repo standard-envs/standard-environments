@@ -310,7 +310,7 @@ async def create_job(
 @router.get(
     "/active",
     response_model=JobSubmissionRead,
-    summary="The caller's active Harbor run for one task",
+    summary="The caller's active ordinary Harbor run for one task",
 )
 async def get_active_job(
     principal: CurrentUser,
@@ -318,7 +318,7 @@ async def get_active_job(
     task_id: UUID | None = None,
     draft_revision_id: UUID | None = None,
 ) -> JobSubmissionRead:
-    """Resolve one nonterminal job without trusting a browser-owned pointer."""
+    """Resolve one nonterminal ordinary job without a browser-owned pointer."""
     if (task_id is None) == (draft_revision_id is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
