@@ -178,6 +178,44 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     assert read.json() == group
 
 
+async def test_grouped_child_agent_retry_is_refused_without_a_replacement(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="grouped-agent-retry"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source_id}/retry-agent", headers=as_user(USER)
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "run-group child retries are not supported; submit a new run group instead"
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source_id)
+        )
+        == 0
+    )
+
+
 async def test_dataset_run_groups_are_owner_scoped_newest_first_and_paginated(
     client, session, users
 ) -> None:
