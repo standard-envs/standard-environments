@@ -73,9 +73,8 @@ class ManifestLocation:
 class ImportLimits:
     max_manifest_bytes: int = 32 * 1024 * 1024
     max_source_validation_bytes: int = 512 * 1024 * 1024
-    # Task count is not a publication policy. Callers may set a finite value
-    # for a deliberately constrained operation, but normal imports are bounded
-    # by byte, file, and time limits instead of an arbitrary dataset size.
+    # Task count is not publication policy; callers may opt into a finite limit.
+    # Normal imports remain bounded by byte, file, and time limits.
     max_tasks: int | None = None
     max_app_definitions: int = 256
     max_app_refs_per_task: int = 64
