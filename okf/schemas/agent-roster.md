@@ -9,17 +9,17 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-08-31T00:45:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
+  at: "2026-08-31T00:45:00Z"
   method: "automated-schema-check"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-08-31"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
 depends_on:
@@ -34,66 +34,53 @@ supersedes:
 
 ## Contract Overview
 
-The `/api/v1/agents` endpoint provides the authoritative catalog of available agent harnesses in Harbor 0.21.0, detailing their supported model providers, credential requirements, and availability status.
+`GET /agents` resolves every native Harbor 0.21 harness against the caller's
+credential metadata and the retained harness registry. It returns availability,
+an actionable refusal reason, a model catalog, and source-backed routing facts.
 
-## Pydantic Data Models (`ge_core.models.agent_roster`)
+The shared vocabulary in `ge_core.models.agent_roster` includes:
 
-```python
-from typing import Literal
-from pydantic import BaseModel, Field
+- `AgentAvailability`: `available` or `unavailable`.
+- `ModelCatalogState`: `runtime_default`, `credential_derived`,
+  `gateway_proven`, or `unknown`.
+- `HarnessRoutingClass`: shared, adapter, subscription, credentialless, or
+  unproven routing.
+- `HarnessRoutingMechanism`: direct LiteLLM, resolved model connection, agent
+  environment, external CLI, credentialless, or undetermined.
+- `NativeAgentDefinition`: the provider, credential kinds, catalog state, and
+  optional pinned-Harbor model connection for one discovered harness.
 
+The API schema adds caller-specific credential identifiers, bounded live model
+metadata, and retained proof fields. A fresh exact gateway smoke can expose only
+its proven model as `gateway_proven`; missing gateway lifecycle configuration,
+stale evidence, or a moved source proof keeps the harness unavailable.
 
-class AgentHarnessItem(BaseModel):
-    """Metadata descriptor for an individual Harbor agent harness."""
-
-    harness_id: str = Field(..., description="Unique slug (e.g. 'grok-build', 'codex')")
-    name: str = Field(..., description="Human-readable display name")
-    description: str = Field(..., description="Summary of harness architecture")
-    supported_providers: list[str] = Field(
-        ..., description="Supported provider keys ('openrouter', 'openai', 'anthropic')"
-    )
-    model_name_format: str = Field(
-        ...,
-        description="Model string separator ('slash' for 'a/b' or 'colon' for 'a:b')",
-    )
-    credential_channel: Literal["connection", "agent_env", "host_env"] = Field(
-        ..., description="Channel used to inject auth tokens into the agent runtime"
-    )
-    available: bool = Field(
-        ..., description="Whether harness is verified for sandbox execution in GE"
-    )
-    unavailable_reason: str | None = Field(
-        None, description="Reason harness is disabled if available is false"
-    )
-    source_proof_sha: str = Field(
-        ..., description="Git commit SHA proving static provider gate verification"
-    )
-
-
-class AgentRosterResponse(BaseModel):
-    """Response payload for GET /api/v1/agents."""
-
-    total_agents: int
-    agents: list[AgentHarnessItem]
-```
-
-## Example API JSON Response
+## Example Gateway-Proven Item
 
 ```json
 {
-  "total_agents": 40,
-  "agents": [
-    {
-      "harness_id": "grok-build",
-      "name": "Grok-Build Agent",
-      "description": "Autonomous CLI developer agent powered by xAI and OpenRouter",
-      "supported_providers": ["openrouter", "xai", "openai"],
-      "model_name_format": "slash",
-      "credential_channel": "agent_env",
-      "available": true,
-      "unavailable_reason": null,
-      "source_proof_sha": "a1b2c3d4e5f6..."
-    }
-  ]
+  "name": "goose",
+  "state": "available",
+  "credential_provider": null,
+  "credential_kinds": [],
+  "satisfying_credential_id": null,
+  "satisfying_credential_source": null,
+  "reason": null,
+  "model_catalog": {
+    "state": "gateway_proven",
+    "choices": ["inclusionai/ling-3.0-flash-fin:free"]
+  },
+  "routing": {
+    "classification": "shared-routing",
+    "routing_mechanism": "resolved_model_connection",
+    "accepted_providers": ["anthropic", "openai"],
+    "model_name_separator": "/",
+    "credential_channel": "model_connection",
+    "source_sha256": "retained-source-sha256",
+    "gateway_smoke_proven": true,
+    "gateway_smoke_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+    "evidence_freshness": "fresh",
+    "evidence_error": null
+  }
 }
 ```
