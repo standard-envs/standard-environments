@@ -1065,6 +1065,7 @@ class DatasetPipelineRunRead(ORMModel):
     status: str
     stage: str
     requested_by: str
+    force_add: bool
     conversion_identity: str
     manifest_digest: str | None
     publication_dataset_id: UUID | None
@@ -1080,6 +1081,12 @@ class DatasetPipelineRunRead(ORMModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class DatasetPipelineRunCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    force_add: bool = False
 
 
 class DatasetCatalogSyncRead(BaseModel):

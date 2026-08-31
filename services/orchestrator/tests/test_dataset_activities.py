@@ -497,6 +497,92 @@ async def test_prepare_revalidates_admission_before_side_effects(
     assert caught.value.non_retryable is True
 
 
+async def test_prepare_force_add_preserves_findings_and_continues(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    evidence = tmp_path / "enterpriseops/evidence/oracle.json"
+    evidence.write_bytes(evidence.read_bytes() + b" ")
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=True),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+    updates: list[dict[str, object]] = []
+    published_at = datetime(2025, 4, 1, tzinfo=UTC)
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    async def resolve_metadata(source_id: str, revision: str):
+        return SimpleNamespace(published_at=published_at)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_metadata,
+    )
+
+    assert (
+        await activities.prepare(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+        == 1
+    )
+    assert updates == [
+        {
+            "preserve_cancel_requested": True,
+            "status": "running",
+            "stage": "prepare",
+            "started_at": updates[0]["started_at"],
+            "source_published_at": published_at,
+        }
+    ]
+
+
+async def test_prepare_force_add_does_not_bypass_receipt_tampering(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    receipt = tmp_path / "enterpriseops/admission.json"
+    receipt.write_bytes(receipt.read_bytes() + b" ")
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=True),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def forbidden_update(run_id: str, **values: object) -> None:
+        raise AssertionError((run_id, values))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", forbidden_update)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.prepare(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+
+    assert caught.value.type == "admission_receipt:digest_mismatch"
+
+
 async def test_mark_cancelled_completes_projection_without_deleting_evidence(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

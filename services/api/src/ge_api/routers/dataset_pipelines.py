@@ -12,6 +12,7 @@ from ge_api.deps import Admin, ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetCatalogSyncRead,
     DatasetPipelineDefinitionRead,
+    DatasetPipelineRunCreate,
     DatasetPipelineRunRead,
     Page,
 )
@@ -156,6 +157,7 @@ async def create_dataset_pipeline_run(
     session: DbSession,
     workflow: WorkflowClient,
     definition_id: UUID,
+    body: DatasetPipelineRunCreate | None = None,
 ) -> DatasetPipelineRunRead:
     try:
         run = await start_run(
@@ -163,6 +165,7 @@ async def create_dataset_pipeline_run(
             workflow,
             definition_id=definition_id,
             requested_by=principal.user_id,
+            force_add=body.force_add if body is not None else False,
         )
     except PipelineNotFound as exc:
         raise HTTPException(

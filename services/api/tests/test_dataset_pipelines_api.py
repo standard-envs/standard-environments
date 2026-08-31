@@ -595,6 +595,34 @@ async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     assert refused.json()["detail"]["reasons"] == ["catalog_readiness:blocked"]
 
 
+async def test_admin_can_force_add_a_blocked_pipeline(
+    client, api_app, session, users
+) -> None:
+    blocked = _admitted_entry(
+        "example/blocked",
+        manifest="blocked/tasks/dataset.toml",
+        blockers=("execution_evidence:oracle_incomplete",),
+    )
+    await replace_catalog_snapshot(session, _snapshot(blocked))
+    row = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert row is not None
+    workflow = RecordingWorkflowClient()
+    api_app.state.dataset_workflow_client = workflow
+
+    started = await client.post(
+        f"/dataset-pipelines/{row.definition_id}/runs",
+        headers={"X-Dev-User": users["admin"]},
+        json={"force_add": True},
+    )
+
+    assert started.status_code == 202, started.text
+    assert started.json()["force_add"] is True
+    run = await session.get(DatasetPipelineRun, UUID(started.json()["run_id"]))
+    assert run is not None
+    assert run.force_add is True
+    assert workflow.starts == [(run.run_id, row.definition_id)]
+
+
 async def test_start_run_refuses_generated_definition_without_persisted_blocker(
     session, users
 ) -> None:

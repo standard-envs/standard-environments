@@ -245,6 +245,7 @@ async def start_run(
     *,
     definition_id: UUID,
     requested_by: str,
+    force_add: bool = False,
 ) -> DatasetPipelineRun:
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
@@ -258,7 +259,7 @@ async def start_run(
         blocker = readiness_blocker(definition.readiness)
         if blocker is not None:
             reasons.insert(0, blocker)
-    if reasons:
+    if reasons and not force_add:
         raise PipelineBlocked(list(dict.fromkeys(reasons)))
 
     definition_snapshot = _definition_contract(definition)
@@ -281,6 +282,7 @@ async def start_run(
         definition_id=definition.definition_id,
         workflow_id=workflow_id,
         requested_by=requested_by,
+        force_add=force_add,
         conversion_identity=identity,
         status="queued",
         stage="queued",

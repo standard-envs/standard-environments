@@ -2003,6 +2003,9 @@ def _validate_receipt_bytes(
             )
             for blocker in receipt.decision.blockers
         )
+    product_metadata: ResolvedProductMetadata | None = None
+    task_trees: tuple[AdmissionTaskTree, ...] = ()
+    source_manifest_digest: str | None = None
     if mode == "full":
         context = _ValidationContext(
             root_fd=root_fd,
@@ -2023,31 +2026,30 @@ def _validate_receipt_bytes(
             _validate_execution_evidence,
         ):
             findings.extend(validator(context))
+        product_metadata = _resolved_product_metadata(receipt.product_metadata)
+        task_trees = tuple(
+            AdmissionTaskTree(identity=row.harbor_name, digest=row.task_tree_digest)
+            for row in sorted(context.conversion_rows, key=lambda row: row.harbor_name)
+        )
+        source_manifest_digest = receipt.output_inventory.manifest_digest
     if findings:
-        return _blocked_report(receipt_path, receipt_digest, findings)
+        return build_admission_report(
+            decision="blocked",
+            receipt_path=receipt_path,
+            receipt_digest=receipt_digest,
+            findings=tuple(findings),
+            product_metadata=product_metadata,
+            task_trees=task_trees,
+            source_manifest_digest=source_manifest_digest,
+        )
     return build_admission_report(
         decision="pass",
         receipt_path=receipt_path,
         receipt_digest=receipt_digest,
         findings=(),
-        product_metadata=(
-            _resolved_product_metadata(receipt.product_metadata)
-            if mode == "full"
-            else None
-        ),
-        task_trees=(
-            tuple(
-                AdmissionTaskTree(identity=row.harbor_name, digest=row.task_tree_digest)
-                for row in sorted(
-                    context.conversion_rows, key=lambda row: row.harbor_name
-                )
-            )
-            if mode == "full"
-            else ()
-        ),
-        source_manifest_digest=(
-            receipt.output_inventory.manifest_digest if mode == "full" else None
-        ),
+        product_metadata=product_metadata,
+        task_trees=task_trees,
+        source_manifest_digest=source_manifest_digest,
     )
 
 

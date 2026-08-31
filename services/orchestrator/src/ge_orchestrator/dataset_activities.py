@@ -441,7 +441,17 @@ class DatasetActivities:
             mode="full",
             limits=ImportLimits(),
         )
-        if report.decision != "pass":
+        force_add = getattr(getattr(context, "run", None), "force_add", False)
+        force_eligible = (
+            report.product_metadata is not None
+            and report.source_manifest_digest is not None
+            and len(report.task_trees) == context.definition.task_count
+            and all(
+                finding.code.startswith("execution_evidence:")
+                for finding in report.findings
+            )
+        )
+        if report.decision != "pass" and not (force_add and force_eligible):
             code = report.findings[0].code
             raise ApplicationError(code, type=code, non_retryable=True)
         return report

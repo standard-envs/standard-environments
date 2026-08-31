@@ -49,6 +49,7 @@ function runWire(overrides: Record<string, unknown> = {}) {
     status: "running",
     stage: "curate",
     requested_by: "dev-admin",
+    force_add: false,
     conversion_identity: `sha256:${"1".repeat(64)}`,
     manifest_digest: null,
     publication_dataset_id: null,
@@ -109,6 +110,7 @@ describe("dataset pipeline client", () => {
         response({
           items: [
             runWire({
+              force_add: true,
               task_total: 0,
               failure_total: 0,
               logical_bytes: 0,
@@ -131,6 +133,7 @@ describe("dataset pipeline client", () => {
     });
 
     expect(page.items[0]).toMatchObject({
+      forceAdd: true,
       taskTotal: 0,
       failureTotal: 0,
       logicalBytes: 0,
