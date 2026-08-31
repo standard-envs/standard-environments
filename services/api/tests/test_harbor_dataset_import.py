@@ -2491,10 +2491,17 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
     #: hangs off a sibling rather than off the publication. All three are
     #: outside any downward closure and none can be derived.
     created_but_not_owned = {"datasets", "tasks", "validity_gate_results"}
-    #: A control-plane consumer of the finished publication, not a row the
-    #: publication transaction owns. A pipeline run may point at the dataset
-    #: only after the atomic importer has committed it.
-    external_consumers = {"cli_job_imports", "dataset_pipeline_runs"}
+    #: Control-plane consumers may point at a publication only after import
+    #: commits; the importer never owns their rows or dependent aggregates.
+    external_consumers = {
+        "cli_job_imports",
+        "dataset_pipeline_runs",
+        "run_groups",
+        "run_group_env",
+        "run_group_jobs",
+        "run_group_targets",
+        "run_group_tasks",
+    }
     assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (
         (_transitively_under("canonical_dataset_publications") - external_consumers)
         | created_but_not_owned
