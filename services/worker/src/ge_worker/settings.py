@@ -74,7 +74,7 @@ class WorkerSettings(BaseSettings):
     #: Retries of individual trials are Harbor's (`max_retries`), and adding a
     #: second retry policy here would multiply with theirs.
     max_attempts: int = 3
-    retry_backoff_seconds: int = 30
+    retry_backoff_seconds: int = Field(default=30, ge=0, le=86_400)
 
     #: The verifier image whose judge registry must agree with ours before this
     #: worker will run anything (`verifier_parity`). Defaults to the same
