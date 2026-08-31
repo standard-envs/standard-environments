@@ -356,6 +356,8 @@ class P1109Harness:
         self.storage_root = Path(
             tempfile.mkdtemp(prefix=f"ge-p1-109-b1a{_WORKER_SUFFIX}-")
         )
+        self.next_build_root = WEB_ROOT / f".next-{self.storage_root.name}"
+        self.next_tsconfig = self.next_build_root / "tsconfig.json"
         self.identity_fixtures_path = self.storage_root / "identity-fixtures.json"
         self.identity_fixtures_path.write_text(
             json.dumps(
@@ -449,6 +451,8 @@ class P1109Harness:
             self._proxy = None
         self._terminate_groups(self._processes)
         self._processes.clear()
+        if self.next_build_root.exists():
+            shutil.rmtree(self.next_build_root)
         if self.storage_root.exists():
             shutil.rmtree(self.storage_root)
         if self._database_created:
@@ -689,8 +693,18 @@ class P1109Harness:
         )
 
     def _build_and_start_next(self) -> None:
+        self.next_build_root.mkdir()
+        self.next_tsconfig.write_text(
+            json.dumps({"extends": "../tsconfig.json"}) + "\n"
+        )
         environment = self._base_environment()
         environment["NEXT_PUBLIC_GE_API_URL"] = f"http://127.0.0.1:{self.proxy_port}"
+        environment["GE_P1_109_NEXT_DIST_DIR"] = str(
+            Path(self.next_build_root.name) / "build"
+        )
+        environment["GE_P1_109_NEXT_TSCONFIG"] = str(
+            Path(self.next_build_root.name) / self.next_tsconfig.name
+        )
         if self.startup_barrier is not None:
             self._run_checked(
                 (
@@ -770,6 +784,9 @@ class P1109Harness:
                     "storage_root": str(self.storage_root),
                     "storage_removed": state == "cleaned"
                     and not self.storage_root.exists(),
+                    "next_build_root": str(self.next_build_root),
+                    "next_build_removed": state == "cleaned"
+                    and not self.next_build_root.exists(),
                     "recorded_process_groups": self._recorded_process_groups,
                     "api_port": self.api_port,
                     "proxy_port": self.proxy_port,
