@@ -1,4 +1,4 @@
-"""160: persist the admin dataset admission override (revises 159a1b2c3d4e)."""
+"""160: persist the admin dataset admission override (revises 137a1b2c3d4e)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "160a1b2c3d4e"
-down_revision: str | Sequence[str] | None = "159a1b2c3d4e"
+down_revision: str | Sequence[str] | None = "137a1b2c3d4e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
