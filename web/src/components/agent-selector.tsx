@@ -162,9 +162,8 @@ export function AgentSelector({
     const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
     const canJoinOrdered =
       targets.length === 0 || (selectionIsOrdered && routed(agent));
-    // An agent that cannot join the ordered matrix replaces the selection --
-    // the single-target flip is the common case, and stranding it behind a
-    // remove link cost the principal a session (2026-08-26).
+    // A non-joinable agent replaces the selection; stranding it behind remove
+    // cost the principal a session (2026-08-26).
     onTargetsChange(canJoinOrdered ? [...targets, target] : [target]);
     setPendingHarness("");
   }

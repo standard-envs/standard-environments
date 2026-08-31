@@ -225,13 +225,12 @@ async def list_agent_roster(
                 if routes_openrouter_model(definition, model.harbor_model_name)
             ]
 
-        gateway_model = registry_row.gateway_smoke_model
-        retained_gateway_proof = (
-            provider is None
-            and harness_registry.freshness == "fresh"
-            and registry_row.gateway_smoke_proven
-            and gateway_model is not None
+        gateway_model = (
+            None
+            if definition.discovery_fallback
+            else harness_registry.retained_platform_litellm_model(definition.name)
         )
+        retained_gateway_proof = provider is None and gateway_model is not None
         gateway_proven = platform_gateway_available and retained_gateway_proof
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."

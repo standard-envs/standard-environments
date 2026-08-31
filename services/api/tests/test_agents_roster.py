@@ -404,17 +404,21 @@ async def test_agents_label_stale_retained_routing_evidence(
 async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_credential(
     client: httpx.AsyncClient,
     api_app,
+    monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     from ge_api.deps import get_harness_registry
+    from ge_api.services import agents as agents_service
 
     model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    observed = datetime(2026, 8, 30, 12, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
 
     async def retained_registry() -> HarnessRegistryView:
         return HarnessRegistryView.from_snapshot(
             {
                 "freshness": "fresh",
-                "generated_at": datetime.now(UTC).isoformat(),
+                "generated_at": observed.isoformat(),
                 "harnesses": [
                     {
                         "name": "goose",
@@ -448,6 +452,37 @@ async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_crede
         "state": "gateway_proven",
         "choices": ["inclusionai/ling-3.0-flash-fin:free"],
     }
+
+    monkeypatch.setattr(
+        harness_registry,
+        "_utcnow",
+        lambda: observed + timedelta(seconds=harness_registry.MAX_SNAPSHOT_AGE_SECONDS),
+    )
+    expired = await client.get("/agents", headers=as_user(users["contributor"]))
+    expired_goose = next(
+        row for row in expired.json()["items"] if row["name"] == "goose"
+    )
+    assert expired_goose["state"] == "unavailable"
+    assert expired_goose["model_catalog"]["state"] != "gateway_proven"
+
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+    native_definitions = agents_service.native_agent_definitions()
+    goose_definition = next(
+        definition for definition in native_definitions if definition.name == "goose"
+    )
+    monkeypatch.setattr(
+        agents_service,
+        "native_agent_definitions",
+        lambda: (dataclasses.replace(goose_definition, discovery_fallback=True),),
+    )
+    fallback = await client.get("/agents", headers=as_user(users["contributor"]))
+    fallback_goose = fallback.json()["items"][0]
+    assert fallback_goose["name"] == "goose"
+    assert fallback_goose["state"] == "unavailable"
+    assert fallback_goose["model_catalog"]["state"] != "gateway_proven"
+    monkeypatch.setattr(
+        agents_service, "native_agent_definitions", lambda: native_definitions
+    )
 
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
@@ -554,6 +589,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         credential_provider=CredentialProvider.OPENROUTER,
         credential_kinds=(CredentialKind.API_KEY,),
         model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        discovery_fallback=False,
         model_connection=object(),
     )
 
@@ -677,6 +713,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         credential_provider=CredentialProvider.OPENROUTER,
         credential_kinds=(CredentialKind.API_KEY,),
         model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        discovery_fallback=False,
         model_connection=object(),
     )
 
