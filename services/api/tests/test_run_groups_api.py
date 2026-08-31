@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
@@ -26,6 +27,7 @@ from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Role
+from ge_core.ports.runner import RunStatus
 
 USER = "dev-contributor"
 
@@ -174,6 +176,153 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     read = await client.get(f"/run-groups/{group['group_id']}", headers=as_user(USER))
     assert read.status_code == 200
     assert read.json() == group
+
+
+async def test_dataset_run_groups_are_owner_scoped_newest_first_and_paginated(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    first = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="first-group"),
+        headers=as_user(USER),
+    )
+    second = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:1], key="second-group"),
+        headers=as_user(USER),
+    )
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    first_row = await session.get(RunGroup, UUID(first.json()["group_id"]))
+    second_row = await session.get(RunGroup, UUID(second.json()["group_id"]))
+    assert first_row is not None
+    assert second_row is not None
+    first_row.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    second_row.created_at = datetime(2026, 1, 2, tzinfo=UTC)
+    await session.commit()
+
+    first_page = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id), "limit": 1},
+        headers=as_user(USER),
+    )
+    next_page = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id), "limit": 1, "offset": 1},
+        headers=as_user(USER),
+    )
+    hidden = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user("dev-reviewer"),
+    )
+
+    assert first_page.status_code == 200, first_page.text
+    assert first_page.json()["total"] == 2
+    assert first_page.json()["limit"] == 1
+    assert first_page.json()["offset"] == 0
+    assert first_page.json()["items"][0]["group_id"] == second.json()["group_id"]
+    assert first_page.json()["items"][0]["selected_task_count"] == 1
+    assert next_page.status_code == 200, next_page.text
+    assert next_page.json()["total"] == 2
+    assert next_page.json()["limit"] == 1
+    assert next_page.json()["offset"] == 1
+    assert next_page.json()["items"][0]["group_id"] == first.json()["group_id"]
+    assert next_page.json()["items"][0]["selected_task_count"] == 2
+    assert hidden.status_code == 200, hidden.text
+    assert hidden.json()["items"] == []
+    assert hidden.json()["total"] == 0
+
+
+async def test_run_group_reports_exact_child_and_job_progress(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="mixed-progress"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for job_id, status_ in zip(
+        child_ids,
+        (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.SUCCEEDED),
+        strict=True,
+    ):
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = status_
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["targets"] == [{"harness": "nop", "model_name": None}]
+    assert response.json()["environment"] == "docker"
+    assert [child["status"] for child in response.json()["children"]] == [
+        "pending",
+        "running",
+        "succeeded",
+    ]
+    assert response.json()["progress"] == {
+        "queued_count": 1,
+        "running_count": 1,
+        "terminal_count": 1,
+        "succeeded_count": 1,
+        "failed_count": 0,
+        "cancelled_count": 0,
+    }
+
+
+async def test_runs_can_separate_grouped_children_from_legacy_runs(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="grouped-filter"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+
+    grouped = await client.get(
+        "/runs",
+        params={"dataset": str(dataset_id), "grouped": "true"},
+        headers=as_user(USER),
+    )
+    ungrouped = await client.get(
+        "/runs",
+        params={"dataset": str(dataset_id), "grouped": "false"},
+        headers=as_user(USER),
+    )
+    active_grouped = await client.get(
+        "/runs/active",
+        params={"dataset": str(dataset_id), "grouped": "true"},
+        headers=as_user(USER),
+    )
+    active_ungrouped = await client.get(
+        "/runs/active",
+        params={"dataset": str(dataset_id), "grouped": "false"},
+        headers=as_user(USER),
+    )
+
+    assert grouped.status_code == 200, grouped.text
+    assert grouped.json()["total"] == 2
+    assert {item["job_id"] for item in grouped.json()["items"]} == {
+        child["job_id"] for child in created.json()["children"]
+    }
+    assert ungrouped.status_code == 200, ungrouped.text
+    assert ungrouped.json()["items"] == []
+    assert ungrouped.json()["total"] == 0
+    assert active_grouped.status_code == 200, active_grouped.text
+    assert active_grouped.json()["total"] == 2
+    assert active_ungrouped.status_code == 200, active_ungrouped.text
+    assert active_ungrouped.json()["items"] == []
+    assert active_ungrouped.json()["total"] == 0
 
 
 async def test_idempotency_replays_exact_group_and_refuses_changed_intent(

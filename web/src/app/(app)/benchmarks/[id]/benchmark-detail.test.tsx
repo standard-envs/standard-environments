@@ -11,6 +11,8 @@ import type {
   TaxonomyFacets,
 } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import type { RunGroupPage } from "@/data/run-groups-client";
+import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
@@ -98,6 +100,12 @@ function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage 
 }
 
 const EMPTY_RUN_PAGE: RunPage = { items: [], total: 0, limit: 50, offset: 0 };
+const EMPTY_GROUP_PAGE: RunGroupPage = {
+  items: [],
+  total: 0,
+  limit: 50,
+  offset: 0,
+};
 
 function run(overrides: Partial<Run> = {}): Run {
   return {
@@ -182,6 +190,7 @@ beforeEach(() => {
   // an empty, deployed answer; the runs block below serves real rows.
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY_RUN_PAGE);
   vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY_RUN_PAGE);
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(EMPTY_GROUP_PAGE);
 });
 
 afterEach(() => {
@@ -728,14 +737,59 @@ describe("BenchmarkDetail runs tab", () => {
     await waitFor(() => expect(runsApi.fetchRuns).toHaveBeenCalled());
     expect(runsApi.fetchRuns).toHaveBeenCalledWith(
       "dev-contributor",
-      expect.objectContaining({ dataset: APEX_AGENTS_ID }),
+      expect.objectContaining({ dataset: APEX_AGENTS_ID, grouped: false }),
       expect.anything(),
     );
     expect(runsApi.fetchActiveRuns).toHaveBeenCalledWith(
       "dev-contributor",
-      expect.objectContaining({ dataset: APEX_AGENTS_ID }),
+      expect.objectContaining({ dataset: APEX_AGENTS_ID, grouped: false }),
       expect.anything(),
     );
+    expect(runGroupsApi.fetchRunGroups).toHaveBeenCalledWith(
+      "dev-contributor",
+      APEX_AGENTS_ID,
+      { limit: 50, offset: 0 },
+      expect.anything(),
+    );
+  });
+
+  it("renders a repeated launch once as a durable run group", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.mocked(runGroupsApi.fetchRunGroups).mockResolvedValue({
+      items: [
+        {
+          groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+          datasetId: APEX_AGENTS_ID,
+          datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+          taskSetDigest: `sha256:${"b".repeat(64)}`,
+          selectedTaskCount: 3,
+          targetCount: 1,
+          nAttempts: 4,
+          plannedTrialCount: 12,
+          submittedBy: "dev-contributor",
+          createdAt: "2026-08-31T15:00:00Z",
+          environment: "docker",
+          targets: [{ harness: "grok-build", modelName: "openrouter/acme/model" }],
+          children: [],
+          progress: {
+            queuedCount: 2,
+            runningCount: 0,
+            terminalCount: 1,
+            succeededCount: 1,
+            failedCount: 0,
+            cancelledCount: 0,
+          },
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+
+    await openRuns(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("4 rounds · pass@4 enabled")).toBeInTheDocument();
+    expect(screen.getByText("1 of 3 tasks terminal")).toBeInTheDocument();
   });
 
   it("renders live rows rather than the bundled trial snapshot", async () => {

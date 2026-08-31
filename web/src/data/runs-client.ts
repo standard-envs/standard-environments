@@ -46,6 +46,7 @@ export const RUN_PARAM = {
   status: "status",
   taskId: "task_id",
   dataset: "dataset",
+  grouped: "grouped",
   agent: "agent",
   since: "since",
   submittedBy: "submitted_by",
@@ -56,20 +57,16 @@ export const RUN_PARAM = {
   offset: "offset",
 } as const;
 
-export type RunStatus =
-  | "pending"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "cancelled";
-
-export const RUN_STATUSES: readonly RunStatus[] = [
+export const RUN_STATUSES = [
   "pending",
   "running",
   "succeeded",
   "failed",
   "cancelled",
-];
+] as const;
+
+export type RunStatus = (typeof RUN_STATUSES)[number];
+export const runStatusSchema = z.enum(RUN_STATUSES);
 
 /** The two statuses `GET /runs/active` serves, named once. */
 export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
@@ -100,7 +97,7 @@ const runWireSchema = z.object({
   dataset_name: z.string().nullable().default(null),
   agents: z.array(z.string()).default([]),
   models: z.array(z.string()).default([]),
-  status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  status: runStatusSchema,
   cancel_requested_at: z
     .string()
     .datetime({ offset: true })
@@ -122,10 +119,7 @@ const runWireSchema = z.object({
   retry_of_job_id: z.string().uuid().nullable().default(null),
   retry_of_trial_id: z.string().uuid().nullable().default(null),
   replaced_by_job_id: z.string().uuid().nullable().default(null),
-  replaced_by_job_status: z
-    .enum(["pending", "running", "succeeded", "failed", "cancelled"])
-    .nullable()
-    .default(null),
+  replaced_by_job_status: runStatusSchema.nullable().default(null),
   submitted_at: z.string().datetime({ offset: true }),
   started_at: z.string().datetime({ offset: true }).nullable().default(null),
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
@@ -181,6 +175,7 @@ export interface RunQuery {
   readonly status?: RunStatus;
   readonly taskId?: string;
   readonly dataset?: string;
+  readonly grouped?: boolean;
   readonly agent?: string;
   readonly since?: string;
   readonly submittedBy?: string;
@@ -300,6 +295,9 @@ export function runQueryString(query: RunQuery): string {
   if (query.status) params.set(RUN_PARAM.status, query.status);
   if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
   if (query.dataset) params.set(RUN_PARAM.dataset, query.dataset);
+  if (query.grouped !== undefined) {
+    params.set(RUN_PARAM.grouped, String(query.grouped));
+  }
   if (query.agent) params.set(RUN_PARAM.agent, query.agent);
   if (query.since) params.set(RUN_PARAM.since, query.since);
   if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);
@@ -345,6 +343,7 @@ export function fetchActiveRuns(
   const active: RunQuery = {
     taskId: query.taskId,
     dataset: query.dataset,
+    grouped: query.grouped,
     submittedBy: query.submittedBy,
     q: query.q,
     limit: query.limit,
