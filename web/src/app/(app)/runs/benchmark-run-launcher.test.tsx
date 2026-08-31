@@ -169,12 +169,18 @@ describe("BenchmarkRunLauncher", () => {
       limit: 100,
       offset: 0,
     });
+    const user = userEvent.setup();
     renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
 
     expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
     expect(screen.getByText("loading judge catalog…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
   it("reports a judge catalog failure and retries that resource", async () => {
@@ -201,7 +207,13 @@ describe("BenchmarkRunLauncher", () => {
         "Failed to load judge catalog: judge catalog unavailable",
       ),
     ).toBeVisible();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
     expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
     await user.click(
       screen.getByRole("button", { name: "Retry judge catalog" }),
@@ -214,6 +226,8 @@ describe("BenchmarkRunLauncher", () => {
     ]);
     expect(await screen.findByRole("option", { name: /codex — Codex CLI/ })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "judge" })).toBeEnabled();
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "");
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
   });
 
   it("does not diagnose an empty judge vault while credentials are loading", async () => {

@@ -220,6 +220,7 @@ export function useRunSetupController(
     judgeModel,
     judgeEffort,
     judgeCredentialId,
+    judgeCatalogRefusal,
   } = judge;
   const run = usePlatformRun(subject, devUserId);
   const agents = useAgentRoster(devUserId);
@@ -231,6 +232,7 @@ export function useRunSetupController(
   const targetRefusal = useMemo(
     () =>
       resolveRunTargetRefusal(roster, chosenTargets) ??
+      judgeCatalogRefusal ??
       judgeConfigurationRefusal(
         judgeSources,
         judgeBackend,
@@ -241,6 +243,7 @@ export function useRunSetupController(
     [
       chosenTargets,
       judgeBackend,
+      judgeCatalogRefusal,
       judgeCredentialId,
       judgeEffort,
       judgeModel,
@@ -284,12 +287,14 @@ export function useRunSetupController(
       judgeModel,
       judgeEffort,
       judgeCredentialId,
+      judgeCatalogRefusal,
       sandboxProvider,
       start: run.start,
     });
     void request?.catch(() => undefined);
   }, [
     judgeBackend,
+    judgeCatalogRefusal,
     judgeCredentialId,
     judgeEffort,
     judgeModel,
@@ -393,12 +398,20 @@ export function useJudgeSetup(devUserId: string) {
   );
   const judgeCatalogLoading =
     judgeCatalog.data === undefined && judgeCatalog.isFetching;
+  const judgeCatalogError =
+    judgeCatalog.data === undefined ? judgeCatalog.error : null;
+  const judgeCatalogRefusal = judgeCatalogLoading
+    ? "Wait for the judge catalog to load."
+    : judgeCatalogError
+      ? "Retry the judge catalog before launching."
+      : null;
 
   return {
     judgeChoices,
     judgeSources,
     judgeCatalogLoading,
-    judgeCatalogError: judgeCatalog.error,
+    judgeCatalogError,
+    judgeCatalogRefusal,
     retryJudgeCatalog,
     judgeBackend,
     pickJudgeBackend,

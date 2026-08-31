@@ -96,6 +96,43 @@ describe("platform gateway launch", () => {
 });
 
 describe("shared run setup judge gating", () => {
+  it("waits for the judge catalog before task launch", async () => {
+    const agent = liveAgent("aider");
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const start = vi.spyOn(api, "startRun");
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+    });
+
+    expect(result.current.targetRefusal).toBe(
+      "Wait for the judge catalog to load.",
+    );
+    act(() => result.current.start());
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("refuses a selected judge without a usable credential before task launch", async () => {
     const agent = liveAgent("aider");
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");

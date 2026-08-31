@@ -83,6 +83,7 @@ export function startConfiguredRun({
   judgeModel,
   judgeEffort,
   judgeCredentialId,
+  judgeCatalogRefusal,
   sandboxProvider,
   start,
 }: {
@@ -93,6 +94,7 @@ export function startConfiguredRun({
   judgeModel: string;
   judgeEffort: string;
   judgeCredentialId: string;
+  judgeCatalogRefusal?: string | null;
   sandboxProvider: SandboxProvider;
   start: RunStarter;
 }): Promise<PlatformJob> | null {
@@ -104,6 +106,7 @@ export function startConfiguredRun({
     judgeModel,
     judgeEffort,
     judgeCredentialId,
+    judgeCatalogRefusal,
     sandboxProvider,
   });
   return request ? start(request) : null;
@@ -118,6 +121,7 @@ export function configuredRunRequest({
   judgeModel,
   judgeEffort,
   judgeCredentialId,
+  judgeCatalogRefusal,
   sandboxProvider,
 }: {
   roster: readonly AgentRosterEntry[];
@@ -127,10 +131,12 @@ export function configuredRunRequest({
   judgeModel: string;
   judgeEffort: string;
   judgeCredentialId: string;
+  judgeCatalogRefusal?: string | null;
   sandboxProvider: SandboxProvider;
 }): RunLaunchRequest | null {
   const first = selectedTargets[0];
   if (!first) return null;
+  if (judgeCatalogRefusal) return null;
   if (
     judgeConfigurationRefusal(
       judgeSources,

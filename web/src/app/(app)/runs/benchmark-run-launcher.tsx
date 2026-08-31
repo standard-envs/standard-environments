@@ -76,6 +76,7 @@ function BenchmarkRunLauncherIntent({
   const plannedTrials = selectedCount * targets.length * rounds;
   const refusal =
     resolveRunTargetRefusal(roster, targets) ??
+    judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
       judge.judgeBackend,
@@ -122,6 +123,7 @@ function BenchmarkRunLauncherIntent({
       judgeModel: judge.judgeModel,
       judgeEffort: judge.judgeEffort,
       judgeCredentialId: judge.judgeCredentialId,
+      judgeCatalogRefusal: judge.judgeCatalogRefusal,
       sandboxProvider: "docker",
     });
     if (!configured || selectedCount === 0 || refusal) return;
