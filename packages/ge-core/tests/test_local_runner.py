@@ -1254,23 +1254,42 @@ def test_delayed_sigterm_exit_remains_cancelled(
 async def test_cancel_kills_a_harbor_descendant_that_ignores_term(
     tmp_path: Path,
 ) -> None:
-    child_pid_path = tmp_path / "ignoring-child.pid"
-    slow = tmp_path / "slow-harbor"
-    ignoring_child = textwrap.dedent(
-        f"""\
-        import os
-        import pathlib
-        import signal
-        import time
+    child_started: asyncio.Future[int] = asyncio.get_running_loop().create_future()
 
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        pathlib.Path({str(child_pid_path)!r}).write_text(str(os.getpid()))
-        while True:
-            time.sleep(1)
-        """
-    )
-    slow.write_text(
-        f"""#!{sys.executable}
+    async def record_child(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            child_pid = int((await reader.readline()).decode())
+            if not child_started.done():
+                child_started.set_result(child_pid)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    readiness_server = await asyncio.start_server(record_child, "127.0.0.1", 0)
+    child_pid: int | None = None
+
+    try:
+        readiness_socket = readiness_server.sockets[0]
+        readiness_port = readiness_socket.getsockname()[1]
+        slow = tmp_path / "slow-harbor"
+        ignoring_child = textwrap.dedent(
+            f"""\
+            import os
+            import signal
+            import socket
+            import time
+
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            with socket.create_connection(("127.0.0.1", {readiness_port})) as ready:
+                ready.sendall(f"{{os.getpid()}}\\n".encode())
+            while True:
+                time.sleep(1)
+            """
+        )
+        slow.write_text(
+            f"""#!{sys.executable}
 import pathlib
 import subprocess
 import sys
@@ -1279,41 +1298,30 @@ import time
 args = sys.argv[1:]
 pathlib.Path(args[args.index("-c") + 1]).read_bytes()
 subprocess.Popen([{sys.executable!r}, "-c", {ignoring_child!r}], close_fds=True)
-while not pathlib.Path({str(child_pid_path)!r}).exists():
-    time.sleep(0.01)
 time.sleep(30)
 """
-    )
-    slow.chmod(0o755)
-    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(slow))
-    secret = "sk-ant-oat01-" + "cancel-secret-A9x_Kd3" * 4
-    spec = _spec(
-        judge_credential=env_for(
-            CredentialProvider.ANTHROPIC,
-            CredentialKind.OAUTH_SUBSCRIPTION,
-            secret,
         )
-    )
-    handle = await runner.submit(spec)
-    child_pid: int | None = None
+        slow.chmod(0o755)
+        runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(slow))
+        secret = "sk-ant-oat01-" + "cancel-secret-A9x_Kd3" * 4
+        spec = _spec(
+            judge_credential=env_for(
+                CredentialProvider.ANTHROPIC,
+                CredentialKind.OAUTH_SUBSCRIPTION,
+                secret,
+            )
+        )
+        handle = await runner.submit(spec)
 
-    try:
-        deadline = asyncio.get_running_loop().time() + 5
-        while not child_pid_path.exists():
-            if asyncio.get_running_loop().time() >= deadline:
-                raise AssertionError("Harbor descendant did not start")
-            await asyncio.sleep(0.02)
-        child_pid = int(child_pid_path.read_text())
+        child_pid = await asyncio.wait_for(child_started, timeout=5)
+        readiness_server.close()
+        await readiness_server.wait_closed()
 
         cancelled = await runner.cancel(handle)
         exit_code_path = runner.job_dir(spec.job_id) / "exit_code"
-        deadline = asyncio.get_running_loop().time() + 10
-        while not exit_code_path.exists() or _pid_alive_for_test(child_pid):
-            if asyncio.get_running_loop().time() >= deadline:
-                break
-            await asyncio.sleep(0.05)
 
         assert not _pid_alive_for_test(child_pid)
+        assert await runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
         assert exit_code_path.read_text() == str(128 + signal.SIGTERM)
         assert cancelled.status is RunStatus.CANCELLED
         assert (await runner.status(cancelled)).status is RunStatus.CANCELLED
@@ -1323,6 +1331,8 @@ time.sleep(30)
         assert not (job_dir / "secrets" / "verifier-channel.json").exists()
         assert secret not in (job_dir / "harbor.log").read_text(errors="replace")
     finally:
+        readiness_server.close()
+        await readiness_server.wait_closed()
         if child_pid is not None and _pid_alive_for_test(child_pid):
             os.kill(child_pid, signal.SIGKILL)
 
