@@ -630,6 +630,93 @@ class JobSubmitRequest(BaseModel):
         return self
 
 
+class RunGroupAllSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["all"]
+
+
+class RunGroupSubsetSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["subset"]
+    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+
+    @field_validator("task_ids")
+    @classmethod
+    def task_ids_are_unique(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("task_ids must be unique")
+        return value
+
+
+class RunGroupLaunchRequest(BaseModel):
+    """One exact run intent applied to every selected task."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agents: list[str] = Field(default_factory=list)
+    models: list[str] | None = None
+    targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
+    gateway: Literal["litellm"] | None = None
+    n_attempts: int = Field(default=1, ge=1, le=8)
+    estimated_usd: float | None = Field(default=None, ge=0)
+    credential_id: UUID | None = None
+    judge_credential_id: UUID | None = None
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+    sandbox: SandboxSelection | None = None
+
+    @model_validator(mode="after")
+    def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
+        if self.targets:
+            if self.agents or self.models:
+                raise ValueError("targets cannot be combined with agents or models")
+            if self.estimated_usd is not None:
+                raise ValueError("exact targets use the server price snapshot estimate")
+        elif not self.agents:
+            raise ValueError("a run group needs agents or an exact target matrix")
+        if self.gateway is not None and self.credential_id is not None:
+            raise ValueError("platform gateway cannot use an agent credential")
+        return self
+
+
+class RunGroupSubmitRequest(BaseModel):
+    """Create one immutable benchmark selection and its child jobs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: UUID
+    selection: RunGroupAllSelection | RunGroupSubsetSelection
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    run: RunGroupLaunchRequest
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
+
+
+class RunGroupChildRead(BaseModel):
+    task_id: UUID
+    job_id: UUID
+
+
+class RunGroupRead(BaseModel):
+    group_id: UUID
+    dataset_id: UUID
+    dataset_manifest_digest: str
+    task_set_digest: str
+    selected_task_count: int
+    target_count: int
+    n_attempts: int
+    planned_trial_count: int
+    submitted_by: str
+    created_at: datetime
+    children: list[RunGroupChildRead]
+
+
 class AgentRetryRequest(BaseModel):
     """Optional fresh credential choices for a linked agent replacement."""
 

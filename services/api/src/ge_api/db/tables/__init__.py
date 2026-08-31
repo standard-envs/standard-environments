@@ -120,6 +120,13 @@ from ge_api.db.tables.market import (
 )
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.review import Review, ReviewComment, Submission
+from ge_api.db.tables.run_groups import (
+    RunGroup,
+    RunGroupEnv,
+    RunGroupJob,
+    RunGroupTarget,
+    RunGroupTask,
+)
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomySuggestion,
@@ -208,6 +215,11 @@ __all__ = [
     "RegistryComponent",
     "Review",
     "ReviewComment",
+    "RunGroup",
+    "RunGroupEnv",
+    "RunGroupJob",
+    "RunGroupTarget",
+    "RunGroupTask",
     "Rfq",
     "RfqDomainTag",
     "RfqRequiredApp",
