@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from ge_cli import _gateway_smoke
-from ge_core.config import Settings
+from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.ports.runner import RunHandle, RunStatus
 
@@ -77,11 +77,69 @@ class _Runner:
 def _settings(tmp_path: Path) -> Settings:
     return Settings(
         data_dir=tmp_path / "data",
-        meter={
-            "litellm_base_url": "http://127.0.0.1:4000",
-            "litellm_master_key": "sk-test-gateway-secret",
-        },
+        meter=MeterSettings(
+            litellm_base_url="http://127.0.0.1:4000",
+            litellm_master_key="sk-test-gateway-secret",
+        ),
     )
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_requires_an_explicit_task_bundle(tmp_path: Path) -> None:
+    proof_path = tmp_path / "gateway-smokes.json"
+
+    with pytest.raises(ValueError, match="gateway smoke task has no task.toml"):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=tmp_path / "not-designated",
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=proof_path,
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+
+    assert not proof_path.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "meter",
+    [
+        MeterSettings(),
+        MeterSettings(litellm_base_url="http://127.0.0.1:4000"),
+        MeterSettings(litellm_master_key="sk-test-gateway-secret"),
+    ],
+    ids=("neither", "url-only", "master-key-only"),
+)
+async def test_operator_smoke_requires_both_litellm_settings(
+    tmp_path: Path, meter: MeterSettings
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    proof_path = tmp_path / "gateway-smokes.json"
+    registry_path = tmp_path / "harnesses.json"
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "gateway smoke requires GE_METER__LITELLM_BASE_URL and "
+            "GE_METER__LITELLM_MASTER_KEY"
+        ),
+    ):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=Settings(data_dir=tmp_path / "data", meter=meter),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=proof_path,
+            registry_path=registry_path,
+            timeout_seconds=10,
+        )
+
+    assert not proof_path.exists()
+    assert not registry_path.exists()
 
 
 @pytest.mark.asyncio

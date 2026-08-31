@@ -381,6 +381,16 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
     )
     with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
         view.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
+    other_proven = {
+        row["name"]
+        for row in result.snapshot["harnesses"]
+        if row["gateway_smoke_proven"] is True and row["name"] != "goose"
+    }
+    assert other_proven == set()
+    with pytest.raises(ValueError, match="adapter-routing/agent_env"):
+        view.platform_litellm_plan(
+            ("grok-build",), "openrouter/inclusionai/ling-3.0-flash-fin:free"
+        )
 
 
 @pytest.mark.parametrize(
