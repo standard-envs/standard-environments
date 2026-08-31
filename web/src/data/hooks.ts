@@ -13,7 +13,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
-  RunTargetSelection,
   Transcript,
   TranscriptStep,
 } from "@/contracts";
@@ -22,7 +21,7 @@ import { parseObservation, redactArtifact, redactSecrets } from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
-import type { SandboxProvider } from "./client";
+import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
@@ -246,14 +245,15 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
 
   const launchAsync = launch.mutateAsync;
   const start = useCallback(
-    async (
-      selection: string | readonly RunTargetSelection[],
-      model?: string,
-      credentialId?: string,
-      judgeCredentialId?: string,
-      env?: Record<string, string>,
-      sandbox?: SandboxProvider,
-    ) => {
+    async ({
+      selection,
+      model,
+      credentialId,
+      judgeCredentialId,
+      env,
+      sandbox,
+      gateway,
+    }: RunLaunchRequest) => {
       const requestKey = `${subjectKey}\u0000${devUserId}`;
       setPending((current) => ({
         ...current,
@@ -280,6 +280,7 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
           ...(judgeCredentialId ? { judgeCredentialId } : {}),
           ...(env ? { env } : {}),
           ...(sandbox ? { sandbox } : {}),
+          ...(gateway ? { gateway } : {}),
           devUserId,
         });
         await queryClient.invalidateQueries({

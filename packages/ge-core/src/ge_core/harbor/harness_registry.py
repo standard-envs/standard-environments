@@ -248,6 +248,18 @@ class HarnessRegistryView:
     ) -> GatewayRoutePlan:
         return self._litellm_plan(harnesses, gateway_model, require_smoke=True)
 
+    def retained_platform_litellm_model(self, harness: str) -> str | None:
+        """Return the exact model only while retained proof remains admissible."""
+        row = self.by_name().get(harness)
+        gateway_model = row.gateway_smoke_model if row is not None else None
+        if gateway_model is None:
+            return None
+        try:
+            self.platform_litellm_plan((harness,), gateway_model)
+        except ValueError:
+            return None
+        return gateway_model
+
     def gateway_smoke_plan(self, harness: str, gateway_model: str) -> GatewayRoutePlan:
         """Build the operator-only bootstrap route from source evidence."""
         return self._litellm_plan((harness,), gateway_model, require_smoke=False)

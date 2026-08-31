@@ -388,7 +388,6 @@ async def test_agents_label_stale_retained_routing_evidence(
     assert by_name["grok-build"]["routing"]["evidence_error"] == (
         "RuntimeError: Harbor unavailable"
     )
-
     assert by_name["nop"]["reason"] is None
     assert by_name["oracle"]["reason"] is None
     assert by_name["claude-code"]["credential_provider"] == "anthropic"
@@ -400,6 +399,105 @@ async def test_agents_label_stale_retained_routing_evidence(
     assert by_name["codex"]["model_catalog"]["state"] == "runtime_default"
     assert by_name["aider"]["credential_provider"] is None
     assert by_name["aider"]["model_catalog"]["state"] == "unknown"
+
+
+async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_credential(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+    from ge_api.services import agents as agents_service
+
+    model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    observed = datetime(2026, 8, 30, 12, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["anthropic", "openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": model,
+                    }
+                ],
+            }
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+    )
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert goose["state"] == "available"
+    assert goose["credential_provider"] is None
+    assert goose["satisfying_credential_id"] is None
+    assert goose["model_catalog"] == {
+        "state": "gateway_proven",
+        "choices": ["inclusionai/ling-3.0-flash-fin:free"],
+    }
+
+    monkeypatch.setattr(
+        harness_registry,
+        "_utcnow",
+        lambda: observed + timedelta(seconds=harness_registry.MAX_SNAPSHOT_AGE_SECONDS),
+    )
+    expired = await client.get("/agents", headers=as_user(users["contributor"]))
+    expired_goose = next(
+        row for row in expired.json()["items"] if row["name"] == "goose"
+    )
+    assert expired_goose["state"] == "unavailable"
+    assert expired_goose["model_catalog"]["state"] != "gateway_proven"
+
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+    native_definitions = agents_service.native_agent_definitions()
+    goose_definition = next(
+        definition for definition in native_definitions if definition.name == "goose"
+    )
+    monkeypatch.setattr(
+        agents_service,
+        "native_agent_definitions",
+        lambda: (dataclasses.replace(goose_definition, discovery_fallback=True),),
+    )
+    fallback = await client.get("/agents", headers=as_user(users["contributor"]))
+    fallback_goose = fallback.json()["items"][0]
+    assert fallback_goose["name"] == "goose"
+    assert fallback_goose["state"] == "unavailable"
+    assert fallback_goose["model_catalog"]["state"] != "gateway_proven"
+    monkeypatch.setattr(
+        agents_service, "native_agent_definitions", lambda: native_definitions
+    )
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=None,
+    )
+    unavailable = await client.get("/agents", headers=as_user(users["contributor"]))
+    without_gateway = next(
+        row for row in unavailable.json()["items"] if row["name"] == "goose"
+    )
+    assert without_gateway["state"] == "unavailable"
+    assert without_gateway["reason"] == (
+        "A retained gateway smoke proves this harness, but the platform LiteLLM "
+        "gateway is not configured."
+    )
+    assert without_gateway["model_catalog"]["choices"] == []
 
 
 async def test_roster_never_returns_credential_material(
@@ -491,6 +589,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         credential_provider=CredentialProvider.OPENROUTER,
         credential_kinds=(CredentialKind.API_KEY,),
         model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        discovery_fallback=False,
         model_connection=object(),
     )
 
@@ -614,6 +713,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         credential_provider=CredentialProvider.OPENROUTER,
         credential_kinds=(CredentialKind.API_KEY,),
         model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        discovery_fallback=False,
         model_connection=object(),
     )
 

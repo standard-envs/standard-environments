@@ -78,6 +78,7 @@ export type StartRunInput = RunSubject & {
     RunTargetSelection,
     "harness" | "providerModelId"
   >[];
+  readonly gateway?: "litellm";
   readonly credentialId?: string;
   /** The rubric's LLM judge is never inferred, only named (services/credentials
       doctrine) — without this, a judge-graded trial finishes unscored. */
@@ -233,7 +234,12 @@ const agentCatalogModelWireSchema = z.object({
   availability_reason: catalogReasonWireSchema.nullable().optional(),
 });
 const agentModelCatalogWireSchema = z.object({
-  state: z.enum(["runtime_default", "credential_derived", "unknown"]),
+  state: z.enum([
+    "runtime_default",
+    "credential_derived",
+    "gateway_proven",
+    "unknown",
+  ]),
   choices: z.array(z.string()),
   freshness: z.enum(["fresh", "stale", "unavailable"]).nullable().optional(),
   reason: catalogReasonWireSchema.nullable().optional(),
@@ -478,7 +484,7 @@ function requestErrorDetail(
 /** Launch one legacy pair or one exact ordered live-catalog target matrix. */
 export async function startRun(input: StartRunInput): Promise<PlatformJob> {
   const hasTargets = Boolean(input.targets?.length);
-  if (hasTargets && !input.credentialId) {
+  if (hasTargets && !input.credentialId && input.gateway !== "litellm") {
     throw new Error("An ordered target matrix requires one credential.");
   }
   if (!hasTargets && !input.agent) {
@@ -513,6 +519,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
             ...(input.model ? { models: [input.model] } : {}),
           }),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
+      ...(input.gateway ? { gateway: input.gateway } : {}),
       ...(input.judgeCredentialId
         ? { judge_credential_id: input.judgeCredentialId }
         : {}),

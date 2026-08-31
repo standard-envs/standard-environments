@@ -7,7 +7,13 @@ import type {
   AgentRosterEntry,
   RunTargetSelection,
 } from "@/contracts";
-import { harnessOptionLabel } from "@/lib/harness-routing";
+import {
+  agentOffersModel,
+  agentUsesGatewayRoute,
+  agentUsesOrderedRoute,
+  discoverableModels,
+  harnessOptionLabel,
+} from "@/lib/harness-routing";
 
 function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   const live = agent.modelCatalog.models;
@@ -18,9 +24,15 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return agent.modelCatalog.choices[0];
 }
 
-function targetFor(agent: AgentRosterEntry): RunTargetSelection | null {
+function targetFor(
+  agent: AgentRosterEntry,
+  preferredModel?: string,
+): RunTargetSelection | null {
   if (agent.state !== "available") return null;
-  const providerModelId = firstSelectableModel(agent);
+  const providerModelId =
+    preferredModel && agentOffersModel(agent, preferredModel)
+      ? preferredModel
+      : firstSelectableModel(agent);
   if (agent.modelCatalog.models && !providerModelId) return null;
   return {
     harness: agent.name,
@@ -32,6 +44,17 @@ function targetFor(agent: AgentRosterEntry): RunTargetSelection | null {
       ? { credentialSource: agent.satisfyingCredentialSource }
       : {}),
   };
+}
+
+function selectionUsesOrderedRoute(
+  targets: readonly RunTargetSelection[],
+  agents: readonly AgentRosterEntry[],
+): boolean {
+  return targets.every((target) =>
+    agentUsesOrderedRoute(
+      agents.find((candidate) => candidate.name === target.harness),
+    ),
+  );
 }
 
 function harnessReason(
@@ -49,15 +72,27 @@ function harnessReason(
     return "already selected";
   }
   const credentialId = targets[0]?.credentialId;
-  // Same rule as runTargetRefusal: only an openrouter catalog is a ROUTE a
-  // matrix can join; a CLI catalog is models-present but not routed (PR 103).
-  const routed = (candidate?: AgentRosterEntry) =>
-    candidate?.credentialProvider === "openrouter" &&
-    Boolean(candidate.modelCatalog.models);
-  const selectedUsesLiveCatalog = targets.every((target) =>
-    routed(agents.find((candidate) => candidate.name === target.harness)),
+  // Same rule as runTargetRefusal: only a proven ordered route can join.
+  const routed = agentUsesOrderedRoute;
+  const selectedAgents = targets.map((target) =>
+    agents.find((candidate) => candidate.name === target.harness),
   );
-  if (targets.length > 0 && (!selectedUsesLiveCatalog || !routed(agent))) {
+  const selectedUsesGateway = selectedAgents.some(agentUsesGatewayRoute);
+  if (
+    targets.length > 0 &&
+    selectedUsesGateway !== agentUsesGatewayRoute(agent)
+  ) {
+    return "different routing path";
+  }
+  if (
+    selectedUsesGateway &&
+    targets[0]?.providerModelId &&
+    !agentOffersModel(agent, targets[0].providerModelId)
+  ) {
+    return `${agent.name} does not offer ${targets[0].providerModelId}.`;
+  }
+  const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
+  if (targets.length > 0 && (!selectionIsOrdered || !routed(agent))) {
     /* Not disabled: choosing it REPLACES the current selection (see
        addHarness). Refusing here stranded the contributor whenever the
        default target used a static catalog — every other agent went grey
@@ -100,13 +135,19 @@ export function AgentSelector({
   isLoading?: boolean;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
+  const [modelFilter, setModelFilter] = useState("");
+  const modelChoices = useMemo(() => discoverableModels(agents), [agents]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
         agent,
-        reason: harnessReason(agent, targets, agents),
+        reason:
+          harnessReason(agent, targets, agents) ??
+          (modelFilter && !agentOffersModel(agent, modelFilter)
+            ? `${agent.name} does not offer ${modelFilter}.`
+            : undefined),
       })),
-    [agents, targets],
+    [agents, modelFilter, targets],
   );
 
   function addHarness(name: string) {
@@ -115,19 +156,14 @@ export function AgentSelector({
       setPendingHarness("");
       return;
     }
-    const target = targetFor(agent);
+    const target = targetFor(agent, modelFilter || undefined);
     if (!target) return;
-    const routed = (candidate?: AgentRosterEntry) =>
-      candidate?.credentialProvider === "openrouter" &&
-      Boolean(candidate.modelCatalog.models);
-    const selectedUsesLiveCatalog = targets.every((existing) =>
-      routed(agents.find((candidate) => candidate.name === existing.harness)),
-    );
+    const routed = agentUsesOrderedRoute;
+    const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
     const canJoinOrdered =
-      targets.length === 0 || (selectedUsesLiveCatalog && routed(agent));
-    // An agent that cannot join the ordered matrix replaces the selection --
-    // the single-target flip is the common case, and stranding it behind a
-    // remove link cost the principal a session (2026-08-26).
+      targets.length === 0 || (selectionIsOrdered && routed(agent));
+    // A non-joinable agent replaces the selection; stranding it behind remove
+    // cost the principal a session (2026-08-26).
     onTargetsChange(canJoinOrdered ? [...targets, target] : [target]);
     setPendingHarness("");
   }
@@ -257,6 +293,29 @@ export function AgentSelector({
           );
         })}
       </ol>
+
+      {modelChoices.length > 0 ? (
+        <>
+          <label htmlFor="harness-model-filter" className="sr-only">
+            Find harnesses by model
+          </label>
+          <select
+            id="harness-model-filter"
+            aria-label="Find harnesses by model"
+            className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+            value={modelFilter}
+            onChange={(event) => setModelFilter(event.target.value)}
+            disabled={isLoading}
+          >
+            <option value="">all models…</option>
+            {modelChoices.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : null}
 
       <label htmlFor="add-harness" className="sr-only">
         Add harness

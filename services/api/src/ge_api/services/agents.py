@@ -134,6 +134,7 @@ async def list_agent_roster(
     catalogs: ModelCatalogService,
     model_catalogs: Sequence[CredentialModelCatalog] = (),
     harness_registry: HarnessRegistryView | None = None,
+    platform_gateway_available: bool = False,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
@@ -169,6 +170,9 @@ async def list_agent_roster(
     registry_rows = harness_registry.by_name()
     evidence_error = harness_registry.error
     for definition in native_agent_definitions():
+        registry_row = registry_rows.get(definition.name) or harness_registry.row_for(
+            definition.name
+        )
         provider = definition.credential_provider
         candidates = [
             credential
@@ -221,8 +225,28 @@ async def list_agent_roster(
                 if routes_openrouter_model(definition, model.harbor_model_name)
             ]
 
+        gateway_model = (
+            None
+            if definition.discovery_fallback
+            else harness_registry.retained_platform_litellm_model(definition.name)
+        )
+        retained_gateway_proof = provider is None and gateway_model is not None
+        gateway_proven = platform_gateway_available and retained_gateway_proof
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
+        elif gateway_proven:
+            assert gateway_model is not None
+            state = AgentAvailability.AVAILABLE
+            reason = None
+            model_catalog = AgentModelCatalogRead(
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                choices=[gateway_model.removeprefix("openrouter/")],
+            )
+        elif retained_gateway_proof:
+            reason = (
+                "A retained gateway smoke proves this harness, but the platform "
+                "LiteLLM gateway is not configured."
+            )
         elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
@@ -324,8 +348,7 @@ async def list_agent_roster(
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(
-                    registry_rows.get(definition.name)
-                    or harness_registry.row_for(definition.name),
+                    registry_row,
                     registry=harness_registry,
                     evidence_error=evidence_error,
                 ),
