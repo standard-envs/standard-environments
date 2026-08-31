@@ -571,9 +571,9 @@ async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     client, api_app, session, users
 ) -> None:
     blocked = _admitted_entry(
-        "example/too-large",
-        manifest="too-large/tasks/dataset.toml",
-        blockers=("resource_limit:max_tasks:25000",),
+        "example/blocked",
+        manifest="blocked/tasks/dataset.toml",
+        blockers=("catalog_readiness:blocked",),
     )
     await replace_catalog_snapshot(session, _snapshot(blocked))
     row = await session.scalar(sa.select(DatasetPipelineDefinition))
@@ -592,7 +592,7 @@ async def test_non_admin_cannot_start_and_blocked_definition_refuses_admin(
     )
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "pipeline_blocked"
-    assert refused.json()["detail"]["reasons"] == ["resource_limit:max_tasks:25000"]
+    assert refused.json()["detail"]["reasons"] == ["catalog_readiness:blocked"]
 
 
 async def test_start_run_refuses_generated_definition_without_persisted_blocker(

@@ -907,7 +907,10 @@ def _validate_source_inventory(
             for row in rows:
                 if is_parquet:
                     source_rows += 1
-                    if source_rows > context.limits.max_tasks:
+                    if (
+                        context.limits.max_tasks is not None
+                        and source_rows > context.limits.max_tasks
+                    ):
                         findings.append(
                             AdmissionFinding(
                                 code="source_inventory:shape_mismatch",
@@ -1519,7 +1522,10 @@ def _validate_output_inventory(
         findings.append(
             _output_finding("task identity digest differs", task_index_path)
         )
-    if len(manifest_identities) > context.limits.max_tasks:
+    if (
+        context.limits.max_tasks is not None
+        and len(manifest_identities) > context.limits.max_tasks
+    ):
         findings.append(_output_finding("output exceeds max_tasks", manifest_path))
     index_by_name = {str(row["name"]): row for row in task_index_rows}
     for conversion_row in context.conversion_rows:

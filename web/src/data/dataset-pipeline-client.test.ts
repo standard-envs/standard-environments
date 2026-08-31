@@ -187,7 +187,7 @@ describe("dataset pipeline client", () => {
           {
             detail: {
               code: "pipeline_blocked",
-              reasons: ["resource_limit:max_tasks:25000"],
+              reasons: ["catalog_readiness:blocked"],
               detail: "/home/operator/private/catalog",
             },
           },
@@ -204,8 +204,8 @@ describe("dataset pipeline client", () => {
     expect(caught).toMatchObject({
       status: 409,
       code: "pipeline_blocked",
-      reasons: ["resource_limit:max_tasks:25000"],
-      message: "resource_limit:max_tasks:25000",
+      reasons: ["catalog_readiness:blocked"],
+      message: "catalog_readiness:blocked",
     });
     expect((caught as Error).message).not.toContain("/home/operator");
   });

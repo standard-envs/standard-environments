@@ -282,16 +282,14 @@ def test_digest_mismatched_receipt_is_not_inventory_eligible(tmp_path: Path) -> 
     assert "admission_receipt:digest_mismatch" in issue.detail.split(", ")
 
 
-def test_over_limit_legacy_dataset_is_not_inventory_eligible(tmp_path: Path) -> None:
+def test_large_legacy_dataset_is_inventory_eligible(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     _update_catalog(catalog_root, task_count=25_001)
 
     inventory = inventory_cli_runs(catalog_root, jobs_root)
 
-    assert inventory.datasets == ()
-    [issue] = inventory.issues
-    assert issue.code == "dataset_blocked"
-    assert issue.detail == "resource_limit:max_tasks:25000"
+    assert len(inventory.datasets) == 1
+    assert inventory.issues == ()
 
 
 def test_dataset_root_slug_can_select_catalog_dataset(tmp_path: Path) -> None:
