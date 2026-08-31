@@ -1,11 +1,88 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EmptyRun } from "@/components/run-setup";
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, Task } from "@/contracts";
+import * as authoringApi from "@/data/authoring-client";
+import * as api from "@/data/client";
+import * as datasetApi from "@/data/dataset-client";
 
-import { RunDataPending } from "./workbench";
+import { RunDataPending, Workbench } from "./workbench";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("workbench run actions", () => {
+  it("disables both run actions until the judge catalog loads", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const model = "vendor/model";
+    const agent = openRouterAgent("aider", model);
+    const task: Task = {
+      id: taskId,
+      org: "acme",
+      name: "catalog-gated-task",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Catalog gated task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "accepted",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-08-31T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const user = userEvent.setup();
+    render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
+
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "model" }),
+      model,
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "agent" }),
+      "aider",
+    );
+
+    const runActions = screen.getAllByRole("button", { name: "▸ Run" });
+    expect(runActions).toHaveLength(2);
+    expect(runActions[0]).toBeDisabled();
+    expect(runActions[1]).toBeDisabled();
+  });
+});
 
 describe("run ingestion", () => {
   it("names a missing grade as an expected ingestion state", () => {
