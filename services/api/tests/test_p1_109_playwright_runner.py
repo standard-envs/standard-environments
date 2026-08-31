@@ -16,6 +16,7 @@ from pathlib import Path
 
 import psycopg
 from p1_109_playwright import (
+    DATABASE_PREFIX,
     WEB_ROOT,
     PlaywrightInvocation,
     _cleanup_recorded_resources,
@@ -152,7 +153,10 @@ def _invocation_from_receipt(receipt: Path) -> PlaywrightInvocation:
     payload = json.loads(receipt.read_text())
     database = str(payload["database"])
     suffix = database[database.index("_pw_") :]
-    base_url = os.environ["GE_API_TEST_DATABASE_URL"]
+    base_url = os.environ.get(
+        "GE_API_TEST_DATABASE_URL",
+        f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_PREFIX}",
+    )
     database_url = (
         make_url(base_url).set(database=database).render_as_string(hide_password=False)
     )
