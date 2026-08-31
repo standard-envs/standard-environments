@@ -197,7 +197,7 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
     marker = uuid4().hex
     user_id = f"taxonomy-migration-{marker}"
     task_id = uuid4()
-    publication_ids = [uuid4() for _ in range(6)]
+    publication_ids = [uuid4() for _ in range(8)]
     names = [
         "apex-agents/apex-agents",
         "gair/agencybench",
@@ -205,6 +205,8 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
         "apexintelligence-ai/asi-bench-seed31415-b2",
         "apexintelligence-ai/asi-bench-seed31415-b3",
         "apexintelligence-ai/asi-bench-seed31415-b4",
+        "kumo/kumo",
+        "spreadsheetbench-verified/spreadsheetbench-verified",
     ]
 
     try:
@@ -311,6 +313,10 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
                 "apexintelligence-ai/asi-bench-seed31415-b4": datetime(
                     2026, 7, 28, 9, 59, 52, tzinfo=UTC
                 ),
+                "kumo/kumo": datetime(2026, 3, 2, 4, 25, 10, tzinfo=UTC),
+                "spreadsheetbench-verified/spreadsheetbench-verified": datetime(
+                    2024, 6, 7, 5, 53, 15, tzinfo=UTC
+                ),
             }
             assert {
                 "task_taxonomy_terms",
@@ -361,6 +367,10 @@ def test_task_taxonomy_and_source_date_migration_round_trip(
                 ),
                 "apexintelligence-ai/asi-bench-seed31415-b4": datetime(
                     2026, 7, 28, 9, 59, 52, tzinfo=UTC
+                ),
+                "kumo/kumo": datetime(2026, 3, 2, 4, 25, 10, tzinfo=UTC),
+                "spreadsheetbench-verified/spreadsheetbench-verified": datetime(
+                    2024, 6, 7, 5, 53, 15, tzinfo=UTC
                 ),
             }
     finally:

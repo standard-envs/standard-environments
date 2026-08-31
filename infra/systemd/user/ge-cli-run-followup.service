@@ -8,5 +8,8 @@ Type=oneshot
 WorkingDirectory=/home/dave/Projects/general-environments
 EnvironmentFile=-/home/dave/Projects/general-environments/.env
 Environment=GE_CLI_RUN_FOLLOWUP_CONCURRENCY=3
+Environment=GE_CLI_RUN_FOLLOWUP_CATALOG_ROOT=/mnt/HDD14TB/datasets/harbor-datasets
+Environment=GE_CLI_RUN_FOLLOWUP_JOBS_ROOT=/mnt/HDD14TB/datasets/jobs
+Environment=GE_CLI_RUN_FOLLOWUP_REPORT_DIR=/mnt/HDD14TB/datasets/reports/cli-run-followup
 ExecStart=/home/dave/Projects/general-environments/scripts/cli-run-followup.sh
 TimeoutStartSec=2h
