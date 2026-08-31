@@ -42,7 +42,7 @@ _AGENT_TRANSCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 class NativeTailResult:
     projection: Projection
     cursor: LiveTailCursor | None
-    source_exhausted: bool = True
+    source_exhausted: bool = False
 
 
 @dataclass(slots=True)
@@ -101,7 +101,7 @@ class CodexNativeTailer:
                 state=ProjectionState.SUPPORTED,
                 agent=dict(name="codex", version="unknown", model_name=None, extra={}),
             )
-            return NativeTailResult(projection, None)
+            return NativeTailResult(projection, None, source_exhausted=True)
         source, descriptor, file_stat = opened
         try:
             return self._tail_open_file(
@@ -311,7 +311,9 @@ class RawTextNativeTailer:
             # The transcript appears shortly after the container starts; an
             # absent file is a live stream with nothing published yet.
             self.evict(trial)
-            return NativeTailResult(_raw_projection(agent_name, []), None)
+            return NativeTailResult(
+                _raw_projection(agent_name, []), None, source_exhausted=True
+            )
         source, descriptor, file_stat = opened
         try:
             return self._tail_open_file(
