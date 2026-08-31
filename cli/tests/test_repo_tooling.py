@@ -2,14 +2,123 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import signal
+import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
+
+
+def _load_suite_lock():
+    path = Path(__file__).parents[2] / "scripts" / "suite_lock.py"
+    spec = importlib.util.spec_from_file_location("ge_test_suite_lock", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_suite_lock_is_private_and_scoped_to_the_current_user(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suite_lock = _load_suite_lock()
+
+    assert Path(suite_lock.lock_path(uid=501)).name == "ge-full-suite-501.lock"
+    assert suite_lock.lock_path(uid=501) != suite_lock.lock_path(uid=502)
+
+    monkeypatch.setattr(suite_lock.os, "geteuid", lambda: 501)
+    monkeypatch.setattr(
+        suite_lock,
+        "lock_path",
+        lambda *, uid=None: str(tmp_path / "ge-full-suite-501.lock"),
+    )
+    monkeypatch.setattr(
+        suite_lock.sys,
+        "argv",
+        ["suite_lock.py", "--", sys.executable, "-c", "raise SystemExit(0)"],
+    )
+    lock_file = tmp_path / "ge-full-suite-501.lock"
+    lock_file.touch(mode=0o666)
+    lock_file.chmod(0o666)
+
+    assert suite_lock.main() == 0
+    assert stat.S_IMODE(lock_file.stat().st_mode) == 0o600
+
+
+def test_suite_lock_path_ignores_process_temp_directory_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suite_lock = _load_suite_lock()
+
+    monkeypatch.setenv("TMPDIR", "/tmp/first")
+    monkeypatch.setenv("TEMP", "/tmp/second")
+    monkeypatch.setenv("TMP", "/tmp/third")
+    first = suite_lock.lock_path(uid=501)
+
+    monkeypatch.setenv("TMPDIR", "/var/tmp/other-first")
+    monkeypatch.setenv("TEMP", "/var/tmp/other-second")
+    monkeypatch.setenv("TMP", "/var/tmp/other-third")
+
+    assert first == suite_lock.lock_path(uid=501)
+    assert first == "/tmp/ge-full-suite-501.lock"
+
+
+def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
+    tmp_path: Path,
+) -> None:
+    repo = Path(__file__).parents[2]
+    probe = tmp_path / "test_marker_probe.py"
+    probe.write_text(
+        "import pytest\n\n"
+        "def test_unit():\n    pass\n\n"
+        "@pytest.mark.docker\ndef test_docker():\n    pass\n",
+        encoding="utf-8",
+    )
+
+    default = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(repo / "pyproject.toml"),
+            str(probe),
+            "-q",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    explicit = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(repo / "pyproject.toml"),
+            str(probe),
+            "-q",
+            "-m",
+            "docker",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert default.returncode == 0, default.stdout + default.stderr
+    assert "1 passed, 1 deselected" in default.stdout
+    assert explicit.returncode == 0, explicit.stdout + explicit.stderr
+    assert "1 passed, 1 deselected" in explicit.stdout
 
 
 @pytest.mark.parametrize(

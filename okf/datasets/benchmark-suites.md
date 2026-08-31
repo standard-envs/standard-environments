@@ -14,7 +14,8 @@ timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
   - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
-  - ".notes/tickets/functional/157-benchmark-library-completeness.md"
+  - ".notes/tickets/functional/README.md"
+  - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/dataset_inventory.jsonl"
 verified:
   by: "tool:ge-okf-validator"
