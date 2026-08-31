@@ -40,6 +40,7 @@ from ge_api.routers import (
     jobs,
     judges,
     review,
+    run_groups,
     runs,
     tasks,
     trials,
@@ -201,6 +202,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path == "/tasks"
         or path.startswith("/tasks/")
         or path.startswith("/jobs/")
+        or path == "/run-groups"
+        or path.startswith("/run-groups/")
         # One URL, per-user bodies: runs and trials are visibility-scoped
         # (Devin, PR 102 flagged /runs; widened to /trials — only its stream had it).
         or path == "/runs"
@@ -300,6 +303,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(trials.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)
+    app.include_router(run_groups.router)
     app.include_router(runs.router)
     app.include_router(review.router)
     app.include_router(catalog.router)

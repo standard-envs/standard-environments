@@ -6745,6 +6745,287 @@
         "title": "Role",
         "type": "string"
       },
+      "RunGroupAllSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "all",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "RunGroupAllSelection",
+        "type": "object"
+      },
+      "RunGroupChildRead": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "job_id"
+        ],
+        "title": "RunGroupChildRead",
+        "type": "object"
+      },
+      "RunGroupLaunchRequest": {
+        "additionalProperties": false,
+        "description": "One exact run intent applied to every selected task.",
+        "properties": {
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "judge_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Credential Id"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
+          "n_attempts": {
+            "default": 1,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "N Attempts",
+            "type": "integer"
+          },
+          "sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelTargetRequest"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          }
+        },
+        "title": "RunGroupLaunchRequest",
+        "type": "object"
+      },
+      "RunGroupRead": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupChildRead"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "dataset_manifest_digest": {
+            "title": "Dataset Manifest Digest",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "n_attempts": {
+            "title": "N Attempts",
+            "type": "integer"
+          },
+          "planned_trial_count": {
+            "title": "Planned Trial Count",
+            "type": "integer"
+          },
+          "selected_task_count": {
+            "title": "Selected Task Count",
+            "type": "integer"
+          },
+          "submitted_by": {
+            "title": "Submitted By",
+            "type": "string"
+          },
+          "target_count": {
+            "title": "Target Count",
+            "type": "integer"
+          },
+          "task_set_digest": {
+            "title": "Task Set Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "dataset_id",
+          "dataset_manifest_digest",
+          "task_set_digest",
+          "selected_task_count",
+          "target_count",
+          "n_attempts",
+          "planned_trial_count",
+          "submitted_by",
+          "created_at",
+          "children"
+        ],
+        "title": "RunGroupRead",
+        "type": "object"
+      },
+      "RunGroupSubmitRequest": {
+        "additionalProperties": false,
+        "description": "Create one immutable benchmark selection and its child jobs.",
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunGroupLaunchRequest"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupAllSelection"
+              },
+              {
+                "$ref": "#/components/schemas/RunGroupSubsetSelection"
+              }
+            ],
+            "title": "Selection"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "selection",
+          "idempotency_key",
+          "run"
+        ],
+        "title": "RunGroupSubmitRequest",
+        "type": "object"
+      },
+      "RunGroupSubsetSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "subset",
+            "title": "Mode",
+            "type": "string"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "task_ids"
+        ],
+        "title": "RunGroupSubsetSelection",
+        "type": "object"
+      },
       "RunRead": {
         "description": "One Harbor run: a `job_submissions` row read with its outcome.\n\nDistinct from `JobSubmissionRead`, which is the *submitter's* poll view of\none job and pays a filesystem scan per row to report live stream refs. This\nis the list view, and everything on it comes out of the database.\n\n**`agents` and `models` are promoted from `harbor_job_config` at read\ntime.** They exist nowhere else -- no column carries either -- and the\nround-2 survey found that to be why a runs table could not be built at all.\nThe JSONB holds the agent x model matrix Harbor was handed, so both lists\nare projections of one array, deduplicated with the config's order kept.\n\n**A row is fully public when it is visible at all** (principal ruling):\n`last_error`, `estimated_usd`, and `cost_usd` are on a stranger's row,\nbecause \"show some type of an error log\" is the round-2 item this endpoint\nexists to answer and an error only its author can read does not answer it.\n`external_ref` and `env` are withheld from non-owners -- a pid and the\nreviewed per-job selectors describe the operator's machine, not the run --\nand the `harbor_job_config` bundle paths are projected onto no row at all.\n\nWhich rows you get is `services.runs.job_visible_to`; what a row says is\n`services.runs.run_read`. Two decisions, deliberately separate, the same\nsplit `services.trial_projection` makes for trials.",
         "properties": {
@@ -13503,7 +13784,7 @@
     },
     "/jobs/active": {
       "get": {
-        "description": "Resolve one nonterminal job without trusting a browser-owned pointer.",
+        "description": "Resolve one nonterminal ordinary job without a browser-owned pointer.",
         "operationId": "getActiveJob",
         "parameters": [
           {
@@ -13579,7 +13860,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The caller's active Harbor run for one task",
+        "summary": "The caller's active ordinary Harbor run for one task",
         "tags": [
           "jobs"
         ]
@@ -14473,6 +14754,125 @@
         "summary": "Pinned Submission Tree",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/run-groups": {
+      "post": {
+        "description": "Create one group and one Harbor child job per selected task.",
+        "operationId": "createRunGroup",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit one immutable benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}": {
+      "get": {
+        "operationId": "getRunGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one immutable benchmark run group",
+        "tags": [
+          "run-groups"
         ]
       }
     },

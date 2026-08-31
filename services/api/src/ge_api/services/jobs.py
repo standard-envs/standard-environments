@@ -55,6 +55,7 @@ from ge_api.db.tables import (
     JobModelTarget,
     JobSandboxImage,
     JobSubmission,
+    RunGroupJob,
     Task,
     TaskDraft,
     Trial,
@@ -911,7 +912,7 @@ async def _validate_models_for_selected_credential(
 async def active_task_job(
     session: AsyncSession, *, submitted_by: str | None, task_id: UUID
 ) -> JobSubmission | None:
-    """Resolve the one server-authoritative active platform run for a scope."""
+    """Resolve one active ordinary run for an exact task."""
     active = list(
         await session.scalars(
             sa.select(JobSubmission)
@@ -919,6 +920,7 @@ async def active_task_job(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 JobSubmission.submitted_by == submitted_by,
                 JobSubmission.task_id == task_id,
+                ~sa.exists().where(RunGroupJob.job_id == JobSubmission.job_id),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
@@ -1188,6 +1190,7 @@ async def submit_task_job(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     env: dict[str, str] | None = None,
+    run_group_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
@@ -1391,9 +1394,10 @@ async def submit_task_job(
         raise JobSubmissionRefused("draft runs require an authenticated owner")
     job_id = uuid4()
     try:
-        await _lock_submission_scope(
-            session, submitted_by=submitted_by, task_id=subject_id
-        )
+        if run_group_id is None:
+            await _lock_submission_scope(
+                session, submitted_by=submitted_by, task_id=subject_id
+            )
         if draft_revision_id is not None:
             assert submitted_by is not None
             draft_subject = cast(DraftRunSubject, task)
@@ -1406,15 +1410,19 @@ async def submit_task_job(
     except BaseException:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
-    active = (
-        await active_task_job(session, submitted_by=submitted_by, task_id=task.task_id)
-        if task.task_id is not None
-        else await active_draft_job(
-            session,
-            submitted_by=submitted_by,
-            revision_id=cast(UUID, draft_revision_id),
+    active = None
+    if run_group_id is None:
+        active = (
+            await active_task_job(
+                session, submitted_by=submitted_by, task_id=task.task_id
+            )
+            if task.task_id is not None
+            else await active_draft_job(
+                session,
+                submitted_by=submitted_by,
+                revision_id=cast(UUID, draft_revision_id),
+            )
         )
-    )
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,
