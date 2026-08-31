@@ -39,6 +39,21 @@ export function judgeEnvironment(
   };
 }
 
+export function judgeConfigurationRefusal(
+  judgeSources: readonly JudgeSourceCatalog[],
+  backend: string,
+  model: string,
+  credentialId: string,
+): string | null {
+  if (!backend) return null;
+  const source = judgeSources.find((candidate) => candidate.id === backend);
+  if (!source) return "The selected judge is no longer available.";
+  if (source.judgeSelector === "provider_route" && !model) {
+    return "Choose a judge model.";
+  }
+  return credentialId ? null : "Choose a judge credential.";
+}
+
 export interface RunLaunchRequest {
   selection: string | readonly RunTargetSelection[];
   model?: string;

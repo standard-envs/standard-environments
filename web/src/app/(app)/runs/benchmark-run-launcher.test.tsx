@@ -36,6 +36,17 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   },
 ];
 
+const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
+  {
+    id: "openrouter",
+    state: "static",
+    models: [{ slug: "openai/gpt-5", efforts: [] }],
+    label: "OpenRouter",
+    credentialProvider: "openrouter",
+    judgeSelector: "provider_route",
+  },
+];
+
 function judgeCredential(id: string, label: string): Credential {
   return {
     id,
@@ -123,13 +134,14 @@ function renderLauncher(
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(
+  const view = render(
     <BenchmarkRunLauncher
       datasetId={datasetId}
       devUserId={devUserId}
     />,
     { wrapper: Wrapper },
   );
+  return { ...view, client };
 }
 
 beforeEach(() => {
@@ -143,6 +155,103 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("refuses an incomplete selected judge configuration", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue(OPENROUTER_JUDGE_SOURCES);
+    vi.mocked(api.fetchCredentials).mockResolvedValue([]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "openrouter",
+    );
+
+    expect(screen.getByText("Choose a judge model.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge model" }),
+      "openai/gpt-5",
+    );
+    expect(screen.getByText("Choose a judge credential.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a successful launch successful when its list refresh fails", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    const view = renderLauncher();
+    vi.spyOn(view.client, "invalidateQueries").mockRejectedValue(
+      new Error("refresh failed"),
+    );
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+  });
+
   it("submits the selected judge backend, model, effort, and credential", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -340,6 +449,10 @@ describe("BenchmarkRunLauncher", () => {
     await user.selectOptions(
       await screen.findByRole("combobox", { name: /^judge model/ }),
       "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("old dataset failed");

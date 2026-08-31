@@ -16,7 +16,10 @@ import {
   submitRunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
-import { configuredRunRequest } from "@/data/run-setup";
+import {
+  configuredRunRequest,
+  judgeConfigurationRefusal,
+} from "@/data/run-setup";
 
 const MAX_ROUNDS = 8;
 const TASK_PAGE_SIZE = 500;
@@ -71,7 +74,14 @@ function BenchmarkRunLauncherIntent({
   const totalTasks = page?.total ?? 0;
   const selectedCount = selectionMode === "all" ? totalTasks : selectedIds.size;
   const plannedTrials = selectedCount * targets.length * rounds;
-  const refusal = resolveRunTargetRefusal(roster, targets);
+  const refusal =
+    resolveRunTargetRefusal(roster, targets) ??
+    judgeConfigurationRefusal(
+      judge.judgeSources,
+      judge.judgeBackend,
+      judge.judgeModel,
+      judge.judgeCredentialId,
+    );
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
   const pageEnd = page ? page.offset + page.items.length : 0;
   const hasPreviousTasks = Boolean(page && page.offset > 0);
@@ -111,7 +121,7 @@ function BenchmarkRunLauncherIntent({
       judgeCredentialId: judge.judgeCredentialId,
       sandboxProvider: "docker",
     });
-    if (!configured || selectedCount === 0) return;
+    if (!configured || selectedCount === 0 || refusal) return;
     const key = (idempotencyKey.current ??= crypto.randomUUID());
     const run: SubmitRunGroupInput["run"] = {
       ...(typeof configured.selection === "string"
@@ -153,9 +163,11 @@ function BenchmarkRunLauncherIntent({
       );
       idempotencyKey.current = null;
       setLaunched(group.groupId);
-      await queryClient.invalidateQueries({
-        queryKey: ["run-groups", devUserId, datasetId],
-      });
+      void queryClient
+        .invalidateQueries({
+          queryKey: ["run-groups", devUserId, datasetId],
+        })
+        .catch(() => undefined);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
     } finally {
