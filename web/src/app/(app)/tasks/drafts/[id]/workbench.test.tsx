@@ -347,11 +347,18 @@ describe("DraftWorkbench", () => {
     render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
     expect(await screen.findByText("The draft schema changed. Reload before compiling.")).toBeInTheDocument();
+    vi.useFakeTimers();
     const artifacts = screen.getByLabelText("Artifacts");
     fireEvent.change(artifacts, { target: { value: '["/tmp/result"]' } });
     fireEvent.blur(artifacts);
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    await new Promise((resolve) => setTimeout(resolve, 450));
+    const save = screen.getByRole("button", { name: "Save changes" });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(screen.getByText("The draft schema changed. Reload before compiling.")).toBeInTheDocument();
+    expect(save).toBeDisabled();
     expect(fetch.mock.calls.some(([input]) => /\/(preview|compile)$/.test(String(input)))).toBe(false);
   });
 
