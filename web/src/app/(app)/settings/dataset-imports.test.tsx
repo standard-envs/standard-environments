@@ -131,16 +131,16 @@ describe("DatasetImports", () => {
       definition(),
       definition({
         definitionId: BLOCKED_DEFINITION_ID,
-        catalogDatasetId: "oversize",
+        catalogDatasetId: "blocked",
         readiness: "blocked",
-        blockedReasons: ["resource_limit:max_tasks:25000"],
+        blockedReasons: ["catalog_readiness:blocked"],
       }),
     ]);
 
     render(<DatasetImports />);
 
     expect(sync.mutate).not.toHaveBeenCalled();
-    expect(screen.getByText("resource_limit:max_tasks:25000")).toBeInTheDocument();
+    expect(screen.getByText("catalog_readiness:blocked")).toBeInTheDocument();
     const imports = screen.getAllByRole("button", { name: "Import dataset" });
     expect(imports[1]).toBeDisabled();
     await userEvent.click(imports[0]);
@@ -245,7 +245,7 @@ describe("DatasetImports", () => {
           "dataset pipeline is blocked",
           409,
           "pipeline_blocked",
-          ["resource_limit:max_tasks:25000"],
+          ["catalog_readiness:blocked"],
         ),
       }),
     );
@@ -256,7 +256,7 @@ describe("DatasetImports", () => {
     expect(screen.getByRole("button", { name: "Importing…" })).toBeDisabled();
     expect(screen.getByText(`Run queued: ${RUN_ID}`)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "resource_limit:max_tasks:25000",
+      "catalog_readiness:blocked",
     );
   });
 });

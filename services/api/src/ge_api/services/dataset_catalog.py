@@ -17,7 +17,6 @@ from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition,
 )
 
-MAX_PIPELINE_TASKS = 25_000
 READINESS_BLOCKERS = {
     "blocked": "catalog_readiness:blocked",
     "generated": "catalog_readiness:generated",
@@ -151,8 +150,6 @@ def _catalog_entry(
         blockers.append("admission_receipt:missing")
     if admission is not None:
         blockers.append("admission_receipt:unchecked")
-    if definition.task_count > MAX_PIPELINE_TASKS:
-        blockers.append(f"resource_limit:max_tasks:{MAX_PIPELINE_TASKS}")
     return CatalogPipelineEntry(definition, tuple(blockers), schema_version)
 
 

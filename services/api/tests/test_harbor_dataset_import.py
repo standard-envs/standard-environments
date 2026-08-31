@@ -268,6 +268,10 @@ def _assert_terminal(report: object, status: str, code: str | None = None) -> No
         assert code in _diagnostic_codes(report)
 
 
+def test_default_import_limits_do_not_cap_dataset_task_count() -> None:
+    assert ImportLimits().max_tasks is None
+
+
 def test_fixture_manifest_is_exact_ascii_canonical_bytes_with_one_final_lf() -> None:
     raw = (DATASET_ROOT / MANIFEST_NAME).read_bytes()
     parsed = json.loads(raw)

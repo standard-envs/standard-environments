@@ -1031,7 +1031,7 @@ def curate_dataset(
                 if limit < 1:
                     raise CurationRefused("limit_invalid", f"--limit {limit}")
                 members = members[:limit]
-            if len(members) > limits.max_tasks:
+            if limits.max_tasks is not None and len(members) > limits.max_tasks:
                 # The one limit the importer can only reach after the walk. The
                 # member count is known from the descriptor, so refusing here costs
                 # nothing and saves reading a corpus that was never going to import.

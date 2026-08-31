@@ -73,7 +73,10 @@ class ManifestLocation:
 class ImportLimits:
     max_manifest_bytes: int = 32 * 1024 * 1024
     max_source_validation_bytes: int = 512 * 1024 * 1024
-    max_tasks: int = 25_000
+    # Task count is not a publication policy. Callers may set a finite value
+    # for a deliberately constrained operation, but normal imports are bounded
+    # by byte, file, and time limits instead of an arbitrary dataset size.
+    max_tasks: int | None = None
     max_app_definitions: int = 256
     max_app_refs_per_task: int = 64
     max_path_bytes: int = 512
@@ -1114,10 +1117,9 @@ def _credential_guard(document: dict[str, Any], canaries: tuple[str, ...]) -> No
 
 
 def _validate_manifest(manifest: HarborDatasetManifestV1, limits: ImportLimits) -> None:
-    if (
-        len(manifest.tasks) > limits.max_tasks
-        or len(manifest.apps) > limits.max_app_definitions
-    ):
+    if (limits.max_tasks is not None and len(manifest.tasks) > limits.max_tasks) or len(
+        manifest.apps
+    ) > limits.max_app_definitions:
         raise _Refusal("resource_limit")
     if "/" not in manifest.dataset.name or manifest.dataset.name.startswith("/"):
         raise _Refusal("manifest_schema_invalid")

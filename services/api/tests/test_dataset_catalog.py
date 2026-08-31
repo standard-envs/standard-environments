@@ -309,7 +309,7 @@ def test_schema_1_0_rejects_schema_1_1_admission_reference() -> None:
         parse_catalog_snapshot(_catalog_bytes(entry, schema_version="1.0"))
 
 
-def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
+def test_catalog_snapshot_does_not_impose_a_task_count_ceiling() -> None:
     raw = _catalog_bytes(
         _entry(
             dataset_id="abstentionbench/abstentionbench",
@@ -322,10 +322,7 @@ def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
     snapshot = parse_catalog_snapshot(raw)
 
     assert len(snapshot.entries) == 1
-    assert snapshot.entries[0].blockers == (
-        "admission_receipt:missing",
-        "resource_limit:max_tasks:25000",
-    )
+    assert snapshot.entries[0].blockers == ("admission_receipt:missing",)
 
 
 def test_catalog_readiness_blocked_is_an_actionable_pipeline_blocker() -> None:
