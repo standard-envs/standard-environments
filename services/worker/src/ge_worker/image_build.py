@@ -151,6 +151,24 @@ class _ImageBuildProgressStream:
         )
 
 
+def finish_image_build_progress(
+    job: JobSubmission,
+    *,
+    watcher: TrialWatcher,
+    state: LiveStreamState,
+) -> None:
+    if job.output_dir is None:
+        return
+    try:
+        _ImageBuildProgressStream(
+            job=job,
+            output_dir=Path(job.output_dir),
+            watcher=watcher,
+        ).finish(state)
+    except Exception:  # noqa: BLE001 -- telemetry cannot sink a durable result
+        logger.warning("image-build terminal publication failed safely")
+
+
 def _require_owned_directory(path: Path) -> None:
     info = path.stat(follow_symlinks=False)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
@@ -324,7 +342,7 @@ async def process_image_build(
     output_root: Path,
     watcher: TrialWatcher,
     cancel_requested: Callable[[], Awaitable[bool]],
-) -> None:
+) -> LiveStreamState | None:
     """Resolve, compose, record, and acknowledge one leased image-build job."""
     if job.kind != IMAGE_BUILD_KIND:
         raise ImageBuildJobError(
@@ -350,23 +368,15 @@ async def process_image_build(
         except Exception:  # noqa: BLE001 -- telemetry cannot sink a build
             logger.warning("image-build progress publication failed safely")
 
-    def finish_progress(state: LiveStreamState) -> None:
-        if not stream_started:
-            return
-        try:
-            progress.finish(state)
-        except Exception:  # noqa: BLE001 -- telemetry cannot sink a build
-            logger.warning("image-build terminal publication failed safely")
-
     try:
         row = await _load_spec_row(session, job)
         spec = await _resolve_spec(session, row, catalog_root=catalog_root)
         if row.status is ImageBuildStatus.BUILT:
             await store.ack(session, job)
-            return
+            return None
         if row.status is ImageBuildStatus.FAILED:
             await store.ack(session, job, status=RunStatus.FAILED)
-            return
+            return None
 
         try:
             progress.start()
@@ -395,8 +405,7 @@ async def process_image_build(
             )
         if job.cancel_requested_at is not None:
             await store.ack(session, job, status=RunStatus.CANCELLED)
-            finish_progress(LiveStreamState.CANCELLED)
-            return
+            return LiveStreamState.CANCELLED
 
         await record_composition(session, result, author_id=job.submitted_by)
         await store.ack(
@@ -404,9 +413,7 @@ async def process_image_build(
             job,
             status=(RunStatus.SUCCEEDED if result.usable else RunStatus.FAILED),
         )
-        finish_progress(
-            LiveStreamState.COMPLETE if result.usable else LiveStreamState.FAILED
-        )
+        return LiveStreamState.COMPLETE if result.usable else LiveStreamState.FAILED
     except ComposeCancelled:
         await session.refresh(
             job, attribute_names=["lease_token", "status", "cancel_requested_at"]
@@ -418,8 +425,7 @@ async def process_image_build(
         if job.cancel_requested_at is None:
             raise
         await store.ack(session, job, status=RunStatus.CANCELLED)
-        finish_progress(LiveStreamState.CANCELLED)
-        return
+        return LiveStreamState.CANCELLED
     except store.StaleLease:
         raise
     except Exception as exc:
@@ -430,5 +436,4 @@ async def process_image_build(
             row.status = ImageBuildStatus.FAILED
             row.build_error = f"{type(exc).__name__}: {exc}"
             await session.flush()
-            finish_progress(LiveStreamState.FAILED)
         raise

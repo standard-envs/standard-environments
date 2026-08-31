@@ -82,6 +82,7 @@ from ge_api.services.image_contract import (
     ContractCheckError,
     ContractManifest,
     ContractReport,
+    DockerRunner,
     certify_image,
     discover_manifest,
     record_contract_check,
@@ -408,7 +409,12 @@ async def _run(
     )
 
 
-async def image_exists(reference: str, *, timeout: float = 60.0) -> bool:
+async def image_exists(
+    reference: str,
+    *,
+    timeout: float = 60.0,
+    runner: DockerRunner | None = None,
+) -> bool:
     """Whether the local daemon already holds *reference*.
 
     **This is the cache.** Not the database: `compose` has to work without a
@@ -419,7 +425,12 @@ async def image_exists(reference: str, *, timeout: float = 60.0) -> bool:
     """
     if shutil.which("docker") is None:
         raise ComposeError("docker is not on PATH, so no image can be composed")
-    code, _, _ = await _run(["docker", "image", "inspect", reference], timeout=timeout)
+    argv = ["docker", "image", "inspect", reference]
+    code, _, _ = (
+        await _run(argv, timeout=timeout)
+        if runner is None
+        else await runner(argv, timeout)
+    )
     return code == 0
 
 
@@ -633,7 +644,11 @@ async def compose_build_spec(
     different bytes after a base rebuild.
     """
     started = time.monotonic()
-    resolved_base = await resolve_image(spec.base_reference)
+
+    async def run_docker(argv: Sequence[str], timeout: float) -> tuple[int, str, str]:
+        return await _run(argv, timeout=timeout, cancelled=cancelled)
+
+    resolved_base = await resolve_image(spec.base_reference, runner=run_docker)
     if resolved_base.resolved_digest != spec.base_digest:
         actual = (
             resolved_base.resolved_digest
@@ -653,6 +668,7 @@ async def compose_build_spec(
         mcp_timeout=mcp_timeout,
         progress=progress,
         cancelled=cancelled,
+        runner=run_docker,
     )
 
 
@@ -666,15 +682,16 @@ async def _compose_resolved_spec(
     mcp_timeout: float | None,
     progress: Callable[[bytes], None] | None = None,
     cancelled: Callable[[], Awaitable[bool]] | None = None,
+    runner: DockerRunner | None = None,
 ) -> ComposeResult:
     """Run ticket 018's cache/build/certification pipeline for one pinned spec."""
     result = ComposeResult(spec=spec)
 
-    if not rebuild and await image_exists(spec.tag):
+    if not rebuild and await image_exists(spec.tag, runner=runner):
         result.cache_hit = True
         logger.info("cache hit for %s (%s)", spec.tag, spec.digest)
     else:
-        base_manifest, _ = await discover_manifest(spec.base_reference)
+        base_manifest, _ = await discover_manifest(spec.base_reference, runner=runner)
         if base_manifest.source != "manifest":
             raise ComposeError(
                 f"{spec.base_reference} declares no /etc/ge-contract.json, so "
@@ -713,19 +730,21 @@ async def _compose_resolved_spec(
         result.elapsed_seconds = time.monotonic() - started
         return result
 
-    async def run_certification(
+    async def default_runner(
         argv: Sequence[str], timeout: float
     ) -> tuple[int, str, str]:
         return await _run(argv, timeout=timeout, cancelled=cancelled)
 
+    certification_runner = runner or default_runner
+
     try:
         report = (
-            await certify_image(spec.tag, runner=run_certification)
+            await certify_image(spec.tag, runner=certification_runner)
             if mcp_timeout is None
             else await certify_image(
                 spec.tag,
                 mcp_timeout=mcp_timeout,
-                runner=run_certification,
+                runner=certification_runner,
             )
         )
     except ContractCheckError as exc:

@@ -470,6 +470,78 @@ async def test_image_build_stream_survives_retry_without_duplicate_steps(
     ]
 
 
+async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
+    calls = 0
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del cancelled
+        nonlocal calls
+        calls += 1
+        assert progress is not None
+        progress(f"attempt {calls}\n".encode())
+        usable = calls == 1
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=usable),
+            status=(ImageBuildStatus.BUILT if usable else ImageBuildStatus.FAILED),
+            error=None if usable else "certification failed on retry",
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
+    await session.commit()
+    claimed = await store.claim(session, kinds=[IMAGE_BUILD_KIND])
+    assert claimed is not None
+    await session.commit()
+    real_commit = session.commit
+    commit_count = 0
+
+    async def fail_terminal_commit() -> None:
+        nonlocal commit_count
+        commit_count += 1
+        if commit_count == 2:
+            raise RuntimeError("terminal commit failed")
+        await real_commit()
+
+    monkeypatch.setattr(session, "commit", fail_terminal_commit)
+    with pytest.raises(RuntimeError, match="terminal commit failed"):
+        await service.claim_and_launch(
+            session,
+            claimed_job=claimed,
+            check_ready=False,
+        )
+
+    await session.rollback()
+    await session.refresh(job)
+    assert job.output_dir is not None
+    trial_dir = Path(job.output_dir) / "image-build"
+    pending = read_meta(trial_dir)
+    assert pending is not None
+    assert pending.state is LiveStreamState.RUNNING
+
+    monkeypatch.setattr(session, "commit", real_commit)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.commit()
+    await service.tick()
+    await session.refresh(job)
+    await session.refresh(row)
+
+    terminal = read_meta(trial_dir)
+    assert terminal is not None
+    assert terminal.state is LiveStreamState.FAILED
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert [step["message"] for step in read_steps(trial_dir)] == [
+        "attempt 1\n",
+        "attempt 2\n",
+    ]
+
+
 async def test_failed_image_build_seals_its_progress_as_failed(
     session, users, tmp_path, monkeypatch
 ) -> None:

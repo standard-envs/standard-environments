@@ -124,6 +124,7 @@ from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
     fail_exhausted_image_build,
+    finish_image_build_progress,
     process_image_build,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
@@ -779,8 +780,9 @@ class JobService:
                     )
                 return requested is not None
 
+            terminal_stream_state: LiveStreamState | None = None
             try:
-                await process_image_build(
+                terminal_stream_state = await process_image_build(
                     session,
                     job,
                     catalog_root=self._settings.mcp_catalog_root,
@@ -799,6 +801,15 @@ class JobService:
                     job,
                     error=f"image build failed: {type(exc).__name__}: {exc}",
                     retry_in_seconds=self._settings.retry_backoff_seconds,
+                )
+                if job.status is RunStatus.FAILED:
+                    terminal_stream_state = LiveStreamState.FAILED
+            await session.commit()
+            if terminal_stream_state is not None:
+                finish_image_build_progress(
+                    job,
+                    watcher=self._trial_watcher,
+                    state=terminal_stream_state,
                 )
             return job
 
