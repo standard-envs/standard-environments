@@ -23,7 +23,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_job_submissions_image_build_progress_pending",
         "job_submissions",
-        ["finished_at", "job_id"],
+        ["available_at", "finished_at", "job_id"],
         unique=False,
         postgresql_where=sa.text(
             "kind = 'image_build' AND status IN "

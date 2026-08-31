@@ -202,6 +202,7 @@ class JobSubmission(Base):
         ),
         sa.Index(
             "ix_job_submissions_image_build_progress_pending",
+            "available_at",
             "finished_at",
             "job_id",
             postgresql_where=sa.text(

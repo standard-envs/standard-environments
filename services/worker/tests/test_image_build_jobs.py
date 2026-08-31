@@ -610,12 +610,136 @@ async def test_committed_cancelled_stream_is_recovered(
 
     job.status = RunStatus.CANCELLED
     job.finished_at = datetime.now(UTC)
+    job.available_at = datetime.now(UTC)
     await session.commit()
     assert await service.tick() == 1
     await session.refresh(job)
     terminal = read_meta(trial_dir)
     assert terminal is not None and terminal.state is LiveStreamState.CANCELLED
     assert job.image_build_progress_terminalized_at is not None
+
+
+async def test_failed_recovery_releases_row_lock_before_other_tick_lanes(
+    isolated_engine, tmp_path, monkeypatch
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        broken = JobSubmission(
+            kind=IMAGE_BUILD_KIND,
+            submitted_by="dev-contributor",
+            status=RunStatus.FAILED,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(tmp_path / "missing-progress"),
+            attempts=1,
+            max_attempts=1,
+            available_at=now,
+            finished_at=now,
+        )
+        seed.add(broken)
+        await seed.commit()
+        job_id = broken.job_id
+
+    reached_unrelated_lane = asyncio.Event()
+    release_unrelated_lane = asyncio.Event()
+
+    async def block_cancellation_lane(*args, **kwargs):
+        del args, kwargs
+        reached_unrelated_lane.set()
+        await release_unrelated_lane.wait()
+        return None
+
+    monkeypatch.setattr(store, "claim_cancellation", block_cancellation_lane)
+    async with factory() as worker_session:
+        service, _ = _service(worker_session, tmp_path)
+        running = asyncio.create_task(service.tick())
+        await asyncio.wait_for(reached_unrelated_lane.wait(), timeout=2)
+        try:
+            async with factory() as competitor:
+                claimed = await competitor.scalar(
+                    sa.select(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update(nowait=True)
+                )
+                assert claimed is not None
+                await competitor.rollback()
+        finally:
+            release_unrelated_lane.set()
+        assert await asyncio.wait_for(running, timeout=2) == 0
+        persisted = await worker_session.get(JobSubmission, job_id)
+        assert persisted is not None
+        assert persisted.image_build_progress_terminalized_at is None
+        assert persisted.available_at > now
+
+
+async def test_failed_recovery_page_does_not_starve_later_stream(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    _, _, target = await _pending_spec_and_job(session, max_attempts=2)
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del persisted, cancelled
+        assert progress is not None
+        progress(b"recover me after the broken page\n")
+        raise OSError("worker exited")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, max_attempts=2)
+    await service.tick()
+    await session.refresh(target)
+    assert target.output_dir is not None
+    trial_dir = Path(target.output_dir) / "image-build"
+
+    eligible_at = datetime.now(UTC)
+    target.status = RunStatus.SUCCEEDED
+    target.finished_at = eligible_at
+    target.available_at = eligible_at
+    broken_jobs = [
+        JobSubmission(
+            kind=IMAGE_BUILD_KIND,
+            submitted_by="dev-contributor",
+            status=RunStatus.FAILED,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(tmp_path / "broken" / str(index)),
+            attempts=1,
+            max_attempts=1,
+            available_at=eligible_at,
+            finished_at=eligible_at - timedelta(minutes=1),
+        )
+        for index in range(100)
+    ]
+    session.add_all(broken_jobs)
+    await session.commit()
+
+    from ge_worker import image_build as worker_image_build
+
+    publish_terminal = worker_image_build.finish_image_build_progress
+
+    def fail_broken_publications(job, *, watcher, state):
+        if job.job_id != target.job_id:
+            return False
+        return publish_terminal(job, watcher=watcher, state=state)
+
+    monkeypatch.setattr(
+        worker_image_build, "finish_image_build_progress", fail_broken_publications
+    )
+    assert await service.tick() == 0
+    await session.refresh(target)
+    assert target.image_build_progress_terminalized_at is None
+    still_running = read_meta(trial_dir)
+    assert still_running is not None
+    assert still_running.state is LiveStreamState.RUNNING
+
+    assert await service.tick() == 1
+    await session.refresh(target)
+    terminal = read_meta(trial_dir)
+    assert terminal is not None and terminal.state is LiveStreamState.COMPLETE
+    assert target.image_build_progress_terminalized_at is not None
 
 
 async def test_failed_image_build_seals_its_progress_as_failed(

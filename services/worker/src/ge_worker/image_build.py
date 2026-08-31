@@ -8,7 +8,7 @@ import os
 import stat
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -175,8 +175,12 @@ def finish_image_build_progress(
 
 
 async def recover_terminal_image_build_progress(
-    session: AsyncSession, *, watcher: TrialWatcher
+    session: AsyncSession,
+    *,
+    watcher: TrialWatcher,
+    retry_in_seconds: int,
 ) -> int:
+    now = datetime.now(UTC)
     jobs = list(
         await session.scalars(
             sa.select(JobSubmission)
@@ -187,9 +191,12 @@ async def recover_terminal_image_build_progress(
                 ),
                 JobSubmission.output_dir.is_not(None),
                 JobSubmission.image_build_progress_terminalized_at.is_(None),
+                JobSubmission.available_at <= now,
             )
             .order_by(
-                JobSubmission.finished_at.asc().nulls_first(), JobSubmission.job_id
+                JobSubmission.available_at.asc(),
+                JobSubmission.finished_at.asc().nulls_first(),
+                JobSubmission.job_id,
             )
             .limit(_MAX_TERMINAL_RECOVERIES)
             .with_for_update(skip_locked=True)
@@ -211,8 +218,10 @@ async def recover_terminal_image_build_progress(
         if not sealed:
             sealed = finish_image_build_progress(job, watcher=watcher, state=target)
         if sealed:
-            job.image_build_progress_terminalized_at = datetime.now(UTC)
+            job.image_build_progress_terminalized_at = now
             recovered += 1
+        else:
+            job.available_at = now + timedelta(seconds=max(1, retry_in_seconds))
     await session.flush()
     return recovered
 

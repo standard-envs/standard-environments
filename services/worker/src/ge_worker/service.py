@@ -2319,10 +2319,12 @@ class JobService:
                 touched += swept_routes
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
-                    session, watcher=self._trial_watcher
+                    session,
+                    watcher=self._trial_watcher,
+                    retry_in_seconds=self._settings.retry_backoff_seconds,
                 )
+                await session.commit()
                 if recovered_streams:
-                    await session.commit()
                     touched += recovered_streams
             # Cancellation is its own queue lane and takes precedence over
             # ordinary lease recovery. In particular, an UNKNOWN pre-handle
