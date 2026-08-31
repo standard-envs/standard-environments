@@ -405,9 +405,12 @@ export function JudgeControls({
     judgeSource?.credentialProvider,
   );
   const soleJudgeCredential = judgeCredentialChoices[0];
+  const soleUsableCredentialIsSelected =
+    judgeCredentialChoices.length === 1 &&
+    soleJudgeCredential?.usable &&
+    soleJudgeCredential.id === judgeCredentialId;
   const showJudgeCredentialSelector =
-    judgeCredentialChoices.length > 1 ||
-    (judgeCredentialChoices.length === 1 && !soleJudgeCredential?.usable);
+    judgeCredentialChoices.length > 0 && !soleUsableCredentialIsSelected;
 
   return (
     <fieldset className="contents" aria-label="Judge configuration" disabled={disabled}>
@@ -510,9 +513,7 @@ export function JudgeControls({
           </select>
         </label>
       ) : null}
-      {judgeBackend &&
-      judgeCredentialChoices.length === 1 &&
-      soleJudgeCredential?.usable ? (
+      {judgeBackend && soleUsableCredentialIsSelected ? (
         <span className="font-mono text-[10px] text-faint">
           judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider})
         </span>
