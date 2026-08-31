@@ -50,11 +50,8 @@ if [ "$scope_known" = true ] && [ "$test_only" = false ]; then
   fi
 fi
 
-# The native migration suite owns its database for the duration of the gate.
-# Serialize hooks across worktrees from this clone so two pushes cannot race
-# destructive upgrade/downgrade tests against the same default database. Keep
-# the lock inside the clone-owned git directory, not shared /tmp. Prefer a
-# kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
+# Serialize DB-owning gates across clone worktrees using the clone's git directory.
+# Prefer kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
 lock_file="$git_common_dir/ge-prepush.lock"
 lock_backend=
 gate_pid=

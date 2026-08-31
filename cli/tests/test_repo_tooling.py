@@ -157,6 +157,8 @@ def _hook_make_calls_for_change(
     delete_paths: tuple[str, ...] = (),
     renames: tuple[tuple[str, str], ...] = (),
     repeat_update: bool = False,
+    remove_paths_before_hook: tuple[str, ...] = (),
+    second_ref_path: str | None = None,
     expect_success: bool = True,
     extra_base_paths: tuple[str, ...] = (),
 ) -> tuple[list[str], str]:
@@ -208,6 +210,22 @@ def _hook_make_calls_for_change(
     head = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=repo, text=True
     ).strip()
+    second_head = None
+    if second_ref_path is not None:
+        for changed_file in changed_files:
+            changed_file.unlink(missing_ok=True)
+        second_file = repo / second_ref_path
+        second_file.parent.mkdir(parents=True, exist_ok=True)
+        second_file.write_text("VALUE = 3\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(
+            ["git", "commit", "-qm", "second ref surface"], cwd=repo, check=True
+        )
+        second_head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+        ).strip()
+    for relative_path in remove_paths_before_hook:
+        (repo / relative_path).unlink(missing_ok=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     command_log = tmp_path / "commands.log"
@@ -224,6 +242,8 @@ def _hook_make_calls_for_change(
     update = (
         f"refs/heads/topic {head} refs/heads/topic {'0' * 40 if new_branch else base}\n"
     )
+    if second_head is not None:
+        update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
     result = subprocess.run(
         [str(hook), "origin", "unused"],
         cwd=repo,
@@ -303,6 +323,7 @@ def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
     )
 
     assert calls == [
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
         "pnpm <--dir> <web> <exec> <eslint> <--> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
         "pnpm <--dir> <web> <exec> <vitest> <run> "
@@ -337,6 +358,21 @@ def test_pre_push_does_not_run_a_deleted_test_file(tmp_path: Path):
 
     assert calls == []
     assert "running 1 touched Python test files" in output
+
+
+def test_pre_push_does_not_reject_a_deleted_unsupported_playwright_spec(
+    tmp_path: Path,
+):
+    path = "web/e2e/removed.spec.tsx"
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        delete_paths=(path,),
+        capture_all=True,
+    )
+
+    assert calls == []
+    assert "unsupported Playwright test path" not in output
 
 
 def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
@@ -438,6 +474,8 @@ def test_pre_push_routes_default_playwright_spec_to_exact_chromium_project(
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
     assert calls == [
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <--dir> <web> <exec> <playwright> <install> <chromium>",
         "pnpm <--dir> <web> <exec> <eslint> <--> <e2e/task-run.spec.ts>",
         "pnpm <--dir> <web> <exec> <playwright> <test> <e2e/task-run.spec.ts> "
         "<--config> <playwright.config.ts> <--project> <chromium>",
@@ -451,11 +489,55 @@ def test_pre_push_routes_live_api_playwright_spec_through_the_launcher(
     path = "web/e2e/api-harness.spec.ts"
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1] == (
+    assert calls == [
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <--dir> <web> <exec> <playwright> <install> <chromium>",
+        "pnpm <--dir> <web> <exec> <eslint> <--> <e2e/api-harness.spec.ts>",
         "uv <run> <python> <services/api/tests/p1_109_playwright.py> "
-        "<e2e/api-harness.spec.ts>"
-    )
+        "<e2e/api-harness.spec.ts>",
+    ]
     assert "test-web" not in output
+
+
+def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path):
+    path = "cli/tests/test_non_current.py"
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        remove_paths_before_hook=(path,),
+    )
+
+    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert "contracts check-py" not in output
+
+
+def test_pre_push_keeps_paths_associated_with_each_pushed_sha(tmp_path: Path):
+    first = "cli/tests/test_first_ref.py"
+    second = "cli/tests/test_second_ref.py"
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        first,
+        capture_all=True,
+        second_ref_path=second,
+    )
+
+    pytest_calls = [call for call in calls if "<pytest>" in call]
+    assert len(pytest_calls) == 2
+    assert any(f"<{first}>" in call for call in pytest_calls)
+    assert any(f"<{second}>" in call for call in pytest_calls)
+    assert "contracts check-py" not in output
+
+
+def test_pre_push_comment_blocks_do_not_exceed_two_lines():
+    hook = (Path(__file__).parents[2] / ".githooks" / "pre-push").read_text()
+    longest = 0
+    current = 0
+    for line in hook.splitlines():
+        current = current + 1 if line.startswith("#") else 0
+        longest = max(longest, current)
+
+    assert longest <= 2
 
 
 def test_pre_push_rejects_unsupported_web_spec_shape_without_full_web_gate(

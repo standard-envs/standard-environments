@@ -8,7 +8,11 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 PYTHON_TEST_ROOTS = (
     "packages/",
@@ -48,9 +52,28 @@ def test_kind(path: str) -> str | None:
     return None
 
 
-def read_paths(path_file: Path) -> list[str]:
-    paths = json.loads(path_file.read_text(encoding="utf-8"))
-    return list(dict.fromkeys(path for path in paths if isinstance(path, str) and path))
+def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    payload: Any = json.loads(path_file.read_text(encoding="utf-8"))
+    if isinstance(payload, list):
+        paths = list(
+            dict.fromkeys(path for path in payload if isinstance(path, str) and path)
+        )
+        return paths, []
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        raise ValueError("unsupported touched-test manifest")
+    grouped: dict[str, list[str]] = {}
+    for raw_group in payload.get("groups", []):
+        if not isinstance(raw_group, dict) or not isinstance(raw_group.get("sha"), str):
+            raise ValueError("invalid touched-test manifest group")
+        sha = raw_group["sha"]
+        raw_paths = raw_group.get("paths", [])
+        if not isinstance(raw_paths, list):
+            raise ValueError("invalid touched-test path group")
+        paths = [path for path in raw_paths if isinstance(path, str) and path]
+        grouped.setdefault(sha, []).extend(paths)
+    groups = [(sha, list(dict.fromkeys(paths))) for sha, paths in grouped.items()]
+    paths = list(dict.fromkeys(path for _sha, group in groups for path in group))
+    return paths, groups
 
 
 def existing(paths: list[str]) -> list[str]:
@@ -84,12 +107,37 @@ def root_has_runnable_tests(root: str) -> bool:
     )
 
 
-def unsupported_paths(paths: list[str]) -> list[str]:
-    return [path for path in paths if test_kind(path) == "unsupported_playwright"]
+def _path_exists_at_sha(sha: str, path: str) -> bool:
+    result = subprocess.run(
+        ["git", "cat-file", "-e", f"{sha}:{path}"],
+        check=False,
+        capture_output=True,
+    )
+    return result.returncode == 0
 
 
-def report_unsupported(paths: list[str]) -> int:
-    unsupported = unsupported_paths(paths)
+def unsupported_paths(
+    paths: list[str], groups: list[tuple[str, list[str]]]
+) -> list[str]:
+    if not groups:
+        return [
+            path
+            for path in paths
+            if Path(path).is_file() and test_kind(path) == "unsupported_playwright"
+        ]
+    return list(
+        dict.fromkeys(
+            path
+            for sha, group in groups
+            for path in group
+            if test_kind(path) == "unsupported_playwright"
+            and _path_exists_at_sha(sha, path)
+        )
+    )
+
+
+def report_unsupported(paths: list[str], groups: list[tuple[str, list[str]]]) -> int:
+    unsupported = unsupported_paths(paths, groups)
     if not unsupported:
         return 0
     print(
@@ -150,28 +198,38 @@ def _is_metadata(path: str) -> bool:
 
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
-    paths_file.write_text("[]\n", encoding="utf-8")
+    paths_file.write_text('{"version": 1, "groups": []}\n', encoding="utf-8")
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
         return 1
-    changed: list[str] = []
+    grouped: dict[str, list[str]] = {}
     try:
         for update in updates:
             _local_ref, local_sha, _remote_ref, remote_sha = update.split()
             if local_sha == ZERO_SHA:
                 continue
+            if len(local_sha) != 40 or any(
+                character not in "0123456789abcdef" for character in local_sha
+            ):
+                raise ValueError("invalid local object id")
             base = (
                 _remote_base(remote_name, local_sha)
                 if remote_sha == ZERO_SHA
                 else remote_sha
             )
-            changed.extend(_diff_paths(base, local_sha))
+            changed = [
+                path for path in _diff_paths(base, local_sha) if not _is_metadata(path)
+            ]
+            grouped.setdefault(local_sha, []).extend(changed)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError):
         return 1
-    application_paths = list(
-        dict.fromkeys(path for path in changed if not _is_metadata(path))
+    groups = [
+        {"sha": sha, "paths": list(dict.fromkeys(paths))}
+        for sha, paths in grouped.items()
+    ]
+    paths_file.write_text(
+        json.dumps({"version": 1, "groups": groups}) + "\n", encoding="utf-8"
     )
-    paths_file.write_text(json.dumps(application_paths) + "\n", encoding="utf-8")
     return 0
 
 
@@ -249,6 +307,49 @@ def test_label(paths: list[str]) -> str:
     return " + ".join(labels)
 
 
+def ensure_web_dependencies() -> None:
+    if not Path("web/node_modules").is_dir():
+        run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
+
+
+def ensure_playwright_browser() -> None:
+    run(["pnpm", "--dir", "web", "exec", "playwright", "install", "chromium"])
+
+
+def _tree_is_represented(sha: str) -> bool:
+    head = _git_output(["git", "rev-parse", "HEAD"]).decode().strip()
+    if head != sha:
+        return False
+    status = _git_output(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
+    )
+    return not status
+
+
+@contextmanager
+def _pushed_tree(sha: str) -> Iterator[Path]:
+    if _tree_is_represented(sha):
+        yield Path.cwd()
+        return
+    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-") as parent:
+        tree = Path(parent) / "tree"
+        run(["git", "worktree", "add", "--detach", "--quiet", str(tree), sha])
+        try:
+            yield tree
+        finally:
+            run(["git", "worktree", "remove", "--force", str(tree)])
+
+
+@contextmanager
+def _working_directory(path: Path) -> Iterator[None]:
+    previous = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
+
+
 def execute(paths: list[str]) -> None:
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
@@ -259,6 +360,10 @@ def execute(paths: list[str]) -> None:
     api_playwright_paths = existing(
         [path for path in paths if test_kind(path) == "playwright_api"]
     )
+    if web_paths or playwright_paths or api_playwright_paths:
+        ensure_web_dependencies()
+    if playwright_paths or api_playwright_paths:
+        ensure_playwright_browser()
     if python_paths:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
         run(["uv", "run", "ruff", "format", "--check", "--", *python_paths])
@@ -329,6 +434,17 @@ def execute(paths: list[str]) -> None:
         )
 
 
+def execute_groups(paths: list[str], groups: list[tuple[str, list[str]]]) -> None:
+    if not groups:
+        execute(paths)
+        return
+    for sha, group_paths in groups:
+        if not group_paths:
+            continue
+        with _pushed_tree(sha) as tree, _working_directory(tree):
+            execute(group_paths)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--classify", action="store_true")
@@ -344,7 +460,7 @@ def main() -> int:
     if args.collect:
         remote_name, updates_file = args.collect
         return collect_paths(remote_name, Path(updates_file), args.paths_file)
-    paths = read_paths(args.paths_file)
+    paths, groups = read_manifest(args.paths_file)
     if args.has_paths:
         return 0 if paths else 1
     if args.label:
@@ -355,7 +471,7 @@ def main() -> int:
         print(label if args.gate_label else targets)
         return 0
     if args.validate:
-        return report_unsupported(paths)
+        return report_unsupported(paths, groups)
     if args.production:
         for path in paths:
             if test_kind(path) is None:
@@ -364,9 +480,9 @@ def main() -> int:
     if not paths or any(test_kind(path) is None for path in paths):
         return 1
     if not args.classify:
-        if unsupported_status := report_unsupported(paths):
+        if unsupported_status := report_unsupported(paths, groups):
             return unsupported_status
-        execute(paths)
+        execute_groups(paths, groups)
     return 0
 
 
