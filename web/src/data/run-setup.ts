@@ -43,6 +43,7 @@ export function judgeConfigurationRefusal(
   judgeSources: readonly JudgeSourceCatalog[],
   backend: string,
   model: string,
+  effort: string,
   credentialId: string,
 ): string | null {
   if (!backend) return null;
@@ -50,6 +51,13 @@ export function judgeConfigurationRefusal(
   if (!source) return "The selected judge is no longer available.";
   if (source.judgeSelector === "provider_route" && !model) {
     return "Choose a judge model.";
+  }
+  const selectedModel = source.models.find((candidate) => candidate.slug === model);
+  if (model && !selectedModel) {
+    return "The selected judge model is no longer available.";
+  }
+  if (effort && !selectedModel?.efforts.includes(effort)) {
+    return "The selected judge effort is no longer available.";
   }
   return credentialId ? null : "Choose a judge credential.";
 }
@@ -123,6 +131,17 @@ export function configuredRunRequest({
 }): RunLaunchRequest | null {
   const first = selectedTargets[0];
   if (!first) return null;
+  if (
+    judgeConfigurationRefusal(
+      judgeSources,
+      judgeBackend,
+      judgeModel,
+      judgeEffort,
+      judgeCredentialId,
+    )
+  ) {
+    return null;
+  }
   const selectedAgents = selectedTargets.map((target) =>
     roster.find((candidate) => candidate.name === target.harness),
   );

@@ -613,6 +613,138 @@ describe("BenchmarkRunLauncher", () => {
     }
   });
 
+  it("blocks launch when a catalog refresh removes the selected judge model", async () => {
+    vi.mocked(api.fetchJudgeCatalog)
+      .mockResolvedValueOnce(JUDGE_SOURCES)
+      .mockResolvedValue([
+        {
+          ...JUDGE_SOURCES[0],
+          models: [
+            {
+              slug: "gpt-5.7-sol",
+              efforts: ["low"],
+              defaultEffort: "low",
+            },
+          ],
+        },
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["judge-catalog", "dev-contributor"],
+      });
+    });
+
+    expect(
+      await screen.findByText("The selected judge model is no longer available."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks launch when a catalog refresh removes the selected judge effort", async () => {
+    vi.mocked(api.fetchJudgeCatalog)
+      .mockResolvedValueOnce(JUDGE_SOURCES)
+      .mockResolvedValue([
+        {
+          ...JUDGE_SOURCES[0],
+          models: [
+            {
+              slug: "gpt-5.6-sol",
+              efforts: ["low"],
+              defaultEffort: "low",
+            },
+          ],
+        },
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["judge-catalog", "dev-contributor"],
+      });
+    });
+
+    expect(
+      await screen.findByText("The selected judge effort is no longer available."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("keeps a successful launch successful when its list refresh fails", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

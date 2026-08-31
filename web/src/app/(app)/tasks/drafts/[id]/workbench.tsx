@@ -351,6 +351,7 @@ function DraftRunControls({
         onRun={start}
         disabled={
           selectedTargets.length === 0 ||
+          Boolean(targetRefusal) ||
           active ||
           run.isStarting ||
           !run.canStart

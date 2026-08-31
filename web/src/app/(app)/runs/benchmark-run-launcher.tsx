@@ -80,6 +80,7 @@ function BenchmarkRunLauncherIntent({
       judge.judgeSources,
       judge.judgeBackend,
       judge.judgeModel,
+      judge.judgeEffort,
       judge.judgeCredentialId,
     );
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;

@@ -19,6 +19,7 @@ import {
   useVault,
 } from "@/data/hooks";
 import {
+  judgeConfigurationRefusal,
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
@@ -228,8 +229,24 @@ export function useRunSetupController(
     [chosenTargets, roster],
   );
   const targetRefusal = useMemo(
-    () => resolveRunTargetRefusal(roster, chosenTargets),
-    [chosenTargets, roster],
+    () =>
+      resolveRunTargetRefusal(roster, chosenTargets) ??
+      judgeConfigurationRefusal(
+        judgeSources,
+        judgeBackend,
+        judgeModel,
+        judgeEffort,
+        judgeCredentialId,
+      ),
+    [
+      chosenTargets,
+      judgeBackend,
+      judgeCredentialId,
+      judgeEffort,
+      judgeModel,
+      judgeSources,
+      roster,
+    ],
   );
   const pickAgent = useCallback(
     (name: string, providerModelId?: string) => {

@@ -316,6 +316,7 @@ export function Workbench({ taskId }: { taskId: string }) {
               onRun={startRun}
               disabled={
                 selectedTargets.length === 0 ||
+                Boolean(targetRefusal) ||
                 runIsActive ||
                 run.isStarting ||
                 run.isResolvingTask ||
