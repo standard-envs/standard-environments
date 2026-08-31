@@ -60,6 +60,13 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    and never weaken an assertion to go green — a test relaxed to match broken behaviour
    certifies the bug.
 
+   **Every opened non-draft GitHub PR must immediately enter the `ce-babysit-pr`
+   workflow (principal ruling, 2026-08-31).** Keep one watcher on the canonical PR until
+   it reaches a terminal, merge-ready, externally blocked, or budget stop. Process review
+   feedback before CI, validate findings before editing, reply with evidence, and resolve
+   threads only after the fix or rebuttal is complete. Babysitting watches configured
+   reviewers; it does not reinstate a mandatory extra independent review for every diff.
+
 7. **Harbor is the first-class citizen.** Harbor owns execution, grading, adapters, metrics,
    pass@k, and container providers. We own the marketplace, calibration, catalog, and
    authoring. Test for whether the boundary holds: delete our domain tables and a plain
