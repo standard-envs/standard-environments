@@ -23,7 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services import image_compose
 from ge_api.services.image_compose import ComposeCancelled, record_composition
 from ge_api.services.image_spec import SPEC_SCHEMA, BuildSpec, resolve_catalog_component
-from ge_core.live_trajectory import LiveStreamState, read_steps
+from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.models.catalog import (
     ComponentKind,
     ImageBuildStatus,
@@ -167,6 +167,49 @@ def finish_image_build_progress(
         ).finish(state)
     except Exception:  # noqa: BLE001 -- telemetry cannot sink a durable result
         logger.warning("image-build terminal publication failed safely")
+
+
+async def recover_terminal_image_build_progress(
+    session: AsyncSession, *, watcher: TrialWatcher
+) -> int:
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.kind == IMAGE_BUILD_KIND,
+                JobSubmission.status.in_(
+                    [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
+                ),
+                JobSubmission.output_dir.is_not(None),
+            )
+            .order_by(
+                JobSubmission.finished_at.asc().nulls_first(), JobSubmission.job_id
+            )
+        )
+    )
+    recovered = 0
+    states = {
+        RunStatus.SUCCEEDED: LiveStreamState.COMPLETE,
+        RunStatus.FAILED: LiveStreamState.FAILED,
+        RunStatus.CANCELLED: LiveStreamState.CANCELLED,
+    }
+    for job in jobs:
+        if job.output_dir is None:
+            continue
+        target = states[job.status]
+        trial_dir = Path(job.output_dir) / _STREAM_NAME
+        current = read_meta(trial_dir)
+        if current is not None and current.state in {
+            LiveStreamState.COMPLETE,
+            LiveStreamState.FAILED,
+            LiveStreamState.CANCELLED,
+        }:
+            continue
+        finish_image_build_progress(job, watcher=watcher, state=target)
+        sealed = read_meta(trial_dir)
+        if sealed is not None and sealed.state is target:
+            recovered += 1
+    return recovered
 
 
 def _require_owned_directory(path: Path) -> None:

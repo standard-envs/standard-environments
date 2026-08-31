@@ -542,6 +542,77 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     ]
 
 
+async def test_terminal_stream_recovers_after_post_commit_publication_crash(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, _, job = await _pending_spec_and_job(session)
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del cancelled
+        assert progress is not None
+        progress(b"built before publication crash\n")
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path)
+    from ge_worker import service as worker_service
+
+    publish_terminal = worker_service.finish_image_build_progress
+    monkeypatch.setattr(
+        worker_service, "finish_image_build_progress", lambda *a, **k: None
+    )
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.output_dir is not None
+    trial_dir = Path(job.output_dir) / "image-build"
+    running = read_meta(trial_dir)
+    assert running is not None and running.state is LiveStreamState.RUNNING
+
+    monkeypatch.setattr(worker_service, "finish_image_build_progress", publish_terminal)
+    assert await service.tick() == 1
+    recovered = read_meta(trial_dir)
+    assert recovered is not None and recovered.state is LiveStreamState.COMPLETE
+    assert await service.tick() == 0
+
+
+async def test_committed_cancelled_stream_is_recovered(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    _, _, job = await _pending_spec_and_job(session, max_attempts=2)
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del persisted, cancelled
+        assert progress is not None
+        progress(b"work before worker exit\n")
+        raise OSError("worker exited")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, max_attempts=2)
+    await service.tick()
+    await session.refresh(job)
+    assert job.output_dir is not None
+    trial_dir = Path(job.output_dir) / "image-build"
+    running = read_meta(trial_dir)
+    assert running is not None and running.state is LiveStreamState.RUNNING
+
+    job.status = RunStatus.CANCELLED
+    job.finished_at = datetime.now(UTC)
+    await session.commit()
+    assert await service.tick() == 1
+    terminal = read_meta(trial_dir)
+    assert terminal is not None and terminal.state is LiveStreamState.CANCELLED
+
+
 async def test_failed_image_build_seals_its_progress_as_failed(
     session, users, tmp_path, monkeypatch
 ) -> None:
@@ -742,6 +813,47 @@ async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pendin
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
     assert row.build_error == "image build lease expired after 1 attempt(s)"
+
+
+async def test_exhausted_image_build_stream_is_recovered_as_failed(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=2)
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del persisted, cancelled
+        assert progress is not None
+        progress(b"docker stopped before completion\n")
+        raise OSError("docker disappeared")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
+    await service.tick()
+    await session.refresh(job)
+    assert job.output_dir is not None
+    trial_dir = Path(job.output_dir) / "image-build"
+    running = read_meta(trial_dir)
+    assert running is not None and running.state is LiveStreamState.RUNNING
+
+    job.status = RunStatus.RUNNING
+    job.attempts = 2
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.commit()
+    await service.tick()
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    still_running = read_meta(trial_dir)
+    assert still_running is not None
+    assert still_running.state is LiveStreamState.RUNNING
+
+    assert await service.tick() == 1
+    terminal = read_meta(trial_dir)
+    assert terminal is not None and terminal.state is LiveStreamState.FAILED
 
 
 async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(

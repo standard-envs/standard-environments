@@ -126,6 +126,7 @@ from ge_worker.image_build import (
     fail_exhausted_image_build,
     finish_image_build_progress,
     process_image_build,
+    recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.schema_gate import (
@@ -2316,6 +2317,9 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
+            touched += await recover_terminal_image_build_progress(
+                session, watcher=self._trial_watcher
+            )
             # Cancellation is its own queue lane and takes precedence over
             # ordinary lease recovery. In particular, an UNKNOWN pre-handle
             # runtime must not be heartbeated out of cancellation eligibility.
