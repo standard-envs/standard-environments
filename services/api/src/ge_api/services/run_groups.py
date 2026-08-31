@@ -29,6 +29,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services.visibility import visible_to
+from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
 
@@ -92,6 +93,18 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     targets = tuple((entry["name"], entry.get("model_name")) for entry in entries)
     if not targets or any(not isinstance(name, str) for name, _ in targets):
         raise RunGroupRefused("child job has no normalized execution targets")
+    missing_model = next(
+        (
+            harness
+            for harness, model_name in targets
+            if model_name is None and not harness_is_credentialless(harness)
+        ),
+        None,
+    )
+    if missing_model is not None:
+        raise RunGroupRefused(
+            f"model-driven harness {missing_model} resolved without a model"
+        )
     attempts = job.harbor_job_config.get("n_attempts")
     if not isinstance(attempts, int) or attempts < 1:
         raise RunGroupRefused("child job has no normalized attempt policy")

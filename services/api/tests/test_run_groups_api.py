@@ -329,6 +329,7 @@ async def test_group_freezes_resolved_credential_target_and_sandbox(
             "idempotency_key": "resolved-plan",
             "run": {
                 "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
                 "sandbox": {
                     "provider": "gcpbatch",
                     "project_id": "requested-project",
@@ -352,7 +353,112 @@ async def test_group_freezes_resolved_credential_target_and_sandbox(
         sa.select(RunGroupTarget).where(RunGroupTarget.group_id == stored.group_id)
     )
     assert target is not None
-    assert (target.harness, target.model_name) == ("codex", None)
+    assert (target.harness, target.model_name) == (
+        "codex",
+        "openai/gpt-5.4-mini",
+    )
+
+
+async def test_model_driven_group_without_model_is_rejected_and_rolled_back(
+    api_app, isolated_engine
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as independent_client:
+            credential = await independent_client.post(
+                "/settings/credentials",
+                json={
+                    "provider": "openai",
+                    "kind": "api_key",
+                    "label": "missing group model",
+                    "secret": "sk-proj-" + "M8vQ2rL" * 7,
+                },
+                headers=as_user(USER),
+            )
+            assert credential.status_code == 201, credential.text
+            response = await independent_client.post(
+                "/run-groups",
+                json={
+                    "dataset_id": str(dataset_id),
+                    "selection": {
+                        "mode": "subset",
+                        "task_ids": [str(tasks[0].task_id)],
+                    },
+                    "idempotency_key": "missing-model",
+                    "run": {"agents": ["codex"]},
+                },
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "model-driven harness codex resolved without a model"
+    )
+    async with factory() as verify:
+        assert (
+            await verify.scalar(
+                sa.select(sa.func.count())
+                .select_from(RunGroup)
+                .where(RunGroup.idempotency_key == "missing-model")
+            )
+            == 0
+        )
+        assert (
+            await verify.scalar(
+                sa.select(sa.func.count())
+                .select_from(JobSubmission)
+                .where(JobSubmission.submitted_by == USER)
+            )
+            == 0
+        )
+
+
+async def test_credentialless_group_targets_allow_missing_models(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    response = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(tasks[0].task_id)],
+            },
+            "idempotency_key": "credentialless-targets",
+            "run": {"agents": ["nop", "oracle"]},
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["target_count"] == 2
 
 
 async def test_group_refuses_children_with_different_resolved_plans(
