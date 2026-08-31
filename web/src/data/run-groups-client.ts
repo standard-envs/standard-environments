@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { runStatusSchema, type RunStatus } from "./runs-client";
+import { requestErrorDetail } from "./client";
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
@@ -89,6 +90,28 @@ export interface RunGroupPage {
   readonly offset: number;
 }
 
+export interface SubmitRunGroupInput {
+  readonly datasetId: string;
+  readonly selection:
+    | { readonly mode: "all" }
+    | { readonly mode: "subset"; readonly taskIds: readonly string[] };
+  readonly idempotencyKey: string;
+  readonly run: {
+    readonly agents?: readonly string[];
+    readonly models?: readonly string[];
+    readonly targets?: readonly {
+      readonly harness: string;
+      readonly providerModelId: string;
+    }[];
+    readonly gateway?: "litellm";
+    readonly nAttempts: number;
+    readonly credentialId?: string;
+    readonly judgeCredentialId?: string;
+    readonly env?: Readonly<Record<string, string>>;
+    readonly sandbox: "docker" | "gcpbatch";
+  };
+}
+
 function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
   return {
     groupId: wire.group_id,
@@ -148,4 +171,52 @@ export async function fetchRunGroups(
     limit: wire.limit,
     offset: wire.offset,
   };
+}
+
+export async function submitRunGroup(
+  input: SubmitRunGroupInput,
+  devUserId: string,
+): Promise<RunGroup> {
+  const response = await fetch(`${API_BASE_URL}/run-groups`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Dev-User": devUserId,
+    },
+    body: JSON.stringify({
+      dataset_id: input.datasetId,
+      selection:
+        input.selection.mode === "all"
+          ? { mode: "all" }
+          : { mode: "subset", task_ids: input.selection.taskIds },
+      idempotency_key: input.idempotencyKey,
+      run: {
+        ...(input.run.agents ? { agents: input.run.agents } : {}),
+        ...(input.run.models ? { models: input.run.models } : {}),
+        ...(input.run.targets
+          ? {
+              targets: input.run.targets.map((target) => ({
+                harness: target.harness,
+                provider_model_id: target.providerModelId,
+              })),
+            }
+          : {}),
+        ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
+        n_attempts: input.run.nAttempts,
+        ...(input.run.credentialId
+          ? { credential_id: input.run.credentialId }
+          : {}),
+        ...(input.run.judgeCredentialId
+          ? { judge_credential_id: input.run.judgeCredentialId }
+          : {}),
+        ...(input.run.env ? { env: input.run.env } : {}),
+        sandbox: { provider: input.run.sandbox },
+      },
+    }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  return fromWire(groupWireSchema.parse(payload));
 }

@@ -316,7 +316,10 @@ export function BenchmarkDetail({
         </p>
       ) : (
         <>
-          <table className="w-full border-collapse text-[12.5px]">
+          <table
+            aria-label="Benchmark tasks"
+            className="w-full border-collapse text-[12.5px]"
+          >
             <thead>
               <tr className="border-b border-border-soft text-left">
                 {["Task", "Domain", "Category", "Runs", "Difficulty", "Apps", "Digest", ""].map(

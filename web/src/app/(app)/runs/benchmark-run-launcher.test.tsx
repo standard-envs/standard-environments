@@ -1,0 +1,485 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { AgentRosterEntry } from "@/contracts";
+import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import * as datasetApi from "@/data/dataset-client";
+import * as api from "@/data/client";
+import type { RunGroup } from "@/data/run-groups-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+
+import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+
+const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
+const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
+const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+
+function task(index: number): CorpusTask {
+  return {
+    id: `${String(index).padStart(8, "0")}-ccea-4887-b7f7-d8e53cd0d2f3`,
+    org: "apex-agents",
+    name: `apex-${index}`,
+    title: `Task ${index}`,
+    domain: "finance",
+    category: null,
+    difficulty: "hard",
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${String(index).repeat(64).slice(0, 64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-08-21T12:00:00Z",
+    provenance: "benchmark_reference",
+  };
+}
+
+function rosterEntry(): AgentRosterEntry {
+  return {
+    name: "aider",
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "shared-routing",
+      routingMechanism: "resolved_model_connection",
+      acceptedProviders: ["openrouter"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "fixture-proof",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["vendor/model"],
+      freshness: "fresh",
+      models: [
+        {
+          providerModelId: "vendor/model",
+          harborModelName: "openrouter/vendor/model",
+          displayName: "Vendor model",
+          contextLength: 32_000,
+          efforts: [],
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          isFree: false,
+          available: true,
+        },
+      ],
+      providerTotal: 1,
+      truncated: false,
+    },
+  };
+}
+
+function renderLauncher(
+  datasetId = DATASET_ID,
+  devUserId = "dev-contributor",
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(
+    <BenchmarkRunLauncher
+      datasetId={datasetId}
+      devUserId={devUserId}
+    />,
+    { wrapper: Wrapper },
+  );
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("BenchmarkRunLauncher", () => {
+  it("distinguishes tasks that share a display title", async () => {
+    const first = task(1);
+    const second = { ...task(2), title: first.title };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [first, second],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+
+    expect(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /Task 1.*apex-2/ })).toBeVisible();
+  });
+
+  it("surfaces an agent-roster failure and lets the contributor retry it", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const roster = vi
+      .spyOn(api, "fetchAgentRoster")
+      .mockRejectedValueOnce(new Error("agent catalog unavailable"))
+      .mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("agent catalog unavailable");
+    await user.click(screen.getByRole("button", { name: "Retry harnesses" }));
+
+    await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("combobox", { name: "Add harness" })).toBeEnabled();
+  });
+
+  it("starts a clean launch intent when its dataset and principal change", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_devUserId, query) => {
+        const offset = query?.offset ?? 0;
+        if (query?.datasetId === OTHER_DATASET_ID) {
+          return {
+            items: offset === 0 ? [task(901), task(902)] : [],
+            total: 2,
+            limit: 500,
+            offset,
+          };
+        }
+        return {
+          items:
+            offset === 0
+              ? Array.from({ length: 500 }, (_unused, index) => task(index + 1))
+              : Array.from({ length: 100 }, (_unused, index) => task(index + 501)),
+          total: 600,
+          limit: 500,
+          offset,
+        };
+      },
+    );
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockRejectedValueOnce(new Error("old dataset failed"))
+      .mockResolvedValue({
+        groupId: "fa571898-62f4-4a11-b5d9-46f2806ea201",
+        datasetId: OTHER_DATASET_ID,
+        datasetManifestDigest: `sha256:${"c".repeat(64)}`,
+        taskSetDigest: `sha256:${"d".repeat(64)}`,
+        selectedTaskCount: 1,
+        targetCount: 1,
+        nAttempts: 1,
+        plannedTrialCount: 1,
+        submittedBy: "other-contributor",
+        createdAt: "2026-08-31T16:00:00Z",
+        environment: "docker",
+        targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+        children: [],
+        progress: {
+          queuedCount: 1,
+          runningCount: 0,
+          terminalCount: 0,
+          succeededCount: 0,
+          failedCount: 0,
+          cancelledCount: 0,
+        },
+      });
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("old dataset failed");
+    const oldKey = submit.mock.calls[0]?.[0].idempotencyKey;
+
+    view.rerender(
+      <BenchmarkRunLauncher
+        datasetId={OTHER_DATASET_ID}
+        devUserId="other-contributor"
+      />,
+    );
+
+    expect(await screen.findByText("2 of 2 tasks selected")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "All tasks" })).toBeChecked();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
+    expect(screen.queryByRole("button", { name: "Remove aider target" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 901.*apex-901/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1]?.[0]).toMatchObject({
+      datasetId: OTHER_DATASET_ID,
+      selection: { mode: "subset", taskIds: [task(901).id] },
+      run: { nAttempts: 1 },
+    });
+    expect(submit.mock.calls[1]?.[0].idempotencyKey).not.toBe(oldKey);
+    expect(submit.mock.calls[1]?.[1]).toBe("other-contributor");
+  });
+
+  it("locks every intent control while its run group submission is in flight", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let finishSubmission!: (group: RunGroup) => void;
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockReturnValue(
+      new Promise((resolve) => {
+        finishSubmission = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    expect(screen.getByRole("radio", { name: "All tasks" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Subset tasks" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Add harness" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "aider model" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove aider target" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toBeDisabled();
+
+    finishSubmission({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 2,
+      plannedTrialCount: 2,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("launched");
+  });
+
+  it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_devUserId, query) => {
+        const offset = query?.offset ?? 0;
+        const start = offset + 1;
+        const count = offset === 0 ? 500 : 100;
+        return {
+          items: Array.from({ length: count }, (_unused, index) =>
+            task(start + index),
+          ),
+          total: 600,
+          limit: 500,
+          offset,
+        };
+      },
+    );
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("600 of 600 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
+    expect(screen.getByText("0 of 600 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+
+    expect(screen.getByText("1 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("1 planned trials")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].selection).toEqual({
+      mode: "subset",
+      taskIds: [task(501).id],
+    });
+  });
+
+  it("submits an exact three-task, four-round group and reuses its key after failure", async () => {
+    const tasks: CorpusTaskPage = {
+      items: [1, 2, 3, 4, 5].map(task),
+      total: 5,
+      limit: 500,
+      offset: 0,
+    };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(tasks);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValue({
+        groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+        datasetId: DATASET_ID,
+        datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+        taskSetDigest: `sha256:${"b".repeat(64)}`,
+        selectedTaskCount: 3,
+        targetCount: 1,
+        nAttempts: 4,
+        plannedTrialCount: 12,
+        submittedBy: "dev-contributor",
+        createdAt: "2026-08-31T15:00:00Z",
+        environment: "docker",
+        targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+        children: [],
+        progress: {
+          queuedCount: 3,
+          runningCount: 0,
+          terminalCount: 0,
+          succeededCount: 0,
+          failedCount: 0,
+          cancelledCount: 0,
+        },
+      });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("5 of 5 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
+    expect(screen.getByText("0 of 5 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 3.*apex-3/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Rounds" }),
+      "4",
+    );
+
+    expect(screen.getByText("3 of 5 tasks selected")).toBeVisible();
+    expect(screen.getByText("12 planned trials")).toBeVisible();
+    expect(screen.getByText("4 rounds enable pass@4")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("connection lost");
+    await user.click(screen.getByRole("button", { name: "Retry launch" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const expected = {
+      datasetId: DATASET_ID,
+      selection: {
+        mode: "subset" as const,
+        taskIds: [task(1).id, task(2).id, task(3).id],
+      },
+      run: {
+        targets: [{ harness: "aider", providerModelId: "vendor/model" }],
+        credentialId: CREDENTIAL_ID,
+        nAttempts: 4,
+        sandbox: "docker" as const,
+      },
+    };
+    expect(submit.mock.calls[0]?.[0]).toMatchObject(expected);
+    expect(submit.mock.calls[1]?.[0]).toMatchObject(expected);
+    expect(submit.mock.calls[1]?.[0].idempotencyKey).toBe(
+      submit.mock.calls[0]?.[0].idempotencyKey,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+    expect(submit.mock.calls[2]?.[0]).toMatchObject(expected);
+    expect(submit.mock.calls[2]?.[0].idempotencyKey).not.toBe(
+      submit.mock.calls[1]?.[0].idempotencyKey,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "All tasks" }));
+    expect(screen.getByText("5 of 5 tasks selected")).toBeVisible();
+    expect(screen.getByText("20 planned trials")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
+    expect(submit.mock.calls[3]?.[0].selection).toEqual({ mode: "all" });
+    expect(submit.mock.calls[3]?.[0].idempotencyKey).not.toBe(
+      submit.mock.calls[2]?.[0].idempotencyKey,
+    );
+  });
+});

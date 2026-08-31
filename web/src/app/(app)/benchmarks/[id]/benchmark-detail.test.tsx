@@ -866,10 +866,14 @@ describe("BenchmarkDetail runs tab", () => {
     );
 
     await openRuns(APEX_AGENTS_ID);
-    expect(screen.queryByText("Task 1")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("table", { name: "Benchmark tasks" }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
-    expect(await screen.findByText("Task 1")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("table", { name: "Benchmark tasks" }),
+    ).toBeInTheDocument();
   });
 
   /**

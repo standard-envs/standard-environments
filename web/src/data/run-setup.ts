@@ -73,6 +73,39 @@ export function startConfiguredRun({
   sandboxProvider: SandboxProvider;
   start: RunStarter;
 }): Promise<PlatformJob> | null {
+  const request = configuredRunRequest({
+    roster,
+    selectedTargets,
+    judgeSources,
+    judgeBackend,
+    judgeModel,
+    judgeEffort,
+    judgeCredentialId,
+    sandboxProvider,
+  });
+  return request ? start(request) : null;
+}
+
+/** Resolve shared harness, model, credential, judge, and routing UI state. */
+export function configuredRunRequest({
+  roster,
+  selectedTargets,
+  judgeSources,
+  judgeBackend,
+  judgeModel,
+  judgeEffort,
+  judgeCredentialId,
+  sandboxProvider,
+}: {
+  roster: readonly AgentRosterEntry[];
+  selectedTargets: readonly RunTargetSelection[];
+  judgeSources: readonly JudgeSourceCatalog[];
+  judgeBackend: string;
+  judgeModel: string;
+  judgeEffort: string;
+  judgeCredentialId: string;
+  sandboxProvider: SandboxProvider;
+}): RunLaunchRequest | null {
   const first = selectedTargets[0];
   if (!first) return null;
   const selectedAgents = selectedTargets.map((target) =>
@@ -109,27 +142,27 @@ export function startConfiguredRun({
     judgeEffort,
   );
   return gatewayRouted
-    ? start({
+    ? {
         selection: selectedTargets,
         judgeCredentialId: judgeCredentialId || undefined,
         env: judgeEnv,
         sandbox: sandboxProvider,
         gateway: "litellm",
-      })
+      }
     : routed
-      ? start({
+      ? {
           selection: selectedTargets,
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
-        })
-      : start({
+        }
+      : {
           selection: first.harness,
           model: cliModel ?? first.providerModelId,
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
-        });
+        };
 }

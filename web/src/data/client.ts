@@ -461,10 +461,10 @@ function jobErrorDetail(payload: unknown, status: number): string {
   return requestErrorDetail(payload, status, "Job");
 }
 
-function requestErrorDetail(
+export function requestErrorDetail(
   payload: unknown,
   status: number,
-  subject: "Job" | "Task" | "Credential" | "Gate run",
+  subject: "Job" | "Task" | "Credential" | "Gate run" | "Run group",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;

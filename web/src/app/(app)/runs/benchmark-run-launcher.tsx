@@ -1,0 +1,336 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+
+import { AgentSelector } from "@/components/agent-selector";
+import { resolveRunTargetRefusal } from "@/components/run-setup";
+import { Button } from "@/components/ui/button";
+import type { RunTargetSelection } from "@/contracts";
+import { useAgentRoster, useCorpusTasks } from "@/data/hooks";
+import {
+  submitRunGroup,
+  type SubmitRunGroupInput,
+} from "@/data/run-groups-client";
+import { configuredRunRequest } from "@/data/run-setup";
+
+const MAX_ROUNDS = 8;
+const TASK_PAGE_SIZE = 500;
+const MAX_SUBSET_TASKS = 500;
+
+type TaskSelectionMode = "all" | "subset";
+
+export function BenchmarkRunLauncher({
+  datasetId,
+  devUserId,
+}: {
+  datasetId: string;
+  devUserId: string;
+}) {
+  return (
+    <BenchmarkRunLauncherIntent
+      key={JSON.stringify([datasetId, devUserId])}
+      datasetId={datasetId}
+      devUserId={devUserId}
+    />
+  );
+}
+
+function BenchmarkRunLauncherIntent({
+  datasetId,
+  devUserId,
+}: {
+  datasetId: string;
+  devUserId: string;
+}) {
+  const queryClient = useQueryClient();
+  const [taskOffset, setTaskOffset] = useState(0);
+  const tasks = useCorpusTasks(devUserId, {
+    datasetId,
+    limit: TASK_PAGE_SIZE,
+    offset: taskOffset,
+  });
+  const agents = useAgentRoster(devUserId);
+  const roster = agents.data ?? [];
+  const [selectionMode, setSelectionMode] =
+    useState<TaskSelectionMode>("all");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+  const [rounds, setRounds] = useState(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [launched, setLaunched] = useState<string | null>(null);
+  const idempotencyKey = useRef<string | null>(null);
+  const page = tasks.data;
+  const rows = page?.items ?? [];
+  const totalTasks = page?.total ?? 0;
+  const selectedCount = selectionMode === "all" ? totalTasks : selectedIds.size;
+  const plannedTrials = selectedCount * targets.length * rounds;
+  const refusal = resolveRunTargetRefusal(roster, targets);
+  const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
+  const pageEnd = page ? page.offset + page.items.length : 0;
+  const hasPreviousTasks = Boolean(page && page.offset > 0);
+  const hasNextTasks = Boolean(page && pageEnd < page.total);
+
+  function changeIntent(change: () => void) {
+    idempotencyKey.current = null;
+    setError(null);
+    setLaunched(null);
+    change();
+  }
+
+  function toggleTask(taskId: string) {
+    changeIntent(() => {
+      const next = new Set(selectedIds);
+      if (next.has(taskId)) next.delete(taskId);
+      else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
+      setSelectedIds(next);
+    });
+  }
+
+  function chooseSelectionMode(mode: TaskSelectionMode) {
+    changeIntent(() => {
+      setSelectionMode(mode);
+      if (mode === "subset") setTaskOffset(0);
+    });
+  }
+
+  async function launch() {
+    const configured = configuredRunRequest({
+      roster,
+      selectedTargets: targets,
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+    });
+    if (!configured || selectedCount === 0) return;
+    const key = (idempotencyKey.current ??= crypto.randomUUID());
+    const run: SubmitRunGroupInput["run"] = {
+      ...(typeof configured.selection === "string"
+        ? {
+            agents: [configured.selection],
+            ...(configured.model ? { models: [configured.model] } : {}),
+          }
+        : {
+            targets: configured.selection.map((target) => ({
+              harness: target.harness,
+              providerModelId: target.providerModelId ?? "",
+            })),
+          }),
+      ...(configured.gateway ? { gateway: configured.gateway } : {}),
+      ...(configured.credentialId
+        ? { credentialId: configured.credentialId }
+        : {}),
+      ...(configured.judgeCredentialId
+        ? { judgeCredentialId: configured.judgeCredentialId }
+        : {}),
+      ...(configured.env ? { env: configured.env } : {}),
+      nAttempts: rounds,
+      sandbox: configured.sandbox ?? "docker",
+    };
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const group = await submitRunGroup(
+        {
+          datasetId,
+          selection:
+            selectionMode === "all"
+              ? { mode: "all" }
+              : { mode: "subset", taskIds: [...selectedIds] },
+          idempotencyKey: key,
+          run,
+        },
+        devUserId,
+      );
+      idempotencyKey.current = null;
+      setLaunched(group.groupId);
+      await queryClient.invalidateQueries({
+        queryKey: ["run-groups", devUserId, datasetId],
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Run group launch failed");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <section className="border-b border-border-soft p-3.5" aria-label="Launch benchmark">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="section-label">Launch benchmark</h2>
+        <span className="font-mono text-[11px] text-muted">
+          {selectedCount} of {totalTasks} tasks selected
+        </span>
+      </div>
+
+      <fieldset
+        className="mb-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
+        aria-label="Task selection mode"
+        disabled={isSubmitting}
+      >
+        <label className="flex items-center gap-1.5">
+          <input
+            type="radio"
+            name="task-selection-mode"
+            checked={selectionMode === "all"}
+            onChange={() => chooseSelectionMode("all")}
+          />
+          All tasks
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input
+            type="radio"
+            name="task-selection-mode"
+            checked={selectionMode === "subset"}
+            onChange={() => chooseSelectionMode("subset")}
+          />
+          Subset tasks
+        </label>
+        {selectionMode === "subset" ? (
+          <span>Choose up to {MAX_SUBSET_TASKS} tasks.</span>
+        ) : null}
+      </fieldset>
+
+      {tasks.isPending ? (
+        <p className="font-mono text-[11px] text-faint">loading tasks…</p>
+      ) : tasks.error ? (
+        <p role="alert" className="font-mono text-[11px] text-err">
+          {tasks.error.message}
+        </p>
+      ) : selectionMode === "subset" ? (
+        <div className="mb-3">
+          <div className="mb-2 flex items-center gap-2 font-mono text-[11px] text-faint">
+            <span>
+              {pageStart}–{pageEnd} of {totalTasks}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!hasPreviousTasks || tasks.isFetching || isSubmitting}
+              onClick={() =>
+                setTaskOffset((current) => Math.max(0, current - TASK_PAGE_SIZE))
+              }
+            >
+              Previous tasks
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!hasNextTasks || tasks.isFetching || isSubmitting}
+              onClick={() => setTaskOffset((current) => current + TASK_PAGE_SIZE)}
+            >
+              Next tasks
+            </Button>
+          </div>
+          <fieldset
+            className="grid max-h-40 gap-1 overflow-y-auto"
+            aria-label="Tasks"
+            disabled={isSubmitting}
+          >
+            {rows.map((task) => {
+              const selected = selectedIds.has(task.id);
+              return (
+                <label key={task.id} className="flex items-center gap-2 text-[12px]">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    disabled={!selected && selectedIds.size >= MAX_SUBSET_TASKS}
+                    onChange={() => toggleTask(task.id)}
+                  />
+                  {task.title} — {task.org}/{task.name} v{task.version}
+                </label>
+              );
+            })}
+          </fieldset>
+        </div>
+      ) : null}
+
+      {selectionMode === "subset" && selectedIds.size >= MAX_SUBSET_TASKS ? (
+        <p className="mb-2 font-mono text-[11px] text-warn">
+          The 500-task subset limit is reached. Remove one to choose another.
+        </p>
+      ) : null}
+
+      {agents.error ? (
+        <div className="mb-3 flex items-center gap-2">
+          <p role="alert" className="font-mono text-[11px] text-err">
+            {agents.error.message}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={agents.isFetching}
+            onClick={() => void agents.refetch()}
+          >
+            Retry harnesses
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <AgentSelector
+          agents={roster}
+          targets={targets}
+          onTargetsChange={(next) => changeIntent(() => setTargets(next))}
+          isLoading={agents.isPending || agents.isError || isSubmitting}
+        />
+        <label className="grid gap-1 font-mono text-[11px] text-faint">
+          Rounds
+          <select
+            aria-label="Rounds"
+            className="input w-20"
+            disabled={isSubmitting}
+            value={rounds}
+            onChange={(event) =>
+              changeIntent(() => setRounds(Number(event.target.value)))
+            }
+          >
+            {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
+              (round) => (
+                <option key={round} value={round}>
+                  {round}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <span className="font-mono text-[11px] text-muted">
+          {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
+        </span>
+        <span className="font-mono text-[11px] text-muted">
+          {plannedTrials} planned trials
+        </span>
+      </div>
+
+      {refusal || selectedCount === 0 ? (
+        <p className="mb-2 font-mono text-[11px] text-warn">
+          {selectedCount === 0 ? "Select at least one task." : refusal}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="mb-2 font-mono text-[11px] text-err">
+          {error}
+        </p>
+      ) : null}
+      {launched ? (
+        <p role="status" className="mb-2 font-mono text-[11px] text-ok">
+          Run group {launched} launched.
+        </p>
+      ) : null}
+      <Button
+        type="button"
+        onClick={() => void launch()}
+        disabled={isSubmitting || Boolean(refusal) || selectedCount === 0}
+      >
+        {isSubmitting ? "Launching…" : error ? "Retry launch" : "Launch run group"}
+      </Button>
+    </section>
+  );
+}
