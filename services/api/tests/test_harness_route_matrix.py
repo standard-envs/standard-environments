@@ -1,0 +1,112 @@
+"""Representative OpenRouter probes across every retained routing class."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from ge_api.adapters.harbor_roster import (
+    load_native_agent_definitions,
+    routes_openrouter_model,
+)
+from ge_core.harbor.harness_registry import (
+    HarnessRegistryView,
+    discover_harness_registry,
+)
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
+from ge_core.ports.gateway_route import GatewayProtocol
+
+_LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+_ROUTING_CLASS_CASES = [
+    (
+        "goose",
+        HarnessRoutingClass.SHARED_ROUTING,
+        HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+        False,
+        None,
+    ),
+    (
+        "grok-build",
+        HarnessRoutingClass.ADAPTER_ROUTING,
+        HarnessRoutingMechanism.AGENT_ENV,
+        True,
+        "adapter-routing/agent_env",
+    ),
+    (
+        "codex",
+        HarnessRoutingClass.SUBSCRIPTION_CLI,
+        HarnessRoutingMechanism.EXTERNAL_CLI,
+        False,
+        "subscription-cli/external_cli",
+    ),
+    (
+        "nop",
+        HarnessRoutingClass.CREDENTIALLESS,
+        HarnessRoutingMechanism.CREDENTIALLESS,
+        False,
+        "credentialless/credentialless",
+    ),
+    (
+        "hermes",
+        HarnessRoutingClass.UNPROVEN,
+        HarnessRoutingMechanism.AGENT_ENV,
+        False,
+        "unproven/agent_env",
+    ),
+]
+
+
+def test_route_probe_matrix_covers_every_routing_class() -> None:
+    assert {case[1] for case in _ROUTING_CLASS_CASES} == set(HarnessRoutingClass)
+
+
+@pytest.mark.parametrize(
+    ("harness", "routing_class", "mechanism", "source_routes_direct", "error"),
+    _ROUTING_CLASS_CASES,
+)
+def test_each_routing_class_keeps_direct_and_platform_routes_distinct(
+    harness: str,
+    routing_class: HarnessRoutingClass,
+    mechanism: HarnessRoutingMechanism,
+    source_routes_direct: bool,
+    error: str | None,
+) -> None:
+    definitions = {item.name: item for item in load_native_agent_definitions()}
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+    row = view.row_for(harness)
+
+    assert (row.classification, row.routing_mechanism) == (routing_class, mechanism)
+    assert row.gateway_smoke_proven is False
+    assert routes_openrouter_model(definitions[harness], _LING) is source_routes_direct
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            view.gateway_smoke_plan(harness, _LING)
+        return
+
+    plan = view.gateway_smoke_plan(harness, _LING)
+    assert plan.gateway_model == _LING
+    assert plan.harbor_model == f"openai/{_LING}"
+    assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
+    with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
+        view.platform_litellm_plan((harness,), _LING)
+
+
+@pytest.mark.parametrize(
+    ("harness", "native_provider"),
+    [("codex", "openai"), ("claude-code", "anthropic")],
+)
+def test_subscription_cli_adapter_seams_do_not_claim_openrouter(
+    harness: str, native_provider: str
+) -> None:
+    definitions = {item.name: item for item in load_native_agent_definitions()}
+    support = PINNED_HARNESS_PROVIDER_SUPPORT[harness]
+
+    assert support.accepted_providers == frozenset({native_provider})
+    assert support.routing_class is HarnessRoutingClass.SUBSCRIPTION_CLI
+    assert support.routing_mechanism is HarnessRoutingMechanism.EXTERNAL_CLI
+    assert support.gateway_protocol is GatewayProtocol.UNPROVEN
+    assert routes_openrouter_model(definitions[harness], _LING) is False
