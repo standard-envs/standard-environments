@@ -3,9 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
-CATALOG_ROOT=${GE_CLI_RUN_FOLLOWUP_CATALOG_ROOT:-/home/dave/HDD14TB/datasets/harbor-datasets}
-JOBS_ROOT=${GE_CLI_RUN_FOLLOWUP_JOBS_ROOT:-/home/dave/HDD14TB/datasets/jobs}
-REPORT_DIR=${GE_CLI_RUN_FOLLOWUP_REPORT_DIR:-/home/dave/HDD14TB/datasets/reports/cli-run-followup}
+CATALOG_ROOT=${GE_CLI_RUN_FOLLOWUP_CATALOG_ROOT:-/mnt/HDD14TB/datasets/harbor-datasets}
+JOBS_ROOT=${GE_CLI_RUN_FOLLOWUP_JOBS_ROOT:-/mnt/HDD14TB/datasets/jobs}
+REPORT_DIR=${GE_CLI_RUN_FOLLOWUP_REPORT_DIR:-/mnt/HDD14TB/datasets/reports/cli-run-followup}
 CONCURRENCY=${GE_CLI_RUN_FOLLOWUP_CONCURRENCY:-3}
 UV_BIN=${GE_CLI_RUN_FOLLOWUP_UV_BIN:-/home/dave/.local/bin/uv}
 
