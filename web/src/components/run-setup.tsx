@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import type {
 import type { JudgeSourceCatalog, SandboxProvider } from "@/data/client";
 import {
   type PlatformRunSubject,
+  queryKeys,
   useAgentRoster,
   useJudgeCatalog,
   usePlatformRun,
@@ -297,6 +299,7 @@ export function useRunSetupController(
 }
 
 export function useJudgeSetup(devUserId: string) {
+  const queryClient = useQueryClient();
   const [judgeBackend, setJudgeBackend] = useState("");
   const [judgeModel, setJudgeModel] = useState("");
   const [judgeEffort, setJudgeEffort] = useState("");
@@ -355,6 +358,14 @@ export function useJudgeSetup(devUserId: string) {
     setJudgeModel(model);
     setJudgeEffort("");
   }, []);
+  const retryJudgeCredentials = useCallback(
+    () =>
+      queryClient.refetchQueries({
+        queryKey: queryKeys.credentials(devUserId),
+        exact: true,
+      }),
+    [devUserId, queryClient],
+  );
 
   return {
     judgeChoices,
@@ -367,6 +378,9 @@ export function useJudgeSetup(devUserId: string) {
     setJudgeEffort,
     judgeCredentialId,
     setJudgeCredentialId,
+    judgeCredentialsLoading: vault.isLoading,
+    judgeCredentialsError: vault.error,
+    retryJudgeCredentials,
   };
 }
 
@@ -381,6 +395,9 @@ export function JudgeControls({
   onPickJudgeEffort,
   judgeChoices,
   judgeSources,
+  judgeCredentialsLoading = false,
+  judgeCredentialsError = null,
+  onRetryJudgeCredentials,
   disabled = false,
 }: {
   judgeCredentialId: string;
@@ -393,6 +410,9 @@ export function JudgeControls({
   onPickJudgeEffort: (effort: string) => void;
   judgeChoices: readonly Credential[];
   judgeSources: readonly JudgeSourceCatalog[];
+  judgeCredentialsLoading?: boolean;
+  judgeCredentialsError?: Error | null;
+  onRetryJudgeCredentials?: () => void;
   disabled?: boolean;
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
@@ -518,7 +538,32 @@ export function JudgeControls({
           judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider})
         </span>
       ) : null}
-      {judgeBackend && judgeCredentialChoices.length === 0 ? (
+      {judgeBackend && judgeCredentialsLoading ? (
+        <span className="font-mono text-[10px] text-faint">
+          loading judge credentials…
+        </span>
+      ) : null}
+      {judgeBackend && !judgeCredentialsLoading && judgeCredentialsError ? (
+        <div className="flex items-center gap-2">
+          <span role="alert" className="font-mono text-[10px] text-err">
+            Failed to load judge credentials: {judgeCredentialsError.message}
+          </span>
+          {onRetryJudgeCredentials ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onRetryJudgeCredentials}
+            >
+              Retry judge credentials
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {judgeBackend &&
+      !judgeCredentialsLoading &&
+      !judgeCredentialsError &&
+      judgeCredentialChoices.length === 0 ? (
         <span className="font-mono text-[10px] text-warn">
           no {judgeSource?.credentialProvider ?? judgeBackend} credential in the vault —
           register one in settings
@@ -545,6 +590,9 @@ export function EmptyRun({
   onPickJudgeEffort,
   judgeChoices,
   judgeSources,
+  judgeCredentialsLoading,
+  judgeCredentialsError,
+  onRetryJudgeCredentials,
   onRun,
   disabled,
   status,
@@ -567,6 +615,9 @@ export function EmptyRun({
   onPickJudgeEffort: (effort: string) => void;
   judgeChoices: readonly Credential[];
   judgeSources: readonly JudgeSourceCatalog[];
+  judgeCredentialsLoading?: boolean;
+  judgeCredentialsError?: Error | null;
+  onRetryJudgeCredentials?: () => void;
   onRun: () => void;
   disabled: boolean;
   status?: string;
@@ -673,6 +724,9 @@ export function EmptyRun({
             onPickJudgeEffort={onPickJudgeEffort}
             judgeChoices={judgeChoices}
             judgeSources={judgeSources}
+            judgeCredentialsLoading={judgeCredentialsLoading}
+            judgeCredentialsError={judgeCredentialsError}
+            onRetryJudgeCredentials={onRetryJudgeCredentials}
           />
           <label className="grid gap-1 font-mono text-[10.5px] text-faint">
             run on

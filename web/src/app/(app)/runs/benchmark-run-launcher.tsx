@@ -317,6 +317,9 @@ function BenchmarkRunLauncherIntent({
           }
           judgeChoices={judge.judgeChoices}
           judgeSources={judge.judgeSources}
+          judgeCredentialsLoading={judge.judgeCredentialsLoading}
+          judgeCredentialsError={judge.judgeCredentialsError}
+          onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
           disabled={isSubmitting}
         />
         <label className="grid gap-1 font-mono text-[11px] text-faint">

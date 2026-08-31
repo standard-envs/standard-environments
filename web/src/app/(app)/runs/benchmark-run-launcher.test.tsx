@@ -155,6 +155,96 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("does not diagnose an empty judge vault while credentials are loading", async () => {
+    vi.mocked(api.fetchCredentials).mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+
+    expect(screen.getByText("loading judge credentials…")).toBeVisible();
+    expect(
+      screen.queryByText(/no openai credential in the vault/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reports a judge credential fetch failure and retries that resource", async () => {
+    vi.mocked(api.fetchCredentials)
+      .mockRejectedValueOnce(new Error("credential service unavailable"))
+      .mockResolvedValue([
+        judgeCredential(JUDGE_CREDENTIAL_ID, "recovered judge credential"),
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+
+    expect(
+      await screen.findByText(
+        "Failed to load judge credentials: credential service unavailable",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/no openai credential in the vault/),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Retry judge credentials" }),
+    );
+
+    await waitFor(() => expect(api.fetchCredentials).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.fetchCredentials).mock.calls.map(([userId]) => userId)).toEqual([
+      "dev-contributor",
+      "dev-contributor",
+    ]);
+    expect(
+      await screen.findByText(
+        /judge credential: recovered judge credential \(openai\)/,
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+  });
+
   it("refuses an incomplete selected judge configuration", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue(OPENROUTER_JUDGE_SOURCES);
     vi.mocked(api.fetchCredentials).mockResolvedValue([]);

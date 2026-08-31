@@ -43,6 +43,9 @@ export function Workbench({ taskId }: { taskId: string }) {
     roster,
     judgeChoices,
     judgeSources,
+    judgeCredentialsLoading,
+    judgeCredentialsError,
+    retryJudgeCredentials,
     chosenTargets,
     selectedTargets,
     targetRefusal,
@@ -307,6 +310,9 @@ export function Workbench({ taskId }: { taskId: string }) {
               onPickJudgeEffort={setJudgeEffort}
               judgeChoices={judgeChoices}
               judgeSources={judgeSources}
+              judgeCredentialsLoading={judgeCredentialsLoading}
+              judgeCredentialsError={judgeCredentialsError}
+              onRetryJudgeCredentials={() => void retryJudgeCredentials()}
               onRun={startRun}
               disabled={
                 selectedTargets.length === 0 ||
