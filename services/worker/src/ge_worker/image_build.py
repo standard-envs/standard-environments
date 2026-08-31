@@ -8,6 +8,7 @@ import os
 import stat
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -38,6 +39,7 @@ from ge_worker.trial_watcher import TrialWatcher
 
 IMAGE_BUILD_KIND = "image_build"
 _STREAM_NAME = "image-build"
+_MAX_TERMINAL_RECOVERIES = 100
 logger = logging.getLogger(__name__)
 
 
@@ -156,17 +158,20 @@ def finish_image_build_progress(
     *,
     watcher: TrialWatcher,
     state: LiveStreamState,
-) -> None:
+) -> bool:
     if job.output_dir is None:
-        return
+        return False
     try:
         _ImageBuildProgressStream(
             job=job,
             output_dir=Path(job.output_dir),
             watcher=watcher,
         ).finish(state)
+        meta = read_meta(Path(job.output_dir) / _STREAM_NAME)
+        return meta is not None and meta.state is state
     except Exception:  # noqa: BLE001 -- telemetry cannot sink a durable result
         logger.warning("image-build terminal publication failed safely")
+        return False
 
 
 async def recover_terminal_image_build_progress(
@@ -181,10 +186,13 @@ async def recover_terminal_image_build_progress(
                     [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
                 ),
                 JobSubmission.output_dir.is_not(None),
+                JobSubmission.image_build_progress_terminalized_at.is_(None),
             )
             .order_by(
                 JobSubmission.finished_at.asc().nulls_first(), JobSubmission.job_id
             )
+            .limit(_MAX_TERMINAL_RECOVERIES)
+            .with_for_update(skip_locked=True)
         )
     )
     recovered = 0
@@ -199,16 +207,13 @@ async def recover_terminal_image_build_progress(
         target = states[job.status]
         trial_dir = Path(job.output_dir) / _STREAM_NAME
         current = read_meta(trial_dir)
-        if current is not None and current.state in {
-            LiveStreamState.COMPLETE,
-            LiveStreamState.FAILED,
-            LiveStreamState.CANCELLED,
-        }:
-            continue
-        finish_image_build_progress(job, watcher=watcher, state=target)
-        sealed = read_meta(trial_dir)
-        if sealed is not None and sealed.state is target:
+        sealed = current is not None and current.state is target
+        if not sealed:
+            sealed = finish_image_build_progress(job, watcher=watcher, state=target)
+        if sealed:
+            job.image_build_progress_terminalized_at = datetime.now(UTC)
             recovered += 1
+    await session.flush()
     return recovered
 
 

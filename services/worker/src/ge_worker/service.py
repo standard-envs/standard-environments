@@ -806,12 +806,12 @@ class JobService:
                 if job.status is RunStatus.FAILED:
                     terminal_stream_state = LiveStreamState.FAILED
             await session.commit()
-            if terminal_stream_state is not None:
-                finish_image_build_progress(
-                    job,
-                    watcher=self._trial_watcher,
-                    state=terminal_stream_state,
-                )
+            if terminal_stream_state is not None and finish_image_build_progress(
+                job,
+                watcher=self._trial_watcher,
+                state=terminal_stream_state,
+            ):
+                job.image_build_progress_terminalized_at = datetime.now(UTC)
             return job
 
         # Either kind of job names a bundle directory that only exists once the
@@ -2317,9 +2317,13 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
-            touched += await recover_terminal_image_build_progress(
-                session, watcher=self._trial_watcher
-            )
+            if IMAGE_BUILD_KIND in self._settings.kinds:
+                recovered_streams = await recover_terminal_image_build_progress(
+                    session, watcher=self._trial_watcher
+                )
+                if recovered_streams:
+                    await session.commit()
+                    touched += recovered_streams
             # Cancellation is its own queue lane and takes precedence over
             # ordinary lease recovery. In particular, an UNKNOWN pre-handle
             # runtime must not be heartbeated out of cancellation eligibility.

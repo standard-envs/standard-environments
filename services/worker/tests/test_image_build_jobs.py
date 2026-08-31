@@ -575,11 +575,14 @@ async def test_terminal_stream_recovers_after_post_commit_publication_crash(
     trial_dir = Path(job.output_dir) / "image-build"
     running = read_meta(trial_dir)
     assert running is not None and running.state is LiveStreamState.RUNNING
+    assert job.image_build_progress_terminalized_at is None
 
     monkeypatch.setattr(worker_service, "finish_image_build_progress", publish_terminal)
     assert await service.tick() == 1
+    await session.refresh(job)
     recovered = read_meta(trial_dir)
     assert recovered is not None and recovered.state is LiveStreamState.COMPLETE
+    assert job.image_build_progress_terminalized_at is not None
     assert await service.tick() == 0
 
 
@@ -609,8 +612,10 @@ async def test_committed_cancelled_stream_is_recovered(
     job.finished_at = datetime.now(UTC)
     await session.commit()
     assert await service.tick() == 1
+    await session.refresh(job)
     terminal = read_meta(trial_dir)
     assert terminal is not None and terminal.state is LiveStreamState.CANCELLED
+    assert job.image_build_progress_terminalized_at is not None
 
 
 async def test_failed_image_build_seals_its_progress_as_failed(
@@ -852,8 +857,10 @@ async def test_exhausted_image_build_stream_is_recovered_as_failed(
     assert still_running.state is LiveStreamState.RUNNING
 
     assert await service.tick() == 1
+    await session.refresh(job)
     terminal = read_meta(trial_dir)
     assert terminal is not None and terminal.state is LiveStreamState.FAILED
+    assert job.image_build_progress_terminalized_at is not None
 
 
 async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
