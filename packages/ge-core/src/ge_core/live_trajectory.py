@@ -85,6 +85,7 @@ class LiveStepBatch(BaseModel):
     agent_extra: dict[str, str] = Field(default_factory=dict)
     estimated_cost_usd: float | None = None
     total_tokens: int | None = None
+    evidence_digests: dict[str, str] = Field(default_factory=dict)
 
 
 def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:
@@ -537,6 +538,7 @@ def _batch_append_is_current(descriptor: int, size: int, batch: LiveStepBatch) -
         not incoming_ids
         and latest_batch is not None
         and latest_batch.cursor == batch.cursor
+        and latest_batch.evidence_digests == batch.evidence_digests
     )
 
 

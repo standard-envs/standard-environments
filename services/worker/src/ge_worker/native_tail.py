@@ -42,6 +42,7 @@ _AGENT_TRANSCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 class NativeTailResult:
     projection: Projection
     cursor: LiveTailCursor | None
+    source_exhausted: bool = False
 
 
 @dataclass(slots=True)
@@ -266,13 +267,47 @@ class RawTextNativeTailer:
     def tail(
         self, trial: Path, *, last_step_id: int, agent_name: str
     ) -> NativeTailResult:
+        return self._tail_source(
+            trial,
+            last_step_id=last_step_id,
+            agent_name=agent_name,
+            opened=_open_agent_transcript(trial, agent_name),
+            step_source="agent",
+            step_extra=None,
+            announce_phase=False,
+        )
+
+    def tail_verifier(
+        self, trial: Path, *, last_step_id: int, agent_name: str
+    ) -> NativeTailResult:
+        """Tail Harbor's mounted verifier stdout through the raw floor."""
+        return self._tail_source(
+            trial,
+            last_step_id=last_step_id,
+            agent_name=agent_name,
+            opened=_open_verifier_stdout(trial),
+            step_source="system",
+            step_extra={
+                "phase": "verifier",
+                "status": "running",
+                "channel": "stdout",
+            },
+            announce_phase=True,
+        )
+
+    def _tail_source(
+        self,
+        trial: Path,
+        *,
+        last_step_id: int,
+        agent_name: str,
+        opened: tuple[Path, int, os.stat_result] | None,
+        step_source: str,
+        step_extra: dict[str, str] | None,
+        announce_phase: bool,
+    ) -> NativeTailResult:
         if last_step_id < 0:
             raise ValueError("last_step_id cannot be negative")
-        try:
-            opened = _open_agent_transcript(trial, agent_name)
-        except TailLimitError:
-            self.evict(trial)
-            raise
         if opened is None:
             # The transcript appears shortly after the container starts; an
             # absent file is a live stream with nothing published yet.
@@ -287,6 +322,9 @@ class RawTextNativeTailer:
                 file_stat,
                 last_step_id=last_step_id,
                 agent_name=agent_name,
+                step_source=step_source,
+                step_extra=step_extra,
+                announce_phase=announce_phase,
             )
         except TailLimitError:
             self.evict(trial)
@@ -309,6 +347,9 @@ class RawTextNativeTailer:
         *,
         last_step_id: int,
         agent_name: str,
+        step_source: str,
+        step_extra: dict[str, str] | None,
+        announce_phase: bool,
     ) -> NativeTailResult:
         if file_stat.st_size > MAX_SOURCE_BYTES:
             raise TailLimitError("native source size limit exceeded")
@@ -362,25 +403,48 @@ class RawTextNativeTailer:
         state.checkpoint = _read_checkpoint(descriptor, state.offset)
         message, state.partial = _decode_to_boundary(state.partial + chunk)
 
+        published = read_latest_step_batch(trial)
+        current_source = str(source.relative_to(trial))
+        should_announce = announce_phase and (
+            published is None or published.cursor.source != current_source
+        )
         steps: list[dict] = []
-        if message:
-            if state.committed_event_count >= MAX_PREVIEW_STEPS:
+        if should_announce:
+            if last_step_id >= MAX_PREVIEW_STEPS:
                 raise TailLimitError("native preview step limit exceeded")
             steps.append(
                 {
                     "step_id": state.next_step_id,
                     "timestamp": None,
-                    "source": "agent",
-                    "message": message,
+                    "source": "system",
+                    "message": "Verifier started.",
+                    "extra": {
+                        "phase": "verifier",
+                        "status": "running",
+                        "kind": "phase",
+                    },
                 }
             )
+            state.next_step_id += 1
+        if message:
+            if last_step_id + len(steps) >= MAX_PREVIEW_STEPS:
+                raise TailLimitError("native preview step limit exceeded")
+            step: dict[str, object] = {
+                "step_id": state.next_step_id,
+                "timestamp": None,
+                "source": step_source,
+                "message": message,
+            }
+            if step_extra is not None:
+                step["extra"] = step_extra
+            steps.append(step)
             state.next_step_id += 1
             state.committed_event_count += 1
         state.committed_offset = state.offset - len(state.partial)
         state.committed_checkpoint = _read_checkpoint(
             descriptor, state.committed_offset
         )
-        _verify_native_file(
+        verified = _verify_native_file(
             descriptor,
             identity,
             offset=state.offset,
@@ -389,7 +453,46 @@ class RawTextNativeTailer:
         return NativeTailResult(
             projection=_raw_projection(agent_name, steps),
             cursor=_cursor_for(trial, state),
+            source_exhausted=state.committed_offset == verified.st_size,
         )
+
+
+def verifier_stdout_matches_cursor(trial: Path, cursor: LiveTailCursor) -> bool:
+    """Re-fence verifier stdout after reading a cross-file progress snapshot."""
+    try:
+        opened = _open_verifier_stdout(trial)
+    except TailLimitError:
+        return False
+    if opened is None:
+        return False
+    source, descriptor, _file_stat = opened
+    try:
+        before = _prepare_native_file(descriptor)
+        checkpoint = _read_checkpoint(descriptor, cursor.offset)
+        after = _prepare_native_file(descriptor)
+        return (
+            cursor.source == str(source.relative_to(trial))
+            and _native_snapshot(before) == _native_snapshot(after)
+            and (cursor.device, cursor.inode) == (after.st_dev, after.st_ino)
+            and cursor.offset == after.st_size
+            and cursor.checkpoint_sha256 == checkpoint
+        )
+    except (OSError, ValueError):
+        return False
+    finally:
+        os.close(descriptor)
+
+
+def _native_snapshot(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
 
 
 def _raw_projection(agent_name: str, steps: list[dict]) -> Projection:
@@ -582,6 +685,48 @@ def _open_agent_transcript(
             os.close(descriptor)
 
 
+def _open_verifier_stdout(
+    trial: Path,
+) -> tuple[Path, int, os.stat_result] | None:
+    """Open Harbor's incrementally written verifier output without path races."""
+    _require_descriptor_traversal()
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec
+    roots: list[int] = []
+    try:
+        try:
+            trial_fd = os.open(trial, directory_flags)
+        except FileNotFoundError:
+            return None
+        roots.append(trial_fd)
+        _prepare_native_directory(trial_fd)
+        try:
+            verifier_fd = _open_at("verifier", directory_flags, dir_fd=trial_fd)
+        except FileNotFoundError:
+            return None
+        roots.append(verifier_fd)
+        _prepare_native_directory(verifier_fd)
+        try:
+            descriptor = _open_at("test-stdout.txt", file_flags, dir_fd=verifier_fd)
+        except FileNotFoundError:
+            return None
+        try:
+            return (
+                trial / "verifier" / "test-stdout.txt",
+                descriptor,
+                _prepare_native_file(descriptor),
+            )
+        except BaseException:
+            os.close(descriptor)
+            raise
+    except OSError as exc:
+        raise TailLimitError("verifier stdout cannot be read safely") from exc
+    finally:
+        for descriptor in reversed(roots):
+            os.close(descriptor)
+
+
 def _require_descriptor_traversal() -> None:
     if (
         not hasattr(os, "O_DIRECTORY")
@@ -637,7 +782,7 @@ def _verify_native_file(
     *,
     offset: int,
     checkpoint: str,
-) -> None:
+) -> os.stat_result:
     verified = os.fstat(descriptor)
     if (
         (verified.st_dev, verified.st_ino) != identity
@@ -647,6 +792,7 @@ def _verify_native_file(
     ):
         raise TailLimitError("native log identity changed while being read")
     _validate_native_stat(verified)
+    return verified
 
 
 def _open_at(name: str, flags: int, *, dir_fd: int) -> int:

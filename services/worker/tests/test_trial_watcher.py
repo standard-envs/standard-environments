@@ -202,6 +202,85 @@ def test_reconcile_job_publishes_scrubbed_authoritative_terminal_state(
     assert watcher.active_tail_count == 0
 
 
+def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    trial = _trial(
+        output,
+        "claude-trial",
+        agent="claude-code",
+        transcript="agent output",
+    )
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID)
+    with (trial / "agent" / "claude-code.txt").open("a") as stream:
+        stream.write(" done")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("verifier output\n")
+    (verifier / "reward-details.json").write_text(
+        json.dumps({"quality": {"kind": "agent", "status": "scored", "attempts": 2}})
+    )
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps({"schema_version": "ATIF-v1.7", "steps": []})
+    )
+
+    reconciled = watcher.reconcile_job(
+        output,
+        job_id=JOB_ID,
+        trial_ids={},
+        state=LiveStreamState.COMPLETE,
+    )
+
+    assert len(reconciled) == 1
+    assert reconciled[0].last_step_id == 5
+    assert [step["message"] for step in read_steps(trial)] == [
+        "agent output",
+        " done",
+        "Verifier started.",
+        "verifier output\n",
+        "Judge quality scored after 2 attempts (1 retry).",
+    ]
+
+
+def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    trial = _trial(
+        output,
+        "claude-large-verifier",
+        agent="claude-code",
+        transcript="agent output",
+    )
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID)
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    chunk = native_tail_module.MAX_RAW_BYTES_PER_POLL
+    stdout_payload = "a" * chunk + "b" * chunk + "final verifier bytes"
+    (verifier / "test-stdout.txt").write_text(stdout_payload)
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps({"schema_version": "ATIF-v1.7", "steps": []})
+    )
+
+    reconciled = watcher.reconcile_job(
+        output,
+        job_id=JOB_ID,
+        trial_ids={},
+        state=LiveStreamState.COMPLETE,
+    )
+
+    assert len(reconciled) == 1
+    verifier_steps = [
+        step
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("channel") == "stdout"
+    ]
+    assert "".join(step["message"] for step in verifier_steps) == stdout_payload
+
+
 def test_reconcile_job_isolates_one_terminal_publication_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
