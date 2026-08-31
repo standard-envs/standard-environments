@@ -207,6 +207,43 @@ async def test_job_read_discovers_live_stream_and_resume_returns_terminal_atif(
     assert "event: complete" in response.text
 
 
+async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial)
+    append_step(
+        trial,
+        {
+            "step_id": 3,
+            "timestamp": None,
+            "source": "system",
+            "message": "Judge quality scored after 3 attempts (2 retries).",
+            "extra": {
+                "phase": "verifier",
+                "status": "scored",
+                "kind": "judge_attempts",
+                "attempts": 3,
+                "retries": 2,
+            },
+        },
+    )
+    meta = read_meta(trial)
+    assert meta is not None
+    write_meta(trial, meta.model_copy(update={"last_step_id": 3}))
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream",
+        headers={**as_user("dev-contributor"), "Last-Event-ID": "2"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert "id: 3\nevent: step" in response.text
+    assert '"phase":"verifier"' in response.text
+    assert '"attempts":3' in response.text
+    assert "event: complete" in response.text
+
+
 async def test_stream_auth_failures_are_private_and_do_not_poison_owner_read(
     client, session, users, stream_task, tmp_path
 ) -> None:

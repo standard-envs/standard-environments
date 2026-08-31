@@ -151,6 +151,19 @@ class TrialWatcher:
 
         results: list[LiveStreamMeta] = []
         for candidate in candidates:
+            if candidate.agent_name is not None:
+                try:
+                    self._publisher.drain(
+                        candidate.path,
+                        job_id=job_id,
+                        agent_name=candidate.agent_name,
+                        model_name=candidate.model_name,
+                        scrub=scrub,
+                    )
+                except Exception:  # noqa: BLE001 -- terminal sealing still proceeds
+                    logger.warning(
+                        "final live trial drain failed safely", exc_info=True
+                    )
             try:
                 results.append(
                     self._publisher.publish_terminal(

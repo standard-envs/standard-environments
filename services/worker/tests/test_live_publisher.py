@@ -541,6 +541,546 @@ def test_raw_transcript_survives_a_publisher_restart_without_replay(
     ]
 
 
+def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent output")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("verifier output\n")
+    encoded = "€".encode()
+    with transcript.open("ab") as stream:
+        stream.write(encoded[:1])
+
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    partial = read_latest_step_batch(trial)
+    assert partial is not None
+    assert partial.cursor.source == "agent/claude-code.txt"
+    assert [step["message"] for step in read_steps(trial)] == ["agent output"]
+
+    with transcript.open("ab") as stream:
+        stream.write(encoded[1:])
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    assert [step["message"] for step in read_steps(trial)] == [
+        "agent output",
+        "€",
+        "Verifier started.",
+        "verifier output\n",
+    ]
+
+
+def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
+    tmp_path: Path,
+) -> None:
+    secret = "sk-verifier-stream-secret-123456789"
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent started")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(
+        trial,
+        job_id=job_id,
+        agent_name="claude-code",
+        scrub=Scrubber([secret]),
+    )
+    with transcript.open("a") as stream:
+        stream.write(" and finished")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    stdout = verifier / "test-stdout.txt"
+    stdout.write_text(f"grading {secret}\n")
+    (verifier / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "quality": {
+                    "kind": "llm",
+                    "status": "errored",
+                    "attempts": 1,
+                }
+            }
+        )
+    )
+
+    drained = publisher.publish(
+        trial,
+        job_id=job_id,
+        agent_name="claude-code",
+        scrub=Scrubber([secret]),
+    )
+    graded = publisher.publish(
+        trial,
+        job_id=job_id,
+        agent_name="claude-code",
+        scrub=Scrubber([secret]),
+    )
+    (verifier / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "quality": {
+                    "kind": "llm",
+                    "status": "scored",
+                    "attempts": 3,
+                }
+            }
+        )
+    )
+    recovered = publisher.publish(
+        trial,
+        job_id=job_id,
+        agent_name="claude-code",
+        scrub=Scrubber([secret]),
+    )
+
+    assert drained.last_step_id == 2
+    assert graded.last_step_id == 5
+    assert recovered.last_step_id == 6
+    assert read_steps(trial) == [
+        {
+            "step_id": 1,
+            "timestamp": None,
+            "source": "agent",
+            "message": "agent started",
+        },
+        {
+            "step_id": 2,
+            "timestamp": None,
+            "source": "agent",
+            "message": " and finished",
+        },
+        {
+            "step_id": 3,
+            "timestamp": None,
+            "source": "system",
+            "message": "Verifier started.",
+            "extra": {
+                "phase": "verifier",
+                "status": "running",
+                "kind": "phase",
+            },
+        },
+        {
+            "step_id": 4,
+            "timestamp": None,
+            "source": "system",
+            "message": "grading [redacted:openai-api-key]\n",
+            "extra": {
+                "phase": "verifier",
+                "status": "running",
+                "channel": "stdout",
+            },
+        },
+        {
+            "step_id": 5,
+            "timestamp": None,
+            "source": "system",
+            "message": "Judge quality errored after 1 attempt (0 retries).",
+            "extra": {
+                "phase": "verifier",
+                "status": "errored",
+                "kind": "judge_attempts",
+                "attempts": 1,
+                "retries": 0,
+            },
+        },
+        {
+            "step_id": 6,
+            "timestamp": None,
+            "source": "system",
+            "message": "Judge quality scored after 3 attempts (2 retries).",
+            "extra": {
+                "phase": "verifier",
+                "status": "scored",
+                "kind": "judge_attempts",
+                "attempts": 3,
+                "retries": 2,
+            },
+        },
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "verifier/test-stdout.txt"
+    assert secret not in json.dumps(batch.model_dump())
+
+    restarted = LiveTrialPublisher().publish(
+        trial,
+        job_id=job_id,
+        agent_name="claude-code",
+        scrub=Scrubber([secret]),
+    )
+
+    assert restarted.last_step_id == 6
+    assert len(read_steps(trial)) == 6
+
+
+def test_judge_snapshot_waits_until_preceding_verifier_stdout_is_published(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    chunk = native_tail_module.MAX_RAW_BYTES_PER_POLL
+    stdout_payload = "a" * chunk + "b" * chunk + "tail"
+    (verifier / "test-stdout.txt").write_text(stdout_payload)
+    (verifier / "reward-details.json").write_text(
+        json.dumps({"quality": {"kind": "llm", "status": "scored", "attempts": 1}})
+    )
+
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    before_eof = read_steps(trial)
+    assert not any(
+        step.get("extra", {}).get("kind") == "judge_attempts" for step in before_eof
+    )
+
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    verifier_steps = [
+        step
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("channel") == "stdout"
+    ]
+    assert "".join(step["message"] for step in verifier_steps) == stdout_payload
+    steps = read_steps(trial)
+    assert steps[-1]["message"] == "Judge quality scored after 1 attempt (0 retries)."
+
+
+def test_cumulative_judge_snapshots_emit_only_new_or_changed_entries(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("done\n")
+    details = verifier / "reward-details.json"
+    details.write_text(
+        json.dumps({"quality": {"kind": "llm", "status": "errored", "attempts": 1}})
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details.write_text(
+        json.dumps(
+            {
+                "quality": {"kind": "llm", "status": "errored", "attempts": 1},
+                "safety": {"kind": "agent", "status": "scored", "attempts": 1},
+            }
+        )
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details.write_text(
+        json.dumps(
+            {
+                "quality": {"kind": "llm", "status": "scored", "attempts": 2},
+                "safety": {"kind": "agent", "status": "scored", "attempts": 1},
+            }
+        )
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    judge_messages = [
+        step["message"]
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("kind") == "judge_attempts"
+    ]
+    assert judge_messages == [
+        "Judge quality errored after 1 attempt (0 retries).",
+        "Judge safety scored after 1 attempt (0 retries).",
+        "Judge quality scored after 2 attempts (1 retry).",
+    ]
+
+
+def test_judge_snapshot_rechecks_stdout_after_snapshot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    stdout = verifier / "test-stdout.txt"
+    stdout.write_text("before snapshot\n")
+    details = verifier / "reward-details.json"
+    details.write_text(
+        json.dumps({"quality": {"kind": "llm", "status": "errored", "attempts": 1}})
+    )
+    original_read = publisher_module._read_verifier_details
+    raced = False
+
+    def read_during_append(path: Path):
+        nonlocal raced
+        snapshot = original_read(path)
+        if not raced:
+            raced = True
+            with stdout.open("a") as stream:
+                stream.write("before updated snapshot\n")
+            details.write_text(
+                json.dumps(
+                    {
+                        "quality": {
+                            "kind": "llm",
+                            "status": "scored",
+                            "attempts": 2,
+                        }
+                    }
+                )
+            )
+        return snapshot
+
+    monkeypatch.setattr(publisher_module, "_read_verifier_details", read_during_append)
+
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    assert not any(
+        step.get("extra", {}).get("kind") == "judge_attempts"
+        for step in read_steps(trial)
+    )
+
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    verifier_output = [
+        step["message"]
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("channel") == "stdout"
+    ]
+    assert verifier_output == ["before snapshot\n", "before updated snapshot\n"]
+    assert read_steps(trial)[-1]["message"] == (
+        "Judge quality scored after 2 attempts (1 retry)."
+    )
+
+
+def test_terminal_drain_retries_a_fence_rejected_no_progress_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    stdout = verifier / "test-stdout.txt"
+    stdout.write_text("before drain\n")
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details = verifier / "reward-details.json"
+    details.write_text(
+        json.dumps({"quality": {"kind": "llm", "status": "scored", "attempts": 1}})
+    )
+    original_read = publisher_module._read_verifier_details
+    raced = False
+
+    def read_during_append(path: Path):
+        nonlocal raced
+        snapshot = original_read(path)
+        if not raced:
+            raced = True
+            with stdout.open("a") as stream:
+                stream.write("appended during snapshot\n")
+        return snapshot
+
+    monkeypatch.setattr(publisher_module, "_read_verifier_details", read_during_append)
+
+    publisher.drain(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=uuid4(),
+    )
+
+    verifier_output = [
+        step["message"]
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("channel") == "stdout"
+    ]
+    assert verifier_output == ["before drain\n", "appended during snapshot\n"]
+    assert read_steps(trial)[-1]["message"] == (
+        "Judge quality scored after 1 attempt (0 retries)."
+    )
+
+
+def test_duplicate_judge_components_keep_identity_when_snapshot_order_changes(
+    tmp_path: Path,
+) -> None:
+    def component(criterion_id: str, status: str, attempts: int) -> dict:
+        return {
+            "kind": "llm",
+            "status": status,
+            "attempts": attempts,
+            "judge": {"model": "openai/gpt-5-mini", "mode": "batched"},
+            "criteria": [
+                {
+                    "id": criterion_id,
+                    "name": criterion_id,
+                    "weight": 1.0,
+                    "description": f"criterion {criterion_id}",
+                    "value": 1.0,
+                    "reasoning": "mutable output",
+                }
+            ],
+        }
+
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("done\n")
+    details = verifier / "reward-details.json"
+    details.write_text(
+        json.dumps(
+            {
+                "quality": [
+                    component("criterion-b", "errored", 1),
+                    component("criterion-a", "scored", 1),
+                ]
+            }
+        )
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details.write_text(
+        json.dumps(
+            {
+                "quality": [
+                    component("criterion-a", "scored", 1),
+                    component("criterion-b", "errored", 1),
+                ]
+            }
+        )
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details.write_text(
+        json.dumps(
+            {
+                "quality": [
+                    component("criterion-a", "scored", 1),
+                    component("criterion-b", "scored", 2),
+                ]
+            }
+        )
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    judge_messages = [
+        step["message"]
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("kind") == "judge_attempts"
+    ]
+    assert judge_messages == [
+        "Judge quality[1] errored after 1 attempt (0 retries).",
+        "Judge quality[2] scored after 1 attempt (0 retries).",
+        "Judge quality[2] scored after 2 attempts (1 retry).",
+    ]
+
+
+def test_identical_judge_components_retain_multiplicity_across_reordering(
+    tmp_path: Path,
+) -> None:
+    def component(status: str, attempts: int) -> dict:
+        return {
+            "kind": "llm",
+            "status": status,
+            "attempts": attempts,
+            "judge": {"model": "openai/gpt-5-mini", "mode": "batched"},
+            "criteria": [
+                {
+                    "id": "same-criterion",
+                    "name": "same-criterion",
+                    "weight": 1.0,
+                    "description": "identical stable metadata",
+                    "value": 1.0,
+                    "reasoning": "mutable output",
+                }
+            ],
+        }
+
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("done\n")
+    details = verifier / "reward-details.json"
+    details.write_text(
+        json.dumps({"quality": [component("errored", 1), component("scored", 1)]})
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details.write_text(
+        json.dumps({"quality": [component("scored", 1), component("errored", 1)]})
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    details.write_text(
+        json.dumps({"quality": [component("scored", 1), component("scored", 1)]})
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    judge_messages = [
+        step["message"]
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("kind") == "judge_attempts"
+    ]
+    assert judge_messages == [
+        "Judge quality[1] errored after 1 attempt (0 retries).",
+        "Judge quality[2] scored after 1 attempt (0 retries).",
+        "Judge quality[2] scored after 1 attempt (0 retries).",
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    duplicate_keys = [
+        key
+        for key in batch.evidence_digests
+        if key.startswith("verifier/reward-details.json#")
+    ]
+    assert len(duplicate_keys) == 2
+
+    details.write_text(json.dumps({"quality": [component("scored", 1)]}))
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    shrunk = read_latest_step_batch(trial)
+    assert shrunk is not None
+    assert (
+        len(
+            [
+                key
+                for key in shrunk.evidence_digests
+                if key.startswith("verifier/reward-details.json#")
+            ]
+        )
+        == 1
+    )
+
+    details.write_text(
+        json.dumps({"quality": [component("scored", 1), component("scored", 1)]})
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    assert (
+        len(
+            [
+                step
+                for step in read_steps(trial)
+                if step.get("extra", {}).get("kind") == "judge_attempts"
+            ]
+        )
+        == 4
+    )
+
+
 def test_raw_transcript_limit_degrades_exactly_like_the_codex_tail_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -15,6 +15,7 @@ from ge_core.live_trajectory import (
 )
 from ge_worker.native_tail import (
     CodexNativeTailer,
+    NativeTailResult,
     RawTextNativeTailer,
     TailLimitError,
 )
@@ -792,6 +793,19 @@ def test_raw_transcript_absent_is_a_live_stream_with_no_steps(tmp_path: Path) ->
         "model_name": None,
         "extra": {},
     }
+    assert result.source_exhausted
+    assert not NativeTailResult(result.projection, None).source_exhausted
+
+
+def test_codex_log_absent_is_an_exhausted_source(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    assert not native.exists()
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps == []
+    assert result.cursor is None
+    assert result.source_exhausted
 
 
 def test_raw_growth_emits_only_appended_text_with_advancing_step_ids(

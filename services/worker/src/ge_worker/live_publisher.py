@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -30,15 +31,21 @@ from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
 from ge_worker.live_cost import estimate_live_cost
 from ge_worker.native_tail import (
+    MAX_RAW_BYTES_PER_POLL,
+    MAX_SOURCE_BYTES,
     CodexNativeTailer,
     NativeTailResult,
     RawTextNativeTailer,
     TailLimitError,
+    verifier_stdout_matches_cursor,
 )
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024
 _MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
+_MAX_VERIFIER_DETAILS_BYTES = 2 * 1024 * 1024
+_MAX_FINAL_DRAIN_POLLS = 2 * math.ceil(MAX_SOURCE_BYTES / MAX_RAW_BYTES_PER_POLL) + 3
+_VERIFIER_EVIDENCE_PREFIX = "verifier/reward-details.json#sha256:"
 _TERMINAL_STATES = frozenset(
     {LiveStreamState.COMPLETE, LiveStreamState.FAILED, LiveStreamState.CANCELLED}
 )
@@ -52,18 +59,27 @@ class LiveTrialPublisher:
         *,
         tailer: CodexNativeTailer | None = None,
         raw_tailer: RawTextNativeTailer | None = None,
+        verifier_tailer: RawTextNativeTailer | None = None,
     ) -> None:
         self._tailer = tailer or CodexNativeTailer(estimate_cost=estimate_live_cost)
         self._raw_tailer = raw_tailer or RawTextNativeTailer()
+        self._verifier_tailer = verifier_tailer or RawTextNativeTailer()
+        self._retry_trials: set[Path] = set()
 
     @property
     def active_tail_count(self) -> int:
-        return self._tailer.active_tail_count + self._raw_tailer.active_tail_count
+        return (
+            self._tailer.active_tail_count
+            + self._raw_tailer.active_tail_count
+            + self._verifier_tailer.active_tail_count
+        )
 
     def evict(self, trial: Path) -> None:
         """Release speculative native state without changing durable output."""
         self._tailer.evict(trial)
         self._raw_tailer.evict(trial)
+        self._verifier_tailer.evict(trial)
+        self._retry_trials.discard(trial)
 
     def publish_degraded(
         self,
@@ -131,6 +147,33 @@ class LiveTrialPublisher:
                 scrub=scrub,
             )
 
+    def drain(
+        self,
+        trial: Path,
+        *,
+        job_id: UUID | str,
+        agent_name: str,
+        model_name: str | None = None,
+        scrub: Scrub = shape_scrub,
+    ) -> LiveStreamMeta:
+        """Publish until the bounded agent-to-verifier stream stops advancing."""
+        previous = _batch_progress(read_latest_step_batch(trial))
+        latest: LiveStreamMeta | None = None
+        for _ in range(_MAX_FINAL_DRAIN_POLLS):
+            latest = self.publish(
+                trial,
+                job_id=job_id,
+                agent_name=agent_name,
+                model_name=model_name,
+                scrub=scrub,
+            )
+            current = _batch_progress(read_latest_step_batch(trial))
+            if current == previous and trial not in self._retry_trials:
+                return latest
+            previous = current
+        assert latest is not None
+        return latest
+
     def _publish_locked(
         self,
         trial: Path,
@@ -149,10 +192,32 @@ class LiveTrialPublisher:
             return previous
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
+        self._retry_trials.discard(trial)
 
         try:
             result = self._tail(trial, agent_name=agent_name, last_step_id=last_step_id)
-            steps = _scrub_steps(result.projection.steps, scrub, last_step_id)
+            evidence_digests = (
+                dict(published.evidence_digests) if published is not None else {}
+            )
+            evidence_steps: list[dict[str, Any]] = []
+            if (
+                result.cursor is not None
+                and result.cursor.source == "verifier/test-stdout.txt"
+                and result.source_exhausted
+            ):
+                candidate_steps, candidate_evidence = _read_verifier_judge_steps(
+                    trial,
+                    after_step_id=last_step_id + len(result.projection.steps),
+                    published_digests=evidence_digests,
+                )
+                if verifier_stdout_matches_cursor(trial, result.cursor):
+                    evidence_steps = candidate_steps
+                    evidence_digests = candidate_evidence
+                else:
+                    self._retry_trials.add(trial)
+            steps = _scrub_steps(
+                [*result.projection.steps, *evidence_steps], scrub, last_step_id
+            )
             next_last_step_id = steps[-1]["step_id"] if steps else last_step_id
             projected_model = result.projection.agent.get("model_name")
             safe_model_name = (
@@ -186,7 +251,10 @@ class LiveTrialPublisher:
                 else None
             )
             if result.cursor is not None and (
-                published is None or steps or published.cursor != result.cursor
+                published is None
+                or steps
+                or published.cursor != result.cursor
+                or published.evidence_digests != evidence_digests
             ):
                 append_step_batch(
                     trial,
@@ -200,6 +268,7 @@ class LiveTrialPublisher:
                         agent_extra=safe_agent_extra,
                         estimated_cost_usd=estimated_cost,
                         total_tokens=total_tokens,
+                        evidence_digests=evidence_digests,
                     ),
                 )
             meta = LiveStreamMeta(
@@ -255,8 +324,47 @@ class LiveTrialPublisher:
         self, trial: Path, *, agent_name: str, last_step_id: int
     ) -> NativeTailResult:
         """Pin Codex to its first durable shape, with a raw-text floor."""
+        published = read_latest_step_batch(trial)
+        if (
+            published is not None
+            and published.cursor.source == "verifier/test-stdout.txt"
+        ):
+            return self._verifier_tailer.tail_verifier(
+                trial, last_step_id=last_step_id, agent_name=agent_name
+            )
+        agent_result = self._tail_agent(
+            trial,
+            agent_name=agent_name,
+            last_step_id=last_step_id,
+            published=published,
+        )
+        if (
+            agent_result.projection.steps
+            or (
+                agent_result.cursor is not None
+                and (published is None or agent_result.cursor != published.cursor)
+            )
+            or not agent_result.source_exhausted
+        ):
+            return agent_result
+        verifier_result = self._verifier_tailer.tail_verifier(
+            trial, last_step_id=last_step_id, agent_name=agent_name
+        )
+        if verifier_result.cursor is not None:
+            self._tailer.evict(trial)
+            self._raw_tailer.evict(trial)
+            return verifier_result
+        return agent_result
+
+    def _tail_agent(
+        self,
+        trial: Path,
+        *,
+        agent_name: str,
+        last_step_id: int,
+        published: LiveStepBatch | None,
+    ) -> NativeTailResult:
         if agent_name == "codex":
-            published = read_latest_step_batch(trial)
             if published is not None and published.cursor.source.startswith(
                 "agent/sessions/"
             ):
@@ -275,7 +383,11 @@ class LiveTrialPublisher:
                 trial, last_step_id=last_step_id, agent_name=agent_name
             )
             if not raw.projection.steps:
-                return NativeTailResult(raw.projection, None)
+                return NativeTailResult(
+                    raw.projection,
+                    None,
+                    source_exhausted=raw.source_exhausted,
+                )
             return raw
         self._tailer.evict(trial)
         return self._raw_tailer.tail(
@@ -426,6 +538,22 @@ def _same_stream(value: str | None, expected: str) -> bool:
         return False
 
 
+def _batch_progress(batch: LiveStepBatch | None) -> tuple[Any, ...] | None:
+    if batch is None:
+        return None
+    cursor = batch.cursor
+    return (
+        cursor.source,
+        cursor.device,
+        cursor.inode,
+        cursor.offset,
+        cursor.checkpoint_sha256,
+        cursor.event_count,
+        batch.last_step_id,
+        tuple(sorted(batch.evidence_digests.items())),
+    )
+
+
 def _safe_label(value: Any, scrub: Scrub) -> str | None:
     if not isinstance(value, str):
         return None
@@ -443,6 +571,253 @@ def _safe_extra(value: Any, scrub: Scrub) -> dict[str, str]:
         if safe_key is not None and safe_value is not None:
             safe[safe_key] = safe_value
     return safe
+
+
+def _read_verifier_judge_steps(
+    trial: Path,
+    *,
+    after_step_id: int,
+    published_digests: dict[str, str],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    payload = _read_verifier_details(trial)
+    if payload is None:
+        return [], dict(published_digests)
+    _raw, value = payload
+    steps: list[dict[str, Any]] = []
+    evidence = {
+        key: digest
+        for key, digest in published_digests.items()
+        if not key.startswith(_VERIFIER_EVIDENCE_PREFIX)
+    }
+    grouped: dict[str, list[tuple[str, dict[str, Any], str]]] = {}
+    for label, entry_identity, detail in _judge_details(value):
+        status = detail.get("status")
+        attempts = detail.get("attempts")
+        if (
+            not isinstance(label, str)
+            or not isinstance(status, str)
+            or type(attempts) is not int
+            or attempts < 0
+        ):
+            continue
+        identity_digest = hashlib.sha256(entry_identity.encode()).hexdigest()
+        identity = f"{_VERIFIER_EVIDENCE_PREFIX}{identity_digest}"
+        grouped.setdefault(identity, []).append(
+            (label, detail, _judge_semantic_digest(detail))
+        )
+
+    for identity, entries in grouped.items():
+        assignments = _reconcile_judge_occurrences(
+            identity, entries, published_digests=published_digests
+        )
+        for index, (label, detail, semantic_digest) in enumerate(entries):
+            evidence_key, previous_digest = assignments[index]
+            evidence[evidence_key] = semantic_digest
+            if previous_digest == semantic_digest:
+                continue
+            status = detail["status"]
+            attempts = detail["attempts"]
+            retries = max(0, attempts - 1)
+            attempt_label = "attempt" if attempts == 1 else "attempts"
+            retry_label = "retry" if retries == 1 else "retries"
+            steps.append(
+                {
+                    "step_id": after_step_id + len(steps) + 1,
+                    "timestamp": None,
+                    "source": "system",
+                    "message": (
+                        f"Judge {label} {status} after {attempts} {attempt_label} "
+                        f"({retries} {retry_label})."
+                    ),
+                    "extra": {
+                        "phase": "verifier",
+                        "status": status,
+                        "kind": "judge_attempts",
+                        "attempts": attempts,
+                        "retries": retries,
+                    },
+                }
+            )
+    return steps, evidence
+
+
+def _judge_semantic_digest(detail: dict[str, Any]) -> str:
+    semantic = json.dumps(
+        {
+            "kind": detail.get("kind"),
+            "status": detail.get("status"),
+            "attempts": detail.get("attempts"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return f"sha256:{hashlib.sha256(semantic).hexdigest()}"
+
+
+def _reconcile_judge_occurrences(
+    identity: str,
+    entries: list[tuple[str, dict[str, Any], str]],
+    *,
+    published_digests: dict[str, str],
+) -> dict[int, tuple[str, str | None]]:
+    previous = _judge_occurrence_slots(identity, published_digests)
+    remaining = set(range(len(entries)))
+    assignments: dict[int, tuple[str, str | None]] = {}
+    unmatched_slots: list[tuple[int, str]] = []
+    for occurrence, previous_digest in previous:
+        match = next(
+            (
+                index
+                for index in sorted(remaining)
+                if entries[index][2] == previous_digest
+            ),
+            None,
+        )
+        if match is None:
+            unmatched_slots.append((occurrence, previous_digest))
+            continue
+        assignments[match] = (
+            f"{identity}#occurrence:{occurrence}",
+            previous_digest,
+        )
+        remaining.remove(match)
+
+    for (occurrence, previous_digest), index in zip(
+        unmatched_slots, sorted(remaining), strict=False
+    ):
+        assignments[index] = (
+            f"{identity}#occurrence:{occurrence}",
+            previous_digest,
+        )
+        remaining.remove(index)
+
+    next_occurrence = (
+        max((occurrence for occurrence, _digest in previous), default=0) + 1
+    )
+    for index in sorted(remaining):
+        assignments[index] = (
+            f"{identity}#occurrence:{next_occurrence}",
+            None,
+        )
+        next_occurrence += 1
+    return assignments
+
+
+def _judge_occurrence_slots(
+    identity: str, published_digests: dict[str, str]
+) -> list[tuple[int, str]]:
+    slots: list[tuple[int, str]] = []
+    occurrence_prefix = f"{identity}#occurrence:"
+    for key, digest in published_digests.items():
+        if key == identity:
+            slots.append((1, digest))
+            continue
+        if not key.startswith(occurrence_prefix):
+            continue
+        try:
+            occurrence = int(key.removeprefix(occurrence_prefix))
+        except ValueError:
+            continue
+        if occurrence > 0:
+            slots.append((occurrence, digest))
+    return sorted(slots)
+
+
+def _judge_details(value: Any) -> list[tuple[str, str, dict[str, Any]]]:
+    if not isinstance(value, dict):
+        return []
+    details: list[tuple[str, str, dict[str, Any]]] = []
+    for label, candidate in value.items():
+        entries = candidate if isinstance(candidate, list) else [candidate]
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict) or entry.get("kind") not in {"llm", "agent"}:
+                continue
+            suffix = f"[{index + 1}]" if len(entries) > 1 else ""
+            rendered_label = f"{label}{suffix}"
+            details.append(
+                (rendered_label, _judge_component_identity(label, entry), entry)
+            )
+    return details
+
+
+def _judge_component_identity(label: str, detail: dict[str, Any]) -> str:
+    criteria: list[dict[str, Any]] = []
+    raw_criteria = detail.get("criteria")
+    if isinstance(raw_criteria, list):
+        for criterion in raw_criteria:
+            if not isinstance(criterion, dict):
+                continue
+            criteria.append(
+                {
+                    key: criterion[key]
+                    for key in ("id", "name", "weight", "description", "negate")
+                    if key in criterion
+                }
+            )
+    stable = {
+        "label": label,
+        "kind": detail.get("kind"),
+        "judge": detail.get("judge"),
+        "criteria": criteria,
+    }
+    return json.dumps(stable, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or os.open not in os.supports_dir_fd
+    ):
+        return None
+    directory_flags = (
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    )
+    file_flags = (
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    )
+    descriptors: list[int] = []
+    try:
+        trial_fd = os.open(trial, directory_flags)
+        descriptors.append(trial_fd)
+        verifier_fd = os.open("verifier", directory_flags, dir_fd=trial_fd)
+        descriptors.append(verifier_fd)
+        source_fd = os.open("reward-details.json", file_flags, dir_fd=verifier_fd)
+        descriptors.append(source_fd)
+        trial_stat = os.fstat(trial_fd)
+        verifier_stat = os.fstat(verifier_fd)
+        before = os.fstat(source_fd)
+        if (
+            not stat.S_ISDIR(trial_stat.st_mode)
+            or not stat.S_ISDIR(verifier_stat.st_mode)
+            or not stat.S_ISREG(before.st_mode)
+            or trial_stat.st_uid != os.geteuid()
+            or verifier_stat.st_uid != os.geteuid()
+            or before.st_uid != os.geteuid()
+            or stat.S_IMODE(before.st_mode) & 0o022
+            or before.st_nlink != 1
+            or before.st_size < 0
+            or before.st_size > _MAX_VERIFIER_DETAILS_BYTES
+        ):
+            return None
+        raw = bytearray()
+        while len(raw) < before.st_size:
+            chunk = os.read(source_fd, before.st_size - len(raw))
+            if not chunk:
+                return None
+            raw.extend(chunk)
+        if os.read(source_fd, 1):
+            return None
+        after = os.fstat(source_fd)
+        if _source_snapshot(after) != _source_snapshot(before):
+            return None
+        payload = bytes(raw)
+        return payload, json.loads(payload)
+    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
 
 
 def _read_authoritative_source(trial: Path) -> dict[str, Any] | None:
