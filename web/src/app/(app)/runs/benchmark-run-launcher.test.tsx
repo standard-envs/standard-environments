@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -246,7 +246,10 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "Add harness" }),
       "aider",
     );
-    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
     await user.selectOptions(
       screen.getByRole("combobox", { name: /^judge model/ }),
       "gpt-5.6-sol",
@@ -264,6 +267,61 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run.judgeCredentialId).toBe(
       JUDGE_CREDENTIAL_ID,
     );
+  });
+
+  it("does not use an unusable judge credential that arrives late", async () => {
+    let finishCredentials!: (credentials: Credential[]) => void;
+    vi.mocked(api.fetchCredentials).mockReturnValue(
+      new Promise((resolve) => {
+        finishCredentials = resolve;
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+
+    await act(async () => {
+      finishCredentials([
+        {
+          ...judgeCredential(JUDGE_CREDENTIAL_ID, "expired judge credential"),
+          health: "expired",
+          usable: false,
+          unusableReason: "credential expired",
+        },
+      ]);
+    });
+
+    expect(
+      await screen.findByText(/no openai credential in the vault/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/judge credential: expired judge credential/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("keeps a successful launch successful when its list refresh fails", async () => {

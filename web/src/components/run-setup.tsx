@@ -31,6 +31,15 @@ import {
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
 
+function usableCredentialsForProvider(
+  credentials: readonly Credential[],
+  provider: string | undefined,
+): readonly Credential[] {
+  return credentials.filter(
+    (credential) => credential.usable && credential.provider === provider,
+  );
+}
+
 function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   if (agent.state !== "available" || GATE_PROBE_AGENTS.has(agent.name)) return null;
   const liveModels = agent.modelCatalog.models;
@@ -313,10 +322,9 @@ export function useJudgeSetup(devUserId: string) {
   );
   const matchingJudgeCredentials = useMemo(
     () =>
-      judgeChoices.filter(
-        (credential) =>
-          !credential.revokedAt &&
-          credential.provider === providerByJudge.get(judgeBackend),
+      usableCredentialsForProvider(
+        judgeChoices,
+        providerByJudge.get(judgeBackend),
       ),
     [judgeBackend, judgeChoices, providerByJudge],
   );
@@ -332,10 +340,9 @@ export function useJudgeSetup(devUserId: string) {
       setJudgeBackend(backend);
       setJudgeModel("");
       setJudgeEffort("");
-      const matches = judgeChoices.filter(
-        (credential) =>
-          !credential.revokedAt &&
-          credential.provider === providerByJudge.get(backend),
+      const matches = usableCredentialsForProvider(
+        judgeChoices,
+        providerByJudge.get(backend),
       );
       setJudgeCredentialChoice(selectPreferredCredential(matches)?.id ?? null);
     },
@@ -390,10 +397,9 @@ export function JudgeControls({
   const selectedJudgeModel = judgeModelChoices.find(
     (model) => model.slug === judgeModel,
   );
-  const judgeCredentialChoices = judgeChoices.filter(
-    (credential) =>
-      !credential.revokedAt &&
-      credential.provider === judgeSource?.credentialProvider,
+  const judgeCredentialChoices = usableCredentialsForProvider(
+    judgeChoices,
+    judgeSource?.credentialProvider,
   );
 
   return (
