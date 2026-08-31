@@ -42,7 +42,7 @@ _AGENT_TRANSCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 class NativeTailResult:
     projection: Projection
     cursor: LiveTailCursor | None
-    source_exhausted: bool = False
+    source_exhausted: bool = True
 
 
 @dataclass(slots=True)
@@ -232,7 +232,7 @@ class CodexNativeTailer:
             state.committed_checkpoint = _read_checkpoint(
                 descriptor, state.committed_offset
             )
-        _verify_native_file(
+        verified = _verify_native_file(
             descriptor,
             identity,
             offset=state.offset,
@@ -243,16 +243,15 @@ class CodexNativeTailer:
         projection = state.projector.snapshot(steps)
         if state.restored_cost is not None:
             projection.estimated_cost_usd = state.restored_cost
-        return NativeTailResult(projection=projection, cursor=_cursor_for(trial, state))
+        return NativeTailResult(
+            projection=projection,
+            cursor=_cursor_for(trial, state),
+            source_exhausted=state.committed_offset == verified.st_size,
+        )
 
 
 class RawTextNativeTailer:
-    """Tail an agent's plaintext transcript for agents without a projector.
-
-    Harbor writes ``<trial>/agent/<agent_name>.txt`` for every agent and appends
-    to it during the run. The text is untrusted: it is never parsed, only cut on
-    a UTF-8 boundary and handed to the publisher's scrubber as one step.
-    """
+    """Project untrusted plaintext transcripts in UTF-8-safe chunks."""
 
     def __init__(self) -> None:
         self._tails: dict[Path, _RawTailState] = {}

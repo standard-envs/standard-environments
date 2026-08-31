@@ -541,6 +541,39 @@ def test_raw_transcript_survives_a_publisher_restart_without_replay(
     ]
 
 
+def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent output")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("verifier output\n")
+    encoded = "€".encode()
+    with transcript.open("ab") as stream:
+        stream.write(encoded[:1])
+
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    partial = read_latest_step_batch(trial)
+    assert partial is not None
+    assert partial.cursor.source == "agent/claude-code.txt"
+    assert [step["message"] for step in read_steps(trial)] == ["agent output"]
+
+    with transcript.open("ab") as stream:
+        stream.write(encoded[1:])
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+
+    assert [step["message"] for step in read_steps(trial)] == [
+        "agent output",
+        "€",
+        "Verifier started.",
+        "verifier output\n",
+    ]
+
+
 def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
     tmp_path: Path,
 ) -> None:

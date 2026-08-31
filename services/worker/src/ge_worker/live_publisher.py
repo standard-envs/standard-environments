@@ -338,9 +338,13 @@ class LiveTrialPublisher:
             last_step_id=last_step_id,
             published=published,
         )
-        if agent_result.projection.steps or (
-            agent_result.cursor is not None
-            and (published is None or agent_result.cursor != published.cursor)
+        if (
+            agent_result.projection.steps
+            or (
+                agent_result.cursor is not None
+                and (published is None or agent_result.cursor != published.cursor)
+            )
+            or not agent_result.source_exhausted
         ):
             return agent_result
         verifier_result = self._verifier_tailer.tail_verifier(
@@ -379,7 +383,11 @@ class LiveTrialPublisher:
                 trial, last_step_id=last_step_id, agent_name=agent_name
             )
             if not raw.projection.steps:
-                return NativeTailResult(raw.projection, None)
+                return NativeTailResult(
+                    raw.projection,
+                    None,
+                    source_exhausted=raw.source_exhausted,
+                )
             return raw
         self._tailer.evict(trial)
         return self._raw_tailer.tail(
