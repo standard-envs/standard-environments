@@ -8,6 +8,31 @@ cd "$repo_root"
 # Nested git commands in the test suite must not inherit this hook's repository.
 unset $(git rev-parse --local-env-vars)
 
+# Temporary manifests and clone-lock state share one lifecycle from allocation.
+lock_file="$git_common_dir/ge-prepush.lock"
+lock_backend=
+gate_pid=
+gate_start=
+lock_owner_tmp=
+updates_file=
+test_paths_file=
+cleanup() {
+  # flock is kernel-released; shlock follows a live gate child across hook exit.
+  if [ "$lock_backend" = shlock ]; then
+    if [ -z "$gate_pid" ] || ! kill -0 "$gate_pid" 2>/dev/null; then
+      rm -f "$lock_file"
+    fi
+    [ -z "$gate_start" ] || rm -f "$gate_start"
+    [ -z "$lock_owner_tmp" ] || rm -f "$lock_owner_tmp"
+  fi
+  [ -z "$updates_file" ] || rm -f "$updates_file"
+  [ -z "$test_paths_file" ] || rm -f "$test_paths_file"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # The classifier owns NUL-delimited git path parsing; shell sees only fixed labels.
 updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
@@ -52,11 +77,6 @@ fi
 
 # Serialize DB-owning gates across clone worktrees using the clone's git directory.
 # Prefer kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
-lock_file="$git_common_dir/ge-prepush.lock"
-lock_backend=
-gate_pid=
-gate_start=
-lock_owner_tmp=
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$lock_file"
   if ! flock -n 9; then
@@ -76,24 +96,6 @@ else
   echo "pre-push: install flock (Linux) or shlock (BSD/macOS) to serialize the gate" >&2
   exit 1
 fi
-cleanup() {
-  # flock is released by the kernel and its stable inode must remain in place.
-  # The shlock file follows the gate child. Do not remove it if the hook shell
-  # exits while that child is still running; a later hook must still be blocked.
-  if [ "$lock_backend" = shlock ]; then
-    if [ -z "$gate_pid" ] || ! kill -0 "$gate_pid" 2>/dev/null; then
-      rm -f "$lock_file"
-    fi
-    [ -z "$gate_start" ] || rm -f "$gate_start"
-    [ -z "$lock_owner_tmp" ] || rm -f "$lock_owner_tmp"
-  fi
-  [ -z "$test_paths_file" ] || rm -f "$test_paths_file"
-}
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 # Ambiguous and application-bearing diffs retain the existing safe full gate.
 if [ "$test_only" = true ]; then
   echo "pre-push: running $test_label"
@@ -102,9 +104,8 @@ if [ "$test_only" = true ]; then
 fi
 echo "pre-push: running the $gate_label surface (make $gate_targets)"
 if [ "$lock_backend" = shlock ]; then
-  # Hand ownership to the process that actually runs the gate. The child waits
-  # until its PID is atomically published, so killing this shell can never make
-  # a still-running database gate appear stale to the next push.
+  # Publish the gate child's PID atomically before handing it lock ownership.
+  # A surviving gate therefore remains visible after its hook shell exits.
   gate_start="${lock_file}.start.$$"
   lock_owner_tmp="${lock_file}.owner.$$"
   parent_pid=$$

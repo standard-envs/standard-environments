@@ -534,7 +534,7 @@ def test_pre_push_comment_blocks_do_not_exceed_two_lines():
     longest = 0
     current = 0
     for line in hook.splitlines():
-        current = current + 1 if line.startswith("#") else 0
+        current = current + 1 if line.lstrip().startswith("#") else 0
         longest = max(longest, current)
 
     assert longest <= 2
@@ -781,6 +781,8 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
 
     assert overlapping.returncode == 1
     assert "another verification gate is already running" in (overlapping.stderr)
+    assert list((repo / ".git").glob("ge-prepush-updates.*")) == []
+    assert list((repo / ".git").glob("ge-prepush-paths.*")) == []
 
     # flock ignores stale file contents and the kernel releases the lock when
     # its owner closes. shlock detects that this impossible PID is no longer
@@ -795,6 +797,48 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
         [str(hook)], cwd=repo, env=env, capture_output=True, text=True, timeout=5
     )
     assert recovered.returncode == 0, recovered.stderr
+
+
+def test_pre_push_cleans_first_manifest_when_second_mktemp_fails(tmp_path: Path):
+    source = Path(__file__).parents[2] / ".githooks" / "pre-push"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    hook_dir = repo / ".githooks"
+    hook_dir.mkdir()
+    hook = hook_dir / "pre-push"
+    shutil.copy2(source, hook)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    counter = tmp_path / "mktemp-count"
+    fake_mktemp = bin_dir / "mktemp"
+    fake_mktemp.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, pathlib, sys, tempfile\n"
+        f"counter = pathlib.Path({str(counter)!r})\n"
+        "count = int(counter.read_text()) + 1 if counter.exists() else 1\n"
+        "counter.write_text(str(count))\n"
+        "if count == 2:\n    raise SystemExit(1)\n"
+        "template = pathlib.Path(sys.argv[1])\n"
+        "prefix = template.name.replace('XXXXXX', '')\n"
+        "fd, path = tempfile.mkstemp(dir=template.parent, prefix=prefix)\n"
+        "os.close(fd)\n"
+        "print(path)\n",
+        encoding="utf-8",
+    )
+    fake_mktemp.chmod(0o755)
+    result = subprocess.run(
+        [str(hook)],
+        cwd=repo,
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert list((repo / ".git").glob("ge-prepush-updates.*")) == []
+    assert list((repo / ".git").glob("ge-prepush-paths.*")) == []
 
 
 @pytest.mark.skipif(
