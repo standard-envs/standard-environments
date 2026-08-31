@@ -8,135 +8,75 @@ cd "$repo_root"
 # Nested git commands in the test suite must not inherit this hook's repository.
 unset $(git rev-parse --local-env-vars)
 
-# Classify the exact trees Git says are being pushed before taking the DB lock.
-updates=$(cat)
-scope_known=true
-changed_paths=
-if [ -z "$updates" ]; then
-  scope_known=false
-else
-  while read -r local_ref local_sha remote_ref remote_sha; do
-    case "$local_sha" in
-      *[!0]*) ;;
-      *) continue ;;
-    esac
-    case "$remote_sha" in
-      *[!0]*) ;;
-      *)
-        base_ref=$(git symbolic-ref -q "refs/remotes/$remote_name/HEAD" || true)
-        if [ -z "$base_ref" ] \
-          && git show-ref --verify --quiet "refs/remotes/$remote_name/main"; then
-          base_ref="refs/remotes/$remote_name/main"
-        fi
-        if [ -z "$base_ref" ]; then
-          scope_known=false
-          break
-        fi
-        remote_sha=$(git merge-base "$local_sha" "$base_ref") || {
-          scope_known=false
-          break
-        }
-        ;;
-    esac
-    update_paths=$(git diff --name-only "$remote_sha" "$local_sha") || {
-      scope_known=false
-      break
-    }
-    changed_paths=$(printf '%s\n%s\n' "$changed_paths" "$update_paths")
-  done <<EOF
-$updates
-EOF
-fi
-
-application_paths=$(printf '%s\n' "$changed_paths" \
-  | grep -Ev '^(\.gitignore|\.gitattributes|.*\.md|docs/)' || true)
-if [ "$scope_known" = true ] && [ -z "$application_paths" ]; then
-  echo "pre-push: no application test surface changed; skipping verification gate"
-  exit 0
-fi
-if [ "$scope_known" = true ] && ! printf '%s\n' "$application_paths" \
-  | grep -Ev '^web/' | grep -q .; then
-  echo "pre-push: running the web verification surface (make lint-web test-web)"
-  make lint-web test-web
-  exit $?
-fi
-
-gate_targets="contracts check"
-gate_label="full Python + web"
-if [ "$scope_known" = true ] \
-  && printf '%s\n' "$application_paths" | grep -q '^packages/ge-core/' \
-  && ! printf '%s\n' "$application_paths" \
-    | grep -Ev '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-core|ge-criteria|ge-adapter-apex)/|\.githooks/)' \
-    | grep -q .; then
-  gate_targets="contracts check-py"
-  gate_label="full Python"
-fi
-if [ "$scope_known" = true ] \
-  && ! printf '%s\n' "$application_paths" | grep -q '^packages/ge-core/' \
-  && ! printf '%s\n' "$application_paths" \
-  | grep -Ev '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|web/|\.githooks/)' \
-  | grep -q .; then
-  gate_targets=
-  python_label=
-  if printf '%s\n' "$application_paths" \
-    | grep -Eq '^(services/(api|worker|orchestrator)/|cli/|packages/(ge-criteria|ge-adapter-apex)/|\.githooks/)'; then
-    gate_targets="contracts lint-py type-py"
-  fi
-  if printf '%s\n' "$application_paths" | grep -q '^services/api/'; then
-    gate_targets="$gate_targets test-api test-worker test-orchestrator"
-    python_label="API + worker + orchestrator"
-  fi
-  if ! printf '%s\n' "$application_paths" | grep -q '^services/api/' \
-    && printf '%s\n' "$application_paths" | grep -q '^services/worker/'; then
-    gate_targets="$gate_targets test-worker"
-    if [ -n "$python_label" ]; then
-      python_label="$python_label + worker"
-    else
-      python_label="worker"
-    fi
-  fi
-  if ! printf '%s\n' "$application_paths" | grep -q '^services/api/' \
-    && printf '%s\n' "$application_paths" | grep -q '^services/orchestrator/'; then
-    gate_targets="$gate_targets test-orchestrator"
-    python_label="orchestrator"
-  fi
-  if printf '%s\n' "$application_paths" | grep -Eq '^(cli/|\.githooks/)'; then
-    gate_targets="$gate_targets test-cli"
-    if printf '%s\n' "$application_paths" | grep -q '^\.githooks/'; then
-      python_label="repository tooling"
-    else
-      python_label="CLI"
-    fi
-  fi
-  if printf '%s\n' "$application_paths" | grep -q '^packages/ge-criteria/'; then
-    gate_targets="$gate_targets test-criteria"
-    python_label="criteria"
-  fi
-  if printf '%s\n' "$application_paths" | grep -q '^packages/ge-adapter-apex/'; then
-    gate_targets="$gate_targets test-adapter-apex"
-    python_label="APEX adapter"
-  fi
-  gate_label="$python_label Python test"
-  if printf '%s\n' "$application_paths" | grep -q '^web/'; then
-    gate_targets="$gate_targets lint-web test-web"
-    if [ -n "$python_label" ]; then
-      gate_label="$python_label Python + web test"
-    else
-      gate_label="web test"
-    fi
-  fi
-fi
-
-# The native migration suite owns its database for the duration of the gate.
-# Serialize hooks across worktrees from this clone so two pushes cannot race
-# destructive upgrade/downgrade tests against the same default database. Keep
-# the lock inside the clone-owned git directory, not shared /tmp. Prefer a
-# kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
+# Temporary manifests and clone-lock state share one lifecycle from allocation.
 lock_file="$git_common_dir/ge-prepush.lock"
 lock_backend=
 gate_pid=
 gate_start=
 lock_owner_tmp=
+updates_file=
+test_paths_file=
+cleanup() {
+  # flock is kernel-released; shlock follows a live gate child across hook exit.
+  if [ "$lock_backend" = shlock ]; then
+    if [ -z "$gate_pid" ] || ! kill -0 "$gate_pid" 2>/dev/null; then
+      rm -f "$lock_file"
+    fi
+    [ -z "$gate_start" ] || rm -f "$gate_start"
+    [ -z "$lock_owner_tmp" ] || rm -f "$lock_owner_tmp"
+  fi
+  [ -z "$updates_file" ] || rm -f "$updates_file"
+  [ -z "$test_paths_file" ] || rm -f "$test_paths_file"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The classifier owns NUL-delimited git path parsing; shell sees only fixed labels.
+updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
+test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
+cat >"$updates_file"
+scope_known=false
+if python3 scripts/run_touched_tests.py \
+  --collect "$remote_name" "$updates_file" "$test_paths_file"; then
+  scope_known=true
+fi
+rm -f "$updates_file"
+if [ "$scope_known" = true ] \
+  && ! python3 scripts/run_touched_tests.py --has-paths "$test_paths_file"; then
+  rm -f "$test_paths_file"
+  echo "pre-push: no application test surface changed; skipping verification gate"
+  exit 0
+fi
+test_only=false
+if [ "$scope_known" = true ]; then
+  python3 scripts/run_touched_tests.py --validate "$test_paths_file" || {
+    status=$?
+    rm -f "$test_paths_file"
+    exit "$status"
+  }
+  if python3 scripts/run_touched_tests.py --classify "$test_paths_file"; then
+    test_only=true
+    test_label=$(python3 scripts/run_touched_tests.py --label "$test_paths_file")
+  fi
+fi
+
+gate_targets="contracts check"
+gate_label="full Python + web"
+if [ "$scope_known" = true ] && [ "$test_only" = false ]; then
+  gate_targets=$(python3 scripts/run_touched_tests.py --gate-targets "$test_paths_file")
+  gate_label=$(python3 scripts/run_touched_tests.py --gate-label "$test_paths_file")
+  if [ "$gate_targets" = "lint-web test-web" ]; then
+    rm -f "$test_paths_file"
+    echo "pre-push: running the web verification surface (make lint-web test-web)"
+    make lint-web test-web
+    exit $?
+  fi
+fi
+
+# Serialize DB-owning gates across clone worktrees using the clone's git directory.
+# Prefer kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$lock_file"
   if ! flock -n 9; then
@@ -156,29 +96,16 @@ else
   echo "pre-push: install flock (Linux) or shlock (BSD/macOS) to serialize the gate" >&2
   exit 1
 fi
-cleanup() {
-  # flock is released by the kernel and its stable inode must remain in place.
-  # The shlock file follows the gate child. Do not remove it if the hook shell
-  # exits while that child is still running; a later hook must still be blocked.
-  if [ "$lock_backend" = shlock ]; then
-    if [ -z "$gate_pid" ] || ! kill -0 "$gate_pid" 2>/dev/null; then
-      rm -f "$lock_file"
-    fi
-    [ -z "$gate_start" ] || rm -f "$gate_start"
-    [ -z "$lock_owner_tmp" ] || rm -f "$lock_owner_tmp"
-  fi
-}
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 # Ambiguous and application-bearing diffs retain the existing safe full gate.
+if [ "$test_only" = true ]; then
+  echo "pre-push: running $test_label"
+  python3 scripts/run_touched_tests.py "$test_paths_file"
+  exit $?
+fi
 echo "pre-push: running the $gate_label surface (make $gate_targets)"
 if [ "$lock_backend" = shlock ]; then
-  # Hand ownership to the process that actually runs the gate. The child waits
-  # until its PID is atomically published, so killing this shell can never make
-  # a still-running database gate appear stale to the next push.
+  # Publish the gate child's PID atomically before handing it lock ownership.
+  # A surviving gate therefore remains visible after its hook shell exits.
   gate_start="${lock_file}.start.$$"
   lock_owner_tmp="${lock_file}.owner.$$"
   parent_pid=$$

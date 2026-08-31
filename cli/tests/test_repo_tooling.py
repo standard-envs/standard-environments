@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -152,6 +153,14 @@ def _hook_make_calls_for_change(
     relative_paths: str | tuple[str, ...],
     *,
     new_branch: bool = False,
+    capture_all: bool = False,
+    delete_paths: tuple[str, ...] = (),
+    renames: tuple[tuple[str, str], ...] = (),
+    repeat_update: bool = False,
+    remove_paths_before_hook: tuple[str, ...] = (),
+    second_ref_path: str | None = None,
+    expect_success: bool = True,
+    extra_base_paths: tuple[str, ...] = (),
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -164,9 +173,15 @@ def _hook_make_calls_for_change(
     hook_dir.mkdir()
     hook = hook_dir / "pre-push"
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
+    scripts_dir = repo / "scripts"
+    scripts_dir.mkdir()
+    shutil.copy2(
+        Path(__file__).parents[2] / "scripts" / "run_touched_tests.py",
+        scripts_dir / "run_touched_tests.py",
+    )
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
-    for changed_file in changed_files:
+    for changed_file in [*changed_files, *(repo / path for path in extra_base_paths)]:
         changed_file.parent.mkdir(parents=True, exist_ok=True)
         changed_file.write_text("VALUE = 1\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -180,37 +195,404 @@ def _hook_make_calls_for_change(
             cwd=repo,
             check=True,
         )
-    for changed_file in changed_files:
-        changed_file.write_text("VALUE = 2\n", encoding="utf-8")
-    subprocess.run(["git", "commit", "-qam", "change surface"], cwd=repo, check=True)
+    renamed_sources = {old for old, _new in renames}
+    for relative_path, changed_file in zip(paths, changed_files, strict=True):
+        if relative_path in delete_paths:
+            changed_file.unlink()
+        elif relative_path not in renamed_sources:
+            changed_file.write_text("VALUE = 2\n", encoding="utf-8")
+    for old, new in renames:
+        destination = repo / new
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        (repo / old).rename(destination)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "change surface"], cwd=repo, check=True)
     head = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=repo, text=True
     ).strip()
+    second_head = None
+    if second_ref_path is not None:
+        for changed_file in changed_files:
+            changed_file.unlink(missing_ok=True)
+        second_file = repo / second_ref_path
+        second_file.parent.mkdir(parents=True, exist_ok=True)
+        second_file.write_text("VALUE = 3\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(
+            ["git", "commit", "-qm", "second ref surface"], cwd=repo, check=True
+        )
+        second_head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+        ).strip()
+    for relative_path in remove_paths_before_hook:
+        (repo / relative_path).unlink(missing_ok=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    make_log = tmp_path / "make.log"
-    fake_make = bin_dir / "make"
-    fake_make.write_text(
-        f'#!/bin/sh\nprintf \'%s\\n\' "$*" >>"{make_log}"\n', encoding="utf-8"
+    command_log = tmp_path / "commands.log"
+    for command in ("make", "uv", "pnpm"):
+        fake_command = bin_dir / command
+        fake_command.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            f"with open({str(command_log)!r}, 'a') as stream:\n"
+            f"    stream.write(json.dumps([{command!r}, *sys.argv[1:]]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        fake_command.chmod(0o755)
+    update = (
+        f"refs/heads/topic {head} refs/heads/topic {'0' * 40 if new_branch else base}\n"
     )
-    fake_make.chmod(0o755)
+    if second_head is not None:
+        update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
     result = subprocess.run(
         [str(hook), "origin", "unused"],
         cwd=repo,
         env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
-        input=(
-            f"refs/heads/topic {head} refs/heads/topic "
-            f"{'0' * 40 if new_branch else base}\n"
-        ),
+        input=update * (2 if repeat_update else 1),
         capture_output=True,
         text=True,
         timeout=5,
     )
-    calls = (
-        make_log.read_text(encoding="utf-8").splitlines() if make_log.exists() else []
+    raw_calls = (
+        [json.loads(line) for line in command_log.read_text().splitlines()]
+        if command_log.exists()
+        else []
     )
-    assert result.returncode == 0, result.stderr
-    return calls, result.stdout
+    if not capture_all:
+        calls = [" ".join(call[1:]) for call in raw_calls if call[0] == "make"]
+    else:
+        calls = [
+            f"{call[0]} " + " ".join(f"<{argument}>" for argument in call[1:])
+            for call in raw_calls
+        ]
+    if expect_success:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+    return calls, result.stdout + result.stderr
+
+
+def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
+    paths = (
+        "packages/ge-core/tests/test_models.py",
+        "cli/tests/test_commands.py",
+        "services/api/tests/test_tasks_api.py",
+    )
+    calls, output = _hook_make_calls_for_change(tmp_path, paths, capture_all=True)
+
+    assert calls == [
+        "uv <run> <ruff> <check> <--> <cli/tests/test_commands.py> "
+        "<packages/ge-core/tests/test_models.py> "
+        "<services/api/tests/test_tasks_api.py>",
+        "uv <run> <ruff> <format> <--check> <--> <cli/tests/test_commands.py> "
+        "<packages/ge-core/tests/test_models.py> "
+        "<services/api/tests/test_tasks_api.py>",
+        "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
+        "<cli/tests/test_commands.py> <packages/ge-core/tests/test_models.py> "
+        "<services/api/tests/test_tasks_api.py> <-q>",
+    ]
+    assert "running 3 touched Python test files" in output
+    assert "contracts check-py" not in output
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "packages/ge-core/tests/test_models.py",
+        "cli/tests/test_commands.py",
+        "services/api/tests/test_tasks_api.py",
+    ),
+)
+def test_pre_push_runs_each_python_test_surface_by_exact_path(
+    tmp_path: Path, path: str
+):
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert "running 1 touched Python test files" in output
+
+
+def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        (
+            "web/src/app/tasks/task card.test.tsx",
+            "web/scripts/extract-gates.test.mjs",
+        ),
+        capture_all=True,
+    )
+
+    assert calls == [
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <--dir> <web> <exec> <eslint> <--> "
+        "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
+        "pnpm <--dir> <web> <exec> <vitest> <run> "
+        "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
+    ]
+    assert "running 2 touched web test files" in output
+    assert "make lint-web test-web" not in output
+
+
+def test_pre_push_scopes_test_only_first_push_against_remote_main(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/worker/tests/test_service.py",
+        new_branch=True,
+        capture_all=True,
+    )
+
+    assert calls[-1].startswith(
+        "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
+        "<services/worker/tests/test_service.py>"
+    )
+    assert "running 1 touched Python test files" in output
+
+
+def test_pre_push_does_not_run_a_deleted_test_file(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/tests/test_removed.py",
+        delete_paths=("services/api/tests/test_removed.py",),
+        capture_all=True,
+    )
+
+    assert calls == []
+    assert "running 1 touched Python test files" in output
+
+
+def test_pre_push_does_not_reject_a_deleted_unsupported_playwright_spec(
+    tmp_path: Path,
+):
+    path = "web/e2e/removed.spec.tsx"
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        delete_paths=(path,),
+        capture_all=True,
+    )
+
+    assert calls == []
+    assert "unsupported Playwright test path" not in output
+
+
+def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "cli/tests/test_old.py",
+        renames=(("cli/tests/test_old.py", "cli/tests/test_new.py"),),
+        capture_all=True,
+    )
+
+    assert calls[-1].endswith("<pytest> <cli/tests/test_new.py> <-q>")
+
+
+def test_pre_push_preserves_production_mapping_for_source_to_test_rename(
+    tmp_path: Path,
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "packages/ge-core/src/ge_core/legacy.py",
+        renames=(
+            (
+                "packages/ge-core/src/ge_core/legacy.py",
+                "packages/ge-core/tests/test_legacy.py",
+            ),
+        ),
+    )
+
+    assert calls == ["contracts check-py"]
+    assert "full Python surface" in output
+
+
+def test_pre_push_passes_test_paths_as_shell_safe_arguments(tmp_path: Path):
+    path = "cli/tests/test_name with space;touch SHOULD_NOT_EXIST.py"
+    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert f"<{path}>" in calls[-1]
+    assert not (tmp_path / "repo" / "SHOULD_NOT_EXIST.py").exists()
+
+
+def test_pre_push_mixed_production_and_tests_keep_production_mapping(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        (
+            "services/api/src/ge_api/routers/tasks.py",
+            "packages/ge-core/tests/test_models.py",
+        ),
+    )
+
+    assert calls == ["contracts lint-py type-py test-api test-worker test-orchestrator"]
+    assert "API + worker + orchestrator Python test surface" in output
+
+
+@pytest.mark.parametrize(
+    ("path", "owner"),
+    (
+        ("packages/ge-core/tests/conftest.py", "packages/ge-core/tests"),
+        ("cli/tests/helpers.py", "cli/tests"),
+        ("services/api/tests/fixtures.py", "services/api/tests"),
+    ),
+)
+def test_pre_push_runs_python_support_files_at_the_owning_test_root(
+    tmp_path: Path, path: str, owner: str
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        extra_base_paths=(f"{owner}/test_owner.py",),
+    )
+
+    assert calls[-1].endswith(f"<pytest> <{owner}> <-q>")
+    assert f"<{path}>" not in calls[-1]
+    assert "contracts check-py" not in output
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "cli/example/demo-sheet/tests/criteria.py",
+        "cli/example/composed-two-mcp/tests/criteria.py",
+    ),
+)
+def test_pre_push_static_checks_support_data_without_runnable_pytest_modules(
+    tmp_path: Path, path: str
+):
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert calls == [
+        f"uv <run> <ruff> <check> <--> <{path}>",
+        f"uv <run> <ruff> <format> <--check> <--> <{path}>",
+    ]
+    assert "contracts check-py" not in output
+
+
+def test_pre_push_routes_default_playwright_spec_to_exact_chromium_project(
+    tmp_path: Path,
+):
+    path = "web/e2e/task-run.spec.ts"
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert calls == [
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <--dir> <web> <exec> <playwright> <install> <chromium>",
+        "pnpm <--dir> <web> <exec> <eslint> <--> <e2e/task-run.spec.ts>",
+        "pnpm <--dir> <web> <exec> <playwright> <test> <e2e/task-run.spec.ts> "
+        "<--config> <playwright.config.ts> <--project> <chromium>",
+    ]
+    assert "test-web" not in output
+
+
+def test_pre_push_routes_live_api_playwright_spec_through_the_launcher(
+    tmp_path: Path,
+):
+    path = "web/e2e/api-harness.spec.ts"
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert calls == [
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <--dir> <web> <exec> <playwright> <install> <chromium>",
+        "pnpm <--dir> <web> <exec> <eslint> <--> <e2e/api-harness.spec.ts>",
+        "uv <run> <python> <services/api/tests/p1_109_playwright.py> "
+        "<e2e/api-harness.spec.ts>",
+    ]
+    assert "test-web" not in output
+
+
+def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path):
+    path = "cli/tests/test_non_current.py"
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        remove_paths_before_hook=(path,),
+    )
+
+    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert "contracts check-py" not in output
+
+
+def test_pre_push_keeps_paths_associated_with_each_pushed_sha(tmp_path: Path):
+    first = "cli/tests/test_first_ref.py"
+    second = "cli/tests/test_second_ref.py"
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        first,
+        capture_all=True,
+        second_ref_path=second,
+    )
+
+    pytest_calls = [call for call in calls if "<pytest>" in call]
+    assert len(pytest_calls) == 2
+    assert any(f"<{first}>" in call for call in pytest_calls)
+    assert any(f"<{second}>" in call for call in pytest_calls)
+    assert "contracts check-py" not in output
+
+
+def test_pre_push_comment_blocks_do_not_exceed_two_lines():
+    hook = (Path(__file__).parents[2] / ".githooks" / "pre-push").read_text()
+    longest = 0
+    current = 0
+    for line in hook.splitlines():
+        current = current + 1 if line.lstrip().startswith("#") else 0
+        longest = max(longest, current)
+
+    assert longest <= 2
+
+
+def test_pre_push_rejects_unsupported_web_spec_shape_without_full_web_gate(
+    tmp_path: Path,
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "web/e2e/unsupported.spec.tsx",
+        capture_all=True,
+        expect_success=False,
+    )
+
+    assert calls == []
+    assert "unsupported Playwright test path" in output
+    assert "test-web" not in output
+
+
+def test_pre_push_rejects_unsupported_web_spec_even_with_production_change(
+    tmp_path: Path,
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        (
+            "services/worker/src/ge_worker/service.py",
+            "web/e2e/unsupported.spec.jsx",
+        ),
+        capture_all=True,
+        expect_success=False,
+    )
+
+    assert calls == []
+    assert "unsupported Playwright test path" in output
+
+
+def test_pre_push_deduplicates_test_paths_across_multiple_ref_updates(tmp_path: Path):
+    path = "cli/tests/test_commands.py"
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        repeat_update=True,
+    )
+
+    assert calls[-1].count(f"<{path}>") == 1
+
+
+@pytest.mark.parametrize("separator", ("\t", "\n"))
+def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
+    tmp_path: Path, separator: str
+):
+    path = f"cli/tests/test_control{separator}character.py"
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert "contracts check-py" not in output
 
 
 def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path):
@@ -399,6 +781,8 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
 
     assert overlapping.returncode == 1
     assert "another verification gate is already running" in (overlapping.stderr)
+    assert list((repo / ".git").glob("ge-prepush-updates.*")) == []
+    assert list((repo / ".git").glob("ge-prepush-paths.*")) == []
 
     # flock ignores stale file contents and the kernel releases the lock when
     # its owner closes. shlock detects that this impossible PID is no longer
@@ -413,6 +797,48 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
         [str(hook)], cwd=repo, env=env, capture_output=True, text=True, timeout=5
     )
     assert recovered.returncode == 0, recovered.stderr
+
+
+def test_pre_push_cleans_first_manifest_when_second_mktemp_fails(tmp_path: Path):
+    source = Path(__file__).parents[2] / ".githooks" / "pre-push"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    hook_dir = repo / ".githooks"
+    hook_dir.mkdir()
+    hook = hook_dir / "pre-push"
+    shutil.copy2(source, hook)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    counter = tmp_path / "mktemp-count"
+    fake_mktemp = bin_dir / "mktemp"
+    fake_mktemp.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, pathlib, sys, tempfile\n"
+        f"counter = pathlib.Path({str(counter)!r})\n"
+        "count = int(counter.read_text()) + 1 if counter.exists() else 1\n"
+        "counter.write_text(str(count))\n"
+        "if count == 2:\n    raise SystemExit(1)\n"
+        "template = pathlib.Path(sys.argv[1])\n"
+        "prefix = template.name.replace('XXXXXX', '')\n"
+        "fd, path = tempfile.mkstemp(dir=template.parent, prefix=prefix)\n"
+        "os.close(fd)\n"
+        "print(path)\n",
+        encoding="utf-8",
+    )
+    fake_mktemp.chmod(0o755)
+    result = subprocess.run(
+        [str(hook)],
+        cwd=repo,
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert list((repo / ".git").glob("ge-prepush-updates.*")) == []
+    assert list((repo / ".git").glob("ge-prepush-paths.*")) == []
 
 
 @pytest.mark.skipif(
