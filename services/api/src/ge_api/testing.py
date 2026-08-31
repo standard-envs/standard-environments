@@ -37,6 +37,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from psycopg import errors as pg_errors
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from ge_core.models.user import ContributorStatus
@@ -132,18 +133,13 @@ def ensure_database(url: str) -> None:
                         sa.text(f'CREATE DATABASE "{target.database}"')  # noqa: S608
                     )
                     return
-                except sa.exc.OperationalError as exc:
-                    if "already exists" in str(exc):
+                except (sa.exc.OperationalError, sa.exc.ProgrammingError) as exc:
+                    sqlstate = getattr(exc.orig, "sqlstate", None)
+                    if sqlstate == pg_errors.DuplicateDatabase.sqlstate:
                         return
-                    if "being accessed by other users" not in str(exc):
-                        raise
-                    if attempt == 9:
+                    if sqlstate != pg_errors.ObjectInUse.sqlstate or attempt == 9:
                         raise
                     time.sleep(0.2 * (attempt + 1))
-                except sa.exc.ProgrammingError as exc:
-                    if "already exists" in str(exc):
-                        return
-                    raise
     finally:
         engine.dispose()
 

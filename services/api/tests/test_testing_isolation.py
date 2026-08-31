@@ -4,12 +4,142 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
+from psycopg import errors as pg_errors
 
-from ge_api.testing import temporary_migrated_database
+from ge_api import testing
+from ge_api.testing import ensure_database, temporary_migrated_database
 
 
 class _InterruptedTest(RuntimeError):
     pass
+
+
+class _MissingDatabaseResult:
+    def scalar(self):
+        return None
+
+
+class _DatabaseCreationConnection:
+    def __init__(self, failures: list[sa.exc.SQLAlchemyError]) -> None:
+        self.failures = failures
+        self.create_attempts = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+    def execute(self, statement, _parameters=None):
+        if "pg_database" in str(statement):
+            return _MissingDatabaseResult()
+        self.create_attempts += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        return None
+
+
+class _DatabaseCreationEngine:
+    def __init__(self, connection: _DatabaseCreationConnection) -> None:
+        self.connection = connection
+
+    def connect(self) -> _DatabaseCreationConnection:
+        return self.connection
+
+    def dispose(self) -> None:
+        return None
+
+
+def _database_error(
+    error_type: type[sa.exc.DBAPIError], driver_error: BaseException
+) -> sa.exc.DBAPIError:
+    return error_type("CREATE DATABASE", {}, driver_error)
+
+
+def _database_creation_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[sa.exc.SQLAlchemyError],
+) -> tuple[_DatabaseCreationConnection, list[float]]:
+    connection = _DatabaseCreationConnection(failures)
+    monkeypatch.setattr(
+        testing.sa,
+        "create_engine",
+        lambda *_args, **_kwargs: _DatabaseCreationEngine(connection),
+    )
+    sleeps: list[float] = []
+    monkeypatch.setattr(testing.time, "sleep", sleeps.append)
+    return connection, sleeps
+
+
+def test_database_creation_accepts_duplicate_sqlstate_without_matching_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection, sleeps = _database_creation_boundary(
+        monkeypatch,
+        [
+            _database_error(
+                sa.exc.ProgrammingError,
+                pg_errors.DuplicateDatabase("localized or driver-specific text"),
+            )
+        ],
+    )
+
+    ensure_database("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_136")
+
+    assert connection.create_attempts == 1
+    assert sleeps == []
+
+
+def test_database_creation_does_not_trust_duplicate_message_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = _database_error(
+        sa.exc.ProgrammingError,
+        RuntimeError("database already exists"),
+    )
+    connection, sleeps = _database_creation_boundary(monkeypatch, [error])
+
+    with pytest.raises(sa.exc.ProgrammingError) as raised:
+        ensure_database("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_136")
+
+    assert raised.value is error
+    assert connection.create_attempts == 1
+    assert sleeps == []
+
+
+def test_database_creation_retries_object_in_use_sqlstate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection, sleeps = _database_creation_boundary(
+        monkeypatch,
+        [
+            _database_error(
+                sa.exc.OperationalError,
+                pg_errors.ObjectInUse("localized or driver-specific text"),
+            )
+        ],
+    )
+
+    ensure_database("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_136")
+
+    assert connection.create_attempts == 2
+    assert sleeps == [0.2]
+
+
+def test_database_creation_bounds_object_in_use_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    errors = [
+        _database_error(sa.exc.OperationalError, pg_errors.ObjectInUse("busy"))
+        for _ in range(10)
+    ]
+    connection, sleeps = _database_creation_boundary(monkeypatch, errors)
+
+    with pytest.raises(sa.exc.OperationalError):
+        ensure_database("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_136")
+
+    assert connection.create_attempts == 10
+    assert sleeps == [0.2 * attempt for attempt in range(1, 10)]
 
 
 @pytest.mark.parametrize(

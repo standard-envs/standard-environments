@@ -1,21 +1,20 @@
-"""Serialize full-suite runs machine-wide.
+"""Serialize one user's full-suite runs machine-wide.
 
-Two overlapping full suites poison each other even on separate databases: the
-worker tests spawn real ``ge_core.harbor_process`` children and the
-adoption/reconciliation path can observe a concurrent run's processes
-(``jobs == 2`` in test_ingest, four broken pushes in one evening). Until that
-discovery is scoped per run, every ``make test-py`` — any worktree, any agent —
-takes this blocking machine-wide lock first. Waiting is reported once so a
-queued run is visibly queued, not hung.
+The lock prevents cross-worktree process discovery from poisoning test results.
 """
 
 import fcntl
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
-LOCK_PATH = "/tmp/ge-full-suite.lock"
+
+def lock_path(*, uid: int | None = None) -> str:
+    """Return the private suite-lock path for one operating-system user."""
+    owner = os.geteuid() if uid is None else uid
+    return os.path.join(tempfile.gettempdir(), f"ge-full-suite-{owner}.lock")
 
 
 def main() -> int:
@@ -25,13 +24,16 @@ def main() -> int:
     if not argv:
         print("usage: suite_lock.py -- command [args...]", file=sys.stderr)
         return 2
-    fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o666)
+    path = lock_path()
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
     try:
+        os.fchmod(fd, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print(
-                f"suite-lock: another full suite holds {LOCK_PATH}; waiting",
+                f"suite-lock: another full suite holds {path}; waiting",
                 file=sys.stderr,
             )
             started = time.monotonic()
