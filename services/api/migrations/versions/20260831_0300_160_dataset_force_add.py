@@ -1,7 +1,4 @@
-"""160: persist the admin dataset admission override.
-
-Revision ID: 160a1b2c3d4e; revises: 159a1b2c3d4e.
-"""
+"""160: persist the admin dataset admission override (revises 159a1b2c3d4e)."""
 
 from __future__ import annotations
 

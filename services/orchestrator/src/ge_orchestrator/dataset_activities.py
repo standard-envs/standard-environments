@@ -155,7 +155,7 @@ def _retained_report_is_authoritative(
             os.close(report_fd)
     return (
         isinstance(document, dict)
-        and document.get("decision") == "pass"
+        and document.get("decision") == authoritative.decision
         and document.get("receipt_digest") == expected_receipt_digest
         and raw == authoritative.report_bytes
     )
