@@ -674,6 +674,47 @@ async def test_failed_recovery_releases_row_lock_before_other_tick_lanes(
         assert persisted.available_at > now
 
 
+async def test_failed_recovery_durably_schedules_maximum_backoff(
+    isolated_engine, tmp_path
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    eligible_at = datetime.now(UTC)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        broken = JobSubmission(
+            kind=IMAGE_BUILD_KIND,
+            submitted_by="dev-contributor",
+            status=RunStatus.FAILED,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(tmp_path / "missing-progress"),
+            attempts=1,
+            max_attempts=1,
+            available_at=eligible_at,
+            finished_at=eligible_at,
+        )
+        seed.add(broken)
+        await seed.commit()
+        job_id = broken.job_id
+
+    async with factory() as worker_session:
+        service, _ = _service(
+            worker_session,
+            tmp_path,
+            retry_backoff_seconds=86_400,
+        )
+        before_tick = datetime.now(UTC)
+        assert await service.tick() == 0
+        after_tick = datetime.now(UTC)
+
+    async with factory() as verify:
+        persisted = await verify.get(JobSubmission, job_id)
+        assert persisted is not None
+        assert persisted.image_build_progress_terminalized_at is None
+        assert before_tick + timedelta(seconds=86_400) <= persisted.available_at
+        assert persisted.available_at <= after_tick + timedelta(seconds=86_400)
+
+
 async def test_failed_recovery_page_does_not_starve_later_stream(
     session, users, tmp_path, monkeypatch
 ) -> None:
