@@ -55,7 +55,6 @@ from ge_api.db.tables import (
     JobModelTarget,
     JobSandboxImage,
     JobSubmission,
-    RunGroupJob,
     Task,
     TaskDraft,
     Trial,
@@ -920,7 +919,6 @@ async def active_task_job(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 JobSubmission.submitted_by == submitted_by,
                 JobSubmission.task_id == task_id,
-                ~sa.exists().where(RunGroupJob.job_id == JobSubmission.job_id),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
@@ -1491,15 +1489,6 @@ async def submit_task_job(
         max_attempts=max_attempts,
     )
     session.add(job)
-    if run_group_id is not None:
-        assert task.task_id is not None
-        session.add(
-            RunGroupJob(
-                group_id=run_group_id,
-                task_id=task.task_id,
-                job_id=job.job_id,
-            )
-        )
     try:
         await session.flush()
     except BaseException:

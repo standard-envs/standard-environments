@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    JobSubmission,
     RunGroup,
     RunGroupTarget,
     RunGroupTask,
@@ -204,6 +205,26 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
     assert intentional.json()["group_id"] != first.json()["group_id"]
 
 
+async def test_replay_reads_frozen_group_after_selected_task_becomes_private(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="frozen-replay")
+    first = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert first.status_code == 202, first.text
+
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    tasks[0].title = "Mutable catalog title"
+    publication = await session.get(CanonicalDatasetPublication, dataset_id)
+    assert publication is not None
+    publication.manifest_digest = _digest("changed manifest")
+    await session.commit()
+    replay = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json() == first.json()
+
+
 async def test_concurrent_replay_converges_to_one_group(
     api_app, isolated_engine
 ) -> None:
@@ -272,28 +293,168 @@ async def test_all_selection_is_atomic_when_one_task_is_not_visible(
     assert accepted.json()["selected_task_count"] == 3
 
 
-async def test_group_parallelism_does_not_break_single_task_active_identity(
+async def test_group_freezes_resolved_credential_target_and_sandbox(
+    client, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "group auto selection",
+            "secret": "sk-proj-" + "A7zQp9m" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+
+    async def resolved_sandbox(*_args, **_kwargs):
+        return "gcpbatch", {
+            "project_id": "resolved-project",
+            "region": "us-east1",
+            "machine_type": "n2-standard-8",
+            "provisioning_model": "STANDARD",
+        }
+
+    monkeypatch.setattr("ge_api.routers.run_groups.resolve_sandbox", resolved_sandbox)
+    response = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(tasks[0].task_id)],
+            },
+            "idempotency_key": "resolved-plan",
+            "run": {
+                "agents": ["codex"],
+                "sandbox": {
+                    "provider": "gcpbatch",
+                    "project_id": "requested-project",
+                    "region": "us-central1",
+                },
+            },
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+
+    stored = await session.get(RunGroup, UUID(response.json()["group_id"]))
+    assert stored is not None
+    assert str(stored.agent_credential_id) == credential.json()["credential_id"]
+    assert stored.environment == "gcpbatch"
+    assert stored.sandbox_project_id == "resolved-project"
+    assert stored.sandbox_region == "us-east1"
+    assert stored.sandbox_machine_type == "n2-standard-8"
+    assert stored.sandbox_provisioning_model == "STANDARD"
+    target = await session.scalar(
+        sa.select(RunGroupTarget).where(RunGroupTarget.group_id == stored.group_id)
+    )
+    assert target is not None
+    assert (target.harness, target.model_name) == ("codex", None)
+
+
+async def test_group_refuses_children_with_different_resolved_plans(
+    api_app, isolated_engine, monkeypatch
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=2)
+    calls = 0
+
+    async def divergent_sandbox(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return "gcpbatch", {
+            "project_id": "project-a" if calls == 1 else "project-b",
+            "region": "us-east1",
+        }
+
+    monkeypatch.setattr("ge_api.routers.run_groups.resolve_sandbox", divergent_sandbox)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as independent_client:
+            response = await independent_client.post(
+                "/run-groups",
+                json=_request(dataset_id, tasks, key="divergent-plan"),
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "child jobs resolved to different execution plans"
+    )
+    async with factory() as verify:
+        assert (
+            await verify.scalar(
+                sa.select(sa.func.count())
+                .select_from(RunGroup)
+                .where(RunGroup.idempotency_key == "divergent-plan")
+            )
+            == 0
+        )
+        assert (
+            await verify.scalar(
+                sa.select(sa.func.count())
+                .select_from(JobSubmission)
+                .where(JobSubmission.submitted_by == USER)
+            )
+            == 0
+        )
+
+
+async def test_grouped_child_is_the_active_job_for_ordinary_submission(
     client, session, users
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
-    single = await client.post(
-        "/jobs",
-        json={"task_id": str(tasks[0].task_id), "agents": ["nop"]},
-        headers=as_user(USER),
-    )
     group = await client.post(
         "/run-groups",
         json=_request(dataset_id, tasks, key="parallel-group"),
         headers=as_user(USER),
     )
+    assert group.status_code == 202, group.text
+    child_id = group.json()["children"][0]["job_id"]
     active = await client.get(
         "/jobs/active",
         params={"task_id": str(tasks[0].task_id)},
         headers=as_user(USER),
     )
+    ordinary = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(tasks[0].task_id),
+            "agents": ["nop"],
+            "n_attempts": 4,
+            "sandbox": {"provider": "docker"},
+        },
+        headers=as_user(USER),
+    )
 
-    assert single.status_code == 202, single.text
-    assert group.status_code == 202, group.text
-    assert group.json()["children"][0]["job_id"] != single.json()["job_id"]
     assert active.status_code == 200, active.text
-    assert active.json()["job_id"] == single.json()["job_id"]
+    assert active.json()["job_id"] == child_id
+    assert ordinary.status_code == 202, ordinary.text
+    assert ordinary.json()["job_id"] == child_id

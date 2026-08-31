@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    JobSubmission,
     RunGroup,
     RunGroupEnv,
     RunGroupJob,
@@ -28,6 +29,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services.visibility import visible_to
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
 
 
@@ -47,9 +49,27 @@ class SelectedTask:
 
 @dataclass(frozen=True, slots=True)
 class PreparedRunGroup:
-    group: RunGroup
+    group_id: UUID
     tasks: tuple[SelectedTask, ...]
+    publication: CanonicalDatasetPublication | None
+    request_digest: str
     replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionSnapshot:
+    """Resolved execution identity common to every child job."""
+
+    targets: tuple[tuple[str, str | None], ...]
+    credentials: tuple[tuple[CredentialRole, UUID], ...]
+    env: tuple[tuple[str, str], ...]
+    gateway: str | None
+    n_attempts: int
+    environment: str
+    sandbox_project_id: str | None
+    sandbox_region: str | None
+    sandbox_machine_type: str | None
+    sandbox_provisioning_model: str | None
 
 
 def _digest(value: object) -> str:
@@ -57,20 +77,41 @@ def _digest(value: object) -> str:
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
 
-def _targets(body: RunGroupSubmitRequest) -> tuple[tuple[str, str | None], ...]:
-    launch = body.run
-    if launch.targets:
-        return tuple(
-            dict.fromkeys(
-                (target.harness, f"openrouter/{target.provider_model_id}")
-                for target in launch.targets
+def request_intent_digest(body: RunGroupSubmitRequest) -> str:
+    """Hash only caller intent so replay never depends on mutable catalog state."""
+    intent = body.model_dump(mode="json")
+    selection = intent["selection"]
+    if selection["mode"] == "subset":
+        selection["task_ids"] = sorted(selection["task_ids"])
+    return _digest(intent)
+
+
+def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
+    """Normalize the execution identity that was actually persisted on a job."""
+    entries = job.harbor_job_config.get("agents") or []
+    targets = tuple((entry["name"], entry.get("model_name")) for entry in entries)
+    if not targets or any(not isinstance(name, str) for name, _ in targets):
+        raise RunGroupRefused("child job has no normalized execution targets")
+    attempts = job.harbor_job_config.get("n_attempts")
+    if not isinstance(attempts, int) or attempts < 1:
+        raise RunGroupRefused("child job has no normalized attempt policy")
+    return ExecutionSnapshot(
+        targets=targets,
+        credentials=tuple(
+            sorted(
+                ((binding.role, binding.credential_id) for binding in job.credentials),
+                key=lambda item: item[0].value,
             )
-        )
-    if launch.models:
-        return tuple(
-            (agent, model) for agent in launch.agents for model in launch.models
-        )
-    return tuple((agent, None) for agent in launch.agents)
+        ),
+        env=tuple(sorted((row.name, row.value) for row in job.env)),
+        gateway="litellm" if job.gateway_route is not None else None,
+        n_attempts=attempts,
+        environment=job.environment,
+        sandbox_project_id=job.sandbox_project_id,
+        sandbox_region=job.sandbox_region,
+        sandbox_machine_type=job.sandbox_machine_type,
+        sandbox_provisioning_model=job.sandbox_provisioning_model,
+    )
 
 
 async def select_tasks(
@@ -118,40 +159,12 @@ async def select_tasks(
     return publication, rows
 
 
-def request_digest(
-    body: RunGroupSubmitRequest,
-    publication: CanonicalDatasetPublication,
-    tasks: tuple[SelectedTask, ...],
-) -> str:
-    return _digest(
-        {
-            "dataset_id": str(body.dataset_id),
-            "dataset_manifest_digest": publication.manifest_digest,
-            "selection_mode": body.selection.mode,
-            "tasks": [
-                [
-                    row.ordinal,
-                    str(row.task.task_id),
-                    row.task.digest,
-                    row.task.archive_digest,
-                ]
-                for row in tasks
-            ],
-            "run": body.run.model_dump(mode="json"),
-        }
-    )
-
-
 async def prepare_run_group(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
-    *,
-    environment: str,
-    environment_kwargs: dict[str, object],
 ) -> PreparedRunGroup:
-    publication, tasks = await select_tasks(session, principal, body)
-    digest = request_digest(body, publication, tasks)
+    digest = request_intent_digest(body)
     scope = json.dumps(
         ["run-group", principal.user_id, body.idempotency_key], separators=(",", ":")
     )
@@ -168,35 +181,65 @@ async def prepare_run_group(
     if existing is not None:
         if existing.request_digest != digest:
             raise RunGroupRefused("idempotency key belongs to another run intent")
-        return PreparedRunGroup(existing, tasks, True)
+        return PreparedRunGroup(existing.group_id, (), None, digest, True)
 
-    targets = _targets(body)
+    publication, tasks = await select_tasks(session, principal, body)
+    return PreparedRunGroup(uuid4(), tasks, publication, digest, False)
+
+
+async def finalize_run_group(
+    session: AsyncSession,
+    principal: Principal,
+    body: RunGroupSubmitRequest,
+    prepared: PreparedRunGroup,
+    jobs: list[JobSubmission],
+) -> RunGroup:
+    """Persist one group only after every child agrees on resolved identity."""
+    if prepared.replayed or prepared.publication is None:
+        raise RunGroupRefused("an existing run group cannot be finalized again")
+    if len(jobs) != len(prepared.tasks) or not jobs:
+        raise RunGroupRefused("run-group fan-out did not create every child job")
+    snapshots = tuple(execution_snapshot(job) for job in jobs)
+    snapshot = snapshots[0]
+    if any(candidate != snapshot for candidate in snapshots[1:]):
+        raise RunGroupRefused("child jobs resolved to different execution plans")
+    if tuple(job.task_id for job in jobs) != tuple(
+        row.task.task_id for row in prepared.tasks
+    ):
+        raise RunGroupRefused("child jobs do not match the frozen task selection")
+
     task_set_digest = _digest(
-        [publication.manifest_digest]
-        + [[row.ordinal, str(row.task.task_id), row.task.digest] for row in tasks]
+        [prepared.publication.manifest_digest]
+        + [
+            [row.ordinal, str(row.task.task_id), row.task.digest]
+            for row in prepared.tasks
+        ]
     )
+    bindings = dict(snapshot.credentials)
     group = RunGroup(
+        group_id=prepared.group_id,
         dataset_id=body.dataset_id,
-        dataset_manifest_digest=publication.manifest_digest,
+        dataset_manifest_digest=prepared.publication.manifest_digest,
         submitted_by=principal.user_id,
         idempotency_key=body.idempotency_key,
-        request_digest=digest,
+        request_digest=prepared.request_digest,
         task_set_digest=task_set_digest,
-        n_attempts=body.run.n_attempts,
-        selected_task_count=len(tasks),
-        target_count=len(targets),
-        planned_trial_count=len(tasks) * len(targets) * body.run.n_attempts,
-        gateway=body.run.gateway,
-        agent_credential_id=body.run.credential_id,
-        judge_credential_id=body.run.judge_credential_id,
-        environment=environment,
-        sandbox_project_id=environment_kwargs.get("project_id"),
-        sandbox_region=environment_kwargs.get("region"),
-        sandbox_machine_type=environment_kwargs.get("machine_type"),
-        sandbox_provisioning_model=environment_kwargs.get("provisioning_model"),
+        n_attempts=snapshot.n_attempts,
+        selected_task_count=len(prepared.tasks),
+        target_count=len(snapshot.targets),
+        planned_trial_count=(
+            len(prepared.tasks) * len(snapshot.targets) * snapshot.n_attempts
+        ),
+        gateway=snapshot.gateway,
+        agent_credential_id=bindings.get(CredentialRole.AGENT),
+        judge_credential_id=bindings.get(CredentialRole.JUDGE),
+        environment=snapshot.environment,
+        sandbox_project_id=snapshot.sandbox_project_id,
+        sandbox_region=snapshot.sandbox_region,
+        sandbox_machine_type=snapshot.sandbox_machine_type,
+        sandbox_provisioning_model=snapshot.sandbox_provisioning_model,
     )
     session.add(group)
-    await session.flush()
     session.add_all(
         [
             RunGroupTask(
@@ -206,7 +249,7 @@ async def prepare_run_group(
                 task_digest=row.task.digest,
                 archive_digest=row.task.archive_digest,
             )
-            for row in tasks
+            for row in prepared.tasks
         ]
         + [
             RunGroupTarget(
@@ -215,15 +258,26 @@ async def prepare_run_group(
                 harness=harness,
                 model_name=model,
             )
-            for ordinal, (harness, model) in enumerate(targets)
+            for ordinal, (harness, model) in enumerate(snapshot.targets)
         ]
         + [
             RunGroupEnv(group_id=group.group_id, name=name, value=value)
-            for name, value in body.run.env.as_mapping().items()
+            for name, value in snapshot.env
         ]
     )
     await session.flush()
-    return PreparedRunGroup(group, tasks, False)
+    session.add_all(
+        [
+            RunGroupJob(
+                group_id=group.group_id,
+                task_id=selected.task.task_id,
+                job_id=job.job_id,
+            )
+            for selected, job in zip(prepared.tasks, jobs, strict=True)
+        ]
+    )
+    await session.flush()
+    return group
 
 
 async def read_run_group(

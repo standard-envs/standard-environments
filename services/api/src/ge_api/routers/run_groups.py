@@ -26,29 +26,15 @@ from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
+    finalize_run_group,
     prepare_run_group,
     read_run_group,
 )
 from ge_api.services.sandbox import resolve_sandbox
-from ge_core.config import RunnerEnvironment
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
-
-
-def _group_environment(body: RunGroupSubmitRequest, services: CoreServices):
-    selection = body.run.sandbox
-    if selection is None or selection.provider == "docker":
-        return services.settings.runner.environment.value, {}
-    kwargs = selection.kwargs()
-    for key, value in (
-        ("project_id", services.settings.gcpbatch.project),
-        ("region", services.settings.gcpbatch.region),
-    ):
-        if not kwargs.get(key) and value:
-            kwargs[key] = value
-    return RunnerEnvironment.GCPBATCH.value, kwargs
 
 
 @router.post(
@@ -68,19 +54,12 @@ async def create_run_group(
     image_publisher: ImagePublisher,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
-    environment, group_kwargs = _group_environment(body, services)
     try:
+        prepared = await prepare_run_group(session, principal, body)
+        if prepared.replayed:
+            return await read_run_group(session, prepared.group_id, principal)
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
-        prepared = await prepare_run_group(
-            session,
-            principal,
-            body,
-            environment=environment,
-            environment_kwargs=group_kwargs,
-        )
-        if prepared.replayed:
-            return await read_run_group(session, prepared.group.group_id, principal)
         jobs = []
         for selected in prepared.tasks:
             child_environment, child_kwargs = await resolve_sandbox(
@@ -128,15 +107,16 @@ async def create_run_group(
                 ),
                 environment=child_environment,
                 environment_kwargs=child_kwargs,
-                run_group_id=prepared.group.group_id,
+                run_group_id=prepared.group_id,
             )
             jobs.append(job)
+        group = await finalize_run_group(session, principal, body, prepared, jobs)
         await enforce_ceiling(
             services.meter,
             user_id=principal.user_id,
             estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
         )
-        return await read_run_group(session, prepared.group.group_id, principal)
+        return await read_run_group(session, group.group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
