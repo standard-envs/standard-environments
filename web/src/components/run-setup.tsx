@@ -293,7 +293,9 @@ export function useJudgeSetup(devUserId: string) {
   const [judgeBackend, setJudgeBackend] = useState("");
   const [judgeModel, setJudgeModel] = useState("");
   const [judgeEffort, setJudgeEffort] = useState("");
-  const [judgeCredentialId, setJudgeCredentialId] = useState("");
+  const [judgeCredentialChoice, setJudgeCredentialChoice] = useState<
+    string | null
+  >(null);
   const vault = useVault(devUserId);
   const judgeCatalog = useJudgeCatalog(devUserId);
   const judgeSources = useMemo(
@@ -309,6 +311,22 @@ export function useJudgeSetup(devUserId: string) {
       new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
     [judgeSources],
   );
+  const matchingJudgeCredentials = useMemo(
+    () =>
+      judgeChoices.filter(
+        (credential) =>
+          !credential.revokedAt &&
+          credential.provider === providerByJudge.get(judgeBackend),
+      ),
+    [judgeBackend, judgeChoices, providerByJudge],
+  );
+  const judgeCredentialId =
+    judgeCredentialChoice ??
+    selectPreferredCredential(matchingJudgeCredentials)?.id ??
+    "";
+  const setJudgeCredentialId = useCallback((credentialId: string) => {
+    setJudgeCredentialChoice(credentialId);
+  }, []);
   const pickJudgeBackend = useCallback(
     (backend: string) => {
       setJudgeBackend(backend);
@@ -319,7 +337,7 @@ export function useJudgeSetup(devUserId: string) {
           !credential.revokedAt &&
           credential.provider === providerByJudge.get(backend),
       );
-      setJudgeCredentialId(selectPreferredCredential(matches)?.id ?? "");
+      setJudgeCredentialChoice(selectPreferredCredential(matches)?.id ?? null);
     },
     [judgeChoices, providerByJudge],
   );

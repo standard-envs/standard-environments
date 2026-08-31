@@ -196,6 +196,76 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it("uses a matching judge credential that arrives after backend selection", async () => {
+    let finishCredentials!: (credentials: Credential[]) => void;
+    vi.mocked(api.fetchCredentials).mockReturnValue(
+      new Promise((resolve) => {
+        finishCredentials = resolve;
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    finishCredentials([
+      judgeCredential(JUDGE_CREDENTIAL_ID, "late judge credential"),
+    ]);
+
+    expect(await screen.findByText(/judge credential: late judge credential/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.judgeCredentialId).toBe(
+      JUDGE_CREDENTIAL_ID,
+    );
+  });
+
   it("keeps a successful launch successful when its list refresh fails", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -639,6 +709,40 @@ describe("BenchmarkRunLauncher", () => {
       mode: "subset",
       taskIds: [task(501).id],
     });
+  });
+
+  it("uses the server page window when browsing tasks", async () => {
+    const requestedOffsets: number[] = [];
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_devUserId, query) => {
+        const offset = query?.offset ?? 0;
+        requestedOffsets.push(offset);
+        const count = Math.min(200, 450 - offset);
+        return {
+          items: Array.from({ length: count }, (_unused, index) =>
+            task(offset + index + 1),
+          ),
+          total: 450,
+          limit: 200,
+          offset,
+        };
+      },
+    );
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    expect(await screen.findByRole("checkbox", { name: /Task 201.*apex-201/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    expect(await screen.findByRole("checkbox", { name: /Task 401.*apex-401/ })).toBeVisible();
+    expect(requestedOffsets).toEqual([0, 200, 400]);
   });
 
   it("submits an exact three-task, four-round group and reuses its key after failure", async () => {

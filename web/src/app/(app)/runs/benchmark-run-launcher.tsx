@@ -86,6 +86,8 @@ function BenchmarkRunLauncherIntent({
   const pageEnd = page ? page.offset + page.items.length : 0;
   const hasPreviousTasks = Boolean(page && page.offset > 0);
   const hasNextTasks = Boolean(page && pageEnd < page.total);
+  const previousTaskOffset = page ? Math.max(0, page.offset - page.limit) : 0;
+  const nextTaskOffset = page ? page.offset + page.limit : 0;
 
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
@@ -229,9 +231,7 @@ function BenchmarkRunLauncherIntent({
               variant="ghost"
               size="sm"
               disabled={!hasPreviousTasks || tasks.isFetching || isSubmitting}
-              onClick={() =>
-                setTaskOffset((current) => Math.max(0, current - TASK_PAGE_SIZE))
-              }
+              onClick={() => setTaskOffset(previousTaskOffset)}
             >
               Previous tasks
             </Button>
@@ -240,7 +240,7 @@ function BenchmarkRunLauncherIntent({
               variant="ghost"
               size="sm"
               disabled={!hasNextTasks || tasks.isFetching || isSubmitting}
-              onClick={() => setTaskOffset((current) => current + TASK_PAGE_SIZE)}
+              onClick={() => setTaskOffset(nextTaskOffset)}
             >
               Next tasks
             </Button>
