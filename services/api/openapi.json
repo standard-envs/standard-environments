@@ -2796,6 +2796,18 @@
         "title": "DatasetPipelineDefinitionRead",
         "type": "object"
       },
+      "DatasetPipelineRunCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "force_add": {
+            "default": false,
+            "title": "Force Add",
+            "type": "boolean"
+          }
+        },
+        "title": "DatasetPipelineRunCreate",
+        "type": "object"
+      },
       "DatasetPipelineRunRead": {
         "properties": {
           "conversion_identity": {
@@ -2856,6 +2868,10 @@
               }
             ],
             "title": "Finished At"
+          },
+          "force_add": {
+            "title": "Force Add",
+            "type": "boolean"
           },
           "logical_bytes": {
             "anyOf": [
@@ -2994,6 +3010,7 @@
           "status",
           "stage",
           "requested_by",
+          "force_add",
           "conversion_identity",
           "manifest_digest",
           "publication_dataset_id",
@@ -11702,6 +11719,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DatasetPipelineRunCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {

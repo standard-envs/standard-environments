@@ -58,6 +58,7 @@ function run(status: DatasetPipelineRunStatus): DatasetPipelineRun {
       ? "complete"
       : "curate",
     requestedBy: "dev-admin",
+    forceAdd: false,
     conversionIdentity: `sha256:${"f".repeat(64)}`,
     manifestDigest: null,
     publicationDatasetId: null,

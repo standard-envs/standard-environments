@@ -51,6 +51,7 @@ const runWireSchema = z.object({
   status: runStatusSchema,
   stage: runStageSchema,
   requested_by: z.string().min(1),
+  force_add: z.boolean(),
   conversion_identity: z.string().min(1),
   manifest_digest: z.string().nullable(),
   publication_dataset_id: z.string().uuid().nullable(),
@@ -132,6 +133,7 @@ export interface DatasetPipelineRun {
   readonly status: DatasetPipelineRunStatus;
   readonly stage: DatasetPipelineRunStage;
   readonly requestedBy: string;
+  readonly forceAdd: boolean;
   readonly conversionIdentity: string;
   readonly manifestDigest: string | null;
   readonly publicationDatasetId: string | null;
@@ -231,6 +233,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): DatasetPipelineRun {
     status: wire.status,
     stage: wire.stage,
     requestedBy: wire.requested_by,
+    forceAdd: wire.force_add,
     conversionIdentity: wire.conversion_identity,
     manifestDigest: wire.manifest_digest,
     publicationDatasetId: wire.publication_dataset_id,

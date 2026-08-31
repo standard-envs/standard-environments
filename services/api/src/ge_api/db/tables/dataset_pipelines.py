@@ -134,6 +134,9 @@ class DatasetPipelineRun(Base):
     requested_by: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
     )
+    force_add: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     conversion_identity: Mapped[str] = mapped_column(sa.Text, nullable=False)
     manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
     publication_dataset_id: Mapped[UUID | None] = mapped_column(

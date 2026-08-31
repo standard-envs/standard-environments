@@ -4,10 +4,12 @@ import hashlib
 import json
 import os
 import subprocess
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -17,6 +19,7 @@ from ge_api.services.harbor_dataset_curate import CurationRefused
 from ge_api.services.harbor_dataset_import import ImportLimits
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Role
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
     _approved_source_published_at,
@@ -497,6 +500,92 @@ async def test_prepare_revalidates_admission_before_side_effects(
     assert caught.value.non_retryable is True
 
 
+async def test_prepare_force_add_preserves_findings_and_continues(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    evidence = tmp_path / "enterpriseops/evidence/oracle.json"
+    evidence.write_bytes(evidence.read_bytes() + b" ")
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=True),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+    updates: list[dict[str, object]] = []
+    published_at = datetime(2025, 4, 1, tzinfo=UTC)
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    async def resolve_metadata(source_id: str, revision: str):
+        return SimpleNamespace(published_at=published_at)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_metadata,
+    )
+
+    assert (
+        await activities.prepare(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+        == 1
+    )
+    assert updates == [
+        {
+            "preserve_cancel_requested": True,
+            "status": "running",
+            "stage": "prepare",
+            "started_at": updates[0]["started_at"],
+            "source_published_at": published_at,
+        }
+    ]
+
+
+async def test_prepare_force_add_does_not_bypass_receipt_tampering(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    receipt = tmp_path / "enterpriseops/admission.json"
+    receipt.write_bytes(receipt.read_bytes() + b" ")
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=True),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def forbidden_update(run_id: str, **values: object) -> None:
+        raise AssertionError((run_id, values))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", forbidden_update)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.prepare(
+            _workflow_input(run_id="run", definition_id="definition")
+        )
+
+    assert caught.value.type == "admission_receipt:digest_mismatch"
+
+
 async def test_mark_cancelled_completes_projection_without_deleting_evidence(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -728,6 +817,107 @@ async def test_curate_retains_exact_admission_report_before_atomic_rename(
 
     assert observed_report == [expected]
     assert final_root.joinpath("admission-report.v1.json").read_bytes() == expected
+
+
+async def test_force_add_curate_then_publish_retains_blocked_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    evidence = catalog_root / "enterpriseops/evidence/oracle.json"
+    evidence.write_bytes(evidence.read_bytes() + b" ")
+    envelope_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=envelope_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            force_add=True,
+            source_published_at=None,
+            manifest_digest=None,
+            requested_by="admin",
+            publication_dataset_id=None,
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+    publication_id = uuid4()
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        for name, value in values.items():
+            setattr(context.run, name, value)
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    class Session:
+        async def get(self, model: object, identity: object):
+            del model, identity
+            return SimpleNamespace(
+                user_id="admin",
+                role=Role.ADMIN,
+                display_name="Admin",
+            )
+
+    @asynccontextmanager
+    async def fake_session_scope(settings):
+        del settings
+        yield Session()
+
+    class Importer:
+        def __init__(self, **kwargs: object) -> None:
+            del kwargs
+
+        async def import_harbor_dataset(self, location, expected_digest: str):
+            del location
+            return SimpleNamespace(
+                status="accepted",
+                manifest_digest=expected_digest,
+            )
+
+    async def import_attempts(session, manifest_digest: str):
+        del session, manifest_digest
+        return [SimpleNamespace(dataset_id=publication_id)]
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", fake_session_scope
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.get_settings", lambda: SimpleNamespace()
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.build_object_storage",
+        lambda settings: object(),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.PostgresDatasetPublisher",
+        lambda **kwargs: SimpleNamespace(publish_reached=True),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.HarborDatasetImporter", Importer
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.read_import_attempts", import_attempts
+    )
+
+    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    await activities.curate(request)
+    result = await activities.publish(request)
+
+    retained = json.loads(
+        envelope_root.joinpath("admission-report.v1.json").read_bytes()
+    )
+    assert retained["decision"] == "blocked"
+    assert result.dataset_id == str(publication_id)
 
 
 def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(

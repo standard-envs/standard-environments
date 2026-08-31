@@ -66,6 +66,7 @@ function run(overrides: Partial<DatasetPipelineRun> = {}): DatasetPipelineRun {
     status: "running",
     stage: "curate",
     requestedBy: "dev-admin",
+    forceAdd: false,
     conversionIdentity: `sha256:${"f".repeat(64)}`,
     manifestDigest: null,
     publicationDatasetId: null,
