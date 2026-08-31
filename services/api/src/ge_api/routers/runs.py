@@ -67,6 +67,9 @@ async def list_runs_route(
         UUID | None,
         Query(description="Canonical dataset (benchmark) the task belongs to"),
     ] = None,
+    grouped: Annotated[
+        bool | None, Query(description="Whether a run belongs to a run group")
+    ] = None,
     agent: Annotated[
         str | None, Query(description="Harness name, as the run was configured")
     ] = None,
@@ -126,6 +129,7 @@ async def list_runs_route(
         statuses=status,
         task_id=task_id,
         dataset_id=dataset,
+        grouped=grouped,
         agent=agent,
         submitted_by=submitted_by,
         q=q,
@@ -150,6 +154,7 @@ async def list_active_runs(
     settings: ApiConfig,
     task_id: Annotated[UUID | None, Query()] = None,
     dataset: Annotated[UUID | None, Query()] = None,
+    grouped: Annotated[bool | None, Query()] = None,
     submitted_by: Annotated[str | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1)] = 50,
@@ -190,6 +195,7 @@ async def list_active_runs(
         statuses=ACTIVE_STATUSES,
         task_id=task_id,
         dataset_id=dataset,
+        grouped=grouped,
         submitted_by=submitted_by,
         q=q,
         sort=RunSort.SUBMITTED_AT,

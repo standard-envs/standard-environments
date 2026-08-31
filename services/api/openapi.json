@@ -6315,6 +6315,37 @@
         "title": "Page[DatasetTaskRead]",
         "type": "object"
       },
+      "Page_RunGroupRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[RunGroupRead]",
+        "type": "object"
+      },
       "Page_RunRead_": {
         "properties": {
           "items": {
@@ -6767,6 +6798,9 @@
             "title": "Job Id",
             "type": "string"
           },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
           "task_id": {
             "format": "uuid",
             "title": "Task Id",
@@ -6775,7 +6809,8 @@
         },
         "required": [
           "task_id",
-          "job_id"
+          "job_id",
+          "status"
         ],
         "title": "RunGroupChildRead",
         "type": "object"
@@ -6892,6 +6927,50 @@
         "title": "RunGroupLaunchRequest",
         "type": "object"
       },
+      "RunGroupProgressRead": {
+        "properties": {
+          "cancelled_count": {
+            "minimum": 0.0,
+            "title": "Cancelled Count",
+            "type": "integer"
+          },
+          "failed_count": {
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "queued_count": {
+            "minimum": 0.0,
+            "title": "Queued Count",
+            "type": "integer"
+          },
+          "running_count": {
+            "minimum": 0.0,
+            "title": "Running Count",
+            "type": "integer"
+          },
+          "succeeded_count": {
+            "minimum": 0.0,
+            "title": "Succeeded Count",
+            "type": "integer"
+          },
+          "terminal_count": {
+            "minimum": 0.0,
+            "title": "Terminal Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued_count",
+          "running_count",
+          "terminal_count",
+          "succeeded_count",
+          "failed_count",
+          "cancelled_count"
+        ],
+        "title": "RunGroupProgressRead",
+        "type": "object"
+      },
       "RunGroupRead": {
         "properties": {
           "children": {
@@ -6915,6 +6994,10 @@
             "title": "Dataset Manifest Digest",
             "type": "string"
           },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
           "group_id": {
             "format": "uuid",
             "title": "Group Id",
@@ -6928,6 +7011,9 @@
             "title": "Planned Trial Count",
             "type": "integer"
           },
+          "progress": {
+            "$ref": "#/components/schemas/RunGroupProgressRead"
+          },
           "selected_task_count": {
             "title": "Selected Task Count",
             "type": "integer"
@@ -6939,6 +7025,13 @@
           "target_count": {
             "title": "Target Count",
             "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupTargetRead"
+            },
+            "title": "Targets",
+            "type": "array"
           },
           "task_set_digest": {
             "title": "Task Set Digest",
@@ -6956,7 +7049,10 @@
           "planned_trial_count",
           "submitted_by",
           "created_at",
-          "children"
+          "environment",
+          "targets",
+          "children",
+          "progress"
         ],
         "title": "RunGroupRead",
         "type": "object"
@@ -7024,6 +7120,31 @@
           "task_ids"
         ],
         "title": "RunGroupSubsetSelection",
+        "type": "object"
+      },
+      "RunGroupTargetRead": {
+        "properties": {
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          }
+        },
+        "required": [
+          "harness",
+          "model_name"
+        ],
+        "title": "RunGroupTargetRead",
         "type": "object"
       },
       "RunRead": {
@@ -14758,6 +14879,85 @@
       }
     },
     "/run-groups": {
+      "get": {
+        "operationId": "listRunGroupsRoute",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RunGroupRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List benchmark run groups",
+        "tags": [
+          "run-groups"
+        ]
+      },
       "post": {
         "description": "Create one group and one Harbor child job per selected task.",
         "operationId": "createRunGroup",
@@ -14936,6 +15136,24 @@
               ],
               "description": "Canonical dataset (benchmark) the task belongs to",
               "title": "Dataset"
+            }
+          },
+          {
+            "description": "Whether a run belongs to a run group",
+            "in": "query",
+            "name": "grouped",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether a run belongs to a run group",
+              "title": "Grouped"
             }
           },
           {
@@ -15133,6 +15351,22 @@
                 }
               ],
               "title": "Dataset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grouped",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grouped"
             }
           },
           {

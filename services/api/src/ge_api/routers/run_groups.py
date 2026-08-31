@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.deps import (
     ApiConfig,
@@ -15,7 +16,7 @@ from ge_api.deps import (
     ImagePublisher,
     ModelCatalogs,
 )
-from ge_api.schemas import RunGroupRead, RunGroupSubmitRequest
+from ge_api.schemas import Page, RunGroupRead, RunGroupSubmitRequest
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -27,6 +28,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     finalize_run_group,
+    list_run_groups,
     prepare_run_group,
     read_run_group,
 )
@@ -35,6 +37,26 @@ from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
+
+
+@router.get("", response_model=Page[RunGroupRead], summary="List benchmark run groups")
+async def list_run_groups_route(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    dataset_id: Annotated[UUID, Query()],
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[RunGroupRead]:
+    limit = min(limit, settings.max_page_size)
+    groups, total = await list_run_groups(
+        session,
+        principal,
+        dataset_id=dataset_id,
+        limit=limit,
+        offset=offset,
+    )
+    return Page(items=groups, total=total, limit=limit, offset=offset)
 
 
 @router.post(

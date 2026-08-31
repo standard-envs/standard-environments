@@ -48,6 +48,7 @@ from ge_api.db.tables import (
     Dataset,
     Job,
     JobSubmission,
+    RunGroupJob,
     Task,
     Trial,
     TrialReward,
@@ -409,6 +410,7 @@ async def list_runs(
     statuses: Sequence[RunStatus] | None = None,
     task_id: UUID | None = None,
     dataset_id: UUID | None = None,
+    grouped: bool | None = None,
     agent: str | None = None,
     submitted_by: str | None = None,
     q: str | None = None,
@@ -464,6 +466,13 @@ async def list_runs(
             )
             .correlate(JobSubmission)
         )
+    if grouped is not None:
+        grouped_child = (
+            sa.exists()
+            .where(RunGroupJob.job_id == JobSubmission.job_id)
+            .correlate(JobSubmission)
+        )
+        conditions.append(grouped_child if grouped else ~grouped_child)
     if agent:
         conditions.append(agent_filter(agent))
     if since is not None:

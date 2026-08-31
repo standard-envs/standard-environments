@@ -65,6 +65,7 @@ describe("runQueryString", () => {
       status: "failed",
       taskId: TASK_ID,
       dataset: "apex-agents/apex-agents",
+      grouped: false,
       agent: "codex",
       since: "2026-08-26T00:00:00.000Z",
       submittedBy: "dev-contributor",
@@ -79,6 +80,7 @@ describe("runQueryString", () => {
       status: "failed",
       task_id: TASK_ID,
       dataset: "apex-agents/apex-agents",
+      grouped: "false",
       agent: "codex",
       since: "2026-08-26T00:00:00.000Z",
       submitted_by: "dev-contributor",
@@ -266,8 +268,12 @@ describe("fetchActiveRuns", () => {
   it("reads its own route and carries the caller's scope", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
 
-    await fetchActiveRuns("dev-contributor", { dataset: "apex-agents" });
+    await fetchActiveRuns("dev-contributor", {
+      dataset: "apex-agents",
+      grouped: false,
+    });
 
     expect(lastRequestUrl()).toContain("/runs/active?dataset=apex-agents");
+    expect(lastRequestUrl()).toContain("grouped=false");
   });
 });

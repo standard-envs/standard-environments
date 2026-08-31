@@ -24,14 +24,17 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import (
     RunGroupChildRead,
+    RunGroupProgressRead,
     RunGroupRead,
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
+    RunGroupTargetRead,
 )
 from ge_api.services.visibility import visible_to
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 
 
 class RunGroupRefused(RuntimeError):
@@ -301,8 +304,48 @@ async def read_run_group(
         principal.is_admin or group.submitted_by == principal.user_id
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
+    return (await _run_group_reads(session, (group,)))[0]
+
+
+async def list_run_groups(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    dataset_id: UUID,
+    limit: int,
+    offset: int,
+) -> tuple[list[RunGroupRead], int]:
+    filters = [RunGroup.dataset_id == dataset_id]
+    if not principal.is_admin:
+        filters.append(RunGroup.submitted_by == principal.user_id)
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(RunGroup).where(*filters)
+    )
+    groups = tuple(
+        await session.scalars(
+            sa.select(RunGroup)
+            .where(*filters)
+            .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    )
+    return await _run_group_reads(session, groups), total or 0
+
+
+async def _run_group_reads(
+    session: AsyncSession, groups: tuple[RunGroup, ...]
+) -> list[RunGroupRead]:
+    if not groups:
+        return []
     children = await session.execute(
-        sa.select(RunGroupJob.task_id, RunGroupJob.job_id)
+        sa.select(
+            RunGroupJob.group_id,
+            RunGroupJob.task_id,
+            RunGroupJob.job_id,
+            JobSubmission.status,
+        )
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
         .join(
             RunGroupTask,
             sa.and_(
@@ -310,22 +353,66 @@ async def read_run_group(
                 RunGroupTask.task_id == RunGroupJob.task_id,
             ),
         )
-        .where(RunGroupJob.group_id == group_id)
-        .order_by(RunGroupTask.ordinal)
+        .where(RunGroupJob.group_id.in_(group.group_id for group in groups))
+        .order_by(RunGroupJob.group_id, RunGroupTask.ordinal)
     )
-    return RunGroupRead(
-        group_id=group.group_id,
-        dataset_id=group.dataset_id,
-        dataset_manifest_digest=group.dataset_manifest_digest,
-        task_set_digest=group.task_set_digest,
-        selected_task_count=group.selected_task_count,
-        target_count=group.target_count,
-        n_attempts=group.n_attempts,
-        planned_trial_count=group.planned_trial_count,
-        submitted_by=group.submitted_by,
-        created_at=group.created_at,
-        children=[
-            RunGroupChildRead(task_id=task_id, job_id=job_id)
-            for task_id, job_id in children
-        ],
+    targets = await session.execute(
+        sa.select(
+            RunGroupTarget.group_id,
+            RunGroupTarget.harness,
+            RunGroupTarget.model_name,
+        )
+        .where(RunGroupTarget.group_id.in_(group.group_id for group in groups))
+        .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
+    )
+    by_group: dict[UUID, list[RunGroupChildRead]] = {
+        group.group_id: [] for group in groups
+    }
+    targets_by_group: dict[UUID, list[RunGroupTargetRead]] = {
+        group.group_id: [] for group in groups
+    }
+    for group_id, task_id, job_id, status in children:
+        by_group[group_id].append(
+            RunGroupChildRead(task_id=task_id, job_id=job_id, status=status)
+        )
+    for group_id, harness, model_name in targets:
+        targets_by_group[group_id].append(
+            RunGroupTargetRead(harness=harness, model_name=model_name)
+        )
+    return [
+        RunGroupRead(
+            group_id=group.group_id,
+            dataset_id=group.dataset_id,
+            dataset_manifest_digest=group.dataset_manifest_digest,
+            task_set_digest=group.task_set_digest,
+            selected_task_count=group.selected_task_count,
+            target_count=group.target_count,
+            n_attempts=group.n_attempts,
+            planned_trial_count=group.planned_trial_count,
+            submitted_by=group.submitted_by,
+            created_at=group.created_at,
+            environment=group.environment,
+            targets=targets_by_group[group.group_id],
+            children=by_group[group.group_id],
+            progress=_progress(by_group[group.group_id]),
+        )
+        for group in groups
+    ]
+
+
+def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
+    counts = {status: 0 for status in RunStatus}
+    for child in children:
+        counts[child.status] += 1
+    terminal_count = sum(
+        counts[status]
+        for status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+    )
+    return RunGroupProgressRead(
+        queued_count=counts[RunStatus.PENDING],
+        running_count=counts[RunStatus.RUNNING],
+        terminal_count=terminal_count,
+        succeeded_count=counts[RunStatus.SUCCEEDED],
+        failed_count=counts[RunStatus.FAILED],
+        cancelled_count=counts[RunStatus.CANCELLED],
     )

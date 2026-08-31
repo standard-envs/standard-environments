@@ -318,6 +318,10 @@ async def retry_agent_job(
     submitted_by = principal.user_id
     if source is None or source.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no job {source_job_id}")
+    if await session.get(RunGroupJob, source_job_id) is not None:
+        raise JobSubmissionRefused(
+            "run-group child retries are not supported; submit a new run group instead"
+        )
     replacement = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)
     )

@@ -81,6 +81,7 @@ from ge_core.models.trial import (
 )
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
+from ge_core.ports.runner import RunStatus
 
 
 class Page[T](BaseModel):
@@ -701,6 +702,21 @@ class RunGroupSubmitRequest(BaseModel):
 class RunGroupChildRead(BaseModel):
     task_id: UUID
     job_id: UUID
+    status: RunStatus
+
+
+class RunGroupProgressRead(BaseModel):
+    queued_count: int = Field(ge=0)
+    running_count: int = Field(ge=0)
+    terminal_count: int = Field(ge=0)
+    succeeded_count: int = Field(ge=0)
+    failed_count: int = Field(ge=0)
+    cancelled_count: int = Field(ge=0)
+
+
+class RunGroupTargetRead(BaseModel):
+    harness: str
+    model_name: str | None
 
 
 class RunGroupRead(BaseModel):
@@ -714,7 +730,10 @@ class RunGroupRead(BaseModel):
     planned_trial_count: int
     submitted_by: str
     created_at: datetime
+    environment: str
+    targets: list[RunGroupTargetRead]
     children: list[RunGroupChildRead]
+    progress: RunGroupProgressRead
 
 
 class AgentRetryRequest(BaseModel):
