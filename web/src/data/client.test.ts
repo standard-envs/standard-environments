@@ -220,7 +220,12 @@ const agentRosterSchema = z.object({
     .optional(),
   reason: z.string().min(1).optional(),
   modelCatalog: z.object({
-    state: z.enum(["runtime_default", "unknown"]),
+    state: z.enum([
+      "runtime_default",
+      "credential_derived",
+      "gateway_proven",
+      "unknown",
+    ]),
     choices: z.array(z.string()),
   }),
 });
@@ -591,8 +596,34 @@ describe("fetchAgentRoster", () => {
               },
               model_catalog: { state: "runtime_default", choices: [] },
             },
+            {
+              name: "goose",
+              state: "available",
+              credential_provider: null,
+              credential_kinds: [],
+              satisfying_credential_id: null,
+              satisfying_credential_source: null,
+              reason: null,
+              routing: {
+                classification: "shared-routing",
+                routing_mechanism: "resolved_model_connection",
+                accepted_providers: ["openai"],
+                model_name_separator: "/",
+                credential_channel: "model_connection",
+                source_sha256: "goose-proof",
+                gateway_smoke_proven: true,
+                gateway_smoke_model:
+                  "openrouter/inclusionai/ling-3.0-flash-fin:free",
+                evidence_freshness: "fresh",
+                evidence_error: null,
+              },
+              model_catalog: {
+                state: "gateway_proven",
+                choices: ["inclusionai/ling-3.0-flash-fin:free"],
+              },
+            },
           ],
-          total: 2,
+          total: 3,
           limit: 50,
           offset: 0,
         }),
@@ -603,7 +634,7 @@ describe("fetchAgentRoster", () => {
 
     const page = await client.fetchAgentRoster("dev-contributor");
 
-    expect(page).toMatchObject({ total: 2, limit: 50, offset: 0 });
+    expect(page).toMatchObject({ total: 3, limit: 50, offset: 0 });
     expect(page.items).toEqual([
       {
         name: "codex",
@@ -641,6 +672,26 @@ describe("fetchAgentRoster", () => {
           evidenceFreshness: "fresh",
         },
         modelCatalog: { state: "runtime_default", choices: [] },
+      },
+      {
+        name: "goose",
+        state: "available",
+        credentialKinds: [],
+        routing: {
+          classification: "shared-routing",
+          routingMechanism: "resolved_model_connection",
+          acceptedProviders: ["openai"],
+          modelNameSeparator: "/",
+          credentialChannel: "model_connection",
+          sourceSha256: "goose-proof",
+          gatewaySmokeProven: true,
+          gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+          evidenceFreshness: "fresh",
+        },
+        modelCatalog: {
+          state: "gateway_proven",
+          choices: ["inclusionai/ling-3.0-flash-fin:free"],
+        },
       },
     ]);
     for (const agent of page.items) {
@@ -1150,6 +1201,54 @@ describe("platform jobs", () => {
         { harness: "aider", provider_model_id: "vendor/first" },
       ],
       credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+    });
+  });
+
+  it("submits a retained-proof target through the platform gateway without a BYO credential", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+            submitted_at: "2026-08-19T09:00:00Z",
+            kind: "harbor_run",
+            status: "pending",
+            trial_ids: [],
+          }),
+          { status: 202 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      targets: [
+        {
+          harness: "goose",
+          providerModelId: "inclusionai/ling-3.0-flash-fin:free",
+        },
+      ],
+      gateway: "litellm",
+      devUserId: "dev-contributor",
+    });
+
+    const [, init] = fetch.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      targets: [
+        {
+          harness: "goose",
+          provider_model_id: "inclusionai/ling-3.0-flash-fin:free",
+        },
+      ],
+      gateway: "litellm",
     });
   });
 

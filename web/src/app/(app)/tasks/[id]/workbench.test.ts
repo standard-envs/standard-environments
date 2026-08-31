@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 
@@ -8,7 +8,11 @@ import {
   runTargetRefusal,
   selectAvailableTargets,
 } from "@/components/run-setup";
-import { judgeEnvironment, selectPreferredCredential } from "@/data/run-setup";
+import {
+  judgeEnvironment,
+  selectPreferredCredential,
+  startConfiguredRun,
+} from "@/data/run-setup";
 
 import { showAuthorRunStatus } from "./workbench";
 
@@ -36,6 +40,50 @@ describe("judgeEnvironment", () => {
       REWARDKIT_JUDGE: "codex",
       REWARDKIT_MODEL: "gpt-5.6-sol",
       CODEX_MODEL_EFFORT: "ultra",
+    });
+  });
+});
+
+describe("platform gateway launch", () => {
+  it("turns retained exact-route proof into an explicit credentialless gateway request", () => {
+    const model = "inclusionai/ling-3.0-flash-fin:free";
+    const start = vi.fn().mockResolvedValue({});
+    const goose: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        routingMechanism: "resolved_model_connection",
+        acceptedProviders: ["anthropic", "openai"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "proof",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${model}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [model] },
+    };
+
+    startConfiguredRun({
+      roster: [goose],
+      selectedTargets: [{ harness: "goose", providerModelId: model }],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith({
+      selection: [{ harness: "goose", providerModelId: model }],
+      judgeCredentialId: undefined,
+      env: undefined,
+      sandbox: "docker",
+      gateway: "litellm",
     });
   });
 });

@@ -207,7 +207,11 @@ export interface AgentCatalogModel {
 export interface AgentModelCatalog {
   /** `credential_derived` choices belong only to the unique runnable
    * credential selected by the server for this agent. */
-  readonly state: "runtime_default" | "credential_derived" | "unknown";
+  readonly state:
+    | "runtime_default"
+    | "credential_derived"
+    | "gateway_proven"
+    | "unknown";
   /** Legacy string choices remain for non-live provider paths. */
   readonly choices: readonly string[];
   readonly freshness?: CatalogFreshness;

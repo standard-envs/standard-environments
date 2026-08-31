@@ -433,7 +433,10 @@ describe("usePlatformRun", () => {
     await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
 
     await act(async () => {
-      await mounted.result.current.start("codex", "openai/gpt-5.4");
+      await mounted.result.current.start({
+        selection: "codex",
+        model: "openai/gpt-5.4",
+      });
     });
 
     expect(active).toHaveBeenCalledWith(
@@ -467,7 +470,7 @@ describe("usePlatformRun", () => {
     await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
 
     await act(async () => {
-      await mounted.result.current.start("codex");
+      await mounted.result.current.start({ selection: "codex" });
     });
     await waitFor(() =>
       expect(mounted.result.current.job?.id).toBe(pendingJob.id),
@@ -602,7 +605,7 @@ describe("usePlatformRun", () => {
 
     let delayed!: Promise<api.PlatformJob>;
     act(() => {
-      delayed = mounted.result.current.start("codex");
+      delayed = mounted.result.current.start({ selection: "codex" });
     });
     await waitFor(() => expect(resolveOlder).toBeTypeOf("function"));
     await act(async () => {
@@ -695,7 +698,7 @@ describe("usePlatformRun", () => {
 
     active.mockResolvedValue(next);
     await act(async () => {
-      await mounted.result.current.start("codex");
+      await mounted.result.current.start({ selection: "codex" });
     });
     await waitFor(() => expect(mounted.result.current.job?.id).toBe(next.id));
   });

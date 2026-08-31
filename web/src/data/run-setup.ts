@@ -8,6 +8,7 @@ import type {
   PlatformJob,
   SandboxProvider,
 } from "@/data/client";
+import { agentUsesGatewayRoute } from "@/lib/harness-routing";
 
 export function selectPreferredCredential(
   candidates: readonly Credential[],
@@ -38,14 +39,17 @@ export function judgeEnvironment(
   };
 }
 
-type RunStarter = (
-  selection: string | readonly RunTargetSelection[],
-  model?: string,
-  credentialId?: string,
-  judgeCredentialId?: string,
-  env?: Record<string, string>,
-  sandbox?: SandboxProvider,
-) => Promise<PlatformJob>;
+export interface RunLaunchRequest {
+  selection: string | readonly RunTargetSelection[];
+  model?: string;
+  credentialId?: string;
+  judgeCredentialId?: string;
+  env?: Record<string, string>;
+  sandbox?: SandboxProvider;
+  gateway?: "litellm";
+}
+
+type RunStarter = (request: RunLaunchRequest) => Promise<PlatformJob>;
 
 /** Build the one canonical task/draft Harbor launch request from UI picks. */
 export function startConfiguredRun({
@@ -71,9 +75,23 @@ export function startConfiguredRun({
 }): Promise<PlatformJob> | null {
   const first = selectedTargets[0];
   if (!first) return null;
-  const agent = roster.find((candidate) => candidate.name === first.harness);
-  const routed = Boolean(
-    agent?.credentialProvider === "openrouter" && agent.modelCatalog.models,
+  const selectedAgents = selectedTargets.map((target) =>
+    roster.find((candidate) => candidate.name === target.harness),
+  );
+  const agent = selectedAgents[0];
+  const gatewayRouted = selectedTargets.every((target, index) => {
+    const candidate = selectedAgents[index];
+    return (
+      agentUsesGatewayRoute(candidate) &&
+      candidate?.routing.gatewaySmokeProven &&
+      candidate.routing.gatewaySmokeModel ===
+        `openrouter/${target.providerModelId ?? ""}`
+    );
+  });
+  const routed = selectedAgents.every(
+    (candidate) =>
+      candidate?.credentialProvider === "openrouter" &&
+      candidate.modelCatalog.models,
   );
   const cliModel = agent?.modelCatalog.models?.find(
     (model) => model.providerModelId === first.providerModelId,
@@ -90,21 +108,28 @@ export function startConfiguredRun({
     agyEffort,
     judgeEffort,
   );
-  return routed
-    ? start(
-        selectedTargets,
-        undefined,
-        first.credentialId,
-        judgeCredentialId || undefined,
-        judgeEnv,
-        sandboxProvider,
-      )
-    : start(
-        first.harness,
-        cliModel ?? first.providerModelId,
-        first.credentialId,
-        judgeCredentialId || undefined,
-        judgeEnv,
-        sandboxProvider,
-      );
+  return gatewayRouted
+    ? start({
+        selection: selectedTargets,
+        judgeCredentialId: judgeCredentialId || undefined,
+        env: judgeEnv,
+        sandbox: sandboxProvider,
+        gateway: "litellm",
+      })
+    : routed
+      ? start({
+          selection: selectedTargets,
+          credentialId: first.credentialId,
+          judgeCredentialId: judgeCredentialId || undefined,
+          env: judgeEnv,
+          sandbox: sandboxProvider,
+        })
+      : start({
+          selection: first.harness,
+          model: cliModel ?? first.providerModelId,
+          credentialId: first.credentialId,
+          judgeCredentialId: judgeCredentialId || undefined,
+          env: judgeEnv,
+          sandbox: sandboxProvider,
+        });
 }

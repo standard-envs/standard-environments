@@ -20,7 +20,13 @@ import {
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
-import { harnessOptionLabel } from "@/lib/harness-routing";
+import {
+  agentOffersModel,
+  agentUsesGatewayRoute,
+  agentUsesOrderedRoute,
+  harnessOptionLabel,
+  modelDiscoveryOptions,
+} from "@/lib/harness-routing";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
@@ -90,8 +96,9 @@ export function selectAvailableTargets(
     chosenTargets.length > 1 &&
     chosenTargets.some(
       (target) =>
-        !roster.find((agent) => agent.name === target.harness)?.modelCatalog
-          .models,
+        !agentUsesOrderedRoute(
+          roster.find((agent) => agent.name === target.harness),
+        ),
     )
   ) {
     return [];
@@ -134,11 +141,25 @@ export function runTargetRefusal(
     chosenTargets.some((target) => {
       const agent = roster.find((entry) => entry.name === target.harness);
       return (
-        agent?.credentialProvider !== "openrouter" || !agent.modelCatalog.models
+        !agentUsesOrderedRoute(agent)
       );
     })
   ) {
     return "Ordered multi-harness runs require live server models.";
+  }
+  const gatewayTargets = chosenTargets.filter((target) =>
+    agentUsesGatewayRoute(
+      roster.find((entry) => entry.name === target.harness),
+    ),
+  );
+  if (gatewayTargets.length > 0 && gatewayTargets.length !== chosenTargets.length) {
+    return "A run cannot mix platform-gateway and BYO credential routes.";
+  }
+  if (
+    gatewayTargets.length > 1 &&
+    new Set(gatewayTargets.map((target) => target.providerModelId)).size !== 1
+  ) {
+    return "Platform-gateway targets must use one exact model.";
   }
   for (const target of chosenTargets) {
     const agent = roster.find((candidate) => candidate.name === target.harness);
@@ -231,13 +252,16 @@ export function useRunSetupController(
     setJudgeEffort("");
   }, []);
   const pickAgent = useCallback(
-    (name: string) => {
+    (name: string, providerModelId?: string) => {
       const agent = roster.find((candidate) => candidate.name === name);
       if (!agent) return setChosenTargets([]);
       setChosenTargets([
         {
           harness: agent.name,
-          providerModelId: undefined,
+          providerModelId:
+            providerModelId && agentOffersModel(agent, providerModelId)
+              ? providerModelId
+              : undefined,
           credentialId: agent.satisfyingCredentialId ?? undefined,
           credentialSource: agent.satisfyingCredentialSource ?? undefined,
         },
@@ -328,7 +352,7 @@ export function EmptyRun({
 }: {
   agents: readonly AgentRosterEntry[];
   target: RunTargetSelection | null;
-  onPickAgent: (name: string) => void;
+  onPickAgent: (name: string, providerModelId?: string) => void;
   onPickModel: (providerModelId: string) => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
@@ -348,19 +372,11 @@ export function EmptyRun({
   jobError?: string | null;
   unavailableReason?: string | null;
 }) {
+  const [pendingModel, setPendingModel] = useState("");
   const running = status === "pending" || status === "running";
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
-  const models = selectedAgent?.modelCatalog.models
-    ? selectedAgent.modelCatalog.models.map((model) => ({
-        id: model.providerModelId,
-        available: model.available,
-        reason: model.availabilityReason ?? "unavailable",
-      }))
-    : (selectedAgent?.modelCatalog.choices ?? []).map((id) => ({
-        id,
-        available: true,
-        reason: "",
-      }));
+  const modelChoices = modelDiscoveryOptions(agents);
+  const selectedModel = target?.providerModelId ?? pendingModel;
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
   const selectedJudgeModel = judgeModelChoices.find(
@@ -390,20 +406,58 @@ export function EmptyRun({
         </p>
       ) : (
         <div className="grid w-[340px] gap-2 text-left">
+          {modelChoices.length > 0 ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              model
+              <select
+                className="input"
+                value={selectedModel}
+                onChange={(event) => {
+                  const model = event.target.value;
+                  setPendingModel(model);
+                  if (!selectedAgent || !agentOffersModel(selectedAgent, model)) {
+                    onPickAgent("");
+                  } else {
+                    onPickModel(model);
+                  }
+                }}
+              >
+                <option value="">choose a model…</option>
+                {modelChoices.map((model) => (
+                  <option
+                    key={model.id}
+                    value={model.id}
+                    disabled={!model.available}
+                  >
+                    {model.available
+                      ? model.id
+                      : `${model.id} — ${model.reason ?? "unavailable"}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="grid gap-1 font-mono text-[10.5px] text-faint">
             agent
             <select
               className="input"
               value={target?.harness ?? ""}
-              onChange={(event) => onPickAgent(event.target.value)}
+              onChange={(event) =>
+                onPickAgent(event.target.value, selectedModel || undefined)
+              }
             >
               <option value="">choose an agent…</option>
               {agents.map((agent) => {
-                const reason = GATE_PROBE_AGENTS.has(agent.name)
+                const baseReason = GATE_PROBE_AGENTS.has(agent.name)
                   ? "gate probe — use Run gate on the task"
                   : agent.state === "unavailable"
                     ? (agent.reason ?? "unavailable")
                     : undefined;
+                const reason =
+                  baseReason ??
+                  (selectedModel && !agentOffersModel(agent, selectedModel)
+                    ? `${agent.name} does not offer ${selectedModel}.`
+                    : undefined);
                 return (
                   <option
                     key={agent.name}
@@ -417,27 +471,6 @@ export function EmptyRun({
               })}
             </select>
           </label>
-          {selectedAgent && models.length > 0 ? (
-            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-              model
-              <select
-                className="input"
-                value={target?.providerModelId ?? ""}
-                onChange={(event) => onPickModel(event.target.value)}
-              >
-                <option value="">choose a model…</option>
-                {models.map((model) => (
-                  <option
-                    key={model.id}
-                    value={model.id}
-                    disabled={!model.available}
-                  >
-                    {model.available ? model.id : `${model.id} — ${model.reason}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
           <label className="grid gap-1 font-mono text-[10.5px] text-faint">
             judge
             <select

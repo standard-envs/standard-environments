@@ -84,6 +84,7 @@ class ModelCatalogState(StrEnum):
 
     RUNTIME_DEFAULT = "runtime_default"
     CREDENTIAL_DERIVED = "credential_derived"
+    GATEWAY_PROVEN = "gateway_proven"
     UNKNOWN = "unknown"
 
 

@@ -388,7 +388,6 @@ async def test_agents_label_stale_retained_routing_evidence(
     assert by_name["grok-build"]["routing"]["evidence_error"] == (
         "RuntimeError: Harbor unavailable"
     )
-
     assert by_name["nop"]["reason"] is None
     assert by_name["oracle"]["reason"] is None
     assert by_name["claude-code"]["credential_provider"] == "anthropic"
@@ -400,6 +399,70 @@ async def test_agents_label_stale_retained_routing_evidence(
     assert by_name["codex"]["model_catalog"]["state"] == "runtime_default"
     assert by_name["aider"]["credential_provider"] is None
     assert by_name["aider"]["model_catalog"]["state"] == "unknown"
+
+
+async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_credential(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+
+    model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": datetime.now(UTC).isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["anthropic", "openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": model,
+                    }
+                ],
+            }
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+    )
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert goose["state"] == "available"
+    assert goose["credential_provider"] is None
+    assert goose["satisfying_credential_id"] is None
+    assert goose["model_catalog"] == {
+        "state": "gateway_proven",
+        "choices": ["inclusionai/ling-3.0-flash-fin:free"],
+    }
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=None,
+    )
+    unavailable = await client.get("/agents", headers=as_user(users["contributor"]))
+    without_gateway = next(
+        row for row in unavailable.json()["items"] if row["name"] == "goose"
+    )
+    assert without_gateway["state"] == "unavailable"
+    assert without_gateway["reason"] == (
+        "A retained gateway smoke proves this harness, but the platform LiteLLM "
+        "gateway is not configured."
+    )
+    assert without_gateway["model_catalog"]["choices"] == []
 
 
 async def test_roster_never_returns_credential_material(

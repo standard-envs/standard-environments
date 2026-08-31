@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { EmptyRun } from "@/components/run-setup";
@@ -100,6 +101,39 @@ describe("execution lane", () => {
 });
 
 describe("harness routing", () => {
+  it("lets a contributor pick an OpenRouter model before its harness", async () => {
+    const user = userEvent.setup();
+    const onPickAgent = vi.fn();
+    const ling = "inclusionai/ling-3.0-flash-fin:free";
+    const agents: readonly AgentRosterEntry[] = [
+      openRouterAgent("goose", ling),
+      openRouterAgent("deerflow", ling),
+      {
+        ...openRouterAgent("codex", "gpt-5.6-sol"),
+        state: "unavailable",
+        credentialProvider: "openai",
+        reason: "Codex CLI has no proven OpenRouter adapter seam.",
+      },
+    ];
+
+    renderEmptyRun({ agents, onPickAgent });
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "model" }),
+      ling,
+    );
+
+    expect(screen.getByRole("option", { name: /goose/ })).toBeEnabled();
+    expect(screen.getByRole("option", { name: /deerflow/ })).toBeEnabled();
+    expect(screen.getByRole("option", { name: /codex.*no proven OpenRouter/ })).toBeDisabled();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "agent" }),
+      "deerflow",
+    );
+    expect(onPickAgent).toHaveBeenCalledWith("deerflow", ling);
+  });
+
   it("shows every harness with its route and disables the exact server refusal", () => {
     const reason = "Unsupported provider: openrouter";
     const agents: readonly AgentRosterEntry[] = [
@@ -198,3 +232,76 @@ describe("harness routing", () => {
     ).toBeDisabled();
   });
 });
+
+function openRouterAgent(name: string, providerModelId: string): AgentRosterEntry {
+  return {
+    name,
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+    satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "shared-routing",
+      routingMechanism: "resolved_model_connection",
+      acceptedProviders: ["openrouter"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: `${name}-proof`,
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: [providerModelId],
+      freshness: "fresh",
+      models: [
+        {
+          providerModelId,
+          harborModelName: `openrouter/${providerModelId}`,
+          displayName: providerModelId,
+          contextLength: null,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+      providerTotal: 1,
+      truncated: false,
+    },
+  };
+}
+
+function renderEmptyRun({
+  agents,
+  onPickAgent,
+}: {
+  agents: readonly AgentRosterEntry[];
+  onPickAgent: (name: string, providerModelId?: string) => void;
+}) {
+  return render(
+    <EmptyRun
+      agents={agents}
+      target={null}
+      onPickAgent={onPickAgent}
+      onPickModel={vi.fn()}
+      sandboxProvider="docker"
+      onPickSandbox={vi.fn()}
+      judgeCredentialId=""
+      onPickJudgeCredential={vi.fn()}
+      judgeBackend=""
+      onPickJudgeBackend={vi.fn()}
+      judgeModel=""
+      onPickJudgeModel={vi.fn()}
+      judgeEffort=""
+      onPickJudgeEffort={vi.fn()}
+      judgeChoices={[]}
+      judgeSources={[]}
+      onRun={vi.fn()}
+      disabled={false}
+    />,
+  );
+}

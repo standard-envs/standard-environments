@@ -5970,6 +5970,7 @@
         "enum": [
           "runtime_default",
           "credential_derived",
+          "gateway_proven",
           "unknown"
         ],
         "title": "ModelCatalogState",

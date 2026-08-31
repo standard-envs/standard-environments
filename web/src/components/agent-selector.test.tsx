@@ -139,6 +139,27 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
+  it("discovers every compatible harness from a model-first choice", async () => {
+    const user = userEvent.setup();
+    const ling = "inclusionai/ling-3.0-flash-fin:free";
+    renderSelector(
+      [
+        openRouterAgent("goose", [model(ling, { free: true })]),
+        openRouterAgent("deerflow", [model(ling, { free: true })]),
+        openRouterAgent("aider", [model("vendor/other")]),
+      ],
+      [],
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Find harnesses by model" }),
+      ling,
+    );
+
+    expect(enabledHarnessOptions()).toEqual(["goose", "deerflow"]);
+    expect(screen.getByRole("option", { name: /aider.*does not offer/ })).toBeDisabled();
+  });
+
   it("labels free and paid choices only from server price metadata", () => {
     renderSelector([openRouterAgent("aider")]);
 
@@ -186,7 +207,12 @@ describe("AgentSelector", () => {
       { ...initialTarget, providerModelId: serverOnlyModel },
     ]);
 
-    expect(screen.getByRole("option", { name: new RegExp(serverOnlyModel) })).toBeVisible();
+    expect(
+      within(screen.getByRole("combobox", { name: "aider model" })).getByRole(
+        "option",
+        { name: new RegExp(serverOnlyModel) },
+      ),
+    ).toBeVisible();
     expect(document.querySelector('input[type="text"]')).not.toBeInTheDocument();
   });
 

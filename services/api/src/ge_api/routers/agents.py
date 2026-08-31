@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query
 
 from ge_api.deps import (
     ApiConfig,
+    CoreServices,
     CurrentUser,
     DbSession,
     HarnessRegistry,
@@ -31,6 +32,7 @@ async def list_agents(
     settings: ApiConfig,
     catalogs: ModelCatalogs,
     registry: HarnessRegistry,
+    services: CoreServices,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AgentRosterRead]:
@@ -41,6 +43,7 @@ async def list_agents(
         catalogs=catalogs,
         model_catalogs=settings.credential_model_catalogs,
         harness_registry=registry,
+        platform_gateway_available=services.gateway_route_lifecycle is not None,
     )
     return Page(
         items=roster[offset : offset + limit],
