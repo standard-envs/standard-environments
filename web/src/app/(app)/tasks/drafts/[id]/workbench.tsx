@@ -246,6 +246,9 @@ function DraftRunControls({
     roster,
     judgeChoices,
     judgeSources,
+    judgeCatalogLoading,
+    judgeCatalogError,
+    retryJudgeCatalog,
     judgeCredentialsLoading,
     judgeCredentialsError,
     retryJudgeCredentials,
@@ -345,6 +348,9 @@ function DraftRunControls({
         onPickJudgeEffort={setJudgeEffort}
         judgeChoices={judgeChoices}
         judgeSources={judgeSources}
+        judgeCatalogLoading={judgeCatalogLoading}
+        judgeCatalogError={judgeCatalogError}
+        onRetryJudgeCatalog={() => void retryJudgeCatalog()}
         judgeCredentialsLoading={judgeCredentialsLoading}
         judgeCredentialsError={judgeCredentialsError}
         onRetryJudgeCredentials={() => void retryJudgeCredentials()}

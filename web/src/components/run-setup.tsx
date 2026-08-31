@@ -383,10 +383,23 @@ export function useJudgeSetup(devUserId: string) {
       }),
     [devUserId, queryClient],
   );
+  const retryJudgeCatalog = useCallback(
+    () =>
+      queryClient.refetchQueries({
+        queryKey: queryKeys.judgeCatalog(devUserId),
+        exact: true,
+      }),
+    [devUserId, queryClient],
+  );
+  const judgeCatalogLoading =
+    judgeCatalog.data === undefined && judgeCatalog.isFetching;
 
   return {
     judgeChoices,
     judgeSources,
+    judgeCatalogLoading,
+    judgeCatalogError: judgeCatalog.error,
+    retryJudgeCatalog,
     judgeBackend,
     pickJudgeBackend,
     judgeModel,
@@ -412,6 +425,9 @@ export function JudgeControls({
   onPickJudgeEffort,
   judgeChoices,
   judgeSources,
+  judgeCatalogLoading = false,
+  judgeCatalogError = null,
+  onRetryJudgeCatalog,
   judgeCredentialsLoading = false,
   judgeCredentialsError = null,
   onRetryJudgeCredentials,
@@ -427,6 +443,9 @@ export function JudgeControls({
   onPickJudgeEffort: (effort: string) => void;
   judgeChoices: readonly Credential[];
   judgeSources: readonly JudgeSourceCatalog[];
+  judgeCatalogLoading?: boolean;
+  judgeCatalogError?: Error | null;
+  onRetryJudgeCatalog?: () => void;
   judgeCredentialsLoading?: boolean;
   judgeCredentialsError?: Error | null;
   onRetryJudgeCredentials?: () => void;
@@ -455,6 +474,7 @@ export function JudgeControls({
         judge
         <select
           className="input"
+          disabled={judgeCatalogLoading || Boolean(judgeCatalogError)}
           value={judgeBackend}
           onChange={(event) => onPickJudgeBackend(event.target.value)}
         >
@@ -472,6 +492,28 @@ export function JudgeControls({
           ))}
         </select>
       </label>
+      {judgeCatalogLoading ? (
+        <span className="font-mono text-[10px] text-faint">
+          loading judge catalog…
+        </span>
+      ) : null}
+      {!judgeCatalogLoading && judgeCatalogError ? (
+        <div className="flex items-center gap-2">
+          <span role="alert" className="font-mono text-[10px] text-err">
+            Failed to load judge catalog: {judgeCatalogError.message}
+          </span>
+          {onRetryJudgeCatalog ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onRetryJudgeCatalog}
+            >
+              Retry judge catalog
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {judgeBackend ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge model
@@ -607,6 +649,9 @@ export function EmptyRun({
   onPickJudgeEffort,
   judgeChoices,
   judgeSources,
+  judgeCatalogLoading,
+  judgeCatalogError,
+  onRetryJudgeCatalog,
   judgeCredentialsLoading,
   judgeCredentialsError,
   onRetryJudgeCredentials,
@@ -632,6 +677,9 @@ export function EmptyRun({
   onPickJudgeEffort: (effort: string) => void;
   judgeChoices: readonly Credential[];
   judgeSources: readonly JudgeSourceCatalog[];
+  judgeCatalogLoading?: boolean;
+  judgeCatalogError?: Error | null;
+  onRetryJudgeCatalog?: () => void;
   judgeCredentialsLoading?: boolean;
   judgeCredentialsError?: Error | null;
   onRetryJudgeCredentials?: () => void;
@@ -741,6 +789,9 @@ export function EmptyRun({
             onPickJudgeEffort={onPickJudgeEffort}
             judgeChoices={judgeChoices}
             judgeSources={judgeSources}
+            judgeCatalogLoading={judgeCatalogLoading}
+            judgeCatalogError={judgeCatalogError}
+            onRetryJudgeCatalog={onRetryJudgeCatalog}
             judgeCredentialsLoading={judgeCredentialsLoading}
             judgeCredentialsError={judgeCredentialsError}
             onRetryJudgeCredentials={onRetryJudgeCredentials}

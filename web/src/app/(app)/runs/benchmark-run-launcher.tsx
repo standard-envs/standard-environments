@@ -318,6 +318,9 @@ function BenchmarkRunLauncherIntent({
           }
           judgeChoices={judge.judgeChoices}
           judgeSources={judge.judgeSources}
+          judgeCatalogLoading={judge.judgeCatalogLoading}
+          judgeCatalogError={judge.judgeCatalogError}
+          onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
           judgeCredentialsLoading={judge.judgeCredentialsLoading}
           judgeCredentialsError={judge.judgeCredentialsError}
           onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}

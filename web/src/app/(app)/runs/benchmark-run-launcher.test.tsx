@@ -155,6 +155,67 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("keeps judge selection unresolved while its catalog is loading", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+    expect(screen.getByText("loading judge catalog…")).toBeVisible();
+  });
+
+  it("reports a judge catalog failure and retries that resource", async () => {
+    vi.mocked(api.fetchJudgeCatalog)
+      .mockRejectedValueOnce(new Error("judge catalog unavailable"))
+      .mockResolvedValue(JUDGE_SOURCES);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(
+      await screen.findByText(
+        "Failed to load judge catalog: judge catalog unavailable",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Retry judge catalog" }),
+    );
+
+    await waitFor(() => expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.fetchJudgeCatalog).mock.calls.map(([userId]) => userId)).toEqual([
+      "dev-contributor",
+      "dev-contributor",
+    ]);
+    expect(await screen.findByRole("option", { name: /codex — Codex CLI/ })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeEnabled();
+  });
+
   it("does not diagnose an empty judge vault while credentials are loading", async () => {
     vi.mocked(api.fetchCredentials).mockReturnValue(new Promise(() => undefined));
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
