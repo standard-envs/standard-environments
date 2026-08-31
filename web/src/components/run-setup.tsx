@@ -203,23 +203,17 @@ export function useRunSetupController(
   >(null);
   const [sandboxProvider, setSandboxProvider] =
     useState<SandboxProvider>("docker");
-  const [judgeBackend, setJudgeBackend] = useState("");
-  const [judgeModel, setJudgeModel] = useState("");
-  const [judgeEffort, setJudgeEffort] = useState("");
-  const [judgeCredentialId, setJudgeCredentialId] = useState("");
+  const judge = useJudgeSetup(devUserId);
+  const {
+    judgeSources,
+    judgeBackend,
+    judgeModel,
+    judgeEffort,
+    judgeCredentialId,
+  } = judge;
   const run = usePlatformRun(subject, devUserId);
   const agents = useAgentRoster(devUserId);
-  const vault = useVault(devUserId);
-  const judgeCatalog = useJudgeCatalog(devUserId);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
-  const judgeSources = useMemo(
-    () => judgeCatalog.data ?? [],
-    [judgeCatalog.data],
-  );
-  const judgeChoices = useMemo(
-    () => vault.resources.credentials ?? [],
-    [vault.resources.credentials],
-  );
   const selectedTargets = useMemo(
     () => resolveRunTargets(roster, chosenTargets),
     [chosenTargets, roster],
@@ -228,29 +222,6 @@ export function useRunSetupController(
     () => resolveRunTargetRefusal(roster, chosenTargets),
     [chosenTargets, roster],
   );
-  const providerByJudge = useMemo(
-    () =>
-      new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
-    [judgeSources],
-  );
-  const pickJudgeBackend = useCallback(
-    (backend: string) => {
-      setJudgeBackend(backend);
-      setJudgeModel("");
-      setJudgeEffort("");
-      const matches = judgeChoices.filter(
-        (credential) =>
-          !credential.revokedAt &&
-          credential.provider === providerByJudge.get(backend),
-      );
-      setJudgeCredentialId(selectPreferredCredential(matches)?.id ?? "");
-    },
-    [judgeChoices, providerByJudge],
-  );
-  const pickJudgeModel = useCallback((model: string) => {
-    setJudgeModel(model);
-    setJudgeEffort("");
-  }, []);
   const pickAgent = useCallback(
     (name: string, providerModelId?: string) => {
       const agent = roster.find((candidate) => candidate.name === name);
@@ -306,13 +277,60 @@ export function useRunSetupController(
   return {
     run,
     roster,
-    judgeChoices,
-    judgeSources,
+    ...judge,
     chosenTargets,
     selectedTargets,
     targetRefusal,
     sandboxProvider,
     setSandboxProvider,
+    pickAgent,
+    pickModel,
+    start,
+  };
+}
+
+export function useJudgeSetup(devUserId: string) {
+  const [judgeBackend, setJudgeBackend] = useState("");
+  const [judgeModel, setJudgeModel] = useState("");
+  const [judgeEffort, setJudgeEffort] = useState("");
+  const [judgeCredentialId, setJudgeCredentialId] = useState("");
+  const vault = useVault(devUserId);
+  const judgeCatalog = useJudgeCatalog(devUserId);
+  const judgeSources = useMemo(
+    () => judgeCatalog.data ?? [],
+    [judgeCatalog.data],
+  );
+  const judgeChoices = useMemo(
+    () => vault.resources.credentials ?? [],
+    [vault.resources.credentials],
+  );
+  const providerByJudge = useMemo(
+    () =>
+      new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
+    [judgeSources],
+  );
+  const pickJudgeBackend = useCallback(
+    (backend: string) => {
+      setJudgeBackend(backend);
+      setJudgeModel("");
+      setJudgeEffort("");
+      const matches = judgeChoices.filter(
+        (credential) =>
+          !credential.revokedAt &&
+          credential.provider === providerByJudge.get(backend),
+      );
+      setJudgeCredentialId(selectPreferredCredential(matches)?.id ?? "");
+    },
+    [judgeChoices, providerByJudge],
+  );
+  const pickJudgeModel = useCallback((model: string) => {
+    setJudgeModel(model);
+    setJudgeEffort("");
+  }, []);
+
+  return {
+    judgeChoices,
+    judgeSources,
     judgeBackend,
     pickJudgeBackend,
     judgeModel,
@@ -321,10 +339,152 @@ export function useRunSetupController(
     setJudgeEffort,
     judgeCredentialId,
     setJudgeCredentialId,
-    pickAgent,
-    pickModel,
-    start,
   };
+}
+
+export function JudgeControls({
+  judgeCredentialId,
+  onPickJudgeCredential,
+  judgeBackend,
+  onPickJudgeBackend,
+  judgeModel,
+  onPickJudgeModel,
+  judgeEffort,
+  onPickJudgeEffort,
+  judgeChoices,
+  judgeSources,
+  disabled = false,
+}: {
+  judgeCredentialId: string;
+  onPickJudgeCredential: (id: string) => void;
+  judgeBackend: string;
+  onPickJudgeBackend: (backend: string) => void;
+  judgeModel: string;
+  onPickJudgeModel: (model: string) => void;
+  judgeEffort: string;
+  onPickJudgeEffort: (effort: string) => void;
+  judgeChoices: readonly Credential[];
+  judgeSources: readonly JudgeSourceCatalog[];
+  disabled?: boolean;
+}) {
+  const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
+  const judgeModelChoices = judgeSource?.models ?? [];
+  const selectedJudgeModel = judgeModelChoices.find(
+    (model) => model.slug === judgeModel,
+  );
+  const judgeCredentialChoices = judgeChoices.filter(
+    (credential) =>
+      !credential.revokedAt &&
+      credential.provider === judgeSource?.credentialProvider,
+  );
+
+  return (
+    <fieldset className="contents" aria-label="Judge configuration" disabled={disabled}>
+      <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+        judge
+        <select
+          className="input"
+          value={judgeBackend}
+          onChange={(event) => onPickJudgeBackend(event.target.value)}
+        >
+          <option value="">none — judge-graded runs finish unscored</option>
+          {judgeSources.map((source) => (
+            <option
+              key={source.id}
+              value={source.id}
+              disabled={Boolean(source.disabledReason)}
+              title={source.disabledReason}
+            >
+              {source.label}
+              {source.disabledReason ? ` — ${source.disabledReason}` : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {judgeBackend ? (
+        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+          judge model
+          <select
+            className="input"
+            value={judgeModel}
+            onChange={(event) => onPickJudgeModel(event.target.value)}
+          >
+            {judgeSource?.judgeSelector === "provider_route" ? (
+              <option value="">choose a judge model…</option>
+            ) : (
+              <option value="">{judgeBackend} CLI default model</option>
+            )}
+            {judgeModelChoices.map((model) => (
+              <option key={model.slug} value={model.slug}>
+                {model.slug}
+                {judgeBackend === "agy" && model.efforts.length
+                  ? ` (effort ${model.efforts[0]})`
+                  : ""}
+              </option>
+            ))}
+          </select>
+          {judgeSource?.state === "live" ? (
+            <span className="text-[10px] text-faint">live from the account catalog</span>
+          ) : null}
+          {judgeSource?.state === "unavailable" ? (
+            <span className="text-[10px] text-warn">
+              catalog unavailable{judgeSource.reason ? ` — ${judgeSource.reason}` : ""}
+            </span>
+          ) : null}
+        </label>
+      ) : null}
+      {judgeBackend === "codex" &&
+      judgeModel &&
+      selectedJudgeModel?.efforts.length ? (
+        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+          judge effort
+          <select
+            className="input"
+            value={judgeEffort}
+            onChange={(event) => onPickJudgeEffort(event.target.value)}
+          >
+            <option value="">
+              model default: {selectedJudgeModel.defaultEffort ?? "provider default"}
+            </option>
+            {selectedJudgeModel.efforts.map((effort) => (
+              <option key={effort} value={effort}>
+                {effort}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {judgeBackend && judgeCredentialChoices.length > 1 ? (
+        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+          judge credential
+          <select
+            className="input"
+            value={judgeCredentialId}
+            onChange={(event) => onPickJudgeCredential(event.target.value)}
+          >
+            <option value="">choose a judge credential…</option>
+            {judgeCredentialChoices.map((credential) => (
+              <option key={credential.id} value={credential.id}>
+                {credential.label} ({credential.provider})
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {judgeBackend && judgeCredentialChoices.length === 1 ? (
+        <span className="font-mono text-[10px] text-faint">
+          judge credential: {judgeCredentialChoices[0].label} (
+          {judgeCredentialChoices[0].provider})
+        </span>
+      ) : null}
+      {judgeBackend && judgeCredentialChoices.length === 0 ? (
+        <span className="font-mono text-[10px] text-warn">
+          no {judgeSource?.credentialProvider ?? judgeBackend} credential in the vault —
+          register one in settings
+        </span>
+      ) : null}
+    </fieldset>
+  );
 }
 
 export function EmptyRun({
@@ -377,16 +537,6 @@ export function EmptyRun({
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
   const modelChoices = modelDiscoveryOptions(agents);
   const selectedModel = target?.providerModelId ?? pendingModel;
-  const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
-  const judgeModelChoices = judgeSource?.models ?? [];
-  const selectedJudgeModel = judgeModelChoices.find(
-    (model) => model.slug === judgeModel,
-  );
-  const judgeCredentialChoices = judgeChoices.filter(
-    (credential) =>
-      !credential.revokedAt &&
-      credential.provider === judgeSource?.credentialProvider,
-  );
 
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
@@ -471,83 +621,18 @@ export function EmptyRun({
               })}
             </select>
           </label>
-          <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-            judge
-            <select
-              className="input"
-              value={judgeBackend}
-              onChange={(event) => onPickJudgeBackend(event.target.value)}
-            >
-              <option value="">none — judge-graded runs finish unscored</option>
-              {judgeSources.map((source) => (
-                <option
-                  key={source.id}
-                  value={source.id}
-                  disabled={Boolean(source.disabledReason)}
-                  title={source.disabledReason}
-                >
-                  {source.label}
-                  {source.disabledReason ? ` — ${source.disabledReason}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          {judgeBackend ? (
-            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-              judge model
-              <select
-                className="input"
-                value={judgeModel}
-                onChange={(event) => onPickJudgeModel(event.target.value)}
-              >
-                {judgeSource?.judgeSelector === "provider_route" ? (
-                  <option value="">choose a judge model…</option>
-                ) : (
-                  <option value="">{judgeBackend} CLI default model</option>
-                )}
-                {judgeModelChoices.map((model) => (
-                  <option key={model.slug} value={model.slug}>
-                    {model.slug}
-                    {judgeBackend === "agy" && model.efforts.length
-                      ? ` (effort ${model.efforts[0]})`
-                      : ""}
-                  </option>
-                ))}
-              </select>
-              {judgeSource?.state === "live" ? (
-                <span className="text-[10px] text-faint">
-                  live from the account catalog
-                </span>
-              ) : null}
-              {judgeSource?.state === "unavailable" ? (
-                <span className="text-[10px] text-warn">
-                  catalog unavailable
-                  {judgeSource.reason ? ` — ${judgeSource.reason}` : ""}
-                </span>
-              ) : null}
-            </label>
-          ) : null}
-          {judgeBackend === "codex" &&
-          judgeModel &&
-          selectedJudgeModel?.efforts.length ? (
-            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-              judge effort
-              <select
-                className="input"
-                value={judgeEffort}
-                onChange={(event) => onPickJudgeEffort(event.target.value)}
-              >
-                <option value="">
-                  model default: {selectedJudgeModel.defaultEffort ?? "provider default"}
-                </option>
-                {selectedJudgeModel.efforts.map((effort) => (
-                  <option key={effort} value={effort}>
-                    {effort}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
+          <JudgeControls
+            judgeCredentialId={judgeCredentialId}
+            onPickJudgeCredential={onPickJudgeCredential}
+            judgeBackend={judgeBackend}
+            onPickJudgeBackend={onPickJudgeBackend}
+            judgeModel={judgeModel}
+            onPickJudgeModel={onPickJudgeModel}
+            judgeEffort={judgeEffort}
+            onPickJudgeEffort={onPickJudgeEffort}
+            judgeChoices={judgeChoices}
+            judgeSources={judgeSources}
+          />
           <label className="grid gap-1 font-mono text-[10.5px] text-faint">
             run on
             <select
@@ -561,35 +646,6 @@ export function EmptyRun({
               <option value="gcpbatch">GCP Batch (private VM pair)</option>
             </select>
           </label>
-          {judgeBackend && judgeCredentialChoices.length > 1 ? (
-            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-              judge credential
-              <select
-                className="input"
-                value={judgeCredentialId}
-                onChange={(event) => onPickJudgeCredential(event.target.value)}
-              >
-                <option value="">choose a judge credential…</option>
-                {judgeCredentialChoices.map((credential) => (
-                  <option key={credential.id} value={credential.id}>
-                    {credential.label} ({credential.provider})
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {judgeBackend && judgeCredentialChoices.length === 1 ? (
-            <span className="font-mono text-[10px] text-faint">
-              judge credential: {judgeCredentialChoices[0].label} (
-              {judgeCredentialChoices[0].provider})
-            </span>
-          ) : null}
-          {judgeBackend && judgeCredentialChoices.length === 0 ? (
-            <span className="font-mono text-[10px] text-warn">
-              no {judgeSource?.credentialProvider ?? judgeBackend} credential
-              in the vault — register one in settings
-            </span>
-          ) : null}
           {unavailableReason ? (
             <p className="font-mono text-[10.5px] text-warn">{unavailableReason}</p>
           ) : null}

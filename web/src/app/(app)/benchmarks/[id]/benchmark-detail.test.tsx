@@ -69,13 +69,7 @@ function renderDetail(
   );
 }
 
-/**
- * The live shape: the corpus tags a task with its *own* org, which is not
- * necessarily the org its benchmark publishes under. `GET /datasets` serves
- * gair's publication as `org: "gair"` while its tasks are tagged
- * `agencybench` — the divergence that made a publication-org prefix the wrong
- * join for scoping runs.
- */
+/** Scope runs by dataset identity; task org can differ from publication org. */
 function task(index: number, org = "apex-agents"): CorpusTask {
   return {
     id: `0000000${index}-ccea-4887-b7f7-d8e53cd0d2f3`,

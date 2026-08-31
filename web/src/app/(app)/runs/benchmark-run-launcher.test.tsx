@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, Credential } from "@/contracts";
+import type { JudgeSourceCatalog } from "@/data/client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as api from "@/data/client";
@@ -16,6 +17,40 @@ import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
 const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
+
+const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
+  {
+    id: "codex",
+    state: "live",
+    models: [
+      {
+        slug: "gpt-5.6-sol",
+        efforts: ["low", "ultra"],
+        defaultEffort: "low",
+      },
+    ],
+    label: "codex — Codex CLI",
+    credentialProvider: "openai",
+    judgeSelector: "cli_name",
+  },
+];
+
+function judgeCredential(id: string, label: string): Credential {
+  return {
+    id,
+    provider: "openai",
+    kind: "oauth_subscription",
+    label,
+    fingerprint: `sha256:${id}`,
+    hint: "auth.json",
+    credentialSource: "byo_oauth",
+    health: "valid",
+    usable: true,
+    isDefault: false,
+    createdAt: "2026-08-31T12:00:00Z",
+  };
+}
 
 function task(index: number): CorpusTask {
   return {
@@ -97,9 +132,99 @@ function renderLauncher(
   );
 }
 
+beforeEach(() => {
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+    judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+    judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+  ]);
+});
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("submits the selected judge backend, model, effort, and credential", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run).toMatchObject({
+      judgeCredentialId: JUDGE_CREDENTIAL_ID,
+      env: {
+        REWARDKIT_JUDGE: "codex",
+        REWARDKIT_MODEL: "gpt-5.6-sol",
+        CODEX_MODEL_EFFORT: "ultra",
+      },
+    });
+
+    const firstKey = submit.mock.calls[0]?.[0].idempotencyKey;
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge effort" }),
+      "low",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1]?.[0].idempotencyKey).not.toBe(firstKey);
+    expect(submit.mock.calls[1]?.[0].run.env).toMatchObject({
+      CODEX_MODEL_EFFORT: "low",
+    });
+  });
+
   it("distinguishes tasks that share a display title", async () => {
     const first = task(1);
     const second = { ...task(2), title: first.title };
@@ -211,6 +336,11 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("old dataset failed");
     const oldKey = submit.mock.calls[0]?.[0].idempotencyKey;
@@ -227,6 +357,8 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
+    expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("");
+    expect(screen.queryByRole("combobox", { name: /^judge model/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove aider target" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
@@ -275,6 +407,19 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     expect(screen.getByRole("radio", { name: "All tasks" })).toBeDisabled();
@@ -283,6 +428,10 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "Add harness" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "aider model" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove aider target" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: /^judge model/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "judge effort" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "judge credential" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "Rounds" })).toBeDisabled();
 
     finishSubmission({

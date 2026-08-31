@@ -4,7 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
-import { resolveRunTargetRefusal } from "@/components/run-setup";
+import {
+  JudgeControls,
+  resolveRunTargetRefusal,
+  useJudgeSetup,
+} from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
 import { useAgentRoster, useCorpusTasks } from "@/data/hooks";
@@ -51,6 +55,7 @@ function BenchmarkRunLauncherIntent({
     offset: taskOffset,
   });
   const agents = useAgentRoster(devUserId);
+  const judge = useJudgeSetup(devUserId);
   const roster = agents.data ?? [];
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
@@ -99,11 +104,11 @@ function BenchmarkRunLauncherIntent({
     const configured = configuredRunRequest({
       roster,
       selectedTargets: targets,
-      judgeSources: [],
-      judgeBackend: "",
-      judgeModel: "",
-      judgeEffort: "",
-      judgeCredentialId: "",
+      judgeSources: judge.judgeSources,
+      judgeBackend: judge.judgeBackend,
+      judgeModel: judge.judgeModel,
+      judgeEffort: judge.judgeEffort,
+      judgeCredentialId: judge.judgeCredentialId,
       sandboxProvider: "docker",
     });
     if (!configured || selectedCount === 0) return;
@@ -280,6 +285,27 @@ function BenchmarkRunLauncherIntent({
           targets={targets}
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || agents.isError || isSubmitting}
+        />
+        <JudgeControls
+          judgeCredentialId={judge.judgeCredentialId}
+          onPickJudgeCredential={(id) =>
+            changeIntent(() => judge.setJudgeCredentialId(id))
+          }
+          judgeBackend={judge.judgeBackend}
+          onPickJudgeBackend={(backend) =>
+            changeIntent(() => judge.pickJudgeBackend(backend))
+          }
+          judgeModel={judge.judgeModel}
+          onPickJudgeModel={(model) =>
+            changeIntent(() => judge.pickJudgeModel(model))
+          }
+          judgeEffort={judge.judgeEffort}
+          onPickJudgeEffort={(effort) =>
+            changeIntent(() => judge.setJudgeEffort(effort))
+          }
+          judgeChoices={judge.judgeChoices}
+          judgeSources={judge.judgeSources}
+          disabled={isSubmitting}
         />
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Rounds
