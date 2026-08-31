@@ -1,0 +1,1405 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { AgentRosterEntry, Credential } from "@/contracts";
+import type { JudgeSourceCatalog } from "@/data/client";
+import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import * as datasetApi from "@/data/dataset-client";
+import * as api from "@/data/client";
+import type { RunGroup } from "@/data/run-groups-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+
+import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+
+const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
+const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
+const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
+
+const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
+  {
+    id: "codex",
+    state: "live",
+    models: [
+      {
+        slug: "gpt-5.6-sol",
+        efforts: ["low", "ultra"],
+        defaultEffort: "low",
+      },
+    ],
+    label: "codex — Codex CLI",
+    credentialProvider: "openai",
+    judgeSelector: "cli_name",
+  },
+];
+
+const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
+  {
+    id: "openrouter",
+    state: "static",
+    models: [{ slug: "openai/gpt-5", efforts: [] }],
+    label: "OpenRouter",
+    credentialProvider: "openrouter",
+    judgeSelector: "provider_route",
+  },
+];
+
+function judgeCredential(id: string, label: string): Credential {
+  return {
+    id,
+    provider: "openai",
+    kind: "oauth_subscription",
+    label,
+    fingerprint: `sha256:${id}`,
+    hint: "auth.json",
+    credentialSource: "byo_oauth",
+    health: "valid",
+    usable: true,
+    isDefault: false,
+    createdAt: "2026-08-31T12:00:00Z",
+  };
+}
+
+function task(index: number): CorpusTask {
+  return {
+    id: `${String(index).padStart(8, "0")}-ccea-4887-b7f7-d8e53cd0d2f3`,
+    org: "apex-agents",
+    name: `apex-${index}`,
+    title: `Task ${index}`,
+    domain: "finance",
+    category: null,
+    difficulty: "hard",
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${String(index).repeat(64).slice(0, 64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-08-21T12:00:00Z",
+    provenance: "benchmark_reference",
+  };
+}
+
+function rosterEntry(): AgentRosterEntry {
+  return {
+    name: "aider",
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "shared-routing",
+      routingMechanism: "resolved_model_connection",
+      acceptedProviders: ["openrouter"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "fixture-proof",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["vendor/model"],
+      freshness: "fresh",
+      models: [
+        {
+          providerModelId: "vendor/model",
+          harborModelName: "openrouter/vendor/model",
+          displayName: "Vendor model",
+          contextLength: 32_000,
+          efforts: [],
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          isFree: false,
+          available: true,
+        },
+      ],
+      providerTotal: 1,
+      truncated: false,
+    },
+  };
+}
+
+function renderLauncher(
+  datasetId = DATASET_ID,
+  devUserId = "dev-contributor",
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const view = render(
+    <BenchmarkRunLauncher
+      datasetId={datasetId}
+      devUserId={devUserId}
+    />,
+    { wrapper: Wrapper },
+  );
+  return { ...view, client };
+}
+
+beforeEach(() => {
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+    judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+    judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+  ]);
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("BenchmarkRunLauncher", () => {
+  it("keeps judge selection unresolved while its catalog is loading", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+    expect(screen.getByText("loading judge catalog…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+  });
+
+  it("reports a judge catalog failure and retries that resource", async () => {
+    vi.mocked(api.fetchJudgeCatalog)
+      .mockRejectedValueOnce(new Error("judge catalog unavailable"))
+      .mockResolvedValue(JUDGE_SOURCES);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(
+      await screen.findByText(
+        "Failed to load judge catalog: judge catalog unavailable",
+      ),
+    ).toBeVisible();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Retry judge catalog" }),
+    );
+
+    await waitFor(() => expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.fetchJudgeCatalog).mock.calls.map(([userId]) => userId)).toEqual([
+      "dev-contributor",
+      "dev-contributor",
+    ]);
+    expect(await screen.findByRole("option", { name: /codex — Codex CLI/ })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeEnabled();
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "");
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+  });
+
+  it("does not diagnose an empty judge vault while credentials are loading", async () => {
+    vi.mocked(api.fetchCredentials).mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+
+    expect(screen.getByText("loading judge credentials…")).toBeVisible();
+    expect(
+      screen.queryByText(/no openai credential in the vault/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reports a judge credential fetch failure and retries that resource", async () => {
+    vi.mocked(api.fetchCredentials)
+      .mockRejectedValueOnce(new Error("credential service unavailable"))
+      .mockResolvedValue([
+        judgeCredential(JUDGE_CREDENTIAL_ID, "recovered judge credential"),
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+
+    expect(
+      await screen.findByText(
+        "Failed to load judge credentials: credential service unavailable",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/no openai credential in the vault/),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Retry judge credentials" }),
+    );
+
+    await waitFor(() => expect(api.fetchCredentials).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.fetchCredentials).mock.calls.map(([userId]) => userId)).toEqual([
+      "dev-contributor",
+      "dev-contributor",
+    ]);
+    expect(
+      await screen.findByText(
+        /judge credential: recovered judge credential \(openai\)/,
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+  });
+
+  it("refuses an incomplete selected judge configuration", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue(OPENROUTER_JUDGE_SOURCES);
+    vi.mocked(api.fetchCredentials).mockResolvedValue([]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "openrouter",
+    );
+
+    expect(
+      screen.getByText(/no openrouter credential in the vault/),
+    ).toBeVisible();
+    expect(screen.getByText("Choose a judge model.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge model" }),
+      "openai/gpt-5",
+    );
+    expect(screen.getByText("Choose a judge credential.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("uses a matching judge credential that arrives after backend selection", async () => {
+    let finishCredentials!: (credentials: Credential[]) => void;
+    vi.mocked(api.fetchCredentials).mockReturnValue(
+      new Promise((resolve) => {
+        finishCredentials = resolve;
+      }),
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    finishCredentials([
+      judgeCredential(JUDGE_CREDENTIAL_ID, "late judge credential"),
+    ]);
+
+    expect(await screen.findByText(/judge credential: late judge credential/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.judgeCredentialId).toBe(
+      JUDGE_CREDENTIAL_ID,
+    );
+  });
+
+  it("stops using a selected judge credential when it becomes unusable", async () => {
+    const expiredCredential = {
+      ...judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      health: "expired" as const,
+      usable: false,
+      unusableReason: "credential expired",
+    };
+    vi.mocked(api.fetchCredentials)
+      .mockResolvedValueOnce([
+        judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+        judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      ])
+      .mockResolvedValue([expiredCredential]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["credentials", "dev-contributor"],
+      });
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Launch run group" }),
+      ).toBeDisabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("lets the contributor select the sole usable credential left after refresh", async () => {
+    const remainingCredentialId = "f170263d-a7da-4471-9eb4-97d1972ba455";
+    vi.mocked(api.fetchCredentials)
+      .mockResolvedValueOnce([
+        judgeCredential(remainingCredentialId, "remaining judge"),
+        judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      ])
+      .mockResolvedValue([
+        judgeCredential(remainingCredentialId, "remaining judge"),
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockImplementation(() => new Promise(() => undefined));
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["credentials", "dev-contributor"],
+      });
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Launch run group" }),
+      ).toBeDisabled(),
+    );
+    const chooser = screen.getByRole("combobox", { name: "judge credential" });
+    expect(chooser).toHaveValue("");
+    await user.selectOptions(chooser, remainingCredentialId);
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.judgeCredentialId).toBe(
+      remainingCredentialId,
+    );
+  });
+
+  it("keeps judge credential eligibility and remedies coherent across refreshes and providers", async () => {
+    const usableCredentialId = "f170263d-a7da-4471-9eb4-97d1972ba455";
+    const expiredCredential = {
+      ...judgeCredential(JUDGE_CREDENTIAL_ID, "expired judge credential"),
+      health: "expired" as const,
+      usable: false,
+      unusableReason: "credential expired",
+    };
+    let finishCredentials!: (credentials: Credential[]) => void;
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
+      ...JUDGE_SOURCES,
+      ...OPENROUTER_JUDGE_SOURCES,
+    ]);
+    vi.mocked(api.fetchCredentials)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishCredentials = resolve;
+        }),
+      )
+      .mockResolvedValue([
+        expiredCredential,
+        judgeCredential(usableCredentialId, "usable judge credential"),
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockImplementation(() => new Promise(() => undefined));
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+
+    await act(async () => {
+      finishCredentials([expiredCredential]);
+    });
+
+    const credential = await screen.findByRole("option", {
+      name: /expired judge credential.*credential expired/,
+    });
+    expect(credential).toBeDisabled();
+    expect(
+      screen.getByRole("combobox", { name: "judge credential" }),
+    ).toHaveValue("");
+    expect(
+      screen.queryByText(/no openai credential in the vault/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["credentials", "dev-contributor"],
+      });
+    });
+    await waitFor(() => expect(chooser()).toHaveValue(usableCredentialId));
+    expect(
+      screen.getByRole("option", {
+        name: /expired judge credential.*credential expired/,
+      }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("option", { name: /usable judge credential/ }),
+    ).toBeEnabled();
+
+    await user.selectOptions(chooser(), "");
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["credentials", "dev-contributor"],
+      });
+    });
+    await waitFor(() => expect(api.fetchCredentials).toHaveBeenCalledTimes(3));
+    expect(chooser()).toHaveValue("");
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "openrouter",
+    );
+    expect(screen.getByText(/no openrouter credential in the vault/)).toBeVisible();
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    expect(chooser()).toHaveValue(usableCredentialId);
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.judgeCredentialId).toBe(
+      usableCredentialId,
+    );
+
+    function chooser() {
+      return screen.getByRole("combobox", { name: "judge credential" });
+    }
+  });
+
+  it("blocks launch when a catalog refresh removes the selected judge model", async () => {
+    vi.mocked(api.fetchJudgeCatalog)
+      .mockResolvedValueOnce(JUDGE_SOURCES)
+      .mockResolvedValue([
+        {
+          ...JUDGE_SOURCES[0],
+          models: [
+            {
+              slug: "gpt-5.7-sol",
+              efforts: ["low"],
+              defaultEffort: "low",
+            },
+          ],
+        },
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["judge-catalog", "dev-contributor"],
+      });
+    });
+
+    expect(
+      await screen.findByText("The selected judge model is no longer available."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks launch when a catalog refresh removes the selected judge effort", async () => {
+    vi.mocked(api.fetchJudgeCatalog)
+      .mockResolvedValueOnce(JUDGE_SOURCES)
+      .mockResolvedValue([
+        {
+          ...JUDGE_SOURCES[0],
+          models: [
+            {
+              slug: "gpt-5.6-sol",
+              efforts: ["low"],
+              defaultEffort: "low",
+            },
+          ],
+        },
+      ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["judge-catalog", "dev-contributor"],
+      });
+    });
+
+    expect(
+      await screen.findByText("The selected judge effort is no longer available."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a successful launch successful when its list refresh fails", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    const view = renderLauncher();
+    vi.spyOn(view.client, "invalidateQueries").mockRejectedValue(
+      new Error("refresh failed"),
+    );
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+  });
+
+  it("submits the selected judge backend, model, effort, and credential", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run).toMatchObject({
+      judgeCredentialId: JUDGE_CREDENTIAL_ID,
+      env: {
+        REWARDKIT_JUDGE: "codex",
+        REWARDKIT_MODEL: "gpt-5.6-sol",
+        CODEX_MODEL_EFFORT: "ultra",
+      },
+    });
+
+    const firstKey = submit.mock.calls[0]?.[0].idempotencyKey;
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge effort" }),
+      "low",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1]?.[0].idempotencyKey).not.toBe(firstKey);
+    expect(submit.mock.calls[1]?.[0].run.env).toMatchObject({
+      CODEX_MODEL_EFFORT: "low",
+    });
+  });
+
+  it("distinguishes tasks that share a display title", async () => {
+    const first = task(1);
+    const second = { ...task(2), title: first.title };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [first, second],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+
+    expect(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /Task 1.*apex-2/ })).toBeVisible();
+  });
+
+  it("surfaces an agent-roster failure and lets the contributor retry it", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const roster = vi
+      .spyOn(api, "fetchAgentRoster")
+      .mockRejectedValueOnce(new Error("agent catalog unavailable"))
+      .mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("agent catalog unavailable");
+    await user.click(screen.getByRole("button", { name: "Retry harnesses" }));
+
+    await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("combobox", { name: "Add harness" })).toBeEnabled();
+  });
+
+  it("starts a clean launch intent when its dataset and principal change", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_devUserId, query) => {
+        const offset = query?.offset ?? 0;
+        if (query?.datasetId === OTHER_DATASET_ID) {
+          return {
+            items: offset === 0 ? [task(901), task(902)] : [],
+            total: 2,
+            limit: 500,
+            offset,
+          };
+        }
+        return {
+          items:
+            offset === 0
+              ? Array.from({ length: 500 }, (_unused, index) => task(index + 1))
+              : Array.from({ length: 100 }, (_unused, index) => task(index + 501)),
+          total: 600,
+          limit: 500,
+          offset,
+        };
+      },
+    );
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockRejectedValueOnce(new Error("old dataset failed"))
+      .mockResolvedValue({
+        groupId: "fa571898-62f4-4a11-b5d9-46f2806ea201",
+        datasetId: OTHER_DATASET_ID,
+        datasetManifestDigest: `sha256:${"c".repeat(64)}`,
+        taskSetDigest: `sha256:${"d".repeat(64)}`,
+        selectedTaskCount: 1,
+        targetCount: 1,
+        nAttempts: 1,
+        plannedTrialCount: 1,
+        submittedBy: "other-contributor",
+        createdAt: "2026-08-31T16:00:00Z",
+        environment: "docker",
+        targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+        children: [],
+        progress: {
+          queuedCount: 1,
+          runningCount: 0,
+          terminalCount: 0,
+          succeededCount: 0,
+          failedCount: 0,
+          cancelledCount: 0,
+        },
+      });
+    const user = userEvent.setup();
+    const view = renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("old dataset failed");
+    const oldKey = submit.mock.calls[0]?.[0].idempotencyKey;
+
+    view.rerender(
+      <BenchmarkRunLauncher
+        datasetId={OTHER_DATASET_ID}
+        devUserId="other-contributor"
+      />,
+    );
+
+    expect(await screen.findByText("2 of 2 tasks selected")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "All tasks" })).toBeChecked();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
+    expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("");
+    expect(screen.queryByRole("combobox", { name: /^judge model/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove aider target" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 901.*apex-901/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1]?.[0]).toMatchObject({
+      datasetId: OTHER_DATASET_ID,
+      selection: { mode: "subset", taskIds: [task(901).id] },
+      run: { nAttempts: 1 },
+    });
+    expect(submit.mock.calls[1]?.[0].idempotencyKey).not.toBe(oldKey);
+    expect(submit.mock.calls[1]?.[1]).toBe("other-contributor");
+  });
+
+  it("locks every intent control while its run group submission is in flight", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let finishSubmission!: (group: RunGroup) => void;
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockReturnValue(
+      new Promise((resolve) => {
+        finishSubmission = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    expect(screen.getByRole("radio", { name: "All tasks" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Subset tasks" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Add harness" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "aider model" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove aider target" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: /^judge model/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "judge effort" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "judge credential" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toBeDisabled();
+
+    finishSubmission({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 2,
+      plannedTrialCount: 2,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("launched");
+  });
+
+  it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_devUserId, query) => {
+        const offset = query?.offset ?? 0;
+        const start = offset + 1;
+        const count = offset === 0 ? 500 : 100;
+        return {
+          items: Array.from({ length: count }, (_unused, index) =>
+            task(start + index),
+          ),
+          total: 600,
+          limit: 500,
+          offset,
+        };
+      },
+    );
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 1,
+      targetCount: 1,
+      nAttempts: 1,
+      plannedTrialCount: 1,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 1,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("600 of 600 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
+    expect(screen.getByText("0 of 600 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+
+    expect(screen.getByText("1 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("1 planned trials")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].selection).toEqual({
+      mode: "subset",
+      taskIds: [task(501).id],
+    });
+  });
+
+  it("uses the server page window when browsing tasks", async () => {
+    const requestedOffsets: number[] = [];
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_devUserId, query) => {
+        const offset = query?.offset ?? 0;
+        requestedOffsets.push(offset);
+        const count = Math.min(200, 450 - offset);
+        return {
+          items: Array.from({ length: count }, (_unused, index) =>
+            task(offset + index + 1),
+          ),
+          total: 450,
+          limit: 200,
+          offset,
+        };
+      },
+    );
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    expect(await screen.findByRole("checkbox", { name: /Task 201.*apex-201/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next tasks" }));
+    expect(await screen.findByRole("checkbox", { name: /Task 401.*apex-401/ })).toBeVisible();
+    expect(requestedOffsets).toEqual([0, 200, 400]);
+  });
+
+  it("submits an exact three-task, four-round group and reuses its key after failure", async () => {
+    const tasks: CorpusTaskPage = {
+      items: [1, 2, 3, 4, 5].map(task),
+      total: 5,
+      limit: 500,
+      offset: 0,
+    };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(tasks);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValue({
+        groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+        datasetId: DATASET_ID,
+        datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+        taskSetDigest: `sha256:${"b".repeat(64)}`,
+        selectedTaskCount: 3,
+        targetCount: 1,
+        nAttempts: 4,
+        plannedTrialCount: 12,
+        submittedBy: "dev-contributor",
+        createdAt: "2026-08-31T15:00:00Z",
+        environment: "docker",
+        targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+        children: [],
+        progress: {
+          queuedCount: 3,
+          runningCount: 0,
+          terminalCount: 0,
+          succeededCount: 0,
+          failedCount: 0,
+          cancelledCount: 0,
+        },
+      });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("5 of 5 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
+    expect(screen.getByText("0 of 5 tasks selected")).toBeVisible();
+    await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
+    await user.click(screen.getByRole("checkbox", { name: /Task 3.*apex-3/ }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Rounds" }),
+      "4",
+    );
+
+    expect(screen.getByText("3 of 5 tasks selected")).toBeVisible();
+    expect(screen.getByText("12 planned trials")).toBeVisible();
+    expect(screen.getByText("4 rounds enable pass@4")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("connection lost");
+    await user.click(screen.getByRole("button", { name: "Retry launch" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const expected = {
+      datasetId: DATASET_ID,
+      selection: {
+        mode: "subset" as const,
+        taskIds: [task(1).id, task(2).id, task(3).id],
+      },
+      run: {
+        targets: [{ harness: "aider", providerModelId: "vendor/model" }],
+        credentialId: CREDENTIAL_ID,
+        nAttempts: 4,
+        sandbox: "docker" as const,
+      },
+    };
+    expect(submit.mock.calls[0]?.[0]).toMatchObject(expected);
+    expect(submit.mock.calls[1]?.[0]).toMatchObject(expected);
+    expect(submit.mock.calls[1]?.[0].idempotencyKey).toBe(
+      submit.mock.calls[0]?.[0].idempotencyKey,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+    expect(submit.mock.calls[2]?.[0]).toMatchObject(expected);
+    expect(submit.mock.calls[2]?.[0].idempotencyKey).not.toBe(
+      submit.mock.calls[1]?.[0].idempotencyKey,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "All tasks" }));
+    expect(screen.getByText("5 of 5 tasks selected")).toBeVisible();
+    expect(screen.getByText("20 planned trials")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
+    expect(submit.mock.calls[3]?.[0].selection).toEqual({ mode: "all" });
+    expect(submit.mock.calls[3]?.[0].idempotencyKey).not.toBe(
+      submit.mock.calls[2]?.[0].idempotencyKey,
+    );
+  });
+});

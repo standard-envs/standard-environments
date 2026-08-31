@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 
@@ -7,7 +10,9 @@ import {
   resolveRunTargets,
   runTargetRefusal,
   selectAvailableTargets,
+  useRunSetupController,
 } from "@/components/run-setup";
+import * as api from "@/data/client";
 import {
   judgeEnvironment,
   selectPreferredCredential,
@@ -15,6 +20,8 @@ import {
 } from "@/data/run-setup";
 
 import { showAuthorRunStatus } from "./workbench";
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("authored run status", () => {
   it("hides the not-applicable sentinel while retaining real run states", () => {
@@ -85,6 +92,89 @@ describe("platform gateway launch", () => {
       sandbox: "docker",
       gateway: "litellm",
     });
+  });
+});
+
+describe("shared run setup judge gating", () => {
+  it("waits for the judge catalog before task launch", async () => {
+    const agent = liveAgent("aider");
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const start = vi.spyOn(api, "startRun");
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+    });
+
+    expect(result.current.targetRefusal).toBe(
+      "Wait for the judge catalog to load.",
+    );
+    act(() => result.current.start());
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("refuses a selected judge without a usable credential before task launch", async () => {
+    const agent = liveAgent("aider");
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([
+      {
+        id: "openrouter",
+        state: "static",
+        models: [{ slug: "judge/model", efforts: [] }],
+        label: "OpenRouter",
+        credentialProvider: "openrouter",
+        judgeSelector: "provider_route",
+      },
+    ]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const start = vi.spyOn(api, "startRun");
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+      result.current.pickJudgeBackend("openrouter");
+      result.current.pickJudgeModel("judge/model");
+    });
+
+    expect(result.current.targetRefusal).toBe("Choose a judge credential.");
+    act(() => result.current.start());
+    expect(start).not.toHaveBeenCalled();
   });
 });
 

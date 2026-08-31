@@ -43,6 +43,12 @@ export function Workbench({ taskId }: { taskId: string }) {
     roster,
     judgeChoices,
     judgeSources,
+    judgeCatalogLoading,
+    judgeCatalogError,
+    retryJudgeCatalog,
+    judgeCredentialsLoading,
+    judgeCredentialsError,
+    retryJudgeCredentials,
     chosenTargets,
     selectedTargets,
     targetRefusal,
@@ -180,6 +186,7 @@ export function Workbench({ taskId }: { taskId: string }) {
           onClick={startRun}
           disabled={
             selectedTargets.length === 0 ||
+            Boolean(targetRefusal) ||
             runIsActive ||
             run.isStarting ||
             run.isResolvingTask ||
@@ -307,9 +314,16 @@ export function Workbench({ taskId }: { taskId: string }) {
               onPickJudgeEffort={setJudgeEffort}
               judgeChoices={judgeChoices}
               judgeSources={judgeSources}
+              judgeCatalogLoading={judgeCatalogLoading}
+              judgeCatalogError={judgeCatalogError}
+              onRetryJudgeCatalog={() => void retryJudgeCatalog()}
+              judgeCredentialsLoading={judgeCredentialsLoading}
+              judgeCredentialsError={judgeCredentialsError}
+              onRetryJudgeCredentials={() => void retryJudgeCredentials()}
               onRun={startRun}
               disabled={
                 selectedTargets.length === 0 ||
+                Boolean(targetRefusal) ||
                 runIsActive ||
                 run.isStarting ||
                 run.isResolvingTask ||

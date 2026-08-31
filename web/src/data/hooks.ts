@@ -69,6 +69,7 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: (devUserId: string) => ["credentials", devUserId] as const,
+  judgeCatalog: (devUserId: string) => ["judge-catalog", devUserId] as const,
   agents: (devUserId: string) => ["agents", devUserId] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
@@ -510,7 +511,7 @@ export function useAgentRoster(devUserId: string) {
     served from the reviewed registry. The server caches the live query. */
 export function useJudgeCatalog(devUserId: string) {
   return useQuery({
-    queryKey: ["judge-catalog", devUserId],
+    queryKey: queryKeys.judgeCatalog(devUserId),
     queryFn: ({ signal }) => api.fetchJudgeCatalog(devUserId, signal),
     staleTime: 60_000,
   });

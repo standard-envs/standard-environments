@@ -39,6 +39,29 @@ export function judgeEnvironment(
   };
 }
 
+export function judgeConfigurationRefusal(
+  judgeSources: readonly JudgeSourceCatalog[],
+  backend: string,
+  model: string,
+  effort: string,
+  credentialId: string,
+): string | null {
+  if (!backend) return null;
+  const source = judgeSources.find((candidate) => candidate.id === backend);
+  if (!source) return "The selected judge is no longer available.";
+  if (source.judgeSelector === "provider_route" && !model) {
+    return "Choose a judge model.";
+  }
+  const selectedModel = source.models.find((candidate) => candidate.slug === model);
+  if (model && !selectedModel) {
+    return "The selected judge model is no longer available.";
+  }
+  if (effort && !selectedModel?.efforts.includes(effort)) {
+    return "The selected judge effort is no longer available.";
+  }
+  return credentialId ? null : "Choose a judge credential.";
+}
+
 export interface RunLaunchRequest {
   selection: string | readonly RunTargetSelection[];
   model?: string;
@@ -60,6 +83,7 @@ export function startConfiguredRun({
   judgeModel,
   judgeEffort,
   judgeCredentialId,
+  judgeCatalogRefusal,
   sandboxProvider,
   start,
 }: {
@@ -70,11 +94,60 @@ export function startConfiguredRun({
   judgeModel: string;
   judgeEffort: string;
   judgeCredentialId: string;
+  judgeCatalogRefusal?: string | null;
   sandboxProvider: SandboxProvider;
   start: RunStarter;
 }): Promise<PlatformJob> | null {
+  const request = configuredRunRequest({
+    roster,
+    selectedTargets,
+    judgeSources,
+    judgeBackend,
+    judgeModel,
+    judgeEffort,
+    judgeCredentialId,
+    judgeCatalogRefusal,
+    sandboxProvider,
+  });
+  return request ? start(request) : null;
+}
+
+/** Resolve shared harness, model, credential, judge, and routing UI state. */
+export function configuredRunRequest({
+  roster,
+  selectedTargets,
+  judgeSources,
+  judgeBackend,
+  judgeModel,
+  judgeEffort,
+  judgeCredentialId,
+  judgeCatalogRefusal,
+  sandboxProvider,
+}: {
+  roster: readonly AgentRosterEntry[];
+  selectedTargets: readonly RunTargetSelection[];
+  judgeSources: readonly JudgeSourceCatalog[];
+  judgeBackend: string;
+  judgeModel: string;
+  judgeEffort: string;
+  judgeCredentialId: string;
+  judgeCatalogRefusal?: string | null;
+  sandboxProvider: SandboxProvider;
+}): RunLaunchRequest | null {
   const first = selectedTargets[0];
   if (!first) return null;
+  if (judgeCatalogRefusal) return null;
+  if (
+    judgeConfigurationRefusal(
+      judgeSources,
+      judgeBackend,
+      judgeModel,
+      judgeEffort,
+      judgeCredentialId,
+    )
+  ) {
+    return null;
+  }
   const selectedAgents = selectedTargets.map((target) =>
     roster.find((candidate) => candidate.name === target.harness),
   );
@@ -109,27 +182,27 @@ export function startConfiguredRun({
     judgeEffort,
   );
   return gatewayRouted
-    ? start({
+    ? {
         selection: selectedTargets,
         judgeCredentialId: judgeCredentialId || undefined,
         env: judgeEnv,
         sandbox: sandboxProvider,
         gateway: "litellm",
-      })
+      }
     : routed
-      ? start({
+      ? {
           selection: selectedTargets,
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
-        })
-      : start({
+        }
+      : {
           selection: first.harness,
           model: cliModel ?? first.providerModelId,
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
-        });
+        };
 }
