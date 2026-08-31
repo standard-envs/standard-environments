@@ -281,6 +281,43 @@ def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(
     assert "".join(step["message"] for step in verifier_steps) == stdout_payload
 
 
+def test_terminal_preparer_observes_fully_drained_steps(tmp_path: Path) -> None:
+    output = tmp_path / "job"
+    trial = _trial(
+        output,
+        "image-build",
+        agent="image-build",
+        model=None,
+        transcript="first chunk",
+    )
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID)
+    with (trial / "agent" / "image-build.txt").open("a") as stream:
+        stream.write(" final chunk")
+    prepared: list[str] = []
+
+    def prepare(candidate: Path) -> None:
+        steps = read_steps(candidate)
+        prepared.extend(step["message"] for step in steps)
+        (candidate / "agent" / "trajectory.json").write_text(
+            json.dumps({"schema_version": "ATIF-v1.7", "steps": steps})
+        )
+
+    reconciled = watcher.reconcile_job(
+        output,
+        job_id=JOB_ID,
+        trial_ids={},
+        state=LiveStreamState.COMPLETE,
+        prepare_terminal=prepare,
+    )
+
+    assert prepared == ["first chunk", " final chunk"]
+    assert reconciled[0].authoritative_trajectory == {
+        "schema_version": "ATIF-v1.7",
+        "steps": read_steps(trial),
+    }
+
+
 def test_reconcile_job_isolates_one_terminal_publication_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

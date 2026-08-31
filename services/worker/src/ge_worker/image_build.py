@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import os
+import stat
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
@@ -16,8 +21,9 @@ from ge_api.db.tables import (
     RegistryComponent,
 )
 from ge_api.services import image_compose
-from ge_api.services.image_compose import record_composition
+from ge_api.services.image_compose import ComposeCancelled, record_composition
 from ge_api.services.image_spec import SPEC_SCHEMA, BuildSpec, resolve_catalog_component
+from ge_core.live_trajectory import LiveStreamState, read_steps
 from ge_core.models.catalog import (
     ComponentKind,
     ImageBuildStatus,
@@ -25,13 +31,172 @@ from ge_core.models.catalog import (
     SecurityReviewState,
 )
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
+from ge_worker.native_tail import MAX_SOURCE_BYTES
+from ge_worker.trial_watcher import TrialWatcher
 
 IMAGE_BUILD_KIND = "image_build"
+_STREAM_NAME = "image-build"
+logger = logging.getLogger(__name__)
 
 
 class ImageBuildJobError(RuntimeError):
     """An image-build queue row cannot safely be executed."""
+
+
+class _ImageBuildProgressStream:
+    """Feed build bytes into the platform's durable raw-tail stream."""
+
+    def __init__(
+        self, *, job: JobSubmission, output_dir: Path, watcher: TrialWatcher
+    ) -> None:
+        self._job = job
+        self._output_dir = output_dir
+        self._trial_dir = output_dir / _STREAM_NAME
+        self._watcher = watcher
+        self._transcript = self._trial_dir / "agent" / f"{_STREAM_NAME}.txt"
+
+    def start(self) -> None:
+        self._output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _require_owned_directory(self._output_dir)
+        self._trial_dir.mkdir(exist_ok=True, mode=0o700)
+        _require_owned_directory(self._trial_dir)
+        self._transcript.parent.mkdir(exist_ok=True, mode=0o700)
+        _require_owned_directory(self._transcript.parent)
+        config = self._trial_dir / "config.json"
+        if not config.exists():
+            payload = json.dumps(
+                {"agent": {"name": _STREAM_NAME, "model_name": None}}
+            ).encode()
+            descriptor = os.open(
+                config,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                0o600,
+            )
+            try:
+                _write_all(descriptor, payload)
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        _require_owned_file(config)
+        if not self._transcript.exists():
+            descriptor = os.open(
+                self._transcript,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                0o600,
+            )
+            os.close(descriptor)
+        _require_owned_file(self._transcript)
+        self._job.output_dir = str(self._output_dir)
+        self._watcher.watch_job(
+            self._output_dir, job_id=self._job.job_id, scrub=shape_scrub
+        )
+
+    def publish(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        descriptor = os.open(
+            self._transcript,
+            os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW,
+        )
+        try:
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077
+            ):
+                raise OSError("unsafe image-build progress transcript")
+            remaining = max(0, MAX_SOURCE_BYTES - info.st_size)
+            _write_all(descriptor, chunk[:remaining])
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        self._watcher.watch_job(
+            self._output_dir, job_id=self._job.job_id, scrub=shape_scrub
+        )
+
+    def finish(self, state: LiveStreamState) -> None:
+        self._watcher.reconcile_job(
+            self._output_dir,
+            job_id=self._job.job_id,
+            trial_ids={},
+            state=state,
+            scrub=shape_scrub,
+            prepare_terminal=self._write_authoritative,
+        )
+
+    def _write_authoritative(self, trial_dir: Path) -> None:
+        steps = read_steps(trial_dir)
+        trajectory = {
+            "schema_version": "ATIF-v1.7",
+            "session_id": str(self._job.job_id),
+            "agent": {
+                "name": _STREAM_NAME,
+                "version": "platform",
+                "model_name": None,
+                "extra": {},
+            },
+            "steps": steps,
+            "final_metrics": {
+                "total_steps": len(steps),
+                "extra": {"job_kind": IMAGE_BUILD_KIND},
+            },
+        }
+        _write_owned_file(
+            trial_dir / "agent" / "trajectory.json",
+            json.dumps(trajectory, ensure_ascii=False, separators=(",", ":")).encode(),
+        )
+
+
+def _require_owned_directory(path: Path) -> None:
+    info = path.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise OSError("unsafe image-build progress directory")
+    os.chmod(path, 0o700, follow_symlinks=False)
+
+
+def _require_owned_file(path: Path) -> None:
+    info = path.stat(follow_symlinks=False)
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_nlink != 1
+        or stat.S_IMODE(info.st_mode) & 0o077
+    ):
+        raise OSError("unsafe image-build progress file")
+
+
+def _write_all(descriptor: int, payload: bytes) -> None:
+    view = memoryview(payload)
+    while view:
+        written = os.write(descriptor, view)
+        if written == 0:
+            raise OSError("short image-build progress write")
+        view = view[written:]
+
+
+def _write_owned_file(path: Path, payload: bytes) -> None:
+    descriptor = os.open(
+        path,
+        os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) & 0o077
+        ):
+            raise OSError("unsafe image-build progress file")
+        _write_all(descriptor, payload)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _spec_id(job: JobSubmission) -> UUID:
@@ -152,7 +317,13 @@ async def fail_exhausted_image_build(
 
 
 async def process_image_build(
-    session: AsyncSession, job: JobSubmission, *, catalog_root: Path
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    catalog_root: Path,
+    output_root: Path,
+    watcher: TrialWatcher,
+    cancel_requested: Callable[[], Awaitable[bool]],
 ) -> None:
     """Resolve, compose, record, and acknowledge one leased image-build job."""
     if job.kind != IMAGE_BUILD_KIND:
@@ -164,6 +335,29 @@ async def process_image_build(
         raise store.StaleLease(f"image_build job {job.job_id} is not leased")
 
     row: ImageBuildSpec | None = None
+    progress = _ImageBuildProgressStream(
+        job=job,
+        output_dir=output_root / str(job.job_id),
+        watcher=watcher,
+    )
+    stream_started = False
+
+    def publish_progress(chunk: bytes) -> None:
+        if not stream_started:
+            return
+        try:
+            progress.publish(chunk)
+        except Exception:  # noqa: BLE001 -- telemetry cannot sink a build
+            logger.warning("image-build progress publication failed safely")
+
+    def finish_progress(state: LiveStreamState) -> None:
+        if not stream_started:
+            return
+        try:
+            progress.finish(state)
+        except Exception:  # noqa: BLE001 -- telemetry cannot sink a build
+            logger.warning("image-build terminal publication failed safely")
+
     try:
         row = await _load_spec_row(session, job)
         spec = await _resolve_spec(session, row, catalog_root=catalog_root)
@@ -174,20 +368,35 @@ async def process_image_build(
             await store.ack(session, job, status=RunStatus.FAILED)
             return
 
+        try:
+            progress.start()
+            stream_started = True
+        except Exception:  # noqa: BLE001 -- telemetry cannot sink a build
+            logger.warning("image-build progress initialization failed safely")
         # Docker and certification can take minutes. The independent reservation
         # heartbeat owns the lease while no database transaction is held here.
         await session.commit()
-        result = await image_compose.compose_build_spec(spec)
+        result = await image_compose.compose_build_spec(
+            spec,
+            progress=publish_progress,
+            cancelled=cancel_requested,
+        )
         if result.spec.digest != row.spec_digest:
             raise ImageBuildJobError(
                 "composer returned a result for a different content address"
             )
 
-        await session.refresh(job, attribute_names=["lease_token", "status"])
+        await session.refresh(
+            job, attribute_names=["lease_token", "status", "cancel_requested_at"]
+        )
         if job.lease_token != lease_token or job.status is not RunStatus.RUNNING:
             raise store.StaleLease(
                 f"image_build job {job.job_id} lost its lease while composing"
             )
+        if job.cancel_requested_at is not None:
+            await store.ack(session, job, status=RunStatus.CANCELLED)
+            finish_progress(LiveStreamState.CANCELLED)
+            return
 
         await record_composition(session, result, author_id=job.submitted_by)
         await store.ack(
@@ -195,6 +404,22 @@ async def process_image_build(
             job,
             status=(RunStatus.SUCCEEDED if result.usable else RunStatus.FAILED),
         )
+        finish_progress(
+            LiveStreamState.COMPLETE if result.usable else LiveStreamState.FAILED
+        )
+    except ComposeCancelled:
+        await session.refresh(
+            job, attribute_names=["lease_token", "status", "cancel_requested_at"]
+        )
+        if job.lease_token != lease_token or job.status is not RunStatus.RUNNING:
+            raise store.StaleLease(
+                f"image_build job {job.job_id} lost its lease while cancelling"
+            ) from None
+        if job.cancel_requested_at is None:
+            raise
+        await store.ack(session, job, status=RunStatus.CANCELLED)
+        finish_progress(LiveStreamState.CANCELLED)
+        return
     except store.StaleLease:
         raise
     except Exception as exc:
@@ -205,4 +430,5 @@ async def process_image_build(
             row.status = ImageBuildStatus.FAILED
             row.build_error = f"{type(exc).__name__}: {exc}"
             await session.flush()
+            finish_progress(LiveStreamState.FAILED)
         raise

@@ -60,11 +60,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shlex
 import shutil
+import signal
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -115,6 +118,10 @@ class ComposeError(RuntimeError):
     other is a fact about the image that got built. Recording the first as the
     second would mark a selection bad because docker was not running.
     """
+
+
+class ComposeCancelled(ComposeError):
+    """The durable owner cancelled an in-flight image composition."""
 
 
 # ---------------------------------------------------------------------------
@@ -298,7 +305,13 @@ def stage_build_context(spec: BuildSpec, context: Path, base: ContractManifest) 
 # ---------------------------------------------------------------------------
 
 
-async def _run(argv: Sequence[str], *, timeout: float) -> tuple[int, str, str]:
+async def _run(
+    argv: Sequence[str],
+    *,
+    timeout: float,
+    progress: Callable[[bytes], None] | None = None,
+    cancelled: Callable[[], Awaitable[bool]] | None = None,
+) -> tuple[int, str, str]:
     if shutil.which(argv[0]) is None:
         raise ComposeError(f"{argv[0]} is not on PATH, so no image can be composed")
     try:
@@ -306,17 +319,90 @@ async def _run(argv: Sequence[str], *, timeout: float) -> tuple[int, str, str]:
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
     except OSError as exc:
         raise ComposeError(f"could not run {argv[0]}: {exc}") from exc
+
+    progress_errors: list[Exception] = []
+
+    async def read(stream: asyncio.StreamReader) -> bytes:
+        chunks: list[bytes] = []
+        while chunk := await stream.read(64 * 1024):
+            chunks.append(chunk)
+            if progress is not None and not progress_errors:
+                try:
+                    progress(chunk)
+                except Exception as exc:  # drain before surfacing callback failure
+                    progress_errors.append(exc)
+        return b"".join(chunks)
+
+    async def cancellation_requested() -> bool:
+        assert cancelled is not None
+        while not await cancelled():
+            await asyncio.sleep(0.1)
+        return True
+
+    async def stop() -> None:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
+            try:
+                await asyncio.wait_for(asyncio.shield(exit_task), timeout=1)
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                await exit_task
+
+    assert process.stdout is not None and process.stderr is not None
+    stdout_task = asyncio.create_task(read(process.stdout))
+    stderr_task = asyncio.create_task(read(process.stderr))
+    exit_task = asyncio.create_task(process.wait())
+    cancel_task = (
+        asyncio.create_task(cancellation_requested()) if cancelled is not None else None
+    )
+    timed_out = False
+    was_cancelled = False
+    failure: BaseException | None = None
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+        done, _ = await asyncio.wait(
+            {exit_task, *([cancel_task] if cancel_task is not None else [])},
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not done:
+            timed_out = True
+            await stop()
+        elif cancel_task is not None and cancel_task in done:
+            was_cancelled = cancel_task.result()
+            await stop()
+        else:
+            await exit_task
+    except BaseException as exc:
+        failure = exc
+        await asyncio.shield(stop())
+    finally:
+        if cancel_task is not None and not cancel_task.done():
+            cancel_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await cancel_task
+    drains = asyncio.gather(stdout_task, stderr_task)
+    try:
+        stdout, stderr = await asyncio.wait_for(asyncio.shield(drains), timeout=1)
     except TimeoutError:
-        process.kill()
-        await process.wait()
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        stdout, stderr = await drains
+    if failure is not None:
+        raise failure
+    if timed_out:
         raise ComposeError(f"{argv[0]} did not finish within {timeout:.0f}s") from None
+    if was_cancelled:
+        raise ComposeCancelled(f"{argv[0]} was cancelled")
+    if progress_errors:
+        raise progress_errors[0]
     return (
-        process.returncode or 0,
+        process.returncode if process.returncode is not None else await exit_task,
         stdout.decode(errors="replace"),
         stderr.decode(errors="replace"),
     )
@@ -536,6 +622,8 @@ async def compose_build_spec(
     build_timeout: float = DEFAULT_BUILD_TIMEOUT_SECONDS,
     certify: bool = True,
     mcp_timeout: float | None = None,
+    progress: Callable[[bytes], None] | None = None,
+    cancelled: Callable[[], Awaitable[bool]] | None = None,
 ) -> ComposeResult:
     """Compose an already-resolved, content-addressed build spec.
 
@@ -563,6 +651,8 @@ async def compose_build_spec(
         build_timeout=build_timeout,
         certify=certify,
         mcp_timeout=mcp_timeout,
+        progress=progress,
+        cancelled=cancelled,
     )
 
 
@@ -574,6 +664,8 @@ async def _compose_resolved_spec(
     build_timeout: float,
     certify: bool,
     mcp_timeout: float | None,
+    progress: Callable[[bytes], None] | None = None,
+    cancelled: Callable[[], Awaitable[bool]] | None = None,
 ) -> ComposeResult:
     """Run ticket 018's cache/build/certification pipeline for one pinned spec."""
     result = ComposeResult(spec=spec)
@@ -605,6 +697,8 @@ async def _compose_resolved_spec(
                     str(context),
                 ],
                 timeout=build_timeout,
+                progress=progress,
+                cancelled=cancelled,
             )
         log = (stdout + stderr).strip().splitlines()
         result.build_log_tail = "\n".join(log[-_LOG_TAIL_LINES:])
@@ -619,11 +713,20 @@ async def _compose_resolved_spec(
         result.elapsed_seconds = time.monotonic() - started
         return result
 
+    async def run_certification(
+        argv: Sequence[str], timeout: float
+    ) -> tuple[int, str, str]:
+        return await _run(argv, timeout=timeout, cancelled=cancelled)
+
     try:
         report = (
-            await certify_image(spec.tag)
+            await certify_image(spec.tag, runner=run_certification)
             if mcp_timeout is None
-            else await certify_image(spec.tag, mcp_timeout=mcp_timeout)
+            else await certify_image(
+                spec.tag,
+                mcp_timeout=mcp_timeout,
+                runner=run_certification,
+            )
         )
     except ContractCheckError as exc:
         result.status = ImageBuildStatus.FAILED

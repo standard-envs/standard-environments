@@ -769,9 +769,26 @@ class JobService:
         # is platform build work, not a Harbor run. It therefore dispatches
         # before bundle materialisation, credentials, and runner submission.
         if job.kind == IMAGE_BUILD_KIND:
+
+            async def image_cancel_requested() -> bool:
+                async with self._sessionmaker() as cancellation_session:
+                    requested = await cancellation_session.scalar(
+                        sa.select(JobSubmission.cancel_requested_at).where(
+                            JobSubmission.job_id == job.job_id
+                        )
+                    )
+                return requested is not None
+
             try:
                 await process_image_build(
-                    session, job, catalog_root=self._settings.mcp_catalog_root
+                    session,
+                    job,
+                    catalog_root=self._settings.mcp_catalog_root,
+                    output_root=(
+                        self._services.settings.runner_work_dir / "image-builds"
+                    ),
+                    watcher=self._trial_watcher,
+                    cancel_requested=image_cancel_requested,
                 )
             except store.StaleLease:
                 raise

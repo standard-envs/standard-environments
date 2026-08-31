@@ -72,7 +72,7 @@ import json
 import logging
 import shlex
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -109,6 +109,8 @@ DEFAULT_TIMEOUT_SECONDS = 300.0
 #: Per MCP server. Generous because an apex server cold-starts a `uv` venv, and
 #: the check is "did it answer at all", not "did it answer quickly".
 DEFAULT_MCP_TIMEOUT_SECONDS = 30.0
+
+DockerRunner = Callable[[Sequence[str], float], Awaitable[tuple[int, str, str]]]
 
 #: One record per line, tab-separated, because the probe is POSIX sh and
 #: emitting valid JSON from sh means hand-rolling string escaping in the one
@@ -411,7 +413,13 @@ def _manifest_from_prefix(prefix: str, bindir: str) -> ContractManifest:
     )
 
 
-async def _docker_run(reference: str, script: str, *, timeout: float) -> str:
+async def _docker_run(
+    reference: str,
+    script: str,
+    *,
+    timeout: float,
+    runner: DockerRunner | None = None,
+) -> str:
     """Run one POSIX sh script inside the image and return its stdout.
 
     Passed as `-c <script>` rather than piped to `sh -s`: under `-s` the shell
@@ -436,40 +444,51 @@ async def _docker_run(reference: str, script: str, *, timeout: float) -> str:
         "-c",
         script,
     ]
-    try:
-        process = await asyncio.create_subprocess_exec(
-            *argv,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-    except OSError as exc:
-        raise ContractCheckError(f"could not run docker: {exc}") from exc
+    if runner is None:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *argv,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as exc:
+            raise ContractCheckError(f"could not run docker: {exc}") from exc
 
-    try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise ContractCheckError(
-            f"the probe did not finish within {timeout:.0f}s in {reference}"
-        ) from None
+        try:
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                process.communicate(), timeout=timeout
+            )
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            raise ContractCheckError(
+                f"the probe did not finish within {timeout:.0f}s in {reference}"
+            ) from None
+        code = process.returncode
+        stdout = stdout_bytes.decode(errors="replace")
+        stderr = stderr_bytes.decode(errors="replace")
+    else:
+        code, stdout, stderr = await runner(argv, timeout)
 
-    if process.returncode != 0:
-        message = stderr.decode(errors="replace").strip().splitlines()
+    if code != 0:
+        message = stderr.strip().splitlines()
         raise ContractCheckError(
-            f"docker run against {reference} exited {process.returncode}: "
+            f"docker run against {reference} exited {code}: "
             f"{message[-1] if message else '(no output)'}"
         )
-    return stdout.decode(errors="replace")
+    return stdout
 
 
 async def discover_manifest(
     reference: str,
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    runner: DockerRunner | None = None,
 ) -> tuple[ContractManifest, tuple[str, ...]]:
     """Find the image's verb paths and its declared state roots."""
-    output = await _docker_run(reference, _DISCOVERY_SCRIPT, timeout=timeout)
+    output = await _docker_run(
+        reference, _DISCOVERY_SCRIPT, timeout=timeout, runner=runner
+    )
 
     roots = tuple(dict.fromkeys(_section(output, "ROOTS")))
 
@@ -801,6 +820,7 @@ async def certify_image(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     mcp_timeout: float = DEFAULT_MCP_TIMEOUT_SECONDS,
     resolve: bool = True,
+    runner: DockerRunner | None = None,
 ) -> ContractReport:
     """Certify one image and return the verdict. The Python entry point.
 
@@ -812,10 +832,12 @@ async def certify_image(
     if resolve:
         # Identity alongside capability: a contract result that does not say
         # which bytes it applies to cannot be trusted a tag-push later.
-        report.resolved = await resolve_image(reference)
+        report.resolved = await resolve_image(reference, runner=runner)
 
     try:
-        manifest, roots = await discover_manifest(reference, timeout=timeout)
+        manifest, roots = await discover_manifest(
+            reference, timeout=timeout, runner=runner
+        )
     except ContractCheckError as exc:
         report.error = str(exc)
         return report
@@ -846,14 +868,16 @@ async def certify_image(
 
     names = tuple(mcp_servers) or manifest.mcp_servers
     if not names and not skip_mcp:
-        names = await _list_mcp_servers(reference, manifest, timeout=timeout)
+        names = await _list_mcp_servers(
+            reference, manifest, timeout=timeout, runner=runner
+        )
     report.advertised_mcp_servers = names
 
     script = _build_probe_script(
         manifest, mcp_servers=names, skip_mcp=skip_mcp, mcp_timeout=mcp_timeout
     )
     try:
-        output = await _docker_run(reference, script, timeout=timeout)
+        output = await _docker_run(reference, script, timeout=timeout, runner=runner)
     except ContractCheckError as exc:
         report.error = str(exc)
         return report
@@ -869,6 +893,7 @@ async def _list_mcp_servers(
     manifest: ContractManifest,
     *,
     timeout: float,
+    runner: DockerRunner | None = None,
 ) -> tuple[str, ...]:
     """Ask the image which servers it advertises, if it knows how to answer.
 
@@ -883,7 +908,7 @@ async def _list_mcp_servers(
         return ()
     script = f"{shlex.quote(mcp)} --list 2>/dev/null || true"
     try:
-        output = await _docker_run(reference, script, timeout=timeout)
+        output = await _docker_run(reference, script, timeout=timeout, runner=runner)
     except ContractCheckError:
         return ()
     return tuple(

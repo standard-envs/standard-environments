@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -9,7 +10,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import httpx
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CatalogApp,
@@ -17,7 +21,9 @@ from ge_api.db.tables import (
     ImageBuildSpecMcp,
     JobSubmission,
     RegistryComponent,
+    User,
 )
+from ge_api.deps import get_session
 from ge_api.services import image_compose
 from ge_api.services.image_compose import ComposeResult, record_composition
 from ge_api.services.image_contract import ContractReport, _fold, _parse_records
@@ -27,7 +33,14 @@ from ge_api.services.image_spec import (
     resolve_catalog_component,
 )
 from ge_api.services.images import ResolvedImage
+from ge_api.testing import as_user
 from ge_core.config import Settings
+from ge_core.live_trajectory import (
+    LiveStreamState,
+    list_live_streams,
+    read_meta,
+    read_steps,
+)
 from ge_core.models.catalog import (
     ComponentKind,
     ImageBuildStatus,
@@ -35,6 +48,7 @@ from ge_core.models.catalog import (
     McpTransport,
     SecurityReviewState,
 )
+from ge_core.models.user import Role
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -214,7 +228,10 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     await session.flush()
     calls: list[BuildSpec] = []
 
-    async def compose(persisted: BuildSpec) -> ComposeResult:
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del progress, cancelled
         calls.append(persisted)
         assert session.in_transaction() is False
         assert persisted.digest == spec.digest
@@ -247,13 +264,95 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     assert runner.submissions == []
 
 
+async def test_running_image_build_publishes_scrubbed_incremental_progress(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session)
+    first_progress = asyncio.Event()
+    allow_finish = asyncio.Event()
+    secret = "sk-test-image-build-secret-123456789"
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del cancelled
+        assert progress is not None
+        progress(f"building layer with {secret}\n".encode())
+        first_progress.set()
+        await allow_finish.wait()
+        progress(b"exporting image\n")
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path)
+
+    running = asyncio.create_task(service.tick())
+    await asyncio.wait_for(first_progress.wait(), timeout=2)
+
+    assert job.output_dir is not None
+    streams = list_live_streams(Path(job.output_dir), job.job_id)
+    assert len(streams) == 1
+    assert streams[0].state is LiveStreamState.RUNNING
+    response = await client.get(
+        f"/jobs/{job.job_id}", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 200
+    assert response.json()["live_trial_ids"] == [streams[0].stream_ref]
+    hidden_job = await client.get(
+        f"/jobs/{job.job_id}", headers=as_user("dev-reviewer")
+    )
+    hidden_stream = await client.get(
+        f"/trials/{streams[0].stream_ref}/stream",
+        headers=as_user("dev-reviewer"),
+    )
+    assert hidden_job.status_code == 404
+    assert hidden_stream.status_code == 404
+    trial_dir = Path(job.output_dir) / "image-build"
+    assert read_steps(trial_dir) == [
+        {
+            "step_id": 1,
+            "timestamp": None,
+            "source": "agent",
+            "message": "building layer with [redacted:openai-api-key]\n",
+        }
+    ]
+
+    allow_finish.set()
+    assert await running == 1
+    terminal = read_meta(trial_dir)
+    assert terminal is not None
+    assert terminal.state is LiveStreamState.COMPLETE
+    assert [step["message"] for step in read_steps(trial_dir)] == [
+        "building layer with [redacted:openai-api-key]\n",
+        "exporting image\n",
+    ]
+    stream_response = await client.get(
+        f"/trials/{streams[0].stream_ref}/stream",
+        headers=as_user("dev-contributor"),
+    )
+    assert stream_response.status_code == 200
+    assert "event: complete" in stream_response.text
+    assert "event: failed" not in stream_response.text
+
+    terminal_steps = read_steps(trial_dir)
+    await service.tick()
+    assert read_steps(trial_dir) == terminal_steps
+
+
 async def test_worker_records_composition_failure_idempotently(
     session, users, tmp_path, monkeypatch
 ) -> None:
     spec, row, job = await _pending_spec_and_job(session)
     calls: list[BuildSpec] = []
 
-    async def compose(persisted: BuildSpec) -> ComposeResult:
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del progress, cancelled
         calls.append(persisted)
         return ComposeResult(
             spec=persisted,
@@ -293,7 +392,10 @@ async def test_worker_retries_transient_composition_without_losing_the_spec(
     spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
     calls = 0
 
-    async def compose(persisted: BuildSpec) -> ComposeResult:
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del progress, cancelled
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -322,6 +424,183 @@ async def test_worker_retries_transient_composition_without_losing_the_spec(
     assert calls == 2
 
 
+async def test_image_build_stream_survives_retry_without_duplicate_steps(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
+    calls = 0
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del cancelled
+        nonlocal calls
+        calls += 1
+        assert progress is not None
+        progress(f"attempt {calls}\n".encode())
+        if calls == 1:
+            raise OSError("temporary Docker outage")
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
+
+    await service.tick()
+    await session.refresh(job)
+    assert job.output_dir is not None
+    trial_dir = Path(job.output_dir) / "image-build"
+    pending = read_meta(trial_dir)
+    assert pending is not None
+    assert pending.state is LiveStreamState.RUNNING
+    assert [step["message"] for step in read_steps(trial_dir)] == ["attempt 1\n"]
+
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    terminal = read_meta(trial_dir)
+    assert terminal is not None
+    assert terminal.state is LiveStreamState.COMPLETE
+    assert [step["message"] for step in read_steps(trial_dir)] == [
+        "attempt 1\n",
+        "attempt 2\n",
+    ]
+
+
+async def test_failed_image_build_seals_its_progress_as_failed(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session)
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del cancelled
+        assert progress is not None
+        progress(b"docker build failed\n")
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=False),
+            status=ImageBuildStatus.FAILED,
+            error="failed the five-verb contract: mcp",
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path)
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.output_dir is not None
+    trial_dir = Path(job.output_dir) / "image-build"
+    terminal = read_meta(trial_dir)
+    assert terminal is not None
+    assert terminal.state is LiveStreamState.FAILED
+    assert [step["message"] for step in read_steps(trial_dir)] == [
+        "docker build failed\n"
+    ]
+
+
+@pytest.mark.parametrize("observed_in_composer", [True, False])
+async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
+    api_app, isolated_engine, tmp_path, monkeypatch, observed_in_composer
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await seed.flush()
+        _, row, job = await _pending_spec_and_job(seed, max_attempts=1)
+        row_id = row.spec_id
+        job_id = job.job_id
+        await seed.commit()
+    started = asyncio.Event()
+    cancellation_seen = asyncio.Event()
+    allow_finish = asyncio.Event()
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        assert progress is not None
+        progress(b"building before cancellation\n")
+        started.set()
+        assert cancelled is not None
+        if observed_in_composer:
+            while not await cancelled():
+                await asyncio.sleep(0)
+            cancellation_seen.set()
+            raise image_compose.ComposeCancelled("docker was cancelled")
+        await allow_finish.wait()
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    from ge_core.adapters.factory import build_services
+
+    services = build_services(Settings(data_dir=tmp_path / "data"))
+    worker = JobService(
+        factory,
+        services,
+        WorkerSettings(max_attempts=1, mcp_catalog_root=CATALOG_ROOT),
+    )
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
+
+    try:
+        running = asyncio.create_task(worker.tick())
+        await asyncio.wait_for(started.wait(), timeout=2)
+        response = await client.post(
+            f"/jobs/{job_id}/cancel", headers=as_user("dev-contributor")
+        )
+        assert response.status_code == 202
+        if observed_in_composer:
+            await asyncio.wait_for(cancellation_seen.wait(), timeout=2)
+        else:
+            allow_finish.set()
+        assert await asyncio.wait_for(running, timeout=2) == 1
+
+        async with factory() as check:
+            finished = await check.get(JobSubmission, job_id)
+            retained = await check.get(ImageBuildSpec, row_id)
+            assert finished is not None and retained is not None
+            assert finished.status is RunStatus.CANCELLED
+            assert finished.cancel_requested_at is not None
+            assert finished.output_dir is not None
+            output_dir = Path(finished.output_dir)
+            assert retained.status is ImageBuildStatus.PENDING
+        stream = list_live_streams(output_dir, job_id)
+        assert len(stream) == 1
+        assert stream[0].state is LiveStreamState.CANCELLED
+        stream_response = await client.get(
+            f"/trials/{stream[0].stream_ref}/stream",
+            headers=as_user("dev-contributor"),
+        )
+        assert stream_response.status_code == 200
+        assert "event: cancelled" in stream_response.text
+        assert "event: complete" not in stream_response.text
+    finally:
+        await client.aclose()
+        api_app.dependency_overrides[get_session] = previous
+
+
 async def test_worker_refuses_component_when_review_is_no_longer_approved(
     session, users, tmp_path, monkeypatch
 ) -> None:
@@ -330,7 +609,10 @@ async def test_worker_refuses_component_when_review_is_no_longer_approved(
     )
     calls = 0
 
-    async def compose(persisted: BuildSpec) -> ComposeResult:
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del progress, cancelled
         nonlocal calls
         calls += 1
         return ComposeResult(spec=persisted)

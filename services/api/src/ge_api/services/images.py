@@ -53,6 +53,7 @@ import asyncio
 import logging
 import shutil
 import socket
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -61,6 +62,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImage
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+ImageCommandRunner = Callable[[Sequence[str], float], Awaitable[tuple[int, str, str]]]
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +149,11 @@ def parse_reference(reference: str) -> tuple[str, str, str | None]:
     return full_repository, tag, registry_host
 
 
-async def resolve_image(reference: str) -> ResolvedImage:
+async def resolve_image(
+    reference: str,
+    *,
+    runner: ImageCommandRunner | None = None,
+) -> ResolvedImage:
     """Inspect one image locally and classify what came back.
 
     Never raises for a missing image or a missing docker: both are recorded on
@@ -166,37 +173,44 @@ async def resolve_image(reference: str) -> ResolvedImage:
         resolved.resolution_error = "docker is not on PATH"
         return resolved
 
-    try:
-        process = await asyncio.create_subprocess_exec(
-            "docker",
-            "image",
-            "inspect",
-            reference,
-            "--format",
-            _INSPECT_FORMAT,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(
-            process.communicate(), timeout=INSPECT_TIMEOUT_SECONDS
-        )
-    except TimeoutError:
-        resolved.resolution_error = (
-            f"docker image inspect timed out after {INSPECT_TIMEOUT_SECONDS:.0f}s"
-        )
-        return resolved
-    except OSError as exc:
-        resolved.resolution_error = f"could not run docker: {exc}"
+    argv = [
+        "docker",
+        "image",
+        "inspect",
+        reference,
+        "--format",
+        _INSPECT_FORMAT,
+    ]
+    if runner is None:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *argv,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                process.communicate(), timeout=INSPECT_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            resolved.resolution_error = (
+                f"docker image inspect timed out after {INSPECT_TIMEOUT_SECONDS:.0f}s"
+            )
+            return resolved
+        except OSError as exc:
+            resolved.resolution_error = f"could not run docker: {exc}"
+            return resolved
+        code = process.returncode
+        stdout = stdout_bytes.decode(errors="replace")
+        stderr = stderr_bytes.decode(errors="replace")
+    else:
+        code, stdout, stderr = await runner(argv, INSPECT_TIMEOUT_SECONDS)
+
+    if code != 0:
+        message = stderr.strip().splitlines()
+        resolved.resolution_error = message[-1] if message else f"docker exited {code}"
         return resolved
 
-    if process.returncode != 0:
-        message = stderr.decode(errors="replace").strip().splitlines()
-        resolved.resolution_error = (
-            message[-1] if message else f"docker exited {process.returncode}"
-        )
-        return resolved
-
-    repo_digest, _, remainder = stdout.decode(errors="replace").strip().partition("|")
+    repo_digest, _, remainder = stdout.strip().partition("|")
     image_id, _, size = remainder.partition("|")
     resolved.size_bytes = int(size) if size.strip().isdigit() else None
 
