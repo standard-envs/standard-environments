@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import suppress
 from pathlib import Path
 
 import psycopg
-from p1_109_playwright import build_invocation
+from p1_109_playwright import (
+    WEB_ROOT,
+    PlaywrightInvocation,
+    _cleanup_recorded_resources,
+    _stop_process_group,
+    build_invocation,
+)
+from psycopg import sql
+from sqlalchemy.engine import make_url
 
 
 def test_launcher_builds_unique_coherent_invocations(tmp_path: Path) -> None:
@@ -138,67 +148,179 @@ def _database_exists(database: str) -> bool:
         )
 
 
+def _invocation_from_receipt(receipt: Path) -> PlaywrightInvocation:
+    payload = json.loads(receipt.read_text())
+    database = str(payload["database"])
+    suffix = database[database.index("_pw_") :]
+    base_url = os.environ["GE_API_TEST_DATABASE_URL"]
+    database_url = (
+        make_url(base_url).set(database=database).render_as_string(hide_password=False)
+    )
+    return PlaywrightInvocation(
+        database_url=database_url,
+        database_suffix=suffix,
+        api_port=int(payload["api_port"]),
+        proxy_port=int(payload["proxy_port"]),
+        next_port=int(payload["next_port"]),
+        receipt=receipt,
+    )
+
+
+def _emergency_stop_launcher(
+    process: subprocess.Popen[bytes], receipt: Path | None
+) -> None:
+    _stop_process_group(process, timeout=40)
+    if receipt is None or not receipt.exists():
+        return
+    if json.loads(receipt.read_text()).get("state") != "cleaned":
+        _cleanup_recorded_resources(_invocation_from_receipt(receipt))
+
+
+def test_emergency_launcher_cleanup_removes_the_isolated_next_build(
+    tmp_path: Path,
+) -> None:
+    invocation = build_invocation(os.environ, receipt_root=tmp_path)
+    database = make_url(invocation.database_url).database
+    assert database is not None
+    admin_url = make_url(invocation.database_url).set(
+        drivername="postgresql", database="postgres"
+    )
+    with psycopg.connect(
+        admin_url.render_as_string(hide_password=False), autocommit=True
+    ) as connection:
+        connection.execute(
+            sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database))
+        )
+    storage_root = Path(tempfile.mkdtemp(prefix="ge-p1-109-b1a-fallback-"))
+    next_build_root = (
+        WEB_ROOT / f".next-ge-p1-109-b1a-fallback-{invocation.database_suffix}"
+    )
+    next_build_root.mkdir()
+    (next_build_root / "mutation-canary").write_text("must be removed\n")
+    invocation.receipt.write_text(
+        json.dumps(
+            {
+                "state": "running",
+                "database": database,
+                "database_dropped": False,
+                "storage_root": str(storage_root),
+                "storage_removed": False,
+                "next_build_root": str(next_build_root),
+                "next_build_removed": False,
+                "recorded_process_groups": [],
+                "api_port": invocation.api_port,
+                "proxy_port": invocation.proxy_port,
+                "next_port": invocation.next_port,
+            }
+        )
+        + "\n"
+    )
+    stopped_process = subprocess.Popen(
+        (sys.executable, "-c", "pass"), start_new_session=True
+    )
+    stopped_process.wait(timeout=5)
+
+    try:
+        _emergency_stop_launcher(stopped_process, invocation.receipt)
+
+        cleaned = json.loads(invocation.receipt.read_text())
+        assert cleaned["state"] == "cleaned"
+        assert cleaned["next_build_removed"] is True
+        assert not next_build_root.exists()
+        assert not storage_root.exists()
+        assert not _database_exists(database)
+    finally:
+        if next_build_root.exists():
+            shutil.rmtree(next_build_root)
+        if storage_root.exists():
+            shutil.rmtree(storage_root)
+        if _database_exists(database):
+            with psycopg.connect(
+                admin_url.render_as_string(hide_password=False), autocommit=True
+            ) as connection:
+                connection.execute(
+                    sql.SQL("DROP DATABASE {}").format(sql.Identifier(database))
+                )
+
+
 def test_terminating_launcher_cleans_the_live_harness(tmp_path: Path) -> None:
     blocking_pnpm = tmp_path / "blocking-pnpm"
     blocking_pnpm.write_text(
         "#!/bin/sh\ntrap 'exit 0' TERM INT HUP\nwhile :; do sleep 1; done\n"
     )
     blocking_pnpm.chmod(0o700)
-    receipt_root = tmp_path / "receipts"
-    receipt_root.mkdir()
-    environment = os.environ.copy()
-    environment.update(
-        {
-            "GE_P1_109_PNPM": str(blocking_pnpm),
-            "GE_P1_109_RECEIPT_ROOT": str(receipt_root),
-        }
-    )
-    process = subprocess.Popen(
-        (sys.executable, str(Path(__file__).with_name("p1_109_playwright.py"))),
-        env=environment,
-        start_new_session=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    receipt: Path | None = None
-    running: dict = {}
+    processes: list[subprocess.Popen[bytes]] = []
+    receipt_roots: list[Path] = []
+    for index in range(2):
+        receipt_root = tmp_path / f"receipts-{index}"
+        receipt_root.mkdir()
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "GE_P1_109_PNPM": str(blocking_pnpm),
+                "GE_P1_109_RECEIPT_ROOT": str(receipt_root),
+            }
+        )
+        processes.append(
+            subprocess.Popen(
+                (
+                    sys.executable,
+                    str(Path(__file__).with_name("p1_109_playwright.py")),
+                ),
+                env=environment,
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+        receipt_roots.append(receipt_root)
+    receipts: list[Path | None] = [None] * len(processes)
+    running: list[dict] = [{} for _process in processes]
     deadline = time.monotonic() + 90
     try:
         while time.monotonic() < deadline:
-            candidates = list(receipt_root.glob("*.json"))
-            if candidates:
-                receipt = candidates[0]
-                with suppress(json.JSONDecodeError):
-                    running = json.loads(receipt.read_text())
-                if running.get("state") == "running":
-                    break
-            if process.poll() is not None:
-                raise AssertionError(
-                    f"launcher exited before cancellation: {process.returncode}"
-                )
+            for index, (process, receipt_root) in enumerate(
+                zip(processes, receipt_roots, strict=True)
+            ):
+                candidates = list(receipt_root.glob("*.json"))
+                if candidates:
+                    receipts[index] = candidates[0]
+                    with suppress(json.JSONDecodeError):
+                        running[index] = json.loads(candidates[0].read_text())
+                if process.poll() is not None:
+                    raise AssertionError(
+                        f"launcher {index} exited before cancellation: "
+                        f"{process.returncode}"
+                    )
+            if all(payload.get("state") == "running" for payload in running):
+                break
             time.sleep(0.05)
         else:
             raise AssertionError(f"launcher never became ready: {running!r}")
 
-        assert receipt is not None
-        process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=40) == 128 + signal.SIGTERM
-        cleaned = json.loads(receipt.read_text())
-        storage_root = Path(cleaned["storage_root"])
+        for process in processes:
+            process.send_signal(signal.SIGTERM)
+        for process, receipt in zip(processes, receipts, strict=True):
+            assert process.wait(timeout=40) == 128 + signal.SIGTERM
+            assert receipt is not None
+            cleaned = json.loads(receipt.read_text())
+            storage_root = Path(cleaned["storage_root"])
+            next_build_root = Path(cleaned["next_build_root"])
 
-        assert cleaned["state"] == "cleaned"
-        assert cleaned["database_dropped"] is True
-        assert cleaned["storage_removed"] is True
-        assert not storage_root.exists()
-        assert not _database_exists(cleaned["database"])
-        assert all(
-            not _group_exists(group) for group in cleaned["recorded_process_groups"]
-        )
-        assert all(
-            _port_is_closed(cleaned[name])
-            for name in ("api_port", "proxy_port", "next_port")
-        )
+            assert cleaned["state"] == "cleaned"
+            assert cleaned["database_dropped"] is True
+            assert cleaned["storage_removed"] is True
+            assert cleaned["next_build_removed"] is True
+            assert not storage_root.exists()
+            assert not next_build_root.exists()
+            assert not _database_exists(cleaned["database"])
+            assert all(
+                not _group_exists(group) for group in cleaned["recorded_process_groups"]
+            )
+            assert all(
+                _port_is_closed(cleaned[name])
+                for name in ("api_port", "proxy_port", "next_port")
+            )
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=5)
+        for process, receipt in zip(processes, receipts, strict=True):
+            _emergency_stop_launcher(process, receipt)

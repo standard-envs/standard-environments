@@ -226,6 +226,19 @@ def _cleanup_recorded_resources(invocation: PlaywrightInvocation) -> None:
         if storage_root.exists():
             shutil.rmtree(storage_root)
 
+    next_build_value = payload.get("next_build_root")
+    if isinstance(next_build_value, str):
+        next_build_root = Path(next_build_value).resolve()
+        if (
+            next_build_root.parent != WEB_ROOT.resolve()
+            or not next_build_root.name.startswith(".next-ge-p1-109-b1a")
+        ):
+            raise RuntimeError(
+                f"refusing to remove unsafe Next build root: {next_build_root}"
+            )
+        if next_build_root.exists():
+            shutil.rmtree(next_build_root)
+
     url = make_url(invocation.database_url)
     database = url.database
     expected_database = rf"{DATABASE_PREFIX}(?:_gw\d+)?{invocation.database_suffix}"
@@ -250,6 +263,7 @@ def _cleanup_recorded_resources(invocation: PlaywrightInvocation) -> None:
                 "state": "cleaned",
                 "database_dropped": True,
                 "storage_removed": True,
+                "next_build_removed": True,
             }
         )
         invocation.receipt.write_text(

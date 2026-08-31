@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-ge-p1-109-*/
 /out/
 
 # production
