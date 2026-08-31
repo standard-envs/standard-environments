@@ -200,6 +200,17 @@ class JobSubmission(Base):
             "available_at",
             postgresql_where=sa.text("status = 'pending'"),
         ),
+        sa.Index(
+            "ix_job_submissions_image_build_progress_pending",
+            "available_at",
+            "finished_at",
+            "job_id",
+            postgresql_where=sa.text(
+                "kind = 'image_build' AND status IN "
+                "('succeeded', 'failed', 'cancelled') AND output_dir IS NOT NULL "
+                "AND image_build_progress_terminalized_at IS NULL"
+            ),
+        ),
         sa.Index("ix_job_submissions_status", "status"),
     )
 
@@ -269,6 +280,9 @@ class JobSubmission(Base):
     #: cannot find again is worse than one we never launched.
     external_ref: Mapped[str | None] = mapped_column(sa.Text)
     output_dir: Mapped[str | None] = mapped_column(sa.Text)
+    image_build_progress_terminalized_at: Mapped[datetime | None] = mapped_column(
+        Timestamp
+    )
 
     # --- lease protocol (mirrors the JobQueue port) -----------------------
     attempts: Mapped[int] = mapped_column(

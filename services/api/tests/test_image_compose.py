@@ -22,9 +22,13 @@ layer reuse, and the image that builds cleanly and fails certification.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import shutil
+import signal
 import subprocess
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,8 +37,12 @@ import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ge_api.db.tables import EnvironmentImage, ImageBuildSpec, ImageBuildSpecMcp
+from ge_api.services import image_compose as image_compose_module
 from ge_api.services.image_compose import (
+    ComposeCancelled,
+    ComposeError,
     ComposeResult,
+    compose_build_spec,
     compose_image,
     record_composition,
     render_dockerfile,
@@ -169,6 +177,333 @@ def _result(reference: str, *, ok: bool, **kwargs) -> ComposeResult:
         error=None if ok else "failed the five-verb contract: mcp",
         **kwargs,
     )
+
+
+async def test_compose_build_spec_emits_docker_output_before_process_exit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    release = tmp_path / "release"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = image ]; then exit 1; fi\n'
+        "printf 'building first layer\\n'\n"
+        'while [ ! -e "$GE_TEST_IMAGE_BUILD_RELEASE" ]; do sleep 0.01; done\n'
+        "printf 'exporting image\\n'\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_RELEASE", str(release))
+    spec = _resolve("two-mcp.toml")
+
+    async def resolved_image(_reference: str, **_kwargs) -> ResolvedImage:
+        return ResolvedImage(
+            reference=spec.base_reference,
+            repository=spec.base_reference.split(":")[0],
+            tag=spec.base_reference.split(":")[1],
+            registry_host=None,
+            resolved_digest=spec.base_digest,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        )
+
+    async def manifest(_reference: str, **_kwargs):
+        return _base_manifest(), None
+
+    monkeypatch.setattr(image_compose_module, "resolve_image", resolved_image)
+    monkeypatch.setattr(image_compose_module, "discover_manifest", manifest)
+    first = asyncio.Event()
+    chunks: list[bytes] = []
+
+    def progress(chunk: bytes) -> None:
+        chunks.append(chunk)
+        if b"building first layer" in b"".join(chunks):
+            first.set()
+
+    composing = asyncio.create_task(
+        compose_build_spec(spec, certify=False, progress=progress)
+    )
+    await asyncio.wait_for(first.wait(), timeout=2)
+    assert not composing.done()
+
+    release.touch()
+    result = await asyncio.wait_for(composing, timeout=2)
+
+    assert b"".join(chunks) == b"building first layer\nexporting image\n"
+    assert result.build_log_tail == "building first layer\nexporting image"
+
+
+async def test_compose_waits_for_exit_after_child_closes_output_fds(
+    tmp_path: Path, monkeypatch
+) -> None:
+    release = tmp_path / "release"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = image ]; then exit 1; fi\n'
+        "printf 'build detached output\\n'\n"
+        "exec 1>&- 2>&-\n"
+        'while [ ! -e "$GE_TEST_IMAGE_BUILD_RELEASE" ]; do sleep 0.01; done\n'
+        "exit 7\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_RELEASE", str(release))
+    spec = _resolve("two-mcp.toml")
+
+    async def resolved_image(_reference: str, **_kwargs) -> ResolvedImage:
+        return ResolvedImage(
+            reference=spec.base_reference,
+            repository=spec.base_reference.split(":")[0],
+            tag=spec.base_reference.split(":")[1],
+            registry_host=None,
+            resolved_digest=spec.base_digest,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        )
+
+    async def manifest(_reference: str, **_kwargs):
+        return _base_manifest(), None
+
+    monkeypatch.setattr(image_compose_module, "resolve_image", resolved_image)
+    monkeypatch.setattr(image_compose_module, "discover_manifest", manifest)
+    first = asyncio.Event()
+    composing = asyncio.create_task(
+        compose_build_spec(
+            spec,
+            certify=False,
+            progress=lambda chunk: first.set() if chunk else None,
+        )
+    )
+
+    await asyncio.wait_for(first.wait(), timeout=2)
+    assert not composing.done()
+    release.touch()
+    result = await asyncio.wait_for(composing, timeout=2)
+
+    assert result.status is ImageBuildStatus.FAILED
+    assert result.error == "docker build exited 7"
+
+
+async def test_compose_timeout_drains_noisy_stderr_and_reaps_process(
+    tmp_path: Path, monkeypatch
+) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = image ]; then exit 1; fi\n'
+        "while :; do head -c 65536 /dev/zero >&2; done\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    spec = _resolve("two-mcp.toml")
+
+    async def resolved_image(_reference: str, **_kwargs) -> ResolvedImage:
+        return ResolvedImage(
+            reference=spec.base_reference,
+            repository=spec.base_reference.split(":")[0],
+            tag=spec.base_reference.split(":")[1],
+            registry_host=None,
+            resolved_digest=spec.base_digest,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        )
+
+    async def manifest(_reference: str, **_kwargs):
+        return _base_manifest(), None
+
+    monkeypatch.setattr(image_compose_module, "resolve_image", resolved_image)
+    monkeypatch.setattr(image_compose_module, "discover_manifest", manifest)
+
+    async def timed_compose() -> None:
+        with pytest.raises(ComposeError, match="did not finish within"):
+            await compose_build_spec(spec, certify=False, build_timeout=0.05)
+
+    await asyncio.wait_for(timed_compose(), timeout=2)
+
+
+async def test_compose_cancellation_terminates_process_group(
+    tmp_path: Path, monkeypatch
+) -> None:
+    pid_file = tmp_path / "pid"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = image ]; then exit 1; fi\n'
+        'echo $$ > "$GE_TEST_IMAGE_BUILD_PID"\n'
+        "printf 'build running\\n'\n"
+        "while :; do sleep 1; done\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_PID", str(pid_file))
+    spec = _resolve("two-mcp.toml")
+
+    async def resolved_image(_reference: str, **_kwargs) -> ResolvedImage:
+        return ResolvedImage(
+            reference=spec.base_reference,
+            repository=spec.base_reference.split(":")[0],
+            tag=spec.base_reference.split(":")[1],
+            registry_host=None,
+            resolved_digest=spec.base_digest,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        )
+
+    async def manifest(_reference: str, **_kwargs):
+        return _base_manifest(), None
+
+    monkeypatch.setattr(image_compose_module, "resolve_image", resolved_image)
+    monkeypatch.setattr(image_compose_module, "discover_manifest", manifest)
+    started = asyncio.Event()
+    cancel = asyncio.Event()
+
+    async def cancelled() -> bool:
+        return cancel.is_set()
+
+    composing = asyncio.create_task(
+        compose_build_spec(
+            spec,
+            certify=False,
+            progress=lambda chunk: started.set() if chunk else None,
+            cancelled=cancelled,
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=2)
+    cancel.set()
+    with pytest.raises(ComposeCancelled, match="docker was cancelled"):
+        await asyncio.wait_for(composing, timeout=2)
+
+    pid = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_cache_hit_cancellation_terminates_certification_process(
+    tmp_path: Path, monkeypatch
+) -> None:
+    pid_file = tmp_path / "pid"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = image ]; then exit 0; fi\n'
+        'echo $$ > "$GE_TEST_IMAGE_BUILD_PID"\n'
+        "exec sleep 30\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_PID", str(pid_file))
+    spec = _resolve("two-mcp.toml")
+
+    async def resolved_image(_reference: str, **_kwargs) -> ResolvedImage:
+        digest = (
+            spec.base_digest
+            if _reference == spec.base_reference
+            else "sha256:" + "ef" * 32
+        )
+        return ResolvedImage(
+            reference=_reference,
+            repository=_reference.split(":")[0],
+            tag=_reference.split(":")[1],
+            registry_host=None,
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        )
+
+    monkeypatch.setattr(image_compose_module, "resolve_image", resolved_image)
+    monkeypatch.setattr("ge_api.services.image_contract.resolve_image", resolved_image)
+    cancel = asyncio.Event()
+
+    async def cancelled() -> bool:
+        return cancel.is_set()
+
+    composing = asyncio.create_task(compose_build_spec(spec, cancelled=cancelled))
+    try:
+        for _ in range(100):
+            if pid_file.exists():
+                break
+            await asyncio.sleep(0.01)
+        assert pid_file.exists()
+        cancel.set()
+        with pytest.raises(ComposeCancelled, match="docker was cancelled"):
+            await asyncio.wait_for(composing, timeout=2)
+
+        pid = int(pid_file.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        if not composing.done():
+            composing.cancel()
+            with suppress(asyncio.CancelledError):
+                await composing
+        if pid_file.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("phase", ["base-resolve", "cache-inspect", "base-manifest"])
+async def test_compose_cancellation_terminates_precheck_process(
+    tmp_path: Path, monkeypatch, phase: str
+) -> None:
+    pid_file = tmp_path / "pid"
+    count_file = tmp_path / "count"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'count=$(($(cat "$GE_TEST_IMAGE_BUILD_COUNT" 2>/dev/null || echo 0) + 1))\n'
+        'echo "$count" > "$GE_TEST_IMAGE_BUILD_COUNT"\n'
+        'case "$GE_TEST_IMAGE_BUILD_PHASE:$count" in\n'
+        "  base-resolve:1|cache-inspect:2|base-manifest:3)\n"
+        '    echo $$ > "$GE_TEST_IMAGE_BUILD_PID"; exec sleep 30;;\n'
+        "esac\n"
+        'if [ "$count" = 1 ]; then\n'
+        f"  echo 'ge-minimal@{BASE_DIGEST}|{BASE_DIGEST}|1024'; exit 0\n"
+        "fi\n"
+        'if [ "$count" = 2 ]; then exit 1; fi\n'
+        "exit 1\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_PID", str(pid_file))
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_COUNT", str(count_file))
+    monkeypatch.setenv("GE_TEST_IMAGE_BUILD_PHASE", phase)
+    cancel = asyncio.Event()
+
+    async def cancelled() -> bool:
+        return cancel.is_set()
+
+    composing = asyncio.create_task(
+        compose_build_spec(_resolve("two-mcp.toml"), cancelled=cancelled)
+    )
+    try:
+        for _ in range(100):
+            if pid_file.exists():
+                break
+            await asyncio.sleep(0.01)
+        assert pid_file.exists()
+        cancel.set()
+        with pytest.raises(ComposeCancelled, match="docker was cancelled"):
+            await asyncio.wait_for(composing, timeout=2)
+
+        pid = int(pid_file.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        if not composing.done():
+            composing.cancel()
+            with suppress(asyncio.CancelledError):
+                await composing
+        if pid_file.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
 # --------------------------------------------------------------------------

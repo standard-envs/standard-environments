@@ -124,7 +124,9 @@ from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
     fail_exhausted_image_build,
+    finish_image_build_progress,
     process_image_build,
+    recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.schema_gate import (
@@ -769,9 +771,27 @@ class JobService:
         # is platform build work, not a Harbor run. It therefore dispatches
         # before bundle materialisation, credentials, and runner submission.
         if job.kind == IMAGE_BUILD_KIND:
+
+            async def image_cancel_requested() -> bool:
+                async with self._sessionmaker() as cancellation_session:
+                    requested = await cancellation_session.scalar(
+                        sa.select(JobSubmission.cancel_requested_at).where(
+                            JobSubmission.job_id == job.job_id
+                        )
+                    )
+                return requested is not None
+
+            terminal_stream_state: LiveStreamState | None = None
             try:
-                await process_image_build(
-                    session, job, catalog_root=self._settings.mcp_catalog_root
+                terminal_stream_state = await process_image_build(
+                    session,
+                    job,
+                    catalog_root=self._settings.mcp_catalog_root,
+                    output_root=(
+                        self._services.settings.runner_work_dir / "image-builds"
+                    ),
+                    watcher=self._trial_watcher,
+                    cancel_requested=image_cancel_requested,
                 )
             except store.StaleLease:
                 raise
@@ -783,6 +803,15 @@ class JobService:
                     error=f"image build failed: {type(exc).__name__}: {exc}",
                     retry_in_seconds=self._settings.retry_backoff_seconds,
                 )
+                if job.status is RunStatus.FAILED:
+                    terminal_stream_state = LiveStreamState.FAILED
+            await session.commit()
+            if terminal_stream_state is not None and finish_image_build_progress(
+                job,
+                watcher=self._trial_watcher,
+                state=terminal_stream_state,
+            ):
+                job.image_build_progress_terminalized_at = datetime.now(UTC)
             return job
 
         # Either kind of job names a bundle directory that only exists once the
@@ -2288,6 +2317,15 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
+            if IMAGE_BUILD_KIND in self._settings.kinds:
+                recovered_streams = await recover_terminal_image_build_progress(
+                    session,
+                    watcher=self._trial_watcher,
+                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                )
+                await session.commit()
+                if recovered_streams:
+                    touched += recovered_streams
             # Cancellation is its own queue lane and takes precedence over
             # ordinary lease recovery. In particular, an UNKNOWN pre-handle
             # runtime must not be heartbeated out of cancellation eligibility.

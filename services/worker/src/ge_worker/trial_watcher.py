@@ -133,6 +133,7 @@ class TrialWatcher:
         trial_ids: Mapping[str, UUID],
         state: LiveStreamState,
         scrub: Callable[[str], str] = shape_scrub,
+        prepare_terminal: Callable[[Path], None] | None = None,
     ) -> list[LiveStreamMeta]:
         """Seal every discovered preview with its authoritative terminal data."""
         output_dir = Path(os.path.abspath(output_dir))
@@ -163,6 +164,13 @@ class TrialWatcher:
                 except Exception:  # noqa: BLE001 -- terminal sealing still proceeds
                     logger.warning(
                         "final live trial drain failed safely", exc_info=True
+                    )
+            if prepare_terminal is not None:
+                try:
+                    prepare_terminal(candidate.path)
+                except Exception:  # noqa: BLE001 -- terminal sealing still proceeds
+                    logger.warning(
+                        "terminal live trial preparation failed safely", exc_info=True
                     )
             try:
                 results.append(
