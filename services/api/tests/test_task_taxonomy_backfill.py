@@ -270,20 +270,22 @@ async def test_digest_mismatched_receipt_is_not_backfill_eligible(
     assert task.category is None
 
 
-async def test_over_limit_legacy_dataset_is_not_backfill_eligible(
+async def test_large_legacy_dataset_remains_backfill_eligible(
     session, users, tmp_path
 ) -> None:
-    dataset_name = f"example/over-limit-{uuid4().hex}"
+    dataset_name = f"example/large-{uuid4().hex}"
     task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
     _write_catalog(tmp_path, dataset_name=dataset_name)
     _update_catalog(tmp_path, task_count=25_001)
 
     report = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
 
-    assert report.datasets == ()
-    assert report.decisions == ()
-    assert task.domain is None
-    assert task.category is None
+    assert [
+        (audit.catalog_dataset_id, audit.task_count) for audit in report.datasets
+    ] == [(dataset_name, 1)]
+    assert report.changed == 2
+    assert task.domain == "Sports"
+    assert task.category == "Research"
 
 
 async def test_dry_run_evolves_the_same_first_seen_vocabulary_as_apply(
