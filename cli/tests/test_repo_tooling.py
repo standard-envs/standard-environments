@@ -33,8 +33,12 @@ def test_suite_lock_is_private_and_scoped_to_the_current_user(
     assert Path(suite_lock.lock_path(uid=501)).name == "ge-full-suite-501.lock"
     assert suite_lock.lock_path(uid=501) != suite_lock.lock_path(uid=502)
 
-    monkeypatch.setattr(suite_lock.tempfile, "gettempdir", lambda: str(tmp_path))
     monkeypatch.setattr(suite_lock.os, "geteuid", lambda: 501)
+    monkeypatch.setattr(
+        suite_lock,
+        "lock_path",
+        lambda *, uid=None: str(tmp_path / "ge-full-suite-501.lock"),
+    )
     monkeypatch.setattr(
         suite_lock.sys,
         "argv",
@@ -46,6 +50,24 @@ def test_suite_lock_is_private_and_scoped_to_the_current_user(
 
     assert suite_lock.main() == 0
     assert stat.S_IMODE(lock_file.stat().st_mode) == 0o600
+
+
+def test_suite_lock_path_ignores_process_temp_directory_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suite_lock = _load_suite_lock()
+
+    monkeypatch.setenv("TMPDIR", "/tmp/first")
+    monkeypatch.setenv("TEMP", "/tmp/second")
+    monkeypatch.setenv("TMP", "/tmp/third")
+    first = suite_lock.lock_path(uid=501)
+
+    monkeypatch.setenv("TMPDIR", "/var/tmp/other-first")
+    monkeypatch.setenv("TEMP", "/var/tmp/other-second")
+    monkeypatch.setenv("TMP", "/var/tmp/other-third")
+
+    assert first == suite_lock.lock_path(uid=501)
+    assert first == "/tmp/ge-full-suite-501.lock"
 
 
 def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(

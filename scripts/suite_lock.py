@@ -7,14 +7,15 @@ import fcntl
 import os
 import subprocess
 import sys
-import tempfile
 import time
+
+LOCK_DIRECTORY = "/tmp"
 
 
 def lock_path(*, uid: int | None = None) -> str:
     """Return the private suite-lock path for one operating-system user."""
     owner = os.geteuid() if uid is None else uid
-    return os.path.join(tempfile.gettempdir(), f"ge-full-suite-{owner}.lock")
+    return os.path.join(LOCK_DIRECTORY, f"ge-full-suite-{owner}.lock")
 
 
 def main() -> int:
