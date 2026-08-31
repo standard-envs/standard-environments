@@ -12,7 +12,7 @@ tags:
 status: stable
 sources:
   - resource: ".notes/runbooks/agent-and-review.md"
-  - resource: ".notes/tickets/functional/141-best-practices-scrub.md"
+  - resource: ".notes/tickets/PROGRESS.md"
 generated:
   by: "process:okf-protocol-sync"
   at: "2026-08-30T12:31:48-04:00"
