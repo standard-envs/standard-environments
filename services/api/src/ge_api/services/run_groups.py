@@ -23,6 +23,8 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
     RunGroupAttemptSlot,
     RunGroupEnv,
@@ -130,7 +132,7 @@ class AttemptSlotRead:
     initial_job_id: UUID
 
 
-def _digest(value: object) -> str:
+def canonical_run_group_digest(value: object) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
@@ -141,7 +143,7 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
-    return _digest(intent)
+    return canonical_run_group_digest(intent)
 
 
 def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
@@ -280,7 +282,7 @@ async def finalize_run_group(
     ):
         raise RunGroupRefused("child jobs do not match the frozen task selection")
 
-    task_set_digest = _digest(
+    task_set_digest = canonical_run_group_digest(
         [prepared.publication.manifest_digest]
         + [
             [row.ordinal, str(row.task.task_id), row.task.digest]
@@ -357,6 +359,8 @@ async def finalize_run_group(
     ]
     slots: list[RunGroupAttemptSlot] = []
     initial_jobs: list[RunGroupAttemptInitialJob] = []
+    executions: list[RunGroupAttemptExecution] = []
+    current_executions: list[RunGroupAttemptCurrentExecution] = []
     for selected, job in zip(prepared.tasks, jobs, strict=True):
         for target_ordinal in range(len(snapshot.targets)):
             for sample_ordinal in range(snapshot.n_attempts):
@@ -376,12 +380,36 @@ async def finalize_run_group(
                         job_id=job.job_id,
                     )
                 )
+                executions.append(
+                    RunGroupAttemptExecution(
+                        slot_id=slot.slot_id,
+                        attempt_number=0,
+                        group_id=group.group_id,
+                        task_id=selected.task.task_id,
+                        job_id=job.job_id,
+                        predecessor_attempt_number=None,
+                        predecessor_job_id=None,
+                        reason_code=None,
+                        next_attempt_at=None,
+                    )
+                )
+                current_executions.append(
+                    RunGroupAttemptCurrentExecution(
+                        slot_id=slot.slot_id,
+                        attempt_number=0,
+                        job_id=job.job_id,
+                    )
+                )
     session.add_all(initial_memberships)
     session.add_all(sample_ordinals)
     await session.flush()
     session.add_all(slots)
     await session.flush()
     session.add_all(initial_jobs)
+    await session.flush()
+    session.add_all(executions)
+    await session.flush()
+    session.add_all(current_executions)
     await session.flush()
     return group
 
