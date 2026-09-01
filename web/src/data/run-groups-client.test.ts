@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
   fetchRunGroupLineage,
   fetchRunGroups,
@@ -13,6 +14,19 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("exposes the complete retained retry reason registry", () => {
+  expect(RUN_GROUP_RETRY_REASONS).toEqual([
+    "rate_limit",
+    "transient_provider_5xx",
+    "sandbox_startup_loss",
+    "worker_lease_loss",
+    "authentication_failure",
+    "configuration_failure",
+    "schema_failure",
+    "task_contract_failure",
+  ]);
+});
 
 it("reads one retained run-group lineage page", async () => {
   const replacementJobId = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
@@ -40,7 +54,7 @@ it("reads one retained run-group lineage page", async () => {
         ],
         total: 1,
         limit: 25,
-        offset: 0,
+        next_cursor: "lineage-cursor",
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -50,11 +64,11 @@ it("reads one retained run-group lineage page", async () => {
   const page = await fetchRunGroupLineage(
     "dev-contributor",
     GROUP_ID,
-    { limit: 25, offset: 0 },
+    { limit: 25, cursor: "previous-cursor" },
   );
 
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=25&offset=0`,
+    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=25&cursor=previous-cursor`,
     expect.objectContaining({
       headers: { "X-Dev-User": "dev-contributor" },
     }),
@@ -70,6 +84,7 @@ it("reads one retained run-group lineage page", async () => {
     reasonCode: "rate_limit",
     isCurrent: true,
   });
+  expect(page.nextCursor).toBe("lineage-cursor");
 });
 
 it("reads one benchmark run-group page through the principal boundary", async () => {

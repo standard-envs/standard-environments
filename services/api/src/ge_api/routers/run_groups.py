@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import struct
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
@@ -20,6 +23,7 @@ from ge_api.deps import (
 from ge_api.schemas import (
     Page,
     RunGroupAttemptExecutionRead,
+    RunGroupLineagePage,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
     RunGroupRead,
@@ -51,6 +55,24 @@ from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
+_LINEAGE_CURSOR = struct.Struct("!IIII")
+
+
+def _encode_lineage_cursor(cursor: tuple[int, int, int, int] | None) -> str | None:
+    if cursor is None:
+        return None
+    return base64.urlsafe_b64encode(_LINEAGE_CURSOR.pack(*cursor)).decode().rstrip("=")
+
+
+def _decode_lineage_cursor(cursor: str | None) -> tuple[int, int, int, int] | None:
+    if cursor is None:
+        return None
+    try:
+        padding = "=" * (-len(cursor) % 4)
+        payload = base64.b64decode(cursor + padding, altchars=b"-_", validate=True)
+        return _LINEAGE_CURSOR.unpack(payload)
+    except (binascii.Error, struct.error) as exc:
+        raise HTTPException(status_code=422, detail="invalid lineage cursor") from exc
 
 
 @router.get("", response_model=Page[RunGroupRead], summary="List benchmark run groups")
@@ -199,7 +221,7 @@ async def get_run_group(
 
 @router.get(
     "/{group_id}/lineage",
-    response_model=Page[RunGroupAttemptExecutionRead],
+    response_model=RunGroupLineagePage,
     summary="List retained execution lineage for one run group",
 )
 async def list_run_group_lineage(
@@ -208,22 +230,27 @@ async def list_run_group_lineage(
     settings: ApiConfig,
     group_id: UUID,
     limit: Annotated[int, Query(ge=1)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> Page[RunGroupAttemptExecutionRead]:
+    cursor: Annotated[str | None, Query(max_length=64)] = None,
+) -> RunGroupLineagePage:
     limit = min(limit, settings.max_page_size)
     try:
-        executions, total = await list_run_group_attempt_execution_history(
+        executions, total, next_cursor = await list_run_group_attempt_execution_history(
             session,
             group_id,
             principal,
             limit=limit,
-            offset=offset,
+            cursor=_decode_lineage_cursor(cursor),
         )
         items = [
             RunGroupAttemptExecutionRead.model_validate(row, from_attributes=True)
             for row in executions
         ]
-        return Page(items=items, total=total, limit=limit, offset=offset)
+        return RunGroupLineagePage(
+            items=items,
+            total=total,
+            limit=limit,
+            next_cursor=_encode_lineage_cursor(next_cursor),
+        )
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

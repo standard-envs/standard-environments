@@ -121,7 +121,7 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
-it("shows current and replaced execution lineage with task links", async () => {
+it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/lineage?")) {
@@ -142,7 +142,7 @@ it("shows current and replaced execution lineage with task links", async () => {
                 reason_code: null,
                 next_attempt_at: null,
                 automatic_retry_decision: "scheduled",
-                automatic_retry_error: null,
+                automatic_retry_error: "provider unavailable",
                 automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
                 is_current: false,
               },
@@ -164,9 +164,9 @@ it("shows current and replaced execution lineage with task links", async () => {
                 is_current: true,
               },
             ],
-            total: 2,
+            total: 51,
             limit: 50,
-            offset: 0,
+            next_cursor: "next-lineage-page",
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         ),
@@ -185,14 +185,42 @@ it("shows current and replaced execution lineage with task links", async () => {
   expect(screen.getByText("rate limit")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "job 4990fc52" })).toHaveAttribute(
     "href",
-    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    "/runs?q=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
+  expect(
+    screen.getByText("automatic retry decision: scheduled"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("automatic retry error: provider unavailable"),
+  ).toBeInTheDocument();
+  expect(
+    screen
+      .getByText("automatic retry evaluated")
+      .closest("span")
+      ?.querySelector("time"),
+  ).toHaveAttribute("dateTime", "2026-09-01T15:00:00Z");
+  expect(
+    screen.getByText("next attempt").closest("span")?.querySelector("time"),
+  ).toHaveAttribute("dateTime", "2026-09-01T15:01:00Z");
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=50&offset=0`,
+    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=50`,
     expect.objectContaining({
       headers: { "X-Dev-User": "dev-contributor" },
     }),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Next lineage" }));
+  await waitFor(() =>
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain(
+      "cursor=next-lineage-page",
+    ),
+  );
+  expect(
+    await screen.findByText("page 2 · 51 retained executions"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous lineage" }));
+  expect(
+    await screen.findByText("page 1 · 51 retained executions"),
+  ).toBeInTheDocument();
 });
 
 it("exposes retained Harbor metrics only for a terminal group", async () => {

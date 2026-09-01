@@ -6342,37 +6342,6 @@
         "title": "Page[DatasetTaskRead]",
         "type": "object"
       },
-      "Page_RunGroupAttemptExecutionRead_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/RunGroupAttemptExecutionRead"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "Page[RunGroupAttemptExecutionRead]",
-        "type": "object"
-      },
       "Page_RunGroupRead_": {
         "properties": {
           "items": {
@@ -7252,6 +7221,46 @@
           }
         },
         "title": "RunGroupLaunchRequest",
+        "type": "object"
+      },
+      "RunGroupLineagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupAttemptExecutionRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "next_cursor"
+        ],
+        "title": "RunGroupLineagePage",
         "type": "object"
       },
       "RunGroupOperatorRetryRead": {
@@ -15666,13 +15675,19 @@
           },
           {
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -15697,7 +15712,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_RunGroupAttemptExecutionRead_"
+                  "$ref": "#/components/schemas/RunGroupLineagePage"
                 }
               }
             },

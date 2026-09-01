@@ -862,6 +862,13 @@ class RunGroupAttemptExecutionRead(BaseModel):
     is_current: bool
 
 
+class RunGroupLineagePage(BaseModel):
+    items: list[RunGroupAttemptExecutionRead]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    next_cursor: str | None
+
+
 class AgentRetryRequest(BaseModel):
     """Optional fresh credential choices for a linked agent replacement."""
 

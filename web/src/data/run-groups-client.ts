@@ -7,6 +7,19 @@ const API_BASE_URL = (
   process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
 ).replace(/\/$/, "");
 
+export const RUN_GROUP_RETRY_REASONS = [
+  "rate_limit",
+  "transient_provider_5xx",
+  "sandbox_startup_loss",
+  "worker_lease_loss",
+  "authentication_failure",
+  "configuration_failure",
+  "schema_failure",
+  "task_contract_failure",
+] as const;
+
+export type RunGroupRetryReason = (typeof RUN_GROUP_RETRY_REASONS)[number];
+
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
   job_id: z.string().uuid(),
@@ -77,18 +90,7 @@ const lineageWireSchema = z.object({
   job_id: z.string().uuid(),
   predecessor_job_id: z.string().uuid().nullable(),
   status: runStatusSchema,
-  reason_code: z
-    .enum([
-      "rate_limit",
-      "transient_provider_5xx",
-      "sandbox_startup_loss",
-      "worker_lease_loss",
-      "authentication_failure",
-      "configuration_failure",
-      "schema_failure",
-      "task_contract_failure",
-    ])
-    .nullable(),
+  reason_code: z.enum(RUN_GROUP_RETRY_REASONS).nullable(),
   next_attempt_at: z.string().datetime({ offset: true }).nullable(),
   automatic_retry_decision: z.string().nullable(),
   automatic_retry_error: z.string().nullable(),
@@ -100,7 +102,7 @@ const lineagePageWireSchema = z.object({
   items: z.array(lineageWireSchema),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
-  offset: z.number().int().nonnegative(),
+  next_cursor: z.string().nullable(),
 });
 
 export interface RunGroupChild {
@@ -172,16 +174,7 @@ export interface RunGroupAttemptExecution {
   readonly jobId: string;
   readonly predecessorJobId: string | null;
   readonly status: RunStatus;
-  readonly reasonCode:
-    | "rate_limit"
-    | "transient_provider_5xx"
-    | "sandbox_startup_loss"
-    | "worker_lease_loss"
-    | "authentication_failure"
-    | "configuration_failure"
-    | "schema_failure"
-    | "task_contract_failure"
-    | null;
+  readonly reasonCode: RunGroupRetryReason | null;
   readonly nextAttemptAt: string | null;
   readonly automaticRetryDecision: string | null;
   readonly automaticRetryError: string | null;
@@ -193,7 +186,7 @@ export interface RunGroupLineagePage {
   readonly items: readonly RunGroupAttemptExecution[];
   readonly total: number;
   readonly limit: number;
-  readonly offset: number;
+  readonly nextCursor: string | null;
 }
 
 export interface SubmitRunGroupInput {
@@ -299,13 +292,13 @@ export async function fetchRunGroups(
 export async function fetchRunGroupLineage(
   devUserId: string,
   groupId: string,
-  page: { readonly limit?: number; readonly offset?: number } = {},
+  page: { readonly limit?: number; readonly cursor?: string | null } = {},
   signal?: AbortSignal,
 ): Promise<RunGroupLineagePage> {
   const params = new URLSearchParams({
     limit: String(Math.min(page.limit ?? 50, 200)),
-    offset: String(page.offset ?? 0),
   });
+  if (page.cursor) params.set("cursor", page.cursor);
   const response = await fetch(
     `${API_BASE_URL}/run-groups/${groupId}/lineage?${params}`,
     { headers: { "X-Dev-User": devUserId }, signal },
@@ -335,7 +328,7 @@ export async function fetchRunGroupLineage(
     })),
     total: wire.total,
     limit: wire.limit,
-    offset: wire.offset,
+    nextCursor: wire.next_cursor,
   };
 }
 

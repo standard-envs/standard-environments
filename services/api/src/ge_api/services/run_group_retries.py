@@ -56,6 +56,7 @@ from ge_core.retry_policy import (
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
+LineageCursor = tuple[int, int, int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,8 +209,8 @@ async def list_run_group_attempt_execution_history(
     principal: Principal,
     *,
     limit: int,
-    offset: int,
-) -> tuple[tuple[GroupAttemptExecutionRead, ...], int]:
+    cursor: LineageCursor | None,
+) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
     group = await session.get(RunGroup, group_id)
     if group is None or not (
         principal.is_admin or group.submitted_by == principal.user_id
@@ -224,47 +225,50 @@ async def list_run_group_attempt_execution_history(
         )
         or 0
     )
-    rows = (
-        await session.execute(
-            sa.select(
-                RunGroupAttemptExecution,
-                RunGroupAttemptSlot.target_ordinal,
-                RunGroupAttemptSlot.sample_ordinal,
-                RunGroupTask.ordinal,
-                JobSubmission.status,
-                RunGroupAttemptCurrentExecution.attempt_number,
-                RunGroupAttemptCurrentExecution.job_id,
-            )
-            .join(
-                RunGroupAttemptSlot,
-                RunGroupAttemptSlot.slot_id == RunGroupAttemptExecution.slot_id,
-            )
-            .join(
-                RunGroupTask,
-                sa.and_(
-                    RunGroupTask.group_id == RunGroupAttemptExecution.group_id,
-                    RunGroupTask.task_id == RunGroupAttemptExecution.task_id,
-                ),
-            )
-            .join(
-                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
-            )
-            .outerjoin(
-                RunGroupAttemptCurrentExecution,
-                RunGroupAttemptCurrentExecution.slot_id
-                == RunGroupAttemptExecution.slot_id,
-            )
-            .where(RunGroupAttemptExecution.group_id == group_id)
-            .order_by(
-                RunGroupTask.ordinal,
-                RunGroupAttemptSlot.target_ordinal,
-                RunGroupAttemptSlot.sample_ordinal,
-                RunGroupAttemptExecution.attempt_number,
-            )
-            .limit(limit)
-            .offset(offset)
+    coordinates = sa.tuple_(
+        RunGroupTask.ordinal,
+        RunGroupAttemptSlot.target_ordinal,
+        RunGroupAttemptSlot.sample_ordinal,
+        RunGroupAttemptExecution.attempt_number,
+    )
+    query = (
+        sa.select(
+            RunGroupAttemptExecution,
+            RunGroupAttemptSlot.target_ordinal,
+            RunGroupAttemptSlot.sample_ordinal,
+            RunGroupTask.ordinal,
+            JobSubmission.status,
+            RunGroupAttemptCurrentExecution.attempt_number,
+            RunGroupAttemptCurrentExecution.job_id,
         )
-    ).all()
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptExecution.slot_id,
+        )
+        .join(
+            RunGroupTask,
+            sa.and_(
+                RunGroupTask.group_id == RunGroupAttemptExecution.group_id,
+                RunGroupTask.task_id == RunGroupAttemptExecution.task_id,
+            ),
+        )
+        .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
+        .outerjoin(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptExecution.slot_id,
+        )
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .order_by(*coordinates.clauses)
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        query = query.where(coordinates > cursor)
+    rows = (await session.execute(query)).all()
+    page_rows = rows[:limit]
+    next_cursor = None
+    if len(rows) > limit:
+        last = page_rows[-1]
+        next_cursor = (last[3], last[1], last[2], last[0].attempt_number)
     return (
         tuple(
             GroupAttemptExecutionRead(
@@ -295,9 +299,10 @@ async def list_run_group_attempt_execution_history(
                 job_status,
                 current_attempt_number,
                 current_job_id,
-            ) in rows
+            ) in page_rows
         ),
         total,
+        next_cursor,
     )
 
 
