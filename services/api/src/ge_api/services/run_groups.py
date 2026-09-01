@@ -109,11 +109,11 @@ class RetainedJobProjection:
 @dataclass(frozen=True, slots=True)
 class ChildStateProjection:
     read: RunGroupChildRead
-    terminal_status: RunStatus | None
+    durably_terminal: bool
 
     @property
     def is_durably_terminal(self) -> bool:
-        return self.read.status in _TERMINAL or self.terminal_status in _TERMINAL
+        return self.durably_terminal
 
 
 @dataclass(frozen=True, slots=True)
@@ -571,11 +571,19 @@ async def _run_group_reads(
         sa.select(
             current_jobs.c.group_id,
             current_jobs.c.task_id,
-            current_jobs.c.job_id,
+            RunGroupJob.job_id.label("representative_job_id"),
+            current_jobs.c.job_id.label("current_job_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+        .join(
+            RunGroupJob,
+            sa.and_(
+                RunGroupJob.group_id == current_jobs.c.group_id,
+                RunGroupJob.task_id == current_jobs.c.task_id,
+            ),
+        )
         .join(
             RunGroupTask,
             sa.and_(
@@ -658,11 +666,33 @@ async def _run_group_reads(
     attempts_by_group: dict[UUID, AttemptOutcomeCounts] = {
         group.group_id: AttemptOutcomeCounts() for group in groups
     }
-    for group_id, task_id, job_id, status, terminal_status in children:
+    child_states: dict[
+        tuple[UUID, UUID], tuple[UUID, list[tuple[RunStatus, RunStatus | None]]]
+    ] = {}
+    for (
+        group_id,
+        task_id,
+        representative_job_id,
+        _,
+        status,
+        terminal_status,
+    ) in children:
+        _, statuses = child_states.setdefault(
+            (group_id, task_id), (representative_job_id, [])
+        )
+        statuses.append((status, terminal_status))
+    for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         by_group[group_id].append(
             ChildStateProjection(
-                read=RunGroupChildRead(task_id=task_id, job_id=job_id, status=status),
-                terminal_status=terminal_status,
+                read=RunGroupChildRead(
+                    task_id=task_id,
+                    job_id=representative_job_id,
+                    status=_task_child_status([status for status, _ in statuses]),
+                ),
+                durably_terminal=all(
+                    status in _TERMINAL or terminal_status in _TERMINAL
+                    for status, terminal_status in statuses
+                ),
             )
         )
     for group_id, harness, model_name in targets:
@@ -711,6 +741,19 @@ async def _run_group_reads(
         )
         for group in groups
     ]
+
+
+def _task_child_status(statuses: list[RunStatus]) -> RunStatus:
+    for status in (
+        RunStatus.RUNNING,
+        RunStatus.PENDING,
+        RunStatus.FAILED,
+        RunStatus.CANCELLED,
+        RunStatus.SUCCEEDED,
+    ):
+        if status in statuses:
+            return status
+    raise RunGroupRefused("task child has no current execution status")
 
 
 def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemptsRead:

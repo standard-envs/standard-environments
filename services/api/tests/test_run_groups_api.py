@@ -495,6 +495,87 @@ async def test_two_slots_covered_by_one_initial_job_can_each_be_replaced(
     )
 
 
+async def test_partial_slot_retry_preserves_one_stable_task_child(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="partial-slot-retry-child"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    completed = await session.get(
+        JobSubmission, UUID(created.json()["children"][1]["job_id"])
+    )
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(
+            RunGroupAttemptSlot.group_id == group_id,
+            RunGroupAttemptSlot.task_id == tasks[0].task_id,
+        )
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and completed is not None and slot is not None
+    completed.status = RunStatus.SUCCEEDED
+    completed.terminal_status = RunStatus.SUCCEEDED
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="partial-slot-retry-child-1",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, result.execution.job_id)
+    assert replacement is not None
+    await session.commit()
+
+    pending = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    assert pending.status_code == 200, pending.text
+    assert len(pending.json()["children"]) == pending.json()["selected_task_count"] == 2
+    task_child = next(
+        child
+        for child in pending.json()["children"]
+        if child["task_id"] == str(tasks[0].task_id)
+    )
+    assert task_child == {
+        "task_id": str(tasks[0].task_id),
+        "job_id": str(source_id),
+        "status": "pending",
+    }
+    assert pending.json()["progress"]["terminal_count"] == 1
+
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    terminal = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    assert terminal.status_code == 200, terminal.text
+    task_child = next(
+        child
+        for child in terminal.json()["children"]
+        if child["task_id"] == str(tasks[0].task_id)
+    )
+    assert task_child == {
+        "task_id": str(tasks[0].task_id),
+        "job_id": str(source_id),
+        "status": "failed",
+    }
+    assert terminal.json()["progress"]["terminal_count"] == 2
+
+
 async def test_retry_idempotency_rejects_a_different_stable_intent(
     client, session, users
 ) -> None:
@@ -1285,7 +1366,7 @@ async def test_grouped_replacement_cannot_escape_through_standalone_retry(
     )
 
 
-async def test_replacement_is_current_group_child_but_all_lineage_is_retained(
+async def test_replacement_is_current_slot_execution_but_task_child_identity_is_stable(
     client, session, users
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
@@ -1416,7 +1497,7 @@ async def test_replacement_is_current_group_child_but_all_lineage_is_retained(
     assert detail.json()["children"] == [
         {
             "task_id": str(tasks[0].task_id),
-            "job_id": str(replacement_id),
+            "job_id": str(source_id),
             "status": "succeeded",
         }
     ]
