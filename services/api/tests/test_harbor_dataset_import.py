@@ -2478,6 +2478,8 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "run_group_attempt_slots",
         "run_group_env",
         "run_group_jobs",
+        "run_group_operator_retry_reasons",
+        "run_group_operator_retry_requests",
         "run_group_sample_ordinals",
         "run_group_targets",
         "run_group_tasks",
