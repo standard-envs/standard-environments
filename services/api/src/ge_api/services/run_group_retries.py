@@ -28,6 +28,8 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptRetryRequest,
     RunGroupAttemptSlot,
+    RunGroupOperatorRetryReason,
+    RunGroupOperatorRetryRequest,
     Trial,
 )
 from ge_api.services.run_groups import (
@@ -41,6 +43,7 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
     RetryClassification,
+    RetryDisposition,
     RetryScheduleReason,
     SystemError,
     SystemErrorKind,
@@ -112,6 +115,16 @@ class AutomaticRetryBatchResult:
 
 
 @dataclass(frozen=True, slots=True)
+class OperatorRetryResult:
+    group_id: UUID
+    affected_count: int
+    created_count: int
+    skipped_count: int
+    replayed: bool
+    replacement_job_ids: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AutomaticRetryCandidate:
     slot: RunGroupAttemptSlot
     current: RunGroupAttemptCurrentExecution
@@ -175,18 +188,36 @@ def _retry_request_digest(
     max_retries: int,
     spend_ceiling_usd: Decimal,
 ) -> str:
-    canonical_spend = (
-        "0" if spend_ceiling_usd == 0 else format(spend_ceiling_usd.normalize(), "f")
-    )
     return canonical_run_group_digest(
         {
             "slot_id": str(slot_id),
             "disposition": classification.disposition.value,
             "reason": classification.reason.value,
             "max_retries": max_retries,
-            "spend_ceiling_usd": canonical_spend,
+            "spend_ceiling_usd": _canonical_decimal(spend_ceiling_usd),
         }
     )
+
+
+def _operator_retry_request_digest(
+    *,
+    group_id: UUID,
+    reason_codes: tuple[SystemErrorKind, ...],
+    max_replacements: int,
+    spend_ceiling_usd: Decimal,
+) -> str:
+    return canonical_run_group_digest(
+        {
+            "group_id": str(group_id),
+            "reason_codes": sorted(reason.value for reason in reason_codes),
+            "max_replacements": max_replacements,
+            "spend_ceiling_usd": _canonical_decimal(spend_ceiling_usd),
+        }
+    )
+
+
+def _canonical_decimal(value: Decimal) -> str:
+    return "0" if value == 0 else format(value.normalize(), "f")
 
 
 _RETAINED_SYSTEM_FAILURES = {
@@ -421,6 +452,34 @@ async def create_run_group_attempt_replacement(
     provider_retry_after: timedelta | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
 ) -> AttemptReplacementResult:
+    return await _create_run_group_attempt_replacement(
+        session,
+        slot_id,
+        principal,
+        idempotency_key=idempotency_key,
+        policy=policy,
+        now=now,
+        jitter=jitter,
+        provider_retry_after=provider_retry_after,
+        gateway_route_lifecycle=gateway_route_lifecycle,
+        operator_request_id=None,
+    )
+
+
+async def _create_run_group_attempt_replacement(
+    session: AsyncSession,
+    slot_id: UUID,
+    principal: Principal,
+    *,
+    idempotency_key: str,
+    policy: AttemptRetryPolicy,
+    now: datetime,
+    jitter: timedelta = timedelta(0),
+    provider_retry_after: timedelta | None = None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    operator_request_id: UUID | None,
+    acquire_idempotency_lock: bool = True,
+) -> AttemptReplacementResult:
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if not isinstance(policy, AttemptRetryPolicy):
@@ -439,10 +498,11 @@ async def create_run_group_attempt_replacement(
         ["run-group-attempt-retry", principal.user_id, idempotency_key],
         separators=(",", ":"),
     )
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": scope},
-    )
+    if acquire_idempotency_lock:
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": scope},
+        )
     slot = await session.get(RunGroupAttemptSlot, slot_id)
     if slot is None:
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
@@ -453,7 +513,7 @@ async def create_run_group_attempt_replacement(
         principal.is_admin or group.submitted_by == principal.user_id
     ):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
-    if (
+    if operator_request_id is None and (
         group.retry_max_retries != max_retries
         or group.retry_spend_ceiling_usd != spend_ceiling_usd
     ):
@@ -561,6 +621,7 @@ async def create_run_group_attempt_replacement(
     session.add(execution)
     request = RunGroupAttemptRetryRequest(
         request_id=uuid4(),
+        operator_request_id=operator_request_id,
         slot_id=slot.slot_id,
         group_id=slot.group_id,
         task_id=slot.task_id,
@@ -582,6 +643,234 @@ async def create_run_group_attempt_replacement(
     current.job_id = replacement.job_id
     await session.flush()
     return AttemptReplacementResult(_execution_read(execution, current), False)
+
+
+async def retry_run_group_failures(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    idempotency_key: str,
+    reason_codes: tuple[SystemErrorKind, ...],
+    max_replacements: int,
+    spend_ceiling_usd: Decimal,
+    now: datetime,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+) -> OperatorRetryResult:
+    """Replace selected failed current slots under fresh operator authority."""
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+        raise RunGroupRefused("retry idempotency key must not be blank")
+    if not reason_codes or len(reason_codes) != len(set(reason_codes)):
+        raise RunGroupRefused("retry reason codes must be nonempty and unique")
+    if any(not isinstance(reason, SystemErrorKind) for reason in reason_codes):
+        raise RunGroupRefused("retry reason codes must be typed system failures")
+    if any(
+        classify_retry_outcome(SystemError(reason)).disposition
+        is not RetryDisposition.RETRY_ELIGIBLE
+        for reason in reason_codes
+    ):
+        raise RunGroupRefused("retry reason codes must contain retryable failures")
+    if type(max_replacements) is not int or not 1 <= max_replacements <= 100:
+        raise RunGroupRefused("max replacements must be between 1 and 100")
+    if (
+        not isinstance(spend_ceiling_usd, Decimal)
+        or not spend_ceiling_usd.is_finite()
+        or spend_ceiling_usd < 0
+    ):
+        raise RunGroupRefused("spend ceiling must be a finite non-negative Decimal")
+    scope = json.dumps(
+        ["run-group-operator-retry", principal.user_id, idempotency_key],
+        separators=(",", ":"),
+    )
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": scope},
+    )
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    digest = _operator_retry_request_digest(
+        group_id=group_id,
+        reason_codes=reason_codes,
+        max_replacements=max_replacements,
+        spend_ceiling_usd=spend_ceiling_usd,
+    )
+    existing = await session.scalar(
+        sa.select(RunGroupOperatorRetryRequest).where(
+            RunGroupOperatorRetryRequest.submitted_by == principal.user_id,
+            RunGroupOperatorRetryRequest.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is not None:
+        if existing.group_id != group_id or existing.request_digest != digest:
+            raise RunGroupRefused("idempotency key belongs to another retry intent")
+        existing_replacement_job_ids = tuple(
+            await session.scalars(
+                sa.select(RunGroupAttemptRetryRequest.replacement_job_id)
+                .join(
+                    RunGroupAttemptSlot,
+                    RunGroupAttemptSlot.slot_id == RunGroupAttemptRetryRequest.slot_id,
+                )
+                .where(
+                    RunGroupAttemptRetryRequest.operator_request_id
+                    == existing.request_id
+                )
+                .order_by(
+                    RunGroupAttemptSlot.task_id,
+                    RunGroupAttemptSlot.target_ordinal,
+                    RunGroupAttemptSlot.sample_ordinal,
+                )
+            )
+        )
+        return OperatorRetryResult(
+            group_id=group_id,
+            affected_count=existing.affected_count,
+            created_count=existing.created_count,
+            skipped_count=existing.skipped_count,
+            replayed=True,
+            replacement_job_ids=existing_replacement_job_ids,
+        )
+    rows = tuple(
+        AutomaticRetryCandidate(*row)
+        for row in (
+            (
+                await session.execute(
+                    sa.select(
+                        RunGroupAttemptSlot,
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptExecution,
+                        JobSubmission,
+                        RunGroup,
+                    )
+                    .join(
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptCurrentExecution.slot_id
+                        == RunGroupAttemptSlot.slot_id,
+                    )
+                    .join(
+                        RunGroupAttemptExecution,
+                        sa.and_(
+                            RunGroupAttemptExecution.slot_id
+                            == RunGroupAttemptCurrentExecution.slot_id,
+                            RunGroupAttemptExecution.attempt_number
+                            == RunGroupAttemptCurrentExecution.attempt_number,
+                            RunGroupAttemptExecution.job_id
+                            == RunGroupAttemptCurrentExecution.job_id,
+                        ),
+                    )
+                    .join(
+                        JobSubmission,
+                        JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                    )
+                    .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+                    .where(
+                        RunGroupAttemptSlot.group_id == group_id,
+                        JobSubmission.status == RunStatus.FAILED,
+                        JobSubmission.cancel_requested_at.is_(None),
+                        RunGroupAttemptExecution.automatic_retry_decision.in_(
+                            (
+                                RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
+                                RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
+                            )
+                        ),
+                    )
+                    .order_by(
+                        RunGroupAttemptSlot.task_id,
+                        RunGroupAttemptSlot.target_ordinal,
+                        RunGroupAttemptSlot.sample_ordinal,
+                    )
+                    .with_for_update(of=RunGroupAttemptCurrentExecution)
+                )
+            ).tuples()
+        )
+    )
+    selected_reasons = set(reason_codes)
+    rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
+    for row in rows:
+        try:
+            classification = _retained_retry_classification(row.source)
+        except RunGroupRefused:
+            continue
+        if classification.reason in selected_reasons:
+            rows_by_source.setdefault(row.source.job_id, []).append(row)
+    affected_count = sum(len(source_rows) for source_rows in rows_by_source.values())
+    request = RunGroupOperatorRetryRequest(
+        request_id=uuid4(),
+        group_id=group_id,
+        submitted_by=principal.user_id,
+        idempotency_key=idempotency_key,
+        request_digest=digest,
+        max_replacements=max_replacements,
+        spend_ceiling_usd=spend_ceiling_usd,
+        affected_count=affected_count,
+        created_count=0,
+        skipped_count=affected_count,
+    )
+    session.add(request)
+    await session.flush()
+    session.add_all(
+        RunGroupOperatorRetryReason(
+            request_id=request.request_id,
+            reason_code=reason,
+        )
+        for reason in sorted(reason_codes, key=lambda reason: reason.value)
+    )
+    await session.flush()
+    source_job_ids = tuple(rows_by_source)
+    retained_trial_jobs = set(
+        await session.scalars(
+            sa.select(Trial.job_id).where(Trial.job_id.in_(source_job_ids)).distinct()
+        )
+    )
+    absolute_spend_ceiling = (
+        await _retained_group_spend(session, group_id)
+    ) + spend_ceiling_usd
+    replacement_job_ids: list[UUID] = []
+    remaining = max_replacements
+    for source_job_id, source_rows in rows_by_source.items():
+        if source_job_id in retained_trial_jobs or len(source_rows) > remaining:
+            continue
+        source_replacements: list[UUID] = []
+        try:
+            async with session.begin_nested():
+                for candidate in source_rows:
+                    result = await _create_run_group_attempt_replacement(
+                        session,
+                        candidate.slot.slot_id,
+                        principal,
+                        idempotency_key=(
+                            "run-group-operator-retry/v1:"
+                            f"{request.request_id}:{candidate.slot.slot_id}"
+                        ),
+                        policy=AttemptRetryPolicy(
+                            max_retries=candidate.current.attempt_number + 1,
+                            spend_ceiling_usd=absolute_spend_ceiling,
+                        ),
+                        now=now,
+                        gateway_route_lifecycle=gateway_route_lifecycle,
+                        operator_request_id=request.request_id,
+                        acquire_idempotency_lock=False,
+                    )
+                    source_replacements.append(result.execution.job_id)
+        except RunGroupRefused:
+            continue
+        replacement_job_ids.extend(source_replacements)
+        remaining -= len(source_replacements)
+    request.created_count = len(replacement_job_ids)
+    request.skipped_count = affected_count - request.created_count
+    await session.flush()
+    return OperatorRetryResult(
+        group_id=group_id,
+        affected_count=affected_count,
+        created_count=request.created_count,
+        skipped_count=request.skipped_count,
+        replayed=False,
+        replacement_job_ids=tuple(replacement_job_ids),
+    )
 
 
 async def schedule_automatic_run_group_retries(

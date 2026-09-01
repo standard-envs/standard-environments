@@ -7080,6 +7080,100 @@
         "title": "RunGroupLaunchRequest",
         "type": "object"
       },
+      "RunGroupOperatorRetryRead": {
+        "properties": {
+          "affected_count": {
+            "minimum": 0.0,
+            "title": "Affected Count",
+            "type": "integer"
+          },
+          "created_count": {
+            "minimum": 0.0,
+            "title": "Created Count",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "replacement_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Replacement Job Ids",
+            "type": "array"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "skipped_count": {
+            "minimum": 0.0,
+            "title": "Skipped Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "affected_count",
+          "created_count",
+          "skipped_count",
+          "replayed",
+          "replacement_job_ids"
+        ],
+        "title": "RunGroupOperatorRetryRead",
+        "type": "object"
+      },
+      "RunGroupOperatorRetryRequest": {
+        "additionalProperties": false,
+        "description": "Select typed failed slots under one explicit operator authority.",
+        "properties": {
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "max_replacements": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Replacements",
+            "type": "integer"
+          },
+          "reason_codes": {
+            "items": {
+              "$ref": "#/components/schemas/SystemErrorKind"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Reason Codes",
+            "type": "array"
+          },
+          "spend_ceiling_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Spend Ceiling Usd"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "reason_codes",
+          "max_replacements",
+          "spend_ceiling_usd"
+        ],
+        "title": "RunGroupOperatorRetryRequest",
+        "type": "object"
+      },
       "RunGroupProgressRead": {
         "properties": {
           "cancelled_count": {
@@ -8292,6 +8386,20 @@
           "catalog"
         ],
         "title": "SubmissionTarget",
+        "type": "string"
+      },
+      "SystemErrorKind": {
+        "enum": [
+          "rate_limit",
+          "transient_provider_5xx",
+          "sandbox_startup_loss",
+          "worker_lease_loss",
+          "authentication_failure",
+          "configuration_failure",
+          "schema_failure",
+          "task_contract_failure"
+        ],
+        "title": "SystemErrorKind",
         "type": "string"
       },
       "TaskCriteriaRead": {
@@ -15352,6 +15460,75 @@
           }
         },
         "summary": "Cancel every nonterminal child in a benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/retry": {
+      "post": {
+        "operationId": "retryRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupOperatorRetryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupOperatorRetryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry selected failed slots under operator authority",
         "tags": [
           "run-groups"
         ]

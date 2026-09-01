@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -16,7 +17,13 @@ from ge_api.deps import (
     ImagePublisher,
     ModelCatalogs,
 )
-from ge_api.schemas import Page, RunGroupRead, RunGroupSubmitRequest
+from ge_api.schemas import (
+    Page,
+    RunGroupOperatorRetryRead,
+    RunGroupOperatorRetryRequest,
+    RunGroupRead,
+    RunGroupSubmitRequest,
+)
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -24,6 +31,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.run_group_retries import retry_run_group_failures
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -181,6 +189,49 @@ async def get_run_group(
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.post(
+    "/{group_id}/retry",
+    response_model=RunGroupOperatorRetryRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Retry selected failed slots under operator authority",
+)
+async def retry_run_group_route(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    group_id: UUID,
+    body: RunGroupOperatorRetryRequest,
+) -> RunGroupOperatorRetryRead:
+    try:
+        result = await retry_run_group_failures(
+            session,
+            group_id,
+            principal,
+            idempotency_key=body.idempotency_key,
+            reason_codes=tuple(body.reason_codes),
+            max_replacements=body.max_replacements,
+            spend_ceiling_usd=body.spend_ceiling_usd,
+            now=datetime.now(UTC),
+            gateway_route_lifecycle=services.gateway_route_lifecycle,
+        )
+        return RunGroupOperatorRetryRead(
+            group_id=result.group_id,
+            affected_count=result.affected_count,
+            created_count=result.created_count,
+            skipped_count=result.skipped_count,
+            replayed=result.replayed,
+            replacement_job_ids=list(result.replacement_job_ids),
+        )
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except RunGroupRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
 
 

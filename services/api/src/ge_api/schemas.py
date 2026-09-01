@@ -82,6 +82,12 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import (
+    RetryDisposition,
+    SystemError,
+    SystemErrorKind,
+    classify_retry_outcome,
+)
 
 
 class Page[T](BaseModel):
@@ -770,6 +776,53 @@ class RunGroupRead(BaseModel):
     elapsed_seconds: float | None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
+
+
+class RunGroupOperatorRetryRequest(BaseModel):
+    """Select typed failed slots under one explicit operator authority."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    reason_codes: list[SystemErrorKind] = Field(min_length=1, max_length=4)
+    max_replacements: int = Field(ge=1, le=100)
+    spend_ceiling_usd: Decimal = Field(ge=0)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
+
+    @field_validator("reason_codes")
+    @classmethod
+    def reasons_are_unique(cls, value: list[SystemErrorKind]) -> list[SystemErrorKind]:
+        if len(value) != len(set(value)):
+            raise ValueError("reason_codes must be unique")
+        if any(
+            classify_retry_outcome(SystemError(reason)).disposition
+            is not RetryDisposition.RETRY_ELIGIBLE
+            for reason in value
+        ):
+            raise ValueError("reason_codes must contain only retryable system failures")
+        return value
+
+    @field_validator("spend_ceiling_usd")
+    @classmethod
+    def spend_is_finite(cls, value: Decimal) -> Decimal:
+        if not value.is_finite():
+            raise ValueError("spend_ceiling_usd must be finite")
+        return value
+
+
+class RunGroupOperatorRetryRead(BaseModel):
+    group_id: UUID
+    affected_count: int = Field(ge=0)
+    created_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    replayed: bool
+    replacement_job_ids: list[UUID]
 
 
 class AgentRetryRequest(BaseModel):
