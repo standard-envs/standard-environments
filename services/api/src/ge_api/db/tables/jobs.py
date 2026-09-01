@@ -173,6 +173,7 @@ class JobSubmission(Base):
 
     __tablename__ = "job_submissions"
     __table_args__ = (
+        sa.UniqueConstraint("job_id", "task_id"),
         sa.CheckConstraint("attempts >= 0", name="attempts_non_negative"),
         sa.CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
         sa.CheckConstraint(

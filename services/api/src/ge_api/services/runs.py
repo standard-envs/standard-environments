@@ -48,7 +48,7 @@ from ge_api.db.tables import (
     Dataset,
     Job,
     JobSubmission,
-    RunGroupJob,
+    RunGroupAttemptExecution,
     Task,
     Trial,
     TrialReward,
@@ -469,7 +469,7 @@ async def list_runs(
     if grouped is not None:
         grouped_child = (
             sa.exists()
-            .where(RunGroupJob.job_id == JobSubmission.job_id)
+            .where(RunGroupAttemptExecution.job_id == JobSubmission.job_id)
             .correlate(JobSubmission)
         )
         conditions.append(grouped_child if grouped else ~grouped_child)

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check
+from ge_api.db.base import Base, created_at, digest_check, pg_enum
 from ge_api.db.job_env_sql import render_exact_selector_check
+from ge_core.retry_policy import SystemErrorKind
 
 
 class RunGroup(Base):
@@ -247,4 +249,168 @@ class RunGroupAttemptInitialJob(Base):
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    created_at: Mapped[datetime] = created_at()
+
+
+class RunGroupAttemptExecution(Base):
+    """One physical execution retained in a logical slot's lineage."""
+
+    __tablename__ = "run_group_attempt_executions"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("slot_id", "group_id", "task_id"),
+            (
+                "run_group_attempt_slots.slot_id",
+                "run_group_attempt_slots.group_id",
+                "run_group_attempt_slots.task_id",
+            ),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("slot_id", "predecessor_attempt_number", "predecessor_job_id"),
+            (
+                "run_group_attempt_executions.slot_id",
+                "run_group_attempt_executions.attempt_number",
+                "run_group_attempt_executions.job_id",
+            ),
+            name="fk_run_group_attempt_executions_lineage",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("job_id", "task_id"),
+            ("job_submissions.job_id", "job_submissions.task_id"),
+            ondelete="RESTRICT",
+        ),
+        sa.UniqueConstraint("slot_id", "attempt_number", "job_id"),
+        sa.UniqueConstraint("slot_id", "job_id"),
+        sa.CheckConstraint("attempt_number >= 0", name="attempt_nonnegative"),
+        sa.CheckConstraint(
+            "(attempt_number = 0 AND predecessor_attempt_number IS NULL "
+            "AND predecessor_job_id IS NULL) OR "
+            "(attempt_number > 0 AND predecessor_attempt_number = attempt_number - 1 "
+            "AND predecessor_job_id IS NOT NULL)",
+            name="predecessor_is_immediate",
+        ),
+        sa.Index(
+            "uq_run_group_attempt_executions_replacement_job",
+            "job_id",
+            unique=True,
+            postgresql_where=sa.text("attempt_number > 0"),
+        ),
+    )
+
+    slot_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    attempt_number: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    predecessor_attempt_number: Mapped[int | None] = mapped_column(sa.Integer)
+    predecessor_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    reason_code: Mapped[SystemErrorKind | None] = mapped_column(
+        pg_enum(SystemErrorKind, "system_error_kind")
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at()
+
+
+class RunGroupAttemptCurrentExecution(Base):
+    """The sole execution authorized to satisfy one logical slot."""
+
+    __tablename__ = "run_group_attempt_current_executions"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("slot_id", "attempt_number", "job_id"),
+            (
+                "run_group_attempt_executions.slot_id",
+                "run_group_attempt_executions.attempt_number",
+                "run_group_attempt_executions.job_id",
+            ),
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("attempt_number >= 0", name="attempt_nonnegative"),
+    )
+
+    slot_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.func.now(),
+        onupdate=sa.func.now(),
+    )
+
+
+class RunGroupAttemptRetryRequest(Base):
+    """One idempotent authorization to replace a slot's current execution."""
+
+    __tablename__ = "run_group_attempt_retry_requests"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("slot_id", "group_id", "task_id"),
+            (
+                "run_group_attempt_slots.slot_id",
+                "run_group_attempt_slots.group_id",
+                "run_group_attempt_slots.task_id",
+            ),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("slot_id", "source_attempt_number", "source_job_id"),
+            (
+                "run_group_attempt_executions.slot_id",
+                "run_group_attempt_executions.attempt_number",
+                "run_group_attempt_executions.job_id",
+            ),
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("slot_id", "replacement_attempt_number", "replacement_job_id"),
+            (
+                "run_group_attempt_executions.slot_id",
+                "run_group_attempt_executions.attempt_number",
+                "run_group_attempt_executions.job_id",
+            ),
+            ondelete="RESTRICT",
+        ),
+        sa.UniqueConstraint("submitted_by", "idempotency_key"),
+        sa.UniqueConstraint("slot_id", "source_attempt_number"),
+        sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
+        sa.CheckConstraint("max_retries >= 0", name="max_retries_nonnegative"),
+        sa.CheckConstraint("spend_ceiling_usd >= 0", name="spend_ceiling_nonnegative"),
+        sa.CheckConstraint(
+            "replacement_attempt_number = source_attempt_number + 1",
+            name="replacement_is_next_attempt",
+        ),
+        digest_check("request_digest"),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    slot_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    submitted_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    source_job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    reason_code: Mapped[SystemErrorKind] = mapped_column(
+        pg_enum(SystemErrorKind, "system_error_kind"), nullable=False
+    )
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    max_retries: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    spend_ceiling_usd: Mapped[Decimal] = mapped_column(sa.Numeric(), nullable=False)
+    replacement_attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    replacement_job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    )
     created_at: Mapped[datetime] = created_at()

@@ -23,6 +23,8 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
     RunGroupAttemptSlot,
     RunGroupEnv,
@@ -107,11 +109,11 @@ class RetainedJobProjection:
 @dataclass(frozen=True, slots=True)
 class ChildStateProjection:
     read: RunGroupChildRead
-    terminal_status: RunStatus | None
+    durably_terminal: bool
 
     @property
     def is_durably_terminal(self) -> bool:
-        return self.read.status in _TERMINAL or self.terminal_status in _TERMINAL
+        return self.durably_terminal
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +132,7 @@ class AttemptSlotRead:
     initial_job_id: UUID
 
 
-def _digest(value: object) -> str:
+def canonical_run_group_digest(value: object) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
@@ -141,7 +143,7 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
-    return _digest(intent)
+    return canonical_run_group_digest(intent)
 
 
 def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
@@ -280,7 +282,7 @@ async def finalize_run_group(
     ):
         raise RunGroupRefused("child jobs do not match the frozen task selection")
 
-    task_set_digest = _digest(
+    task_set_digest = canonical_run_group_digest(
         [prepared.publication.manifest_digest]
         + [
             [row.ordinal, str(row.task.task_id), row.task.digest]
@@ -357,6 +359,8 @@ async def finalize_run_group(
     ]
     slots: list[RunGroupAttemptSlot] = []
     initial_jobs: list[RunGroupAttemptInitialJob] = []
+    executions: list[RunGroupAttemptExecution] = []
+    current_executions: list[RunGroupAttemptCurrentExecution] = []
     for selected, job in zip(prepared.tasks, jobs, strict=True):
         for target_ordinal in range(len(snapshot.targets)):
             for sample_ordinal in range(snapshot.n_attempts):
@@ -376,12 +380,36 @@ async def finalize_run_group(
                         job_id=job.job_id,
                     )
                 )
+                executions.append(
+                    RunGroupAttemptExecution(
+                        slot_id=slot.slot_id,
+                        attempt_number=0,
+                        group_id=group.group_id,
+                        task_id=selected.task.task_id,
+                        job_id=job.job_id,
+                        predecessor_attempt_number=None,
+                        predecessor_job_id=None,
+                        reason_code=None,
+                        next_attempt_at=None,
+                    )
+                )
+                current_executions.append(
+                    RunGroupAttemptCurrentExecution(
+                        slot_id=slot.slot_id,
+                        attempt_number=0,
+                        job_id=job.job_id,
+                    )
+                )
     session.add_all(initial_memberships)
     session.add_all(sample_ordinals)
     await session.flush()
     session.add_all(slots)
     await session.flush()
     session.add_all(initial_jobs)
+    await session.flush()
+    session.add_all(executions)
+    await session.flush()
+    session.add_all(current_executions)
     await session.flush()
     return group
 
@@ -459,11 +487,19 @@ async def cancel_run_group(
         principal.is_admin or group.submitted_by == principal.user_id
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
+    current_job_ids = (
+        sa.select(RunGroupAttemptCurrentExecution.job_id)
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .distinct()
+    )
     jobs = tuple(
         await session.scalars(
             sa.select(JobSubmission)
-            .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
-            .where(RunGroupJob.group_id == group_id)
+            .where(JobSubmission.job_id.in_(current_job_ids))
             .with_for_update()
         )
     )
@@ -507,24 +543,55 @@ async def _run_group_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
+    lineage_jobs = (
+        sa.select(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.task_id,
+            RunGroupAttemptExecution.job_id,
+        )
+        .where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        .distinct()
+        .subquery()
+    )
+    current_jobs = (
+        sa.select(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptCurrentExecution.job_id,
+        )
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .distinct()
+        .subquery()
+    )
     children = await session.execute(
         sa.select(
-            RunGroupJob.group_id,
-            RunGroupJob.task_id,
-            RunGroupJob.job_id,
+            current_jobs.c.group_id,
+            current_jobs.c.task_id,
+            RunGroupJob.job_id.label("representative_job_id"),
+            current_jobs.c.job_id.label("current_job_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
         )
-        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+        .join(
+            RunGroupJob,
+            sa.and_(
+                RunGroupJob.group_id == current_jobs.c.group_id,
+                RunGroupJob.task_id == current_jobs.c.task_id,
+            ),
+        )
         .join(
             RunGroupTask,
             sa.and_(
-                RunGroupTask.group_id == RunGroupJob.group_id,
-                RunGroupTask.task_id == RunGroupJob.task_id,
+                RunGroupTask.group_id == current_jobs.c.group_id,
+                RunGroupTask.task_id == current_jobs.c.task_id,
             ),
         )
-        .where(RunGroupJob.group_id.in_(group_ids))
-        .order_by(RunGroupJob.group_id, RunGroupTask.ordinal)
+        .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
     targets = await session.execute(
         sa.select(
@@ -537,16 +604,14 @@ async def _run_group_reads(
     )
     retained_jobs = await session.execute(
         sa.select(
-            RunGroupJob.group_id,
-            RunGroupJob.task_id,
-            RunGroupJob.job_id,
+            lineage_jobs.c.group_id,
+            lineage_jobs.c.task_id,
+            lineage_jobs.c.job_id,
             Job.cost_usd,
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload,
-        )
-        .outerjoin(Job, Job.job_id == RunGroupJob.job_id)
-        .where(RunGroupJob.group_id.in_(group_ids))
+        ).outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
     )
     reward_statuses = (
         sa.select(
@@ -555,14 +620,13 @@ async def _run_group_reads(
             sa.func.bool_or(TrialReward.status == "errored").label("has_errored"),
         )
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .join(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
-        .where(RunGroupJob.group_id.in_(group_ids))
+        .join(lineage_jobs, lineage_jobs.c.job_id == Trial.job_id)
         .group_by(TrialReward.trial_id)
         .subquery()
     )
     trial_outcomes = (
         sa.select(
-            RunGroupJob.group_id,
+            lineage_jobs.c.group_id,
             sa.case(
                 (
                     sa.or_(
@@ -578,9 +642,8 @@ async def _run_group_reads(
                 else_="unscored",
             ).label("outcome"),
         )
-        .join(Trial, Trial.job_id == RunGroupJob.job_id)
+        .join(Trial, Trial.job_id == lineage_jobs.c.job_id)
         .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
-        .where(RunGroupJob.group_id.in_(group_ids))
         .subquery()
     )
     retained_outcomes = await session.execute(
@@ -603,11 +666,33 @@ async def _run_group_reads(
     attempts_by_group: dict[UUID, AttemptOutcomeCounts] = {
         group.group_id: AttemptOutcomeCounts() for group in groups
     }
-    for group_id, task_id, job_id, status, terminal_status in children:
+    child_states: dict[
+        tuple[UUID, UUID], tuple[UUID, list[tuple[RunStatus, RunStatus | None]]]
+    ] = {}
+    for (
+        group_id,
+        task_id,
+        representative_job_id,
+        _,
+        status,
+        terminal_status,
+    ) in children:
+        _, statuses = child_states.setdefault(
+            (group_id, task_id), (representative_job_id, [])
+        )
+        statuses.append((status, terminal_status))
+    for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         by_group[group_id].append(
             ChildStateProjection(
-                read=RunGroupChildRead(task_id=task_id, job_id=job_id, status=status),
-                terminal_status=terminal_status,
+                read=RunGroupChildRead(
+                    task_id=task_id,
+                    job_id=representative_job_id,
+                    status=_task_child_status([status for status, _ in statuses]),
+                ),
+                durably_terminal=all(
+                    status in _TERMINAL or terminal_status in _TERMINAL
+                    for status, terminal_status in statuses
+                ),
             )
         )
     for group_id, harness, model_name in targets:
@@ -646,8 +731,8 @@ async def _run_group_reads(
             children=[child.read for child in by_group[group.group_id]],
             progress=_progress([child.read for child in by_group[group.group_id]]),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
-            elapsed_seconds=_elapsed_seconds(group, jobs_by_group[group.group_id]),
-            cost_usd=_cost_usd(group, jobs_by_group[group.group_id]),
+            elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
+            cost_usd=_cost_usd(jobs_by_group[group.group_id]),
             harbor_aggregates=(
                 _harbor_aggregates(jobs_by_group[group.group_id])
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
@@ -656,6 +741,19 @@ async def _run_group_reads(
         )
         for group in groups
     ]
+
+
+def _task_child_status(statuses: list[RunStatus]) -> RunStatus:
+    for status in (
+        RunStatus.RUNNING,
+        RunStatus.PENDING,
+        RunStatus.FAILED,
+        RunStatus.CANCELLED,
+        RunStatus.SUCCEEDED,
+    ):
+        if status in statuses:
+            return status
+    raise RunGroupRefused("task child has no current execution status")
 
 
 def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemptsRead:
@@ -668,10 +766,8 @@ def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemp
     )
 
 
-def _elapsed_seconds(
-    group: RunGroup, jobs: list[RetainedJobProjection]
-) -> float | None:
-    if len(jobs) != group.selected_task_count or any(
+def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
+    if not jobs or any(
         row.started_at is None or row.finished_at is None for row in jobs
     ):
         return None
@@ -680,10 +776,8 @@ def _elapsed_seconds(
     return (max(finished) - min(started)).total_seconds()
 
 
-def _cost_usd(group: RunGroup, jobs: list[RetainedJobProjection]) -> float | None:
-    if len(jobs) != group.selected_task_count or any(
-        row.cost_usd is None for row in jobs
-    ):
+def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
+    if not jobs or any(row.cost_usd is None for row in jobs):
         return None
     return sum(row.cost_usd for row in jobs if row.cost_usd is not None)
 

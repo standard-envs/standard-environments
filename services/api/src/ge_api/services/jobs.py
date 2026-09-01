@@ -55,6 +55,7 @@ from ge_api.db.tables import (
     JobModelTarget,
     JobSandboxImage,
     JobSubmission,
+    RunGroupAttemptExecution,
     RunGroupJob,
     Task,
     TaskDraft,
@@ -318,7 +319,17 @@ async def retry_agent_job(
     submitted_by = principal.user_id
     if source is None or source.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no job {source_job_id}")
-    if await session.get(RunGroupJob, source_job_id) is not None:
+    grouped = await session.get(RunGroupJob, source_job_id) is not None or bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    RunGroupAttemptExecution.job_id == source_job_id,
+                    RunGroupAttemptExecution.attempt_number > 0,
+                )
+            )
+        )
+    )
+    if grouped:
         raise JobSubmissionRefused(
             "run-group child retries are not supported; submit a new run group instead"
         )
@@ -924,7 +935,9 @@ async def active_task_job(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 JobSubmission.submitted_by == submitted_by,
                 JobSubmission.task_id == task_id,
-                ~sa.exists().where(RunGroupJob.job_id == JobSubmission.job_id),
+                ~sa.exists().where(
+                    RunGroupAttemptExecution.job_id == JobSubmission.job_id
+                ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
