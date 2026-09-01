@@ -18,6 +18,7 @@ class RunGroup(Base):
     __tablename__ = "run_groups"
     __table_args__ = (
         sa.UniqueConstraint("submitted_by", "idempotency_key"),
+        sa.UniqueConstraint("group_id", "n_attempts"),
         digest_check("dataset_manifest_digest"),
         digest_check("task_set_digest"),
         digest_check("request_digest"),
@@ -140,6 +141,7 @@ class RunGroupJob(Base):
     __tablename__ = "run_group_jobs"
     __table_args__ = (
         sa.UniqueConstraint("group_id", "task_id"),
+        sa.UniqueConstraint("group_id", "task_id", "job_id"),
         sa.ForeignKeyConstraint(
             ("group_id", "task_id"),
             ("run_group_tasks.group_id", "run_group_tasks.task_id"),
@@ -154,3 +156,95 @@ class RunGroupJob(Base):
     )
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+
+
+class RunGroupSampleOrdinal(Base):
+    """One admitted sample ordinal under a group's frozen attempt policy."""
+
+    __tablename__ = "run_group_sample_ordinals"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("group_id", "n_attempts"),
+            ("run_groups.group_id", "run_groups.n_attempts"),
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("sample_ordinal >= 0", name="ordinal_nonnegative"),
+        sa.CheckConstraint(
+            "sample_ordinal < n_attempts", name="ordinal_below_attempt_count"
+        ),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    sample_ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    n_attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
+class RunGroupAttemptSlot(Base):
+    """One immutable logical sample coordinate within a run group."""
+
+    __tablename__ = "run_group_attempt_slots"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("group_id", "task_id"),
+            ("run_group_tasks.group_id", "run_group_tasks.task_id"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("group_id", "target_ordinal"),
+            ("run_group_targets.group_id", "run_group_targets.ordinal"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("group_id", "sample_ordinal"),
+            (
+                "run_group_sample_ordinals.group_id",
+                "run_group_sample_ordinals.sample_ordinal",
+            ),
+            ondelete="CASCADE",
+        ),
+        sa.UniqueConstraint("group_id", "task_id", "target_ordinal", "sample_ordinal"),
+        sa.UniqueConstraint("slot_id", "group_id", "task_id"),
+        sa.CheckConstraint("target_ordinal >= 0", name="target_ordinal_nonnegative"),
+        sa.CheckConstraint("sample_ordinal >= 0", name="sample_ordinal_nonnegative"),
+    )
+
+    slot_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    target_ordinal: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    sample_ordinal: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class RunGroupAttemptInitialJob(Base):
+    """The exact initial child job whose batch covers one logical slot."""
+
+    __tablename__ = "run_group_attempt_initial_jobs"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("slot_id", "group_id", "task_id"),
+            (
+                "run_group_attempt_slots.slot_id",
+                "run_group_attempt_slots.group_id",
+                "run_group_attempt_slots.task_id",
+            ),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("group_id", "task_id", "job_id"),
+            (
+                "run_group_jobs.group_id",
+                "run_group_jobs.task_id",
+                "run_group_jobs.job_id",
+            ),
+            ondelete="CASCADE",
+        ),
+    )
+
+    slot_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    created_at: Mapped[datetime] = created_at()

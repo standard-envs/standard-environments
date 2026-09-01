@@ -2173,7 +2173,14 @@ def test_legacy_group_total_remains_unknown_after_migration(
                 ),
                 {"group": group_id},
             )
+            ambiguous_slot_count = connection.scalar(
+                sa.text(
+                    "SELECT count(*) FROM run_group_attempt_slots WHERE group_id=:group"
+                ),
+                {"group": group_id},
+            )
         assert retained_total is None
+        assert ambiguous_slot_count == 0
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:
@@ -2187,6 +2194,232 @@ def test_legacy_group_total_remains_unknown_after_migration(
                     "WHERE dataset_id=:dataset"
                 ),
                 {"dataset": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM datasets WHERE dataset_id=:dataset"),
+                {"dataset": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
+def test_complete_legacy_group_backfills_slots_and_initial_jobs(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"group-slot-backfill-{uuid4()}"
+    dataset_id, group_id = uuid4(), uuid4()
+    task_ids = [uuid4(), uuid4()]
+    job_ids = [uuid4(), uuid4()]
+    digest = "sha256:" + "c" * 64
+    task_digests = ["sha256:" + character * 64 for character in ("d", "e")]
+    try:
+        command.downgrade(config, "154d1b2c3d4e")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO datasets "
+                    "(dataset_id, name, org, version, content_hash, "
+                    "task_count, harbor_payload) VALUES "
+                    "(:dataset, :name, 'ticket-154', '1', :digest, 2, '{}')"
+                ),
+                {
+                    "dataset": dataset_id,
+                    "name": f"ticket-154/{dataset_id}",
+                    "digest": digest,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO canonical_dataset_publications "
+                    "(dataset_id, name, version, source_revision_kind, "
+                    "source_revision_value, manifest_digest, manifest_format, "
+                    "converter_name, converter_version, converter_mapping_digest, "
+                    "harbor_version, source_upstream, license_expression, "
+                    "license_source, notices, created_by) VALUES "
+                    "(:dataset, :name, '1', 'git_commit', :revision, :digest, "
+                    "'ge.harbor-dataset-manifest/v1', 'test', '1', :digest, "
+                    "'0.21.0', 'https://example.invalid/source', 'Apache-2.0', "
+                    "'https://example.invalid/license', '{}', :user)"
+                ),
+                {
+                    "dataset": dataset_id,
+                    "name": f"ticket-154/{dataset_id}",
+                    "revision": "f" * 40,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            for ordinal, (task_id, task_digest, job_id) in enumerate(
+                zip(task_ids, task_digests, job_ids, strict=True)
+            ):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO tasks "
+                        "(task_id, org, name, version, digest, archive_digest, "
+                        "state, contributor_id, title, domain) VALUES "
+                        "(:task, 'ticket-154', :name, 1, :digest, :digest, "
+                        "'draft'::review_state, :user, :name, 'test')"
+                    ),
+                    {
+                        "task": task_id,
+                        "name": f"slot-backfill-{ordinal}",
+                        "digest": task_digest,
+                        "user": user_id,
+                    },
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions "
+                        "(job_id, submitted_by, task_id, status, harbor_job_config) "
+                        "VALUES (:job, :user, :task, 'pending', '{}')"
+                    ),
+                    {"job": job_id, "user": user_id, "task": task_id},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO canonical_dataset_tasks "
+                        "(dataset_id, ordinal, source_task_id, harbor_name, "
+                        "bundle_path, task_id, task_digest, bundle_manifest_digest, "
+                        "step_count, verifier_environment_mode, environment_type, "
+                        "criterion_count, dimensions, app_identities) VALUES "
+                        "(:dataset, :ordinal, :name, :name, :path, :task, :digest, "
+                        ":digest, 1, 'separate', 'docker', 0, '{}', '{}')"
+                    ),
+                    {
+                        "dataset": dataset_id,
+                        "ordinal": ordinal,
+                        "name": f"source-{ordinal}",
+                        "path": f"tasks/{ordinal}",
+                        "task": task_id,
+                        "digest": task_digest,
+                    },
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_groups "
+                    "(group_id, dataset_id, dataset_manifest_digest, submitted_by, "
+                    "idempotency_key, request_digest, task_set_digest, n_attempts, "
+                    "selected_task_count, total_task_count, target_count, "
+                    "planned_trial_count, environment) VALUES "
+                    "(:group, :dataset, :digest, :user, 'complete-backfill', "
+                    ":digest, :digest, 3, 2, 2, 2, 12, 'docker')"
+                ),
+                {
+                    "group": group_id,
+                    "dataset": dataset_id,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            for ordinal, (task_id, task_digest, job_id) in enumerate(
+                zip(task_ids, task_digests, job_ids, strict=True)
+            ):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO run_group_tasks "
+                        "(group_id, ordinal, task_id, task_digest, archive_digest) "
+                        "VALUES (:group, :ordinal, :task, :digest, :digest)"
+                    ),
+                    {
+                        "group": group_id,
+                        "ordinal": ordinal,
+                        "task": task_id,
+                        "digest": task_digest,
+                    },
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO run_group_jobs (job_id, group_id, task_id) "
+                        "VALUES (:job, :group, :task)"
+                    ),
+                    {"job": job_id, "group": group_id, "task": task_id},
+                )
+            for ordinal, harness in enumerate(("nop", "oracle")):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO run_group_targets "
+                        "(group_id, ordinal, harness, model_name) "
+                        "VALUES (:group, :ordinal, :harness, NULL)"
+                    ),
+                    {"group": group_id, "ordinal": ordinal, "harness": harness},
+                )
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            sample_domain = connection.execute(
+                sa.text(
+                    "SELECT sample_ordinal, n_attempts "
+                    "FROM run_group_sample_ordinals WHERE group_id=:group "
+                    "ORDER BY sample_ordinal"
+                ),
+                {"group": group_id},
+            ).all()
+            slot_coordinates = connection.execute(
+                sa.text(
+                    "SELECT task_id, target_ordinal, sample_ordinal "
+                    "FROM run_group_attempt_slots WHERE group_id=:group"
+                ),
+                {"group": group_id},
+            ).all()
+            initial_counts = connection.execute(
+                sa.text(
+                    "SELECT initial_jobs.task_id, initial_jobs.job_id, count(*) "
+                    "FROM run_group_attempt_initial_jobs AS initial_jobs "
+                    "WHERE initial_jobs.group_id=:group "
+                    "GROUP BY initial_jobs.task_id, initial_jobs.job_id "
+                    "ORDER BY initial_jobs.task_id"
+                ),
+                {"group": group_id},
+            ).all()
+        assert sample_domain == [(0, 3), (1, 3), (2, 3)]
+        assert sorted(slot_coordinates) == sorted(
+            (task_id, target_ordinal, sample_ordinal)
+            for task_id in task_ids
+            for target_ordinal in range(2)
+            for sample_ordinal in range(3)
+        )
+        assert sorted(
+            (task_id, job_id, count) for task_id, job_id, count in initial_counts
+        ) == sorted(
+            (task_id, job_id, 6)
+            for task_id, job_id in zip(task_ids, job_ids, strict=True)
+        )
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM run_groups WHERE group_id=:group"),
+                {"group": group_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = ANY(:jobs)"),
+                {"jobs": job_ids},
+            )
+            connection.execute(
+                sa.text("UPDATE datasets SET task_count=0 WHERE dataset_id=:dataset"),
+                {"dataset": dataset_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM canonical_dataset_publications "
+                    "WHERE dataset_id=:dataset"
+                ),
+                {"dataset": dataset_id},
+            )
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
+                {"tasks": task_ids},
             )
             connection.execute(
                 sa.text("DELETE FROM datasets WHERE dataset_id=:dataset"),

@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,7 +19,10 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptSlot,
     RunGroupJob,
+    RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
     Task,
@@ -27,11 +31,12 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.deps import get_session
+from ge_api.services.run_groups import read_run_group_attempt_slots
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 USER = "dev-contributor"
@@ -182,6 +187,141 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     read = await client.get(f"/run-groups/{group['group_id']}", headers=as_user(USER))
     assert read.status_code == 200
     assert read.json() == group
+
+
+async def test_submission_seeds_every_logical_attempt_slot_with_initial_lineage(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="slot-matrix")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["agents"] = ["nop", "oracle"]
+    run["n_attempts"] = 3
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slots = await read_run_group_attempt_slots(
+        session,
+        group_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+    )
+    expected_keys = [
+        (task.task_id, target_ordinal, sample_ordinal)
+        for task in tasks
+        for target_ordinal in range(2)
+        for sample_ordinal in range(3)
+    ]
+    assert [
+        (slot.task_id, slot.target_ordinal, slot.sample_ordinal) for slot in slots
+    ] == expected_keys
+    child_jobs = {
+        UUID(child["task_id"]): UUID(child["job_id"])
+        for child in response.json()["children"]
+    }
+    assert all(slot.initial_job_id == child_jobs[slot.task_id] for slot in slots)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupSampleOrdinal)
+        )
+        == 3
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupAttemptSlot)
+        )
+        == 12
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupAttemptInitialJob)
+        )
+        == 12
+    )
+
+
+async def test_slot_rejects_sample_ordinal_equal_to_group_attempt_count(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="sample-domain-bound"),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+
+    with pytest.raises(sa.exc.IntegrityError):
+        async with session.begin_nested():
+            session.add(
+                RunGroupAttemptSlot(
+                    slot_id=uuid4(),
+                    group_id=group_id,
+                    task_id=tasks[0].task_id,
+                    target_ordinal=0,
+                    sample_ordinal=4,
+                )
+            )
+            await session.flush()
+
+
+async def test_initial_job_association_rejects_foreign_task_and_group_jobs(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="initial-job-binding"),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(
+            RunGroupAttemptSlot.group_id == group_id,
+            RunGroupAttemptSlot.task_id == tasks[0].task_id,
+        )
+        .limit(1)
+    )
+    foreign_job_id = await session.scalar(
+        sa.select(RunGroupJob.job_id).where(
+            RunGroupJob.group_id == group_id,
+            RunGroupJob.task_id == tasks[1].task_id,
+        )
+    )
+    assert slot is not None
+    assert foreign_job_id is not None
+
+    with pytest.raises(sa.exc.IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(RunGroupAttemptInitialJob)
+                .where(RunGroupAttemptInitialJob.slot_id == slot.slot_id)
+                .values(job_id=foreign_job_id)
+            )
+
+    retained = await session.get(RunGroupAttemptInitialJob, slot.slot_id)
+    assert retained is not None
+    assert retained.job_id != foreign_job_id
+
+    other = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="initial-job-other-group"),
+        headers=as_user(USER),
+    )
+    assert other.status_code == 202, other.text
+    other_job_id = UUID(other.json()["children"][0]["job_id"])
+    with pytest.raises(sa.exc.IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(RunGroupAttemptInitialJob)
+                .where(RunGroupAttemptInitialJob.slot_id == slot.slot_id)
+                .values(job_id=other_job_id)
+            )
 
 
 async def test_grouped_child_agent_retry_is_refused_without_a_replacement(
@@ -859,6 +999,14 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
     request = _request(dataset_id, tasks[:3], key="stable-key")
 
     first = await client.post("/run-groups", json=request, headers=as_user(USER))
+    first_group_id = UUID(first.json()["group_id"])
+    initial_slot_ids = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot.slot_id)
+            .where(RunGroupAttemptSlot.group_id == first_group_id)
+            .order_by(RunGroupAttemptSlot.slot_id)
+        )
+    )
     replay = await client.post("/run-groups", json=request, headers=as_user(USER))
     changed = await client.post(
         "/run-groups",
@@ -869,6 +1017,15 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
     assert first.status_code == 202, first.text
     assert replay.status_code == 202, replay.text
     assert replay.json() == first.json()
+    replayed_slot_ids = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot.slot_id)
+            .where(RunGroupAttemptSlot.group_id == first_group_id)
+            .order_by(RunGroupAttemptSlot.slot_id)
+        )
+    )
+    assert len(initial_slot_ids) == 12
+    assert replayed_slot_ids == initial_slot_ids
     assert changed.status_code == 409
     assert changed.json()["detail"] == "idempotency key belongs to another run intent"
 
