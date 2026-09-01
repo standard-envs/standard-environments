@@ -607,6 +607,71 @@ async def test_retry_refuses_when_the_next_slot_estimate_exceeds_the_spend_ceili
         )
 
 
+async def test_retry_spend_ceiling_reserves_queued_replacement_commitments(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="queued-retry-commitments")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+        )
+    )
+    assert source is not None and len(slots) == 2
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.estimated_usd = 1.2
+    session.add(
+        Job(
+            job_id=source.job_id,
+            n_total_trials=2,
+            n_completed_trials=0,
+            n_errored_trials=2,
+            cost_usd=0.0,
+            harbor_payload={},
+        )
+    )
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    now = datetime.now(UTC)
+
+    first = await create_run_group_attempt_replacement(
+        session,
+        slots[0].slot_id,
+        principal,
+        idempotency_key="queued-retry-commitment-1",
+        policy=_retry_policy(2, "1.00"),
+        now=now,
+    )
+
+    assert first.replayed is False
+    first_replacement = await session.get(JobSubmission, first.execution.job_id)
+    assert first_replacement is not None
+    assert first_replacement.status is RunStatus.PENDING
+    assert first_replacement.estimated_usd == pytest.approx(0.6)
+    with pytest.raises(RunGroupRefused, match="spend ceiling is exhausted"):
+        await create_run_group_attempt_replacement(
+            session,
+            slots[1].slot_id,
+            principal,
+            idempotency_key="queued-retry-commitment-2",
+            policy=_retry_policy(2, "1.00"),
+            now=now,
+        )
+
+
 async def test_retry_lineage_is_owner_scoped_and_admin_readable(
     client, session, users
 ) -> None:
@@ -1220,6 +1285,196 @@ async def test_grouped_replacement_cannot_escape_through_standalone_retry(
     )
 
 
+async def test_replacement_is_current_group_child_but_all_lineage_is_retained(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="replacement-group-authority")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot).where(RunGroupAttemptSlot.group_id == group_id)
+    )
+    source = await session.get(JobSubmission, source_id)
+    assert slot is not None and source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime(2026, 8, 31, 12, 1, tzinfo=UTC)
+    session.add(
+        Job(
+            job_id=source_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            cost_usd=0.25,
+            started_at=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+            finished_at=datetime(2026, 8, 31, 12, 1, tzinfo=UTC),
+            harbor_payload={
+                "stats": {
+                    "evals": {"source": {"metrics": [{"reward": 0.0}], "pass_at_k": {}}}
+                }
+            },
+        )
+    )
+    source_trial = Trial(
+        trial_id=UUID("00000000-0000-4000-8000-000000000061"),
+        job_id=source_id,
+        trial_name="source-lineage",
+        task_id=tasks[0].task_id,
+        task_name=tasks[0].name,
+        task_digest=tasks[0].digest,
+        agent_name="nop",
+        model_name=None,
+        model_provider=None,
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(source_trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=source_trial.trial_id,
+            dimension="reward",
+            value=None,
+            status="errored",
+            error="runner lost",
+            attempts=1,
+            kind="runner_error",
+        )
+    )
+    replacement_result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="replacement-group-authority-1",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime(2026, 8, 31, 12, 2, tzinfo=UTC),
+    )
+    replacement_id = replacement_result.execution.job_id
+    replacement = await session.get(JobSubmission, replacement_id)
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime(2026, 8, 31, 12, 4, tzinfo=UTC)
+    session.add(
+        Job(
+            job_id=replacement_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            cost_usd=0.5,
+            started_at=datetime(2026, 8, 31, 12, 2, tzinfo=UTC),
+            finished_at=datetime(2026, 8, 31, 12, 4, tzinfo=UTC),
+            harbor_payload={
+                "stats": {
+                    "evals": {
+                        "replacement": {
+                            "metrics": [{"reward": 1.0}],
+                            "pass_at_k": {"1": 1.0},
+                        }
+                    }
+                }
+            },
+        )
+    )
+    replacement_trial = Trial(
+        trial_id=UUID("00000000-0000-4000-8000-000000000062"),
+        job_id=replacement_id,
+        trial_name="replacement-lineage",
+        task_id=tasks[0].task_id,
+        task_name=tasks[0].name,
+        task_digest=tasks[0].digest,
+        agent_name="nop",
+        model_name=None,
+        model_provider=None,
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(replacement_trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=replacement_trial.trial_id,
+            dimension="reward",
+            value=1.0,
+            status="scored",
+        )
+    )
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["children"] == [
+        {
+            "task_id": str(tasks[0].task_id),
+            "job_id": str(replacement_id),
+            "status": "succeeded",
+        }
+    ]
+    assert detail.json()["progress"] == {
+        "queued_count": 0,
+        "running_count": 0,
+        "terminal_count": 1,
+        "succeeded_count": 1,
+        "failed_count": 0,
+        "cancelled_count": 0,
+    }
+    assert detail.json()["attempts"] == {
+        "complete_count": 2,
+        "scored_count": 1,
+        "void_count": 1,
+        "unscored_count": 0,
+        "total_count": 1,
+    }
+    assert detail.json()["cost_usd"] == 0.75
+    assert detail.json()["elapsed_seconds"] == 240.0
+    assert {row["job_id"] for row in detail.json()["harbor_aggregates"]} == {
+        str(source_id),
+        str(replacement_id),
+    }
+
+    replacement.status = RunStatus.PENDING
+    replacement.terminal_status = None
+    await session.commit()
+    grouped = await client.get(
+        "/runs",
+        params={"dataset": str(dataset_id), "grouped": "true"},
+        headers=as_user(USER),
+    )
+    ungrouped = await client.get(
+        "/runs",
+        params={"dataset": str(dataset_id), "grouped": "false"},
+        headers=as_user(USER),
+    )
+    active = await client.get(
+        "/jobs/active", params={"task_id": str(tasks[0].task_id)}, headers=as_user(USER)
+    )
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+
+    assert grouped.status_code == 200, grouped.text
+    assert {row["job_id"] for row in grouped.json()["items"]} == {
+        str(source_id),
+        str(replacement_id),
+    }
+    assert ungrouped.status_code == 200, ungrouped.text
+    assert ungrouped.json()["items"] == []
+    assert active.status_code == 404, active.text
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(replacement)
+    assert replacement.cancel_requested_at is not None
+
+
 async def test_dataset_run_groups_are_owner_scoped_newest_first_and_paginated(
     client, session, users
 ) -> None:
@@ -1480,7 +1735,7 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         for statement in statements
         if "bool_or" in statement and "trial_rewards" in statement
     )
-    assert outcome_sql.count("run_group_jobs.group_id IN") == 2
+    assert outcome_sql.count("run_group_attempt_executions.group_id IN") == 2
 
 
 async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete(

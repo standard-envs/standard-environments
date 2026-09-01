@@ -935,7 +935,9 @@ async def active_task_job(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 JobSubmission.submitted_by == submitted_by,
                 JobSubmission.task_id == task_id,
-                ~sa.exists().where(RunGroupJob.job_id == JobSubmission.job_id),
+                ~sa.exists().where(
+                    RunGroupAttemptExecution.job_id == JobSubmission.job_id
+                ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())

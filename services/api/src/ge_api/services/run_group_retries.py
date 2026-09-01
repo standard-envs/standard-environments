@@ -192,18 +192,36 @@ def _estimated_slot_spend(source: JobSubmission) -> Decimal:
 
 async def _retained_group_spend(session: AsyncSession, group_id: UUID) -> Decimal:
     lineage_jobs = (
-        sa.select(RunGroupAttemptExecution.job_id)
+        sa.select(
+            RunGroupAttemptExecution.job_id,
+            RunGroupAttemptExecution.attempt_number,
+        )
         .where(RunGroupAttemptExecution.group_id == group_id)
         .distinct()
+        .subquery()
     )
     retained = tuple(
-        await session.scalars(
-            sa.select(Job.cost_usd).where(
-                Job.job_id.in_(lineage_jobs), Job.cost_usd.is_not(None)
+        (
+            await session.execute(
+                sa.select(
+                    Job.cost_usd,
+                    JobSubmission.estimated_usd,
+                    lineage_jobs.c.attempt_number,
+                )
+                .select_from(JobSubmission)
+                .join(lineage_jobs, lineage_jobs.c.job_id == JobSubmission.job_id)
+                .outerjoin(Job, Job.job_id == JobSubmission.job_id)
             )
-        )
+        ).tuples()
     )
-    return sum((Decimal(str(value)) for value in retained), start=Decimal(0))
+    return sum(
+        (
+            Decimal(str(actual if actual is not None else estimate))
+            for actual, estimate, attempt_number in retained
+            if actual is not None or (estimate is not None and attempt_number > 0)
+        ),
+        start=Decimal(0),
+    )
 
 
 def _target_ordinal(slot: RunGroupAttemptSlot, attempt_number: int) -> int:

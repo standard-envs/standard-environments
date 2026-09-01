@@ -487,11 +487,19 @@ async def cancel_run_group(
         principal.is_admin or group.submitted_by == principal.user_id
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
+    current_job_ids = (
+        sa.select(RunGroupAttemptCurrentExecution.job_id)
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .distinct()
+    )
     jobs = tuple(
         await session.scalars(
             sa.select(JobSubmission)
-            .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
-            .where(RunGroupJob.group_id == group_id)
+            .where(JobSubmission.job_id.in_(current_job_ids))
             .with_for_update()
         )
     )
@@ -535,24 +543,47 @@ async def _run_group_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
+    lineage_jobs = (
+        sa.select(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.task_id,
+            RunGroupAttemptExecution.job_id,
+        )
+        .where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        .distinct()
+        .subquery()
+    )
+    current_jobs = (
+        sa.select(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptCurrentExecution.job_id,
+        )
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .distinct()
+        .subquery()
+    )
     children = await session.execute(
         sa.select(
-            RunGroupJob.group_id,
-            RunGroupJob.task_id,
-            RunGroupJob.job_id,
+            current_jobs.c.group_id,
+            current_jobs.c.task_id,
+            current_jobs.c.job_id,
             JobSubmission.status,
             JobSubmission.terminal_status,
         )
-        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
             RunGroupTask,
             sa.and_(
-                RunGroupTask.group_id == RunGroupJob.group_id,
-                RunGroupTask.task_id == RunGroupJob.task_id,
+                RunGroupTask.group_id == current_jobs.c.group_id,
+                RunGroupTask.task_id == current_jobs.c.task_id,
             ),
         )
-        .where(RunGroupJob.group_id.in_(group_ids))
-        .order_by(RunGroupJob.group_id, RunGroupTask.ordinal)
+        .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
     targets = await session.execute(
         sa.select(
@@ -565,16 +596,14 @@ async def _run_group_reads(
     )
     retained_jobs = await session.execute(
         sa.select(
-            RunGroupJob.group_id,
-            RunGroupJob.task_id,
-            RunGroupJob.job_id,
+            lineage_jobs.c.group_id,
+            lineage_jobs.c.task_id,
+            lineage_jobs.c.job_id,
             Job.cost_usd,
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload,
-        )
-        .outerjoin(Job, Job.job_id == RunGroupJob.job_id)
-        .where(RunGroupJob.group_id.in_(group_ids))
+        ).outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
     )
     reward_statuses = (
         sa.select(
@@ -583,14 +612,13 @@ async def _run_group_reads(
             sa.func.bool_or(TrialReward.status == "errored").label("has_errored"),
         )
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .join(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
-        .where(RunGroupJob.group_id.in_(group_ids))
+        .join(lineage_jobs, lineage_jobs.c.job_id == Trial.job_id)
         .group_by(TrialReward.trial_id)
         .subquery()
     )
     trial_outcomes = (
         sa.select(
-            RunGroupJob.group_id,
+            lineage_jobs.c.group_id,
             sa.case(
                 (
                     sa.or_(
@@ -606,9 +634,8 @@ async def _run_group_reads(
                 else_="unscored",
             ).label("outcome"),
         )
-        .join(Trial, Trial.job_id == RunGroupJob.job_id)
+        .join(Trial, Trial.job_id == lineage_jobs.c.job_id)
         .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
-        .where(RunGroupJob.group_id.in_(group_ids))
         .subquery()
     )
     retained_outcomes = await session.execute(
@@ -674,8 +701,8 @@ async def _run_group_reads(
             children=[child.read for child in by_group[group.group_id]],
             progress=_progress([child.read for child in by_group[group.group_id]]),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
-            elapsed_seconds=_elapsed_seconds(group, jobs_by_group[group.group_id]),
-            cost_usd=_cost_usd(group, jobs_by_group[group.group_id]),
+            elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
+            cost_usd=_cost_usd(jobs_by_group[group.group_id]),
             harbor_aggregates=(
                 _harbor_aggregates(jobs_by_group[group.group_id])
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
@@ -696,10 +723,8 @@ def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemp
     )
 
 
-def _elapsed_seconds(
-    group: RunGroup, jobs: list[RetainedJobProjection]
-) -> float | None:
-    if len(jobs) != group.selected_task_count or any(
+def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
+    if not jobs or any(
         row.started_at is None or row.finished_at is None for row in jobs
     ):
         return None
@@ -708,10 +733,8 @@ def _elapsed_seconds(
     return (max(finished) - min(started)).total_seconds()
 
 
-def _cost_usd(group: RunGroup, jobs: list[RetainedJobProjection]) -> float | None:
-    if len(jobs) != group.selected_task_count or any(
-        row.cost_usd is None for row in jobs
-    ):
+def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
+    if not jobs or any(row.cost_usd is None for row in jobs):
         return None
     return sum(row.cost_usd for row in jobs if row.cost_usd is not None)
 

@@ -2459,44 +2459,14 @@ def _transitively_under(root: str) -> set[str]:
 
 
 def test_the_row_census_is_derived_from_the_schema() -> None:
-    """Both table lists are what the schema says, not what somebody typed.
-
-    `PRIVATE_AGGREGATE_TABLES` and `_PUBLICATION_ROW_TABLES` are hand-written
-    tuples, and a hand-written tuple is a thing a migration can silently
-    outgrow: add a sixth private table, forget these two lines, and every
-    rollback proof in this file quietly stops looking at it while still
-    passing. Nothing else in the suite would notice, because the assertions
-    those proofs make are equalities between two readings of the same census
-    -- a census with a hole compares equal to itself.
-
-    So the lists are pinned against `Base.metadata` here, by the two rules
-    they are meant to spell out:
-
-    * the **private aggregate** is `dataset_private_apps` plus every table
-      with a foreign key into it;
-    * the **census** is `canonical_dataset_publications` plus its transitive
-      foreign-key closure, plus `datasets` and `tasks` -- the two rows a
-      publication creates but does not own, which no closure downward from
-      the publication can reach and which therefore have to be named.
-
-    The exemptions are listed rather than computed on purpose. Each one is a
-    claim about *why* a table is outside a rule, and a reviewer should have
-    to see it change.
-    """
+    """Pin the hand-written census table lists against schema metadata."""
     assert {table.__tablename__ for table in PRIVATE_AGGREGATE_TABLES} == (
         _transitively_under("dataset_private_apps")
     )
 
-    #: Written by the publication, owned by something older than it.
-    #: `datasets` is the publication's own parent -- they share a primary
-    #: key. `tasks` rows are minted by `index_prepared_bundle` and merely
-    #: pointed at by the membership. `validity_gate_results` is written by
-    #: `_write_gate` on every indexed bundle and keyed on `tasks`, so it
-    #: hangs off a sibling rather than off the publication. All three are
-    #: outside any downward closure and none can be derived.
+    # Publication-created rows outside its downward foreign-key closure.
     created_but_not_owned = {"datasets", "tasks", "validity_gate_results"}
-    #: Control-plane consumers may point at a publication only after import
-    #: commits; the importer never owns their rows or dependent aggregates.
+    # Control-plane consumers point at publications but remain independently owned.
     external_consumers = {
         "cli_job_imports",
         "dataset_pipeline_runs",
@@ -2517,8 +2487,7 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         | created_but_not_owned
     )
 
-    # And the two lists agree with each other: everything the private
-    # aggregate holds is something the census counts.
+    # Every private aggregate row must be included in the publication census.
     assert {table.__tablename__ for table in PRIVATE_AGGREGATE_TABLES} <= (
         {table.__tablename__ for table in _PUBLICATION_ROW_TABLES}
     )
