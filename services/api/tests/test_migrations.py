@@ -2068,18 +2068,7 @@ async def test_trial_provenance_and_submission_target_schema_contract(session) -
 
 
 def test_exactly_one_alembic_head() -> None:
-    """Every worktree branches from the same parent; only one head may exist.
-
-    This is the enforcement half of the reserved-revision convention in
-    `.notes/tickets/README.md`. Six tickets in the P0 wave add migrations, and
-    each writes its own file -- so git merges all six cleanly and says nothing.
-    What breaks is alembic's DAG at runtime: N files sharing a `down_revision`
-    produce N heads, `upgrade head` fails with "Multiple head revisions are
-    present", and every suite in the repo goes red at fixture setup.
-
-    A graph constraint that git cannot see needs its own assertion, or it fails
-    after review rather than during it.
-    """
+    """Only one Alembic head may exist."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 

@@ -499,7 +499,8 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
     for job_id in child_ids:
         submission = await session.get(JobSubmission, job_id)
         assert submission is not None
-        submission.status = RunStatus.SUCCEEDED
+        submission.status = RunStatus.RUNNING
+        submission.terminal_status = RunStatus.SUCCEEDED
     session.add_all(
         [
             Job(
@@ -542,6 +543,14 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
 
     assert response.status_code == 200, response.text
     assert listed.status_code == 200, listed.text
+    assert response.json()["progress"] == {
+        "queued_count": 0,
+        "running_count": 2,
+        "terminal_count": 0,
+        "succeeded_count": 0,
+        "failed_count": 0,
+        "cancelled_count": 0,
+    }
     assert response.json()["elapsed_seconds"] == 120.0
     assert response.json()["cost_usd"] == 1.25
     detail = response.json()

@@ -102,6 +102,16 @@ class RetainedJobProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class ChildStateProjection:
+    read: RunGroupChildRead
+    terminal_status: RunStatus | None
+
+    @property
+    def is_durably_terminal(self) -> bool:
+        return self.read.status in _TERMINAL or self.terminal_status in _TERMINAL
+
+
+@dataclass(frozen=True, slots=True)
 class AttemptOutcomeCounts:
     scored: int = 0
     void: int = 0
@@ -406,6 +416,7 @@ async def _run_group_reads(
             RunGroupJob.task_id,
             RunGroupJob.job_id,
             JobSubmission.status,
+            JobSubmission.terminal_status,
         )
         .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
         .join(
@@ -483,7 +494,7 @@ async def _run_group_reads(
             sa.func.count().filter(trial_outcomes.c.outcome == "unscored"),
         ).group_by(trial_outcomes.c.group_id)
     )
-    by_group: dict[UUID, list[RunGroupChildRead]] = {
+    by_group: dict[UUID, list[ChildStateProjection]] = {
         group.group_id: [] for group in groups
     }
     targets_by_group: dict[UUID, list[RunGroupTargetRead]] = {
@@ -495,9 +506,12 @@ async def _run_group_reads(
     attempts_by_group: dict[UUID, AttemptOutcomeCounts] = {
         group.group_id: AttemptOutcomeCounts() for group in groups
     }
-    for group_id, task_id, job_id, status in children:
+    for group_id, task_id, job_id, status, terminal_status in children:
         by_group[group_id].append(
-            RunGroupChildRead(task_id=task_id, job_id=job_id, status=status)
+            ChildStateProjection(
+                read=RunGroupChildRead(task_id=task_id, job_id=job_id, status=status),
+                terminal_status=terminal_status,
+            )
         )
     for group_id, harness, model_name in targets:
         targets_by_group[group_id].append(
@@ -532,14 +546,14 @@ async def _run_group_reads(
             created_at=group.created_at,
             environment=group.environment,
             targets=targets_by_group[group.group_id],
-            children=by_group[group.group_id],
-            progress=_progress(by_group[group.group_id]),
+            children=[child.read for child in by_group[group.group_id]],
+            progress=_progress([child.read for child in by_group[group.group_id]]),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
             elapsed_seconds=_elapsed_seconds(group, jobs_by_group[group.group_id]),
             cost_usd=_cost_usd(group, jobs_by_group[group.group_id]),
             harbor_aggregates=(
                 _harbor_aggregates(jobs_by_group[group.group_id])
-                if all(child.status in _TERMINAL for child in by_group[group.group_id])
+                if all(child.is_durably_terminal for child in by_group[group.group_id])
                 else []
             ),
         )
