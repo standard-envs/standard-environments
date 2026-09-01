@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 
 RETRYABLE_GRADING_EXCEPTIONS = frozenset(
@@ -75,6 +77,46 @@ class RetryClassification:
     reason: RetryReason
 
 
+class RetryScheduleReason(StrEnum):
+    SCHEDULED = "scheduled"
+    OUTCOME_FAIL_FAST = "outcome_fail_fast"
+    OUTCOME_NOT_RETRYABLE = "outcome_not_retryable"
+    RETRY_COUNT_EXHAUSTED = "retry_count_exhausted"
+    SPEND_CEILING_EXCEEDED = "spend_ceiling_exceeded"
+    SCHEDULE_WINDOW_EXCEEDED = "schedule_window_exceeded"
+
+
+@dataclass(frozen=True, slots=True)
+class RetryScheduleDecision:
+    reason: RetryScheduleReason
+    outcome_reason: RetryReason
+    delay: timedelta | None
+    next_attempt_at: datetime | None
+
+
+def _microseconds(value: timedelta) -> int:
+    return ((value.days * 86_400) + value.seconds) * 1_000_000 + value.microseconds
+
+
+def _require_spend(value: Decimal, field: str) -> None:
+    if not isinstance(value, Decimal):
+        raise TypeError(f"{field} must be a finite non-negative Decimal")
+    if not value.is_finite() or value < 0:
+        raise ValueError(f"{field} must be a finite non-negative Decimal")
+
+
+def _sum_exceeds(left: Decimal, right: Decimal, ceiling: Decimal) -> bool:
+    left_numerator, left_denominator = left.as_integer_ratio()
+    right_numerator, right_denominator = right.as_integer_ratio()
+    ceiling_numerator, ceiling_denominator = ceiling.as_integer_ratio()
+    sum_numerator = (
+        left_numerator * right_denominator + right_numerator * left_denominator
+    )
+    return sum_numerator * ceiling_denominator > (
+        ceiling_numerator * left_denominator * right_denominator
+    )
+
+
 def _classify_system_error(kind: SystemErrorKind) -> RetryDisposition:
     if kind in _RETRY_ELIGIBLE_SYSTEM_ERRORS:
         return RetryDisposition.RETRY_ELIGIBLE
@@ -101,6 +143,118 @@ def classify_retry_outcome(outcome: RetryOutcome) -> RetryClassification:
             else RetryDisposition.NOT_RETRYABLE
         ),
         reason=outcome.kind,
+    )
+
+
+def decide_retry_schedule(
+    classification: RetryClassification,
+    *,
+    retry_attempt_count: int,
+    max_retries: int,
+    cumulative_spend_usd: Decimal,
+    estimated_next_spend_usd: Decimal,
+    spend_ceiling_usd: Decimal,
+    base_delay: timedelta,
+    max_delay: timedelta,
+    jitter: timedelta,
+    now: datetime,
+    provider_retry_after: timedelta | None = None,
+) -> RetryScheduleDecision:
+    if not isinstance(classification, RetryClassification) or not isinstance(
+        classification.disposition, RetryDisposition
+    ):
+        raise TypeError("scheduler requires a typed retry classification")
+    if not isinstance(classification.reason, (SystemErrorKind, TerminalOutcomeKind)):
+        raise TypeError("scheduler requires a typed retry classification reason")
+    if isinstance(classification.reason, TerminalOutcomeKind):
+        expected_disposition = RetryDisposition.NOT_RETRYABLE
+    else:
+        expected_disposition = _classify_system_error(classification.reason)
+    if classification.disposition is not expected_disposition:
+        raise ValueError("inconsistent retry classification")
+    if type(retry_attempt_count) is not int or retry_attempt_count < 0:
+        raise ValueError("retry_attempt_count must be a non-negative integer")
+    if type(max_retries) is not int or max_retries < 0:
+        raise ValueError("max_retries must be a non-negative integer")
+    _require_spend(cumulative_spend_usd, "cumulative_spend_usd")
+    _require_spend(estimated_next_spend_usd, "estimated_next_spend_usd")
+    _require_spend(spend_ceiling_usd, "spend_ceiling_usd")
+    if not isinstance(base_delay, timedelta):
+        raise TypeError("base_delay must be a timedelta")
+    if base_delay <= timedelta(0):
+        raise ValueError("base_delay must be positive")
+    if not isinstance(max_delay, timedelta):
+        raise TypeError("max_delay must be a timedelta")
+    if max_delay < base_delay:
+        raise ValueError("max_delay must be at least base_delay")
+    if not isinstance(jitter, timedelta):
+        raise TypeError("jitter must be a timedelta")
+    if jitter < timedelta(0):
+        raise ValueError("jitter must be non-negative")
+    if provider_retry_after is not None:
+        if not isinstance(provider_retry_after, timedelta):
+            raise TypeError("provider_retry_after must be a timedelta")
+        if provider_retry_after < timedelta(0):
+            raise ValueError("provider_retry_after must be non-negative")
+    if not isinstance(now, datetime):
+        raise TypeError("now must be a datetime")
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    if classification.disposition is RetryDisposition.FAIL_FAST:
+        return RetryScheduleDecision(
+            RetryScheduleReason.OUTCOME_FAIL_FAST,
+            classification.reason,
+            None,
+            None,
+        )
+    if classification.disposition is RetryDisposition.NOT_RETRYABLE:
+        return RetryScheduleDecision(
+            RetryScheduleReason.OUTCOME_NOT_RETRYABLE,
+            classification.reason,
+            None,
+            None,
+        )
+    if retry_attempt_count >= max_retries:
+        return RetryScheduleDecision(
+            RetryScheduleReason.RETRY_COUNT_EXHAUSTED,
+            classification.reason,
+            None,
+            None,
+        )
+    if _sum_exceeds(
+        cumulative_spend_usd,
+        estimated_next_spend_usd,
+        spend_ceiling_usd,
+    ):
+        return RetryScheduleDecision(
+            RetryScheduleReason.SPEND_CEILING_EXCEEDED,
+            classification.reason,
+            None,
+            None,
+        )
+    maximum = _microseconds(max_delay)
+    exponent = min(retry_attempt_count, maximum.bit_length())
+    backoff = min(maximum, _microseconds(base_delay) << exponent)
+    delay_microseconds = min(maximum, backoff + _microseconds(jitter))
+    if provider_retry_after is not None:
+        delay_microseconds = max(
+            delay_microseconds, _microseconds(provider_retry_after)
+        )
+    delay = timedelta(microseconds=delay_microseconds)
+    try:
+        next_attempt_at = (now.astimezone(UTC) + delay).astimezone(now.tzinfo)
+    except OverflowError:
+        return RetryScheduleDecision(
+            RetryScheduleReason.SCHEDULE_WINDOW_EXCEEDED,
+            classification.reason,
+            None,
+            None,
+        )
+    return RetryScheduleDecision(
+        reason=RetryScheduleReason.SCHEDULED,
+        outcome_reason=classification.reason,
+        delay=delay,
+        next_attempt_at=next_attempt_at,
     )
 
 
