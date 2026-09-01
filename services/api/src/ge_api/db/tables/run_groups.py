@@ -374,6 +374,76 @@ class RunGroupAttemptCurrentExecution(Base):
     )
 
 
+class RunGroupOperatorRetryRequest(Base):
+    """One durable group-level operator retry authorization."""
+
+    __tablename__ = "run_group_operator_retry_requests"
+    __table_args__ = (
+        sa.UniqueConstraint("submitted_by", "idempotency_key"),
+        sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
+        sa.CheckConstraint(
+            "max_replacements BETWEEN 1 AND 100", name="max_replacements_bounded"
+        ),
+        sa.CheckConstraint("spend_ceiling_usd >= 0", name="spend_nonnegative"),
+        sa.CheckConstraint("affected_count >= 0", name="affected_nonnegative"),
+        sa.CheckConstraint("created_count >= 0", name="created_nonnegative"),
+        sa.CheckConstraint(
+            "created_count <= max_replacements", name="created_within_authority"
+        ),
+        sa.CheckConstraint("skipped_count >= 0", name="skipped_nonnegative"),
+        sa.CheckConstraint(
+            "created_count + skipped_count = affected_count",
+            name="counts_complete",
+        ),
+        digest_check("request_digest"),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    submitted_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    max_replacements: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    spend_ceiling_usd: Mapped[Decimal] = mapped_column(sa.Numeric(), nullable=False)
+    affected_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    created_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    skipped_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class RunGroupOperatorRetryReason(Base):
+    """One typed failure reason selected by an operator authorization."""
+
+    __tablename__ = "run_group_operator_retry_reasons"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "reason_code IN ('rate_limit', 'transient_provider_5xx', "
+            "'sandbox_startup_loss', 'worker_lease_loss')",
+            name="reason_retryable",
+        ),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey(
+            "run_group_operator_retry_requests.request_id", ondelete="CASCADE"
+        ),
+        primary_key=True,
+    )
+    reason_code: Mapped[SystemErrorKind] = mapped_column(
+        pg_enum(SystemErrorKind, "system_error_kind"), primary_key=True
+    )
+
+
 class RunGroupAttemptRetryRequest(Base):
     """One idempotent authorization to replace a slot's current execution."""
 
@@ -420,6 +490,13 @@ class RunGroupAttemptRetryRequest(Base):
 
     request_id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    operator_request_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey(
+            "run_group_operator_retry_requests.request_id", ondelete="RESTRICT"
+        ),
+        index=True,
     )
     slot_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)

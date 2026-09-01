@@ -1862,6 +1862,8 @@ async def test_expected_tables_exist(session) -> None:
         "run_group_attempt_executions",
         "run_group_attempt_current_executions",
         "run_group_attempt_retry_requests",
+        "run_group_operator_retry_requests",
+        "run_group_operator_retry_reasons",
         "validity_gate_results",
         "task_shares",
         "diagnostic_model_sets",

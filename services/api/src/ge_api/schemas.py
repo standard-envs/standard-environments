@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -38,6 +38,10 @@ from pydantic import (
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
+)
+from ge_api.retry_spend import (
+    RETRY_SPEND_DECIMAL_PLACES,
+    RETRY_SPEND_MAX_DIGITS,
 )
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
@@ -82,6 +86,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import SystemErrorKind
 
 
 class Page[T](BaseModel):
@@ -651,13 +656,30 @@ class RunGroupSubsetSelection(BaseModel):
         return value
 
 
+RetrySpendCeiling = Annotated[
+    Decimal,
+    Field(
+        ge=0,
+        max_digits=RETRY_SPEND_MAX_DIGITS,
+        decimal_places=RETRY_SPEND_DECIMAL_PLACES,
+    ),
+]
+
+
 class RunGroupAutomaticRetryPolicy(BaseModel):
     """Extra run authority frozen when the group is submitted."""
 
     model_config = ConfigDict(extra="forbid")
 
     max_retries: int = Field(default=0, ge=0, le=8)
-    spend_ceiling_usd: Decimal = Field(default=Decimal(0), ge=0)
+    spend_ceiling_usd: RetrySpendCeiling = Decimal(0)
+
+
+class RunGroupAutomaticRetryPolicyRead(BaseModel):
+    """Stored retry authority, including values accepted by older releases."""
+
+    max_retries: int = Field(ge=0)
+    spend_ceiling_usd: Decimal = Field(ge=0, allow_inf_nan=False)
 
 
 class RunGroupLaunchRequest(BaseModel):
@@ -758,7 +780,7 @@ class RunGroupRead(BaseModel):
     total_task_count: int | None
     target_count: int
     n_attempts: int
-    automatic_retry: RunGroupAutomaticRetryPolicy
+    automatic_retry: RunGroupAutomaticRetryPolicyRead
     planned_trial_count: int
     submitted_by: str
     created_at: datetime
@@ -770,6 +792,56 @@ class RunGroupRead(BaseModel):
     elapsed_seconds: float | None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
+
+
+class OperatorRetryReason(StrEnum):
+    RATE_LIMIT = SystemErrorKind.RATE_LIMIT
+    TRANSIENT_PROVIDER_5XX = SystemErrorKind.TRANSIENT_PROVIDER_5XX
+    SANDBOX_STARTUP_LOSS = SystemErrorKind.SANDBOX_STARTUP_LOSS
+    WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
+
+
+class RunGroupOperatorRetryRequest(BaseModel):
+    """Select typed failed slots under one explicit operator authority."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    reason_codes: list[OperatorRetryReason] = Field(min_length=1, max_length=4)
+    max_replacements: int = Field(ge=1, le=100)
+    spend_ceiling_usd: RetrySpendCeiling
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
+
+    @field_validator("reason_codes")
+    @classmethod
+    def reasons_are_unique(
+        cls, value: list[OperatorRetryReason]
+    ) -> list[OperatorRetryReason]:
+        if len(value) != len(set(value)):
+            raise ValueError("reason_codes must be unique")
+        return value
+
+    @field_validator("spend_ceiling_usd")
+    @classmethod
+    def spend_is_finite(cls, value: Decimal) -> Decimal:
+        if not value.is_finite():
+            raise ValueError("spend_ceiling_usd must be finite")
+        return value
+
+
+class RunGroupOperatorRetryRead(BaseModel):
+    group_id: UUID
+    affected_count: int = Field(ge=0)
+    created_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    replayed: bool
+    replacement_job_ids: list[UUID]
 
 
 class AgentRetryRequest(BaseModel):

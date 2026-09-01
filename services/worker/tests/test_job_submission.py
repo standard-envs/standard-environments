@@ -553,6 +553,51 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
     assert job.failure_retryable is True
 
 
+async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class RateLimitedGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError(
+                "LiteLLM /key/generate returned HTTP 429", status_code=429
+            )
+
+    lifecycle = RateLimitedGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-rate-limited-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    job.max_attempts = 1
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "rate_limit"
+    assert job.failure_retryable is True
+
+
 async def test_gateway_contract_failure_is_not_retryable(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

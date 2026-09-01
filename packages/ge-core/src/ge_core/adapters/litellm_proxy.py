@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 class LiteLlmProxyError(RuntimeError):
     """A sanitized proxy transport or HTTP failure."""
 
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class LiteLlmProxyContractError(LiteLlmProxyError):
     """The proxy answered successfully with an unusable payload."""
@@ -169,7 +173,9 @@ class LiteLlmProxyClient:
             suffix = (
                 f" returned HTTP {status}" if status is not None else " was unreachable"
             )
-            raise LiteLlmProxyError(f"LiteLLM {endpoint}{suffix}") from None
+            raise LiteLlmProxyError(
+                f"LiteLLM {endpoint}{suffix}", status_code=status
+            ) from None
         return response
 
     @staticmethod

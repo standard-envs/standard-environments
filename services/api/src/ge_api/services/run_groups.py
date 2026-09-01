@@ -39,6 +39,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     RunGroupAttemptsRead,
     RunGroupAutomaticRetryPolicy,
+    RunGroupAutomaticRetryPolicyRead,
     RunGroupChildRead,
     RunGroupHarborAggregateRead,
     RunGroupProgressRead,
@@ -814,7 +815,7 @@ async def _run_group_reads(
             total_task_count=group.total_task_count,
             target_count=group.target_count,
             n_attempts=group.n_attempts,
-            automatic_retry=RunGroupAutomaticRetryPolicy(
+            automatic_retry=RunGroupAutomaticRetryPolicyRead(
                 max_retries=group.retry_max_retries,
                 spend_ceiling_usd=group.retry_spend_ceiling_usd,
             ),
