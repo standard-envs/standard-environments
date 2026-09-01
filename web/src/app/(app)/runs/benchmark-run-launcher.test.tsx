@@ -18,6 +18,19 @@ const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
+const EMPTY_GROUP_DETAIL = {
+  totalTaskCount: 1,
+  attempts: {
+    completeCount: 0,
+    scoredCount: 0,
+    voidCount: 0,
+    unscoredCount: 0,
+    totalCount: 1,
+  },
+  elapsedSeconds: null,
+  costUsd: null,
+  harborAggregates: [],
+} as const;
 
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
@@ -384,6 +397,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      ...EMPTY_GROUP_DETAIL,
       groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
       datasetId: DATASET_ID,
       datasetManifestDigest: `sha256:${"a".repeat(64)}`,
@@ -834,6 +848,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      ...EMPTY_GROUP_DETAIL,
       groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
       datasetId: DATASET_ID,
       datasetManifestDigest: `sha256:${"a".repeat(64)}`,
@@ -890,6 +905,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      ...EMPTY_GROUP_DETAIL,
       groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
       datasetId: DATASET_ID,
       datasetManifestDigest: `sha256:${"a".repeat(64)}`,
@@ -1036,6 +1052,7 @@ describe("BenchmarkRunLauncher", () => {
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockRejectedValueOnce(new Error("old dataset failed"))
       .mockResolvedValue({
+        ...EMPTY_GROUP_DETAIL,
         groupId: "fa571898-62f4-4a11-b5d9-46f2806ea201",
         datasetId: OTHER_DATASET_ID,
         datasetManifestDigest: `sha256:${"c".repeat(64)}`,
@@ -1172,6 +1189,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "Rounds" })).toBeDisabled();
 
     finishSubmission({
+      ...EMPTY_GROUP_DETAIL,
       groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
       datasetId: DATASET_ID,
       datasetManifestDigest: `sha256:${"a".repeat(64)}`,
@@ -1220,6 +1238,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      ...EMPTY_GROUP_DETAIL,
       groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
       datasetId: DATASET_ID,
       datasetManifestDigest: `sha256:${"a".repeat(64)}`,
@@ -1317,6 +1336,7 @@ describe("BenchmarkRunLauncher", () => {
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockRejectedValueOnce(new Error("connection lost"))
       .mockResolvedValue({
+        ...EMPTY_GROUP_DETAIL,
         groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
         datasetId: DATASET_ID,
         datasetManifestDigest: `sha256:${"a".repeat(64)}`,

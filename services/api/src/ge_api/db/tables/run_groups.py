@@ -24,6 +24,10 @@ class RunGroup(Base):
         sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
         sa.CheckConstraint("n_attempts >= 1", name="attempts_positive"),
         sa.CheckConstraint("selected_task_count >= 1", name="tasks_positive"),
+        sa.CheckConstraint(
+            "total_task_count IS NULL OR total_task_count >= selected_task_count",
+            name="total_covers_selected",
+        ),
         sa.CheckConstraint("target_count >= 1", name="targets_positive"),
         sa.CheckConstraint("planned_trial_count >= 1", name="trials_positive"),
         sa.CheckConstraint(
@@ -53,6 +57,7 @@ class RunGroup(Base):
     task_set_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     n_attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     selected_task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    total_task_count: Mapped[int | None] = mapped_column(sa.Integer)
     target_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     planned_trial_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     gateway: Mapped[str | None] = mapped_column(sa.Text)

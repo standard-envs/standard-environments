@@ -15,15 +15,20 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    Job,
     JobSubmission,
     RunGroup,
+    RunGroupJob,
     RunGroupTarget,
     RunGroupTask,
     Task,
+    Trial,
+    TrialReward,
     User,
 )
 from ge_api.deps import get_session
 from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Role
@@ -139,6 +144,7 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     group = response.json()
     assert group["dataset_id"] == str(dataset_id)
     assert group["selected_task_count"] == 3
+    assert group["total_task_count"] == 5
     assert group["target_count"] == 1
     assert group["n_attempts"] == 4
     assert group["planned_trial_count"] == 12
@@ -237,6 +243,7 @@ async def test_dataset_run_groups_are_owner_scoped_newest_first_and_paginated(
     assert first_row is not None
     assert second_row is not None
     first_row.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    first_row.total_task_count = None
     second_row.created_at = datetime(2026, 1, 2, tzinfo=UTC)
     await session.commit()
 
@@ -262,12 +269,14 @@ async def test_dataset_run_groups_are_owner_scoped_newest_first_and_paginated(
     assert first_page.json()["offset"] == 0
     assert first_page.json()["items"][0]["group_id"] == second.json()["group_id"]
     assert first_page.json()["items"][0]["selected_task_count"] == 1
+    assert first_page.json()["items"][0]["total_task_count"] == 2
     assert next_page.status_code == 200, next_page.text
     assert next_page.json()["total"] == 2
     assert next_page.json()["limit"] == 1
     assert next_page.json()["offset"] == 1
     assert next_page.json()["items"][0]["group_id"] == first.json()["group_id"]
     assert next_page.json()["items"][0]["selected_task_count"] == 2
+    assert next_page.json()["items"][0]["total_task_count"] is None
     assert hidden.status_code == 200, hidden.text
     assert hidden.json()["items"] == []
     assert hidden.json()["total"] == 0
@@ -314,6 +323,486 @@ async def test_run_group_reports_exact_child_and_job_progress(
         "failed_count": 0,
         "cancelled_count": 0,
     }
+
+
+async def test_run_group_detail_reports_retained_evidence_without_deriving_scores(
+    client, session, users, engine
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=5)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:3], key="retained-detail"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    statuses = (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.FAILED)
+    for job_id, status_ in zip(child_ids, statuses, strict=True):
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        submission.status = status_
+
+    retained = Job(
+        job_id=child_ids[-1],
+        n_total_trials=4,
+        n_completed_trials=4,
+        n_errored_trials=1,
+        n_running_trials=0,
+        n_pending_trials=0,
+        n_cancelled_trials=0,
+        cost_usd=1.25,
+        started_at=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+        finished_at=datetime(2026, 8, 31, 12, 2, tzinfo=UTC),
+        harbor_payload={
+            "stats": {
+                "evals": {
+                    "nop__ticket-154/benchmark": {
+                        "n_trials": 2,
+                        "n_errors": 1,
+                        "metrics": [{"reward": 0.375, "accuracy": 0.5}],
+                        "pass_at_k": {"1": 0.625, "4": 0.875},
+                    }
+                }
+            }
+        },
+    )
+    session.add_all(
+        [
+            Job(
+                job_id=child_ids[1],
+                n_total_trials=4,
+                n_completed_trials=1,
+                n_errored_trials=1,
+                harbor_payload={"stats": {"evals": {}}},
+            ),
+            retained,
+        ]
+    )
+    for ordinal, rewards, exception_type in (
+        (0, {"reward": 1.0}, None),
+        (1, {"reward": 0.0}, None),
+        (2, {}, "VerifierError"),
+        (3, {}, None),
+    ):
+        trial = Trial(
+            trial_id=UUID(f"00000000-0000-4000-8000-{ordinal + 1:012d}"),
+            job_id=child_ids[-1],
+            trial_name=f"retained-{ordinal}",
+            task_id=tasks[2].task_id,
+            task_name=tasks[2].name,
+            task_digest=tasks[2].digest,
+            agent_name="nop",
+            model_name=None,
+            model_provider=None,
+            exception_type=exception_type,
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+        session.add(trial)
+        await session.flush()
+        session.add_all(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension=dimension,
+                value=value,
+                status="scored",
+            )
+            for dimension, value in rewards.items()
+        )
+    grader_void = Trial(
+        trial_id=UUID("00000000-0000-4000-8000-000000000005"),
+        job_id=child_ids[1],
+        trial_name="retained-grader-void",
+        task_id=tasks[1].task_id,
+        task_name=tasks[1].name,
+        task_digest=tasks[1].digest,
+        agent_name="nop",
+        model_name=None,
+        model_provider=None,
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(grader_void)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=grader_void.trial_id,
+            dimension="reward",
+            value=None,
+            status="errored",
+            error="judge unavailable",
+            attempts=1,
+            kind="provider_error",
+        )
+    )
+    await session.commit()
+
+    statements: list[str] = []
+
+    def capture_sql(
+        _connection, _cursor, statement, _parameters, _context, _executemany
+    ) -> None:
+        statements.append(statement)
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", capture_sql)
+    try:
+        response = await client.get(
+            f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+        )
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", capture_sql)
+
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["selected_task_count"] == 3
+    assert detail["total_task_count"] == 5
+    assert detail["planned_trial_count"] == 12
+    assert detail["progress"] == {
+        "queued_count": 1,
+        "running_count": 1,
+        "terminal_count": 1,
+        "succeeded_count": 0,
+        "failed_count": 1,
+        "cancelled_count": 0,
+    }
+    assert detail["attempts"] == {
+        "complete_count": 5,
+        "scored_count": 2,
+        "void_count": 2,
+        "unscored_count": 1,
+        "total_count": 12,
+    }
+    assert detail["elapsed_seconds"] is None
+    assert detail["cost_usd"] is None
+    assert detail["harbor_aggregates"] == []
+    outcome_sql = next(
+        statement
+        for statement in statements
+        if "bool_or" in statement and "trial_rewards" in statement
+    )
+    assert outcome_sql.count("run_group_jobs.group_id IN") == 2
+
+
+async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="complete-retained-totals"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for job_id in child_ids:
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        submission.status = RunStatus.RUNNING
+        submission.terminal_status = RunStatus.SUCCEEDED
+    session.add_all(
+        [
+            Job(
+                job_id=child_ids[0],
+                n_total_trials=4,
+                cost_usd=0.5,
+                started_at=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+                finished_at=datetime(2026, 8, 31, 12, 1, tzinfo=UTC),
+                harbor_payload={
+                    "stats": {
+                        "evals": {
+                            "nop__ticket-154/benchmark": {
+                                "metrics": [{"reward": 0.75}],
+                                "pass_at_k": {"4": 0.9},
+                            }
+                        }
+                    }
+                },
+            ),
+            Job(
+                job_id=child_ids[1],
+                n_total_trials=4,
+                cost_usd=0.75,
+                started_at=datetime(2026, 8, 31, 12, 0, 30, tzinfo=UTC),
+                finished_at=datetime(2026, 8, 31, 12, 2, tzinfo=UTC),
+                harbor_payload={"stats": {"evals": {}}},
+            ),
+        ]
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+    listed = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert listed.status_code == 200, listed.text
+    assert response.json()["progress"] == {
+        "queued_count": 0,
+        "running_count": 2,
+        "terminal_count": 0,
+        "succeeded_count": 0,
+        "failed_count": 0,
+        "cancelled_count": 0,
+    }
+    assert response.json()["elapsed_seconds"] == 120.0
+    assert response.json()["cost_usd"] == 1.25
+    detail = response.json()
+    list_row = listed.json()["items"][0]
+    for field in (
+        "group_id",
+        "selected_task_count",
+        "total_task_count",
+        "planned_trial_count",
+        "progress",
+        "attempts",
+        "harbor_aggregates",
+    ):
+        assert list_row[field] == detail[field]
+    assert detail["harbor_aggregates"] == [
+        {
+            "task_id": str(tasks[0].task_id),
+            "job_id": str(child_ids[0]),
+            "eval_name": "nop__ticket-154/benchmark",
+            "metrics": [{"reward": 0.75}],
+            "pass_at_k": {"4": 0.9},
+        }
+    ]
+
+
+async def test_run_group_cancel_marks_every_nonterminal_child_once_and_keeps_evidence(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="cancel-group"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for job_id, status_ in zip(
+        child_ids,
+        (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.SUCCEEDED),
+        strict=True,
+    ):
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        submission.status = status_
+    session.add(
+        Job(
+            job_id=child_ids[-1],
+            n_total_trials=4,
+            n_completed_trials=4,
+            cost_usd=0.75,
+            harbor_payload={"stats": {"evals": {}}},
+        )
+    )
+    await session.commit()
+    path = f"/run-groups/{created.json()['group_id']}/cancel"
+
+    first = await client.post(path, headers=as_user(USER))
+    assert first.status_code == 202, first.text
+    first_markers = []
+    for job_id in child_ids:
+        await session.refresh(await session.get(JobSubmission, job_id))
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        first_markers.append(submission.cancel_requested_at)
+    assert first_markers[0] is not None
+    assert first_markers[1] is not None
+    assert first_markers[2] is None
+    assert await session.get(Job, child_ids[-1]) is not None
+
+    second = await client.post(path, headers=as_user(USER))
+    assert second.status_code == 202, second.text
+    second_markers = []
+    for job_id in child_ids:
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        await session.refresh(submission)
+        second_markers.append(submission.cancel_requested_at)
+    assert second_markers == first_markers
+    assert [child["status"] for child in second.json()["children"]] == [
+        "pending",
+        "running",
+        "succeeded",
+    ]
+
+    hidden = await client.post(path, headers=as_user("dev-reviewer"))
+    assert hidden.status_code == 404
+
+
+async def test_run_group_cancel_serializes_with_worker_adoption(
+    api_app, isolated_engine
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=2)
+
+    async def independent_session():
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as independent_client:
+        created = await independent_client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key="cancel-worker-race"),
+            headers=as_user(USER),
+        )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    adopted_id, completed_id = (
+        UUID(child["job_id"]) for child in created.json()["children"]
+    )
+    async with factory() as evidence:
+        completed = await evidence.get(JobSubmission, completed_id)
+        assert completed is not None
+        completed.status = RunStatus.SUCCEEDED
+        evidence.add(
+            Job(
+                job_id=completed_id,
+                n_total_trials=4,
+                n_completed_trials=4,
+                cost_usd=0.75,
+                harbor_payload={"stats": {"evals": {}}},
+            )
+        )
+        await evidence.commit()
+
+    worker_locked = asyncio.Event()
+    release_worker = asyncio.Event()
+
+    async def adopt_child() -> None:
+        async with factory() as worker, worker.begin():
+            adopted = await worker.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == adopted_id)
+                .with_for_update()
+            )
+            assert adopted is not None
+            adopted.status = RunStatus.RUNNING
+            await worker.flush()
+            worker_locked.set()
+            await release_worker.wait()
+
+    awaitable_pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+    async def cancellation_session():
+        async with factory() as db:
+            pid = await db.scalar(sa.text("SELECT pg_backend_pid()"))
+            assert pid is not None
+            awaitable_pid.set_result(pid)
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    worker_task = asyncio.create_task(adopt_child())
+    await worker_locked.wait()
+    api_app.dependency_overrides[get_session] = cancellation_session
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as cancelling_client:
+        cancel_task = asyncio.create_task(
+            cancelling_client.post(
+                f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+            )
+        )
+        cancel_pid = await awaitable_pid
+
+        async def cancellation_is_waiting_on_worker() -> None:
+            async with factory() as observer:
+                while True:
+                    wait_event_type = await observer.scalar(
+                        sa.text(
+                            "SELECT wait_event_type FROM pg_stat_activity "
+                            "WHERE pid = :pid"
+                        ),
+                        {"pid": cancel_pid},
+                    )
+                    if wait_event_type == "Lock":
+                        return
+                    await asyncio.sleep(0)
+
+        await asyncio.wait_for(cancellation_is_waiting_on_worker(), timeout=3)
+        release_worker.set()
+        response, _ = await asyncio.gather(cancel_task, worker_task)
+    api_app.dependency_overrides[get_session] = previous
+
+    assert response.status_code == 202, response.text
+    async with factory() as verify:
+        children = tuple(
+            await verify.scalars(
+                sa.select(JobSubmission)
+                .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+                .where(RunGroupJob.group_id == group_id)
+                .order_by(JobSubmission.job_id)
+            )
+        )
+        assert len(children) == 2
+        by_id = {child.job_id: child for child in children}
+        assert by_id[adopted_id].status == RunStatus.RUNNING
+        assert by_id[adopted_id].cancel_requested_at is not None
+        assert by_id[completed_id].status == RunStatus.SUCCEEDED
+        assert by_id[completed_id].cancel_requested_at is None
+        assert await verify.get(Job, completed_id) is not None
+
+
+async def test_run_group_detail_ignores_malformed_legacy_harbor_aggregates(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="legacy-aggregate"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_id = UUID(created.json()["children"][0]["job_id"])
+    submission = await session.get(JobSubmission, child_id)
+    assert submission is not None
+    submission.status = RunStatus.SUCCEEDED
+    session.add(
+        Job(
+            job_id=child_id,
+            n_total_trials=4,
+            harbor_payload={"stats": {"evals": ["legacy-invalid-shape"]}},
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["harbor_aggregates"] == []
 
 
 async def test_runs_can_separate_grouped_children_from_legacy_runs(
@@ -427,6 +916,9 @@ async def test_replay_reads_frozen_group_after_selected_task_becomes_private(
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     assert publication is not None
     publication.manifest_digest = _digest("changed manifest")
+    dataset = await session.get(Dataset, dataset_id)
+    assert dataset is not None
+    dataset.task_count = 99
     await session.commit()
     replay = await client.post("/run-groups", json=request, headers=as_user(USER))
 

@@ -28,6 +28,7 @@ const groupWireSchema = z.object({
   dataset_manifest_digest: z.string(),
   task_set_digest: z.string(),
   selected_task_count: z.number().int().positive(),
+  total_task_count: z.number().int().positive().nullable(),
   target_count: z.number().int().positive(),
   n_attempts: z.number().int().positive(),
   planned_trial_count: z.number().int().positive(),
@@ -39,6 +40,24 @@ const groupWireSchema = z.object({
   ),
   children: z.array(childWireSchema),
   progress: progressWireSchema,
+  attempts: z.object({
+    complete_count: z.number().int().nonnegative(),
+    scored_count: z.number().int().nonnegative(),
+    void_count: z.number().int().nonnegative(),
+    unscored_count: z.number().int().nonnegative(),
+    total_count: z.number().int().nonnegative(),
+  }),
+  elapsed_seconds: z.number().nonnegative().nullable(),
+  cost_usd: z.number().nonnegative().nullable(),
+  harbor_aggregates: z.array(
+    z.object({
+      task_id: z.string().uuid(),
+      job_id: z.string().uuid(),
+      eval_name: z.string(),
+      metrics: z.array(z.record(z.string(), z.number())),
+      pass_at_k: z.record(z.string(), z.number()),
+    }),
+  ),
 });
 
 const pageWireSchema = z.object({
@@ -69,6 +88,7 @@ export interface RunGroup {
   readonly datasetManifestDigest: string;
   readonly taskSetDigest: string;
   readonly selectedTaskCount: number;
+  readonly totalTaskCount: number | null;
   readonly targetCount: number;
   readonly nAttempts: number;
   readonly plannedTrialCount: number;
@@ -81,6 +101,22 @@ export interface RunGroup {
   }[];
   readonly children: readonly RunGroupChild[];
   readonly progress: RunGroupProgress;
+  readonly attempts: {
+    readonly completeCount: number;
+    readonly scoredCount: number;
+    readonly voidCount: number;
+    readonly unscoredCount: number;
+    readonly totalCount: number;
+  };
+  readonly elapsedSeconds: number | null;
+  readonly costUsd: number | null;
+  readonly harborAggregates: readonly {
+    readonly taskId: string;
+    readonly jobId: string;
+    readonly evalName: string;
+    readonly metrics: readonly Readonly<Record<string, number>>[];
+    readonly passAtK: Readonly<Record<string, number>>;
+  }[];
 }
 
 export interface RunGroupPage {
@@ -119,6 +155,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     datasetManifestDigest: wire.dataset_manifest_digest,
     taskSetDigest: wire.task_set_digest,
     selectedTaskCount: wire.selected_task_count,
+    totalTaskCount: wire.total_task_count,
     targetCount: wire.target_count,
     nAttempts: wire.n_attempts,
     plannedTrialCount: wire.planned_trial_count,
@@ -142,6 +179,22 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       failedCount: wire.progress.failed_count,
       cancelledCount: wire.progress.cancelled_count,
     },
+    attempts: {
+      completeCount: wire.attempts.complete_count,
+      scoredCount: wire.attempts.scored_count,
+      voidCount: wire.attempts.void_count,
+      unscoredCount: wire.attempts.unscored_count,
+      totalCount: wire.attempts.total_count,
+    },
+    elapsedSeconds: wire.elapsed_seconds,
+    costUsd: wire.cost_usd,
+    harborAggregates: wire.harbor_aggregates.map((aggregate) => ({
+      taskId: aggregate.task_id,
+      jobId: aggregate.job_id,
+      evalName: aggregate.eval_name,
+      metrics: aggregate.metrics,
+      passAtK: aggregate.pass_at_k,
+    })),
   };
 }
 
@@ -213,6 +266,21 @@ export async function submitRunGroup(
         sandbox: { provider: input.run.sandbox },
       },
     }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  return fromWire(groupWireSchema.parse(payload));
+}
+
+export async function cancelRunGroup(
+  groupId: string,
+  devUserId: string,
+): Promise<RunGroup> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/cancel`, {
+    method: "POST",
+    headers: { "X-Dev-User": devUserId },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
