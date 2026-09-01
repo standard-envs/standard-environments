@@ -7,6 +7,19 @@ const API_BASE_URL = (
   process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
 ).replace(/\/$/, "");
 
+export const RUN_GROUP_RETRY_REASONS = [
+  "rate_limit",
+  "transient_provider_5xx",
+  "sandbox_startup_loss",
+  "worker_lease_loss",
+  "authentication_failure",
+  "configuration_failure",
+  "schema_failure",
+  "task_contract_failure",
+] as const;
+
+export type RunGroupRetryReason = (typeof RUN_GROUP_RETRY_REASONS)[number];
+
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
   job_id: z.string().uuid(),
@@ -67,6 +80,31 @@ const pageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+const lineageWireSchema = z.object({
+  slot_id: z.string().uuid(),
+  task_id: z.string().uuid(),
+  task_ordinal: z.number().int().nonnegative(),
+  target_ordinal: z.number().int().nonnegative(),
+  sample_ordinal: z.number().int().nonnegative(),
+  attempt_number: z.number().int().nonnegative(),
+  job_id: z.string().uuid(),
+  predecessor_job_id: z.string().uuid().nullable(),
+  status: runStatusSchema,
+  reason_code: z.enum(RUN_GROUP_RETRY_REASONS).nullable(),
+  next_attempt_at: z.string().datetime({ offset: true }).nullable(),
+  automatic_retry_decision: z.string().nullable(),
+  automatic_retry_error: z.string().nullable(),
+  automatic_retry_evaluated_at: z.string().datetime({ offset: true }).nullable(),
+  is_current: z.boolean(),
+});
+
+const lineagePageWireSchema = z.object({
+  items: z.array(lineageWireSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  next_cursor: z.string().nullable(),
+});
+
 export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
@@ -124,6 +162,31 @@ export interface RunGroupPage {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+}
+
+export interface RunGroupAttemptExecution {
+  readonly slotId: string;
+  readonly taskId: string;
+  readonly taskOrdinal: number;
+  readonly targetOrdinal: number;
+  readonly sampleOrdinal: number;
+  readonly attemptNumber: number;
+  readonly jobId: string;
+  readonly predecessorJobId: string | null;
+  readonly status: RunStatus;
+  readonly reasonCode: RunGroupRetryReason | null;
+  readonly nextAttemptAt: string | null;
+  readonly automaticRetryDecision: string | null;
+  readonly automaticRetryError: string | null;
+  readonly automaticRetryEvaluatedAt: string | null;
+  readonly isCurrent: boolean;
+}
+
+export interface RunGroupLineagePage {
+  readonly items: readonly RunGroupAttemptExecution[];
+  readonly total: number;
+  readonly limit: number;
+  readonly nextCursor: string | null;
 }
 
 export interface SubmitRunGroupInput {
@@ -223,6 +286,49 @@ export async function fetchRunGroups(
     total: wire.total,
     limit: wire.limit,
     offset: wire.offset,
+  };
+}
+
+export async function fetchRunGroupLineage(
+  devUserId: string,
+  groupId: string,
+  page: { readonly limit?: number; readonly cursor?: string | null } = {},
+  signal?: AbortSignal,
+): Promise<RunGroupLineagePage> {
+  const params = new URLSearchParams({
+    limit: String(Math.min(page.limit ?? 50, 200)),
+  });
+  if (page.cursor) params.set("cursor", page.cursor);
+  const response = await fetch(
+    `${API_BASE_URL}/run-groups/${groupId}/lineage?${params}`,
+    { headers: { "X-Dev-User": devUserId }, signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(`Run-group lineage request failed with HTTP ${response.status}`);
+  }
+  const wire = lineagePageWireSchema.parse(payload);
+  return {
+    items: wire.items.map((item) => ({
+      slotId: item.slot_id,
+      taskId: item.task_id,
+      taskOrdinal: item.task_ordinal,
+      targetOrdinal: item.target_ordinal,
+      sampleOrdinal: item.sample_ordinal,
+      attemptNumber: item.attempt_number,
+      jobId: item.job_id,
+      predecessorJobId: item.predecessor_job_id,
+      status: item.status,
+      reasonCode: item.reason_code,
+      nextAttemptAt: item.next_attempt_at,
+      automaticRetryDecision: item.automatic_retry_decision,
+      automaticRetryError: item.automatic_retry_error,
+      automaticRetryEvaluatedAt: item.automatic_retry_evaluated_at,
+      isCurrent: item.is_current,
+    })),
+    total: wire.total,
+    limit: wire.limit,
+    nextCursor: wire.next_cursor,
   };
 }
 

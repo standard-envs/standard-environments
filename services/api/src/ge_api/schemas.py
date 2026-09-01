@@ -844,6 +844,31 @@ class RunGroupOperatorRetryRead(BaseModel):
     replacement_job_ids: list[UUID]
 
 
+class RunGroupAttemptExecutionRead(BaseModel):
+    slot_id: UUID
+    task_id: UUID
+    task_ordinal: int = Field(ge=0)
+    target_ordinal: int = Field(ge=0)
+    sample_ordinal: int = Field(ge=0)
+    attempt_number: int = Field(ge=0)
+    job_id: UUID
+    predecessor_job_id: UUID | None
+    status: RunStatus
+    reason_code: SystemErrorKind | None
+    next_attempt_at: datetime | None
+    automatic_retry_decision: str | None
+    automatic_retry_error: str | None
+    automatic_retry_evaluated_at: datetime | None
+    is_current: bool
+
+
+class RunGroupLineagePage(BaseModel):
+    items: list[RunGroupAttemptExecutionRead]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    next_cursor: str | None
+
+
 class AgentRetryRequest(BaseModel):
     """Optional fresh credential choices for a linked agent replacement."""
 

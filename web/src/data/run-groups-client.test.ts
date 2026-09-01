@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
+  fetchRunGroupLineage,
   fetchRunGroups,
   submitRunGroup,
 } from "./run-groups-client";
@@ -12,6 +14,78 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("exposes the complete retained retry reason registry", () => {
+  expect(RUN_GROUP_RETRY_REASONS).toEqual([
+    "rate_limit",
+    "transient_provider_5xx",
+    "sandbox_startup_loss",
+    "worker_lease_loss",
+    "authentication_failure",
+    "configuration_failure",
+    "schema_failure",
+    "task_contract_failure",
+  ]);
+});
+
+it("reads one retained run-group lineage page", async () => {
+  const replacementJobId = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        items: [
+          {
+            slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+            task_id: TASK_ID,
+            task_ordinal: 0,
+            target_ordinal: 1,
+            sample_ordinal: 2,
+            attempt_number: 1,
+            job_id: replacementJobId,
+            predecessor_job_id: JOB_ID,
+            status: "pending",
+            reason_code: "rate_limit",
+            next_attempt_at: "2026-09-01T15:01:00Z",
+            automatic_retry_decision: "scheduled",
+            automatic_retry_error: null,
+            automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
+            is_current: true,
+          },
+        ],
+        total: 1,
+        limit: 25,
+        next_cursor: "lineage-cursor",
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const page = await fetchRunGroupLineage(
+    "dev-contributor",
+    GROUP_ID,
+    { limit: 25, cursor: "previous-cursor" },
+  );
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=25&cursor=previous-cursor`,
+    expect.objectContaining({
+      headers: { "X-Dev-User": "dev-contributor" },
+    }),
+  );
+  expect(page.items[0]).toMatchObject({
+    taskId: TASK_ID,
+    targetOrdinal: 1,
+    sampleOrdinal: 2,
+    attemptNumber: 1,
+    jobId: replacementJobId,
+    predecessorJobId: JOB_ID,
+    status: "pending",
+    reasonCode: "rate_limit",
+    isCurrent: true,
+  });
+  expect(page.nextCursor).toBe("lineage-cursor");
+});
 
 it("reads one benchmark run-group page through the principal boundary", async () => {
   const fetchMock = vi.fn().mockResolvedValue(

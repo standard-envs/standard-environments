@@ -6818,6 +6818,139 @@
         "title": "RunGroupAllSelection",
         "type": "object"
       },
+      "RunGroupAttemptExecutionRead": {
+        "properties": {
+          "attempt_number": {
+            "minimum": 0.0,
+            "title": "Attempt Number",
+            "type": "integer"
+          },
+          "automatic_retry_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Retry Decision"
+          },
+          "automatic_retry_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Retry Error"
+          },
+          "automatic_retry_evaluated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Retry Evaluated At"
+          },
+          "is_current": {
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "predecessor_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predecessor Job Id"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemErrorKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample_ordinal": {
+            "minimum": 0.0,
+            "title": "Sample Ordinal",
+            "type": "integer"
+          },
+          "slot_id": {
+            "format": "uuid",
+            "title": "Slot Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "target_ordinal": {
+            "minimum": 0.0,
+            "title": "Target Ordinal",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_ordinal": {
+            "minimum": 0.0,
+            "title": "Task Ordinal",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot_id",
+          "task_id",
+          "task_ordinal",
+          "target_ordinal",
+          "sample_ordinal",
+          "attempt_number",
+          "job_id",
+          "predecessor_job_id",
+          "status",
+          "reason_code",
+          "next_attempt_at",
+          "automatic_retry_decision",
+          "automatic_retry_error",
+          "automatic_retry_evaluated_at",
+          "is_current"
+        ],
+        "title": "RunGroupAttemptExecutionRead",
+        "type": "object"
+      },
       "RunGroupAttemptsRead": {
         "properties": {
           "complete_count": {
@@ -7088,6 +7221,46 @@
           }
         },
         "title": "RunGroupLaunchRequest",
+        "type": "object"
+      },
+      "RunGroupLineagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupAttemptExecutionRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "next_cursor"
+        ],
+        "title": "RunGroupLineagePage",
         "type": "object"
       },
       "RunGroupOperatorRetryRead": {
@@ -8396,6 +8569,20 @@
           "catalog"
         ],
         "title": "SubmissionTarget",
+        "type": "string"
+      },
+      "SystemErrorKind": {
+        "enum": [
+          "rate_limit",
+          "transient_provider_5xx",
+          "sandbox_startup_loss",
+          "worker_lease_loss",
+          "authentication_failure",
+          "configuration_failure",
+          "schema_failure",
+          "task_contract_failure"
+        ],
+        "title": "SystemErrorKind",
         "type": "string"
       },
       "TaskCriteriaRead": {
@@ -15456,6 +15643,93 @@
           }
         },
         "summary": "Cancel every nonterminal child in a benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/lineage": {
+      "get": {
+        "operationId": "listRunGroupLineage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupLineagePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List retained execution lineage for one run group",
         "tags": [
           "run-groups"
         ]

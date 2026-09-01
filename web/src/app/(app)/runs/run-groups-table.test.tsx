@@ -121,6 +121,108 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
+it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+                task_ordinal: 0,
+                target_ordinal: 1,
+                sample_ordinal: 2,
+                attempt_number: 0,
+                job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                predecessor_job_id: null,
+                status: "failed",
+                reason_code: null,
+                next_attempt_at: null,
+                automatic_retry_decision: "scheduled",
+                automatic_retry_error: "provider unavailable",
+                automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
+                is_current: false,
+              },
+              {
+                slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+                task_ordinal: 0,
+                target_ordinal: 1,
+                sample_ordinal: 2,
+                attempt_number: 1,
+                job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                predecessor_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                status: "running",
+                reason_code: "rate_limit",
+                next_attempt_at: "2026-09-01T15:01:00Z",
+                automatic_retry_decision: null,
+                automatic_retry_error: null,
+                automatic_retry_evaluated_at: null,
+                is_current: true,
+              },
+            ],
+            total: 51,
+            limit: 50,
+            next_cursor: "next-lineage-page",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(await screen.findByText("execution lineage")).toBeInTheDocument();
+  expect(await screen.findByText("replaced · failed")).toBeInTheDocument();
+  expect(screen.getByText("current · running")).toBeInTheDocument();
+  expect(screen.getByText("rate limit")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "job 4990fc52" })).toHaveAttribute(
+    "href",
+    "/runs?q=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+  );
+  expect(
+    screen.getByText("automatic retry decision: scheduled"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("automatic retry error: provider unavailable"),
+  ).toBeInTheDocument();
+  expect(
+    screen
+      .getByText("automatic retry evaluated")
+      .closest("span")
+      ?.querySelector("time"),
+  ).toHaveAttribute("dateTime", "2026-09-01T15:00:00Z");
+  expect(
+    screen.getByText("next attempt").closest("span")?.querySelector("time"),
+  ).toHaveAttribute("dateTime", "2026-09-01T15:01:00Z");
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=50`,
+    expect.objectContaining({
+      headers: { "X-Dev-User": "dev-contributor" },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Next lineage" }));
+  await waitFor(() =>
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain(
+      "cursor=next-lineage-page",
+    ),
+  );
+  expect(
+    await screen.findByText("page 2 · 51 retained executions"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous lineage" }));
+  expect(
+    await screen.findByText("page 1 · 51 retained executions"),
+  ).toBeInTheDocument();
+});
+
 it("exposes retained Harbor metrics only for a terminal group", async () => {
   vi.stubGlobal(
     "fetch",

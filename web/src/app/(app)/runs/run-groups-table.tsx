@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { cancelRunGroup, type RunGroup } from "@/data/run-groups-client";
-import { useRunGroups } from "@/data/run-groups-hooks";
+import { useRunGroupLineage, useRunGroups } from "@/data/run-groups-hooks";
 import { isActiveRunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
@@ -113,6 +113,17 @@ function GroupRow({
   datasetId: string;
 }) {
   const queryClient = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
+  const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
+    null,
+  ]);
+  const [lineagePageIndex, setLineagePageIndex] = useState(0);
+  const lineage = useRunGroupLineage(
+    devUserId,
+    group.groupId,
+    { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
+    expanded,
+  );
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId, devUserId),
     onSuccess: async () => {
@@ -140,7 +151,10 @@ function GroupRow({
         <span>
           {group.progress.terminalCount} of {group.selectedTaskCount} tasks terminal
         </span>
-        <details className="mt-1 text-faint">
+        <details
+          className="mt-1 text-faint"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
           <div className="mt-2 grid gap-1.5">
             <span>
@@ -233,6 +247,124 @@ function GroupRow({
               </li>
             ))}
           </ul>
+          <div className="mt-3 border-t border-border-soft pt-2">
+            <span className="section-label">execution lineage</span>
+            {lineage.error ? (
+              <p role="alert" className="mt-1 text-err">
+                {lineage.error.message}
+              </p>
+            ) : !expanded || lineage.data === undefined ? (
+              <p className="mt-1">loading lineage…</p>
+            ) : lineage.data.items.length === 0 ? (
+              <p className="mt-1">No retained execution lineage.</p>
+            ) : (
+              <>
+                <ul className="mt-1 grid gap-1.5">
+                  {lineage.data.items.map((execution) => (
+                    <li
+                      key={`${execution.slotId}:${execution.attemptNumber}`}
+                      className="rounded border border-border-soft px-2 py-1.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Chip tone={execution.isCurrent ? "ok" : "neutral"}>
+                          {execution.isCurrent ? "current" : "replaced"} · {execution.status}
+                        </Chip>
+                        <span>
+                          task {execution.taskOrdinal + 1} · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
+                        </span>
+                        <Link
+                          href={`/runs?q=${encodeURIComponent(execution.jobId)}`}
+                          className="hover:underline"
+                        >
+                          job {execution.jobId.slice(0, 8)}
+                        </Link>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-2 text-[10.5px]">
+                        <span>attempt {execution.attemptNumber}</span>
+                        {execution.reasonCode === null ? null : (
+                          <span>{execution.reasonCode.replaceAll("_", " ")}</span>
+                        )}
+                        {execution.predecessorJobId === null ? null : (
+                          <span>
+                            replaces {execution.predecessorJobId.slice(0, 8)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 grid gap-1 text-[10.5px] text-faint">
+                        {execution.nextAttemptAt === null ? null : (
+                          <span>
+                            next attempt{" "}
+                            <time
+                              dateTime={execution.nextAttemptAt}
+                              suppressHydrationWarning
+                            >
+                              {new Date(execution.nextAttemptAt).toLocaleString()}
+                            </time>
+                          </span>
+                        )}
+                        {execution.automaticRetryDecision === null ? null : (
+                          <span>
+                            automatic retry decision:{" "}
+                            {execution.automaticRetryDecision}
+                          </span>
+                        )}
+                        {execution.automaticRetryEvaluatedAt === null ? null : (
+                          <span>
+                            automatic retry evaluated{" "}
+                            <time
+                              dateTime={execution.automaticRetryEvaluatedAt}
+                              suppressHydrationWarning
+                            >
+                              {new Date(
+                                execution.automaticRetryEvaluatedAt,
+                              ).toLocaleString()}
+                            </time>
+                          </span>
+                        )}
+                        {execution.automaticRetryError === null ? null : (
+                          <span className="text-err">
+                            automatic retry error:{" "}
+                            {execution.automaticRetryError}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {lineage.data.total > lineage.data.limit ? (
+                  <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px]">
+                    <span>
+                      page {lineagePageIndex + 1} · {lineage.data.total} retained executions
+                    </span>
+                    <button
+                      type="button"
+                      disabled={lineagePageIndex === 0}
+                      onClick={() => setLineagePageIndex(lineagePageIndex - 1)}
+                      className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                    >
+                      Previous lineage
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lineage.data.nextCursor === null}
+                      onClick={() => {
+                        const nextCursor = lineage.data?.nextCursor;
+                        if (nextCursor === undefined || nextCursor === null) return;
+                        setLineageCursors([
+                          ...lineageCursors.slice(0, lineagePageIndex + 1),
+                          nextCursor,
+                        ]);
+                        setLineagePageIndex(lineagePageIndex + 1);
+                      }}
+                      className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                    >
+                      Next lineage
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
         </details>
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px]">

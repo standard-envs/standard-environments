@@ -2112,6 +2112,177 @@ async def test_retry_lineage_is_owner_scoped_and_admin_readable(
     assert len(admin_history) == 1
 
 
+async def test_group_lineage_route_pages_in_logical_coordinate_order(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="public-lineage-page",
+            max_retries=2,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+        )
+    )
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert len(slots) == 4 and source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement = await create_run_group_attempt_replacement(
+        session,
+        slots[1].slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="public-lineage-replacement",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime.now(UTC),
+    )
+
+    first_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=3",
+        headers=as_user(USER),
+    )
+    cursor = first_page.json()["next_cursor"]
+    assert cursor is not None
+    second_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=3&cursor={cursor}",
+        headers=as_user(USER),
+    )
+
+    assert first_page.status_code == 200, first_page.text
+    assert second_page.status_code == 200, second_page.text
+    assert first_page.json()["total"] == 5
+    assert first_page.json()["limit"] == 3
+    assert second_page.json()["total"] == 5
+    assert second_page.json()["next_cursor"] is None
+    combined = first_page.json()["items"] + second_page.json()["items"]
+    assert [
+        (
+            row["task_ordinal"],
+            row["target_ordinal"],
+            row["sample_ordinal"],
+            row["attempt_number"],
+        )
+        for row in combined
+    ] == [
+        (0, 0, 0, 0),
+        (0, 0, 1, 0),
+        (0, 0, 1, 1),
+        (0, 0, 2, 0),
+        (0, 0, 3, 0),
+    ]
+    assert combined[1]["job_id"] == str(source.job_id)
+    assert combined[1]["status"] == "failed"
+    assert combined[1]["is_current"] is False
+    assert combined[2]["job_id"] == str(replacement.execution.job_id)
+    assert combined[2]["predecessor_job_id"] == str(source.job_id)
+    assert combined[2]["reason_code"] == "sandbox_startup_loss"
+    assert combined[2]["is_current"] is True
+
+
+async def test_group_lineage_cursor_ignores_an_earlier_intervening_retry(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="public-lineage-stable-cursor",
+            max_retries=2,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(RunGroupAttemptSlot.sample_ordinal)
+        )
+    )
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert len(slots) == 4 and source is not None
+
+    first_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=2",
+        headers=as_user(USER),
+    )
+    assert first_page.status_code == 200, first_page.text
+    original_first_ids = [row["slot_id"] for row in first_page.json()["items"]]
+    cursor = first_page.json()["next_cursor"]
+    assert cursor is not None
+
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await create_run_group_attempt_replacement(
+        session,
+        slots[0].slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="earlier-intervening-replacement",
+        policy=_retry_policy(2, "5.00"),
+        now=datetime.now(UTC),
+    )
+
+    second_page = await client.get(
+        f"/run-groups/{group_id}/lineage?limit=2&cursor={cursor}",
+        headers=as_user(USER),
+    )
+    assert second_page.status_code == 200, second_page.text
+    traversed_ids = original_first_ids + [
+        row["slot_id"] for row in second_page.json()["items"]
+    ]
+    assert traversed_ids == [str(slot.slot_id) for slot in slots]
+
+
+async def test_group_lineage_route_is_owner_scoped_and_admin_readable(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-lineage-authorization"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+
+    outsider = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user("dev-reviewer")
+    )
+    admin = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user("dev-admin")
+    )
+
+    assert outsider.status_code == 404
+    assert admin.status_code == 200, admin.text
+    assert admin.json()["total"] == 4
+
+
 async def test_concurrent_retry_replay_creates_one_physical_replacement(
     api_app, isolated_engine
 ) -> None:
