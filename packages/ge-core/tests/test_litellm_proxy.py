@@ -430,6 +430,21 @@ async def test_proxy_errors_redact_management_and_run_keys() -> None:
     assert "sk-run-secret" not in message
 
 
+async def test_proxy_error_retains_sanitized_http_status() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, text="secret upstream body")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await client.mint_virtual_key(_request())
+
+    assert caught.value.status_code == 429
+    assert "secret upstream body" not in str(caught.value)
+
+
 def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> None:
     config = yaml.safe_load((ROOT / "infra/litellm/config.yaml").read_text())
 

@@ -332,6 +332,39 @@ async def test_submission_defaults_to_no_automatic_retry_spend(
     }
 
 
+async def test_legacy_retry_spend_remains_readable_across_group_routes(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="legacy-retry-spend-read")
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    group.retry_spend_ceiling_usd = Decimal("1234567890123.123456789")
+    await session.flush()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    listing = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user(USER),
+    )
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    replay = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert detail.status_code == 200, detail.text
+    assert listing.status_code == 200, listing.text
+    assert cancelled.status_code == 202, cancelled.text
+    assert replay.status_code == 202, replay.text
+    assert detail.json()["automatic_retry"]["spend_ceiling_usd"] == (
+        "1234567890123.123456789"
+    )
+
+
 async def test_default_retry_authority_accepts_a_legacy_request_digest(
     client, session, users
 ) -> None:
@@ -615,6 +648,13 @@ async def test_operator_retry_can_add_fresh_spend_after_automatic_spend_exhausti
     source.failure_reason = "bundle_unavailable"
     source.failure_retryable = True
     source.estimated_usd = 1.0
+    session.add(
+        Job(
+            job_id=source.job_id,
+            cost_usd=0.123456789,
+            harbor_payload={},
+        )
+    )
     automatic = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
     )
@@ -902,7 +942,7 @@ async def test_operator_retry_does_not_select_a_model_failure(
 async def test_operator_retry_selects_only_requested_retryable_reasons(
     client, session, users
 ) -> None:
-    dataset_id, tasks = await _benchmark(session, count=2)
+    dataset_id, tasks = await _benchmark(session, count=3)
     created = await client.post(
         "/run-groups",
         json=_request(dataset_id, tasks, key="operator-retry-filter"),
@@ -911,7 +951,9 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
     assert created.status_code == 202, created.text
     source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
     for source_id, reason in zip(
-        source_ids, ["bundle_unavailable", "gateway_transport"], strict=True
+        source_ids,
+        ["bundle_unavailable", "gateway_transport", "rate_limit"],
+        strict=True,
     ):
         source = await session.get(JobSubmission, source_id)
         assert source is not None
@@ -923,7 +965,7 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
     automatic = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
     )
-    assert automatic == AutomaticRetryBatchResult(8, 0, 8, 0)
+    assert automatic == AutomaticRetryBatchResult(12, 0, 12, 0)
 
     sandbox = await client.post(
         f"/run-groups/{created.json()['group_id']}/retry",
@@ -945,6 +987,16 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
         },
         headers=as_user(USER),
     )
+    rate_limit = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-filter-rate-limit",
+            "reason_codes": ["rate_limit"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
 
     assert sandbox.status_code == 202, sandbox.text
     assert provider.status_code == 202, provider.text
@@ -952,8 +1004,14 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
     assert sandbox.json()["created_count"] == 4
     assert provider.json()["affected_count"] == 4
     assert provider.json()["created_count"] == 4
+    assert rate_limit.status_code == 202, rate_limit.text
+    assert rate_limit.json()["affected_count"] == 4
+    assert rate_limit.json()["created_count"] == 4
     assert set(sandbox.json()["replacement_job_ids"]).isdisjoint(
         provider.json()["replacement_job_ids"]
+    )
+    assert set(rate_limit.json()["replacement_job_ids"]).isdisjoint(
+        sandbox.json()["replacement_job_ids"] + provider.json()["replacement_job_ids"]
     )
 
 

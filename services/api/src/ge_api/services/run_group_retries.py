@@ -32,7 +32,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryRequest,
     Trial,
 )
-from ge_api.retry_spend import canonical_retry_spend
+from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -195,7 +195,7 @@ def _retry_request_digest(
             "disposition": classification.disposition.value,
             "reason": classification.reason.value,
             "max_retries": max_retries,
-            "spend_ceiling_usd": _canonical_decimal(spend_ceiling_usd),
+            "spend_ceiling_usd": _canonical_derived_decimal(spend_ceiling_usd),
         }
     )
 
@@ -224,7 +224,15 @@ def _canonical_decimal(value: Decimal) -> str:
         raise RunGroupRefused("retry spend exceeds supported precision") from exc
 
 
+def _canonical_derived_decimal(value: Decimal) -> str:
+    try:
+        return canonical_derived_retry_spend(value)
+    except ValueError as exc:
+        raise RunGroupRefused("retry spend must be finite and non-negative") from exc
+
+
 _RETAINED_SYSTEM_FAILURES = {
+    "rate_limit": SystemErrorKind.RATE_LIMIT,
     "gateway_transport": SystemErrorKind.TRANSIENT_PROVIDER_5XX,
     "runner_transport": SystemErrorKind.SANDBOX_STARTUP_LOSS,
     "prelaunch_cleanup": SystemErrorKind.WORKER_LEASE_LOSS,

@@ -675,6 +675,13 @@ class RunGroupAutomaticRetryPolicy(BaseModel):
     spend_ceiling_usd: RetrySpendCeiling = Decimal(0)
 
 
+class RunGroupAutomaticRetryPolicyRead(BaseModel):
+    """Stored retry authority, including values accepted by older releases."""
+
+    max_retries: int = Field(ge=0)
+    spend_ceiling_usd: Decimal = Field(ge=0, allow_inf_nan=False)
+
+
 class RunGroupLaunchRequest(BaseModel):
     """One exact run intent applied to every selected task."""
 
@@ -773,7 +780,7 @@ class RunGroupRead(BaseModel):
     total_task_count: int | None
     target_count: int
     n_attempts: int
-    automatic_retry: RunGroupAutomaticRetryPolicy
+    automatic_retry: RunGroupAutomaticRetryPolicyRead
     planned_trial_count: int
     submitted_by: str
     created_at: datetime

@@ -962,11 +962,14 @@ class JobService:
             )
             error = f"gateway route unusable: {type(exc).__name__}: {exc}"
             if transient:
+                assert isinstance(exc, LiteLlmProxyError)
                 await self._nack(
                     session,
                     job,
                     error=error,
-                    failure_reason="gateway_transport",
+                    failure_reason=(
+                        "rate_limit" if exc.status_code == 429 else "gateway_transport"
+                    ),
                     failure_retryable=True,
                 )
             else:
