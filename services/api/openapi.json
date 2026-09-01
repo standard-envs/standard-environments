@@ -6808,6 +6808,44 @@
         "title": "RunGroupAllSelection",
         "type": "object"
       },
+      "RunGroupAttemptsRead": {
+        "properties": {
+          "complete_count": {
+            "minimum": 0.0,
+            "title": "Complete Count",
+            "type": "integer"
+          },
+          "scored_count": {
+            "minimum": 0.0,
+            "title": "Scored Count",
+            "type": "integer"
+          },
+          "total_count": {
+            "minimum": 0.0,
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "unscored_count": {
+            "minimum": 0.0,
+            "title": "Unscored Count",
+            "type": "integer"
+          },
+          "void_count": {
+            "minimum": 0.0,
+            "title": "Void Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "complete_count",
+          "scored_count",
+          "void_count",
+          "unscored_count",
+          "total_count"
+        ],
+        "title": "RunGroupAttemptsRead",
+        "type": "object"
+      },
       "RunGroupChildRead": {
         "properties": {
           "job_id": {
@@ -6830,6 +6868,51 @@
           "status"
         ],
         "title": "RunGroupChildRead",
+        "type": "object"
+      },
+      "RunGroupHarborAggregateRead": {
+        "description": "One child eval aggregate retained verbatim from Harbor JobStats.",
+        "properties": {
+          "eval_name": {
+            "title": "Eval Name",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "metrics": {
+            "items": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "job_id",
+          "eval_name",
+          "metrics",
+          "pass_at_k"
+        ],
+        "title": "RunGroupHarborAggregateRead",
         "type": "object"
       },
       "RunGroupLaunchRequest": {
@@ -6990,12 +7073,26 @@
       },
       "RunGroupRead": {
         "properties": {
+          "attempts": {
+            "$ref": "#/components/schemas/RunGroupAttemptsRead"
+          },
           "children": {
             "items": {
               "$ref": "#/components/schemas/RunGroupChildRead"
             },
             "title": "Children",
             "type": "array"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "created_at": {
             "format": "date-time",
@@ -7011,6 +7108,17 @@
             "title": "Dataset Manifest Digest",
             "type": "string"
           },
+          "elapsed_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Seconds"
+          },
           "environment": {
             "title": "Environment",
             "type": "string"
@@ -7019,6 +7127,13 @@
             "format": "uuid",
             "title": "Group Id",
             "type": "string"
+          },
+          "harbor_aggregates": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupHarborAggregateRead"
+            },
+            "title": "Harbor Aggregates",
+            "type": "array"
           },
           "n_attempts": {
             "title": "N Attempts",
@@ -7053,6 +7168,17 @@
           "task_set_digest": {
             "title": "Task Set Digest",
             "type": "string"
+          },
+          "total_task_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Task Count"
           }
         },
         "required": [
@@ -7061,6 +7187,7 @@
           "dataset_manifest_digest",
           "task_set_digest",
           "selected_task_count",
+          "total_task_count",
           "target_count",
           "n_attempts",
           "planned_trial_count",
@@ -7069,7 +7196,11 @@
           "environment",
           "targets",
           "children",
-          "progress"
+          "progress",
+          "attempts",
+          "elapsed_seconds",
+          "cost_usd",
+          "harbor_aggregates"
         ],
         "title": "RunGroupRead",
         "type": "object"
@@ -15105,6 +15236,65 @@
           }
         },
         "summary": "Read one immutable benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/cancel": {
+      "post": {
+        "operationId": "cancelRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel every nonterminal child in a benchmark run group",
         "tags": [
           "run-groups"
         ]

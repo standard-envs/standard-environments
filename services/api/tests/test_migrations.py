@@ -2105,6 +2105,110 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     assert ScriptDirectory.from_config(config).get_heads() == [ALEMBIC_HEAD]
 
 
+def test_legacy_group_total_remains_unknown_after_migration(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"group-backfill-{uuid4()}"
+    dataset_id = uuid4()
+    group_id = uuid4()
+    digest = "sha256:" + "a" * 64
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO datasets "
+                    "(dataset_id, name, org, version, content_hash, "
+                    "task_count, harbor_payload) "
+                    "VALUES (:dataset, :name, 'ticket-154', '1', :digest, 0, '{}')"
+                ),
+                {
+                    "dataset": dataset_id,
+                    "name": f"ticket-154/{dataset_id}",
+                    "digest": digest,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO canonical_dataset_publications "
+                    "(dataset_id, name, version, source_revision_kind, "
+                    "source_revision_value, manifest_digest, manifest_format, "
+                    "converter_name, converter_version, converter_mapping_digest, "
+                    "harbor_version, source_upstream, license_expression, "
+                    "license_source, notices, created_by) VALUES "
+                    "(:dataset, :name, '1', 'git_commit', :revision, :digest, "
+                    "'ge.harbor-dataset-manifest/v1', 'test', '1', :digest, "
+                    "'0.21.0', 'https://example.invalid/source', 'Apache-2.0', "
+                    "'https://example.invalid/license', '{}', :user)"
+                ),
+                {
+                    "dataset": dataset_id,
+                    "name": f"ticket-154/{dataset_id}",
+                    "revision": "b" * 40,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_groups "
+                    "(group_id, dataset_id, dataset_manifest_digest, submitted_by, "
+                    "idempotency_key, request_digest, task_set_digest, n_attempts, "
+                    "selected_task_count, total_task_count, target_count, "
+                    "planned_trial_count, environment) VALUES "
+                    "(:group, :dataset, :digest, :user, 'backfill', :digest, "
+                    ":digest, 1, 3, 3, 1, 3, 'docker')"
+                ),
+                {
+                    "group": group_id,
+                    "dataset": dataset_id,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+
+        command.downgrade(config, "160a1b2c3d4e")
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            retained_total = connection.scalar(
+                sa.text(
+                    "SELECT total_task_count FROM run_groups WHERE group_id=:group"
+                ),
+                {"group": group_id},
+            )
+        assert retained_total is None
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM run_groups WHERE group_id=:group"),
+                {"group": group_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM canonical_dataset_publications "
+                    "WHERE dataset_id=:dataset"
+                ),
+                {"dataset": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM datasets WHERE dataset_id=:dataset"),
+                {"dataset": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_canonical_dataset_migration_descends_from_ratified_head() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory

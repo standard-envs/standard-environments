@@ -719,12 +719,31 @@ class RunGroupTargetRead(BaseModel):
     model_name: str | None
 
 
+class RunGroupAttemptsRead(BaseModel):
+    complete_count: int = Field(ge=0)
+    scored_count: int = Field(ge=0)
+    void_count: int = Field(ge=0)
+    unscored_count: int = Field(ge=0)
+    total_count: int = Field(ge=0)
+
+
+class RunGroupHarborAggregateRead(BaseModel):
+    """One child eval aggregate retained verbatim from Harbor JobStats."""
+
+    task_id: UUID
+    job_id: UUID
+    eval_name: str
+    metrics: list[dict[str, float]]
+    pass_at_k: dict[str, float]
+
+
 class RunGroupRead(BaseModel):
     group_id: UUID
     dataset_id: UUID
     dataset_manifest_digest: str
     task_set_digest: str
     selected_task_count: int
+    total_task_count: int | None
     target_count: int
     n_attempts: int
     planned_trial_count: int
@@ -734,6 +753,10 @@ class RunGroupRead(BaseModel):
     targets: list[RunGroupTargetRead]
     children: list[RunGroupChildRead]
     progress: RunGroupProgressRead
+    attempts: RunGroupAttemptsRead
+    elapsed_seconds: float | None
+    cost_usd: float | None
+    harbor_aggregates: list[RunGroupHarborAggregateRead]
 
 
 class AgentRetryRequest(BaseModel):

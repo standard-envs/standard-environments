@@ -1,19 +1,26 @@
-"""Durable benchmark selection and idempotency for run groups (Ticket 154)."""
+"""Durable benchmark selection and run-group evidence (Ticket 154).
+
+Outcome counts project normalized statuses; numeric metrics stay Harbor-owned.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    Job,
     JobSubmission,
     RunGroup,
     RunGroupEnv,
@@ -21,9 +28,13 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
+    Trial,
+    TrialReward,
 )
 from ge_api.schemas import (
+    RunGroupAttemptsRead,
     RunGroupChildRead,
+    RunGroupHarborAggregateRead,
     RunGroupProgressRead,
     RunGroupRead,
     RunGroupSubmitRequest,
@@ -35,6 +46,8 @@ from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+
+_TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 
 class RunGroupRefused(RuntimeError):
@@ -58,6 +71,7 @@ class PreparedRunGroup:
     publication: CanonicalDatasetPublication | None
     request_digest: str
     replayed: bool
+    total_task_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +88,24 @@ class ExecutionSnapshot:
     sandbox_region: str | None
     sandbox_machine_type: str | None
     sandbox_provisioning_model: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RetainedJobProjection:
+    group_id: UUID
+    task_id: UUID
+    job_id: UUID
+    cost_usd: float | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    harbor_payload: object
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptOutcomeCounts:
+    scored: int = 0
+    void: int = 0
+    unscored: int = 0
 
 
 def _digest(value: object) -> str:
@@ -134,7 +166,7 @@ async def select_tasks(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
-) -> tuple[CanonicalDatasetPublication, tuple[SelectedTask, ...]]:
+) -> tuple[CanonicalDatasetPublication, tuple[SelectedTask, ...], int]:
     found = await session.execute(
         sa.select(CanonicalDatasetPublication, Dataset)
         .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
@@ -172,7 +204,7 @@ async def select_tasks(
     expected = len(selected_ids) if selected_ids is not None else dataset.task_count
     if not rows or len(rows) != expected:
         raise RunGroupRefused("the exact task selection is not runnable")
-    return publication, rows
+    return publication, rows, dataset.task_count
 
 
 async def prepare_run_group(
@@ -197,10 +229,12 @@ async def prepare_run_group(
     if existing is not None:
         if existing.request_digest != digest:
             raise RunGroupRefused("idempotency key belongs to another run intent")
-        return PreparedRunGroup(existing.group_id, (), None, digest, True)
+        return PreparedRunGroup(existing.group_id, (), None, digest, True, 0)
 
-    publication, tasks = await select_tasks(session, principal, body)
-    return PreparedRunGroup(uuid4(), tasks, publication, digest, False)
+    publication, tasks, total_task_count = await select_tasks(session, principal, body)
+    return PreparedRunGroup(
+        uuid4(), tasks, publication, digest, False, total_task_count
+    )
 
 
 async def finalize_run_group(
@@ -242,6 +276,7 @@ async def finalize_run_group(
         task_set_digest=task_set_digest,
         n_attempts=snapshot.n_attempts,
         selected_task_count=len(prepared.tasks),
+        total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
         planned_trial_count=(
             len(prepared.tasks) * len(snapshot.targets) * snapshot.n_attempts
@@ -307,6 +342,32 @@ async def read_run_group(
     return (await _run_group_reads(session, (group,)))[0]
 
 
+async def cancel_run_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> RunGroupRead:
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    jobs = tuple(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+            .where(RunGroupJob.group_id == group_id)
+            .with_for_update()
+        )
+    )
+    requested_at = datetime.now(UTC)
+    for job in jobs:
+        if job.status not in _TERMINAL:
+            job.cancel_requested_at = job.cancel_requested_at or requested_at
+    await session.commit()
+    return await read_run_group(session, group_id, principal)
+
+
 async def list_run_groups(
     session: AsyncSession,
     principal: Principal,
@@ -338,6 +399,7 @@ async def _run_group_reads(
 ) -> list[RunGroupRead]:
     if not groups:
         return []
+    group_ids = tuple(group.group_id for group in groups)
     children = await session.execute(
         sa.select(
             RunGroupJob.group_id,
@@ -353,7 +415,7 @@ async def _run_group_reads(
                 RunGroupTask.task_id == RunGroupJob.task_id,
             ),
         )
-        .where(RunGroupJob.group_id.in_(group.group_id for group in groups))
+        .where(RunGroupJob.group_id.in_(group_ids))
         .order_by(RunGroupJob.group_id, RunGroupTask.ordinal)
     )
     targets = await session.execute(
@@ -362,14 +424,76 @@ async def _run_group_reads(
             RunGroupTarget.harness,
             RunGroupTarget.model_name,
         )
-        .where(RunGroupTarget.group_id.in_(group.group_id for group in groups))
+        .where(RunGroupTarget.group_id.in_(group_ids))
         .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
+    )
+    retained_jobs = await session.execute(
+        sa.select(
+            RunGroupJob.group_id,
+            RunGroupJob.task_id,
+            RunGroupJob.job_id,
+            Job.cost_usd,
+            Job.started_at,
+            Job.finished_at,
+            Job.harbor_payload,
+        )
+        .outerjoin(Job, Job.job_id == RunGroupJob.job_id)
+        .where(RunGroupJob.group_id.in_(group_ids))
+    )
+    reward_statuses = (
+        sa.select(
+            TrialReward.trial_id,
+            sa.func.bool_or(TrialReward.status == "scored").label("has_scored"),
+            sa.func.bool_or(TrialReward.status == "errored").label("has_errored"),
+        )
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .join(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
+        .where(RunGroupJob.group_id.in_(group_ids))
+        .group_by(TrialReward.trial_id)
+        .subquery()
+    )
+    trial_outcomes = (
+        sa.select(
+            RunGroupJob.group_id,
+            sa.case(
+                (
+                    sa.or_(
+                        Trial.exception_type.is_not(None),
+                        sa.func.coalesce(reward_statuses.c.has_errored, False),
+                    ),
+                    "void",
+                ),
+                (
+                    sa.func.coalesce(reward_statuses.c.has_scored, False),
+                    "scored",
+                ),
+                else_="unscored",
+            ).label("outcome"),
+        )
+        .join(Trial, Trial.job_id == RunGroupJob.job_id)
+        .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
+        .where(RunGroupJob.group_id.in_(group_ids))
+        .subquery()
+    )
+    retained_outcomes = await session.execute(
+        sa.select(
+            trial_outcomes.c.group_id,
+            sa.func.count().filter(trial_outcomes.c.outcome == "scored"),
+            sa.func.count().filter(trial_outcomes.c.outcome == "void"),
+            sa.func.count().filter(trial_outcomes.c.outcome == "unscored"),
+        ).group_by(trial_outcomes.c.group_id)
     )
     by_group: dict[UUID, list[RunGroupChildRead]] = {
         group.group_id: [] for group in groups
     }
     targets_by_group: dict[UUID, list[RunGroupTargetRead]] = {
         group.group_id: [] for group in groups
+    }
+    jobs_by_group: dict[UUID, list[RetainedJobProjection]] = {
+        group.group_id: [] for group in groups
+    }
+    attempts_by_group: dict[UUID, AttemptOutcomeCounts] = {
+        group.group_id: AttemptOutcomeCounts() for group in groups
     }
     for group_id, task_id, job_id, status in children:
         by_group[group_id].append(
@@ -379,6 +503,20 @@ async def _run_group_reads(
         targets_by_group[group_id].append(
             RunGroupTargetRead(harness=harness, model_name=model_name)
         )
+    for row in retained_jobs:
+        jobs_by_group[row.group_id].append(
+            RetainedJobProjection(
+                group_id=row.group_id,
+                task_id=row.task_id,
+                job_id=row.job_id,
+                cost_usd=row.cost_usd,
+                started_at=row.started_at,
+                finished_at=row.finished_at,
+                harbor_payload=row.harbor_payload,
+            )
+        )
+    for group_id, scored, void, unscored in retained_outcomes:
+        attempts_by_group[group_id] = AttemptOutcomeCounts(scored, void, unscored)
     return [
         RunGroupRead(
             group_id=group.group_id,
@@ -386,6 +524,7 @@ async def _run_group_reads(
             dataset_manifest_digest=group.dataset_manifest_digest,
             task_set_digest=group.task_set_digest,
             selected_task_count=group.selected_task_count,
+            total_task_count=group.total_task_count,
             target_count=group.target_count,
             n_attempts=group.n_attempts,
             planned_trial_count=group.planned_trial_count,
@@ -395,19 +534,85 @@ async def _run_group_reads(
             targets=targets_by_group[group.group_id],
             children=by_group[group.group_id],
             progress=_progress(by_group[group.group_id]),
+            attempts=_attempts(group, attempts_by_group[group.group_id]),
+            elapsed_seconds=_elapsed_seconds(group, jobs_by_group[group.group_id]),
+            cost_usd=_cost_usd(group, jobs_by_group[group.group_id]),
+            harbor_aggregates=(
+                _harbor_aggregates(jobs_by_group[group.group_id])
+                if all(child.status in _TERMINAL for child in by_group[group.group_id])
+                else []
+            ),
         )
         for group in groups
     ]
+
+
+def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemptsRead:
+    return RunGroupAttemptsRead(
+        complete_count=outcomes.scored + outcomes.void + outcomes.unscored,
+        scored_count=outcomes.scored,
+        void_count=outcomes.void,
+        unscored_count=outcomes.unscored,
+        total_count=group.planned_trial_count,
+    )
+
+
+def _elapsed_seconds(
+    group: RunGroup, jobs: list[RetainedJobProjection]
+) -> float | None:
+    if len(jobs) != group.selected_task_count or any(
+        row.started_at is None or row.finished_at is None for row in jobs
+    ):
+        return None
+    started = [row.started_at for row in jobs if row.started_at is not None]
+    finished = [row.finished_at for row in jobs if row.finished_at is not None]
+    return (max(finished) - min(started)).total_seconds()
+
+
+def _cost_usd(group: RunGroup, jobs: list[RetainedJobProjection]) -> float | None:
+    if len(jobs) != group.selected_task_count or any(
+        row.cost_usd is None for row in jobs
+    ):
+        return None
+    return sum(row.cost_usd for row in jobs if row.cost_usd is not None)
+
+
+def _harbor_aggregates(
+    jobs: list[RetainedJobProjection],
+) -> list[RunGroupHarborAggregateRead]:
+    aggregates: list[RunGroupHarborAggregateRead] = []
+    for row in jobs:
+        payload = row.harbor_payload
+        if not isinstance(payload, Mapping):
+            continue
+        stats = payload.get("stats")
+        if not isinstance(stats, Mapping):
+            continue
+        evals = stats.get("evals")
+        if not isinstance(evals, Mapping):
+            continue
+        for eval_name, retained in evals.items():
+            if not isinstance(eval_name, str) or not isinstance(retained, Mapping):
+                continue
+            try:
+                aggregate = RunGroupHarborAggregateRead(
+                    task_id=row.task_id,
+                    job_id=row.job_id,
+                    eval_name=eval_name,
+                    metrics=retained.get("metrics", []),
+                    pass_at_k=retained.get("pass_at_k", {}),
+                )
+            except ValidationError:
+                continue
+            aggregates.append(aggregate)
+    return aggregates
 
 
 def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
     counts = {status: 0 for status in RunStatus}
     for child in children:
         counts[child.status] += 1
-    terminal_count = sum(
-        counts[status]
-        for status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-    )
+    terminal_count = sum(counts[status] for status in _TERMINAL)
     return RunGroupProgressRead(
         queued_count=counts[RunStatus.PENDING],
         running_count=counts[RunStatus.RUNNING],

@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import type { RunGroup } from "@/data/run-groups-client";
+import { cancelRunGroup, type RunGroup } from "@/data/run-groups-client";
 import { useRunGroups } from "@/data/run-groups-hooks";
+import { isActiveRunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
   devUserId,
@@ -62,7 +64,12 @@ export function RunGroupsTable({
           </thead>
           <tbody>
             {groups.data.items.map((group) => (
-              <GroupRow key={group.groupId} group={group} />
+              <GroupRow
+                key={group.groupId}
+                group={group}
+                devUserId={devUserId}
+                datasetId={datasetId}
+              />
             ))}
           </tbody>
           </table>
@@ -96,8 +103,34 @@ export function RunGroupsTable({
   );
 }
 
-function GroupRow({ group }: { group: RunGroup }) {
+function GroupRow({
+  group,
+  devUserId,
+  datasetId,
+}: {
+  group: RunGroup;
+  devUserId: string;
+  datasetId: string;
+}) {
+  const queryClient = useQueryClient();
+  const cancellation = useMutation({
+    mutationFn: () => cancelRunGroup(group.groupId, devUserId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["run-group", devUserId, group.groupId],
+          exact: true,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["run-groups", devUserId, datasetId],
+        }),
+      ]);
+    },
+  });
   const summary = groupSummary(group);
+  const hasNonterminalChild = group.children.some((child) =>
+    isActiveRunStatus(child.status),
+  );
   return (
     <tr className="border-b border-border-soft align-top">
       <td className="px-3.5 py-2.5">
@@ -109,6 +142,88 @@ function GroupRow({ group }: { group: RunGroup }) {
         </span>
         <details className="mt-1 text-faint">
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
+          <div className="mt-2 grid gap-1.5">
+            <span>
+              {group.totalTaskCount === null
+                ? `${group.selectedTaskCount} selected tasks · historical total not retained`
+                : `${group.selectedTaskCount} of ${group.totalTaskCount} selected tasks`}
+            </span>
+            <span>
+              {group.attempts.completeCount} of {group.attempts.totalCount} attempts complete
+            </span>
+            <div className="flex flex-wrap gap-1">
+              <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
+              {group.progress.failedCount > 0 ? (
+                <Chip tone="err">{group.progress.failedCount} failed</Chip>
+              ) : null}
+              <Chip tone="warn">{group.attempts.voidCount} void</Chip>
+              <Chip>{group.attempts.unscoredCount} unscored</Chip>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {group.elapsedSeconds === null ? null : (
+                <span>{formatElapsed(group.elapsedSeconds)} elapsed</span>
+              )}
+              {group.costUsd === null ? null : (
+                <span>${group.costUsd.toFixed(2)} retained cost</span>
+              )}
+            </div>
+            {group.harborAggregates.length === 0 ? (
+              <span>
+                {hasNonterminalChild
+                  ? "Harbor metrics available when every task is terminal"
+                  : "Harbor metrics not available"}
+              </span>
+            ) : (
+              group.harborAggregates.map((aggregate) => (
+                <div key={`${aggregate.jobId}:${aggregate.evalName}`}>
+                  <div
+                    className="flex flex-wrap gap-2 text-muted"
+                    aria-label={`Harbor aggregate for task ${aggregate.taskId.slice(0, 8)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
+                  >
+                    <Link
+                      href={`/tasks/${aggregate.taskId}`}
+                      className="hover:underline"
+                    >
+                      task {aggregate.taskId.slice(0, 8)}
+                    </Link>
+                    <span>{aggregate.evalName}</span>
+                    <span>job {aggregate.jobId.slice(0, 8)}</span>
+                  </div>
+                  {aggregate.metrics.map((metrics, index) => (
+                    <div key={index} className="flex flex-wrap gap-2">
+                      {Object.entries(metrics).map(([dimension, value]) => (
+                        <span key={dimension}>{dimension} {value}</span>
+                      ))}
+                    </div>
+                  ))}
+                  {Object.keys(aggregate.passAtK).length === 0 ? (
+                    <span>pass@k not available</span>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {Object.entries(aggregate.passAtK).map(([k, value]) => (
+                        <span key={k}>pass@{k} {value}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+            {hasNonterminalChild ? (
+              <button
+                type="button"
+                disabled={cancellation.isPending}
+                onClick={() => cancellation.mutate()}
+                className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
+              >
+                {cancellation.isPending ? "Cancelling…" : "Cancel group"}
+              </button>
+            ) : null}
+            {cancellation.error ? (
+              <span role="alert" className="text-err">
+                {cancellation.error.message}
+              </span>
+            ) : null}
+          </div>
           <ul className="mt-1 grid gap-1">
             {group.children.map((child) => (
               <li key={child.jobId}>
@@ -170,6 +285,12 @@ function GroupRow({ group }: { group: RunGroup }) {
       </td>
     </tr>
   );
+}
+
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
 function groupSummary(group: RunGroup): {

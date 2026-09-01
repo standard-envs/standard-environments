@@ -27,6 +27,7 @@ from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
+    cancel_run_group,
     finalize_run_group,
     list_run_groups,
     prepare_run_group,
@@ -177,6 +178,23 @@ async def get_run_group(
 ) -> RunGroupRead:
     try:
         return await read_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.post(
+    "/{group_id}/cancel",
+    response_model=RunGroupRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel every nonterminal child in a benchmark run group",
+)
+async def cancel_run_group_route(
+    principal: CurrentUser, session: DbSession, group_id: UUID
+) -> RunGroupRead:
+    try:
+        return await cancel_run_group(session, group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
