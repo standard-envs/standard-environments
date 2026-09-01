@@ -147,6 +147,17 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     return canonical_run_group_digest(intent)
 
 
+def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
+    if body.run.automatic_retry != RunGroupAutomaticRetryPolicy():
+        return None
+    intent = body.model_dump(mode="json")
+    intent["run"].pop("automatic_retry")
+    selection = intent["selection"]
+    if selection["mode"] == "subset":
+        selection["task_ids"] = sorted(selection["task_ids"])
+    return canonical_run_group_digest(intent)
+
+
 def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     """Normalize the execution identity that was actually persisted on a job."""
     entries = job.harbor_job_config.get("agents") or []
@@ -252,9 +263,18 @@ async def prepare_run_group(
         )
     )
     if existing is not None:
-        if existing.request_digest != digest:
+        accepted_digests = {digest}
+        if (
+            existing.retry_max_retries == 0
+            and existing.retry_spend_ceiling_usd == 0
+            and (legacy_digest := _legacy_default_retry_digest(body)) is not None
+        ):
+            accepted_digests.add(legacy_digest)
+        if existing.request_digest not in accepted_digests:
             raise RunGroupRefused("idempotency key belongs to another run intent")
-        return PreparedRunGroup(existing.group_id, (), None, digest, True, 0)
+        return PreparedRunGroup(
+            existing.group_id, (), None, existing.request_digest, True, 0
+        )
 
     publication, tasks, total_task_count = await select_tasks(session, principal, body)
     return PreparedRunGroup(
@@ -508,7 +528,10 @@ async def cancel_run_group(
     )
     requested_at = datetime.now(UTC)
     for job in jobs:
-        if job.status not in _TERMINAL:
+        failed = (
+            job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
+        )
+        if job.status not in _TERMINAL or failed:
             job.cancel_requested_at = job.cancel_requested_at or requested_at
     await session.commit()
     return await read_run_group(session, group_id, principal)

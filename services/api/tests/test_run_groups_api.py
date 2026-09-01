@@ -42,6 +42,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.deps import get_session
+from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
     AutomaticRetryBatchResult,
@@ -54,6 +55,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     cancel_run_group,
+    canonical_run_group_digest,
     read_run_group_attempt_slots,
 )
 from ge_api.testing import as_user
@@ -328,6 +330,31 @@ async def test_submission_defaults_to_no_automatic_retry_spend(
     }
 
 
+async def test_default_retry_authority_accepts_a_legacy_request_digest(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="legacy-default-retry-digest")
+    body = RunGroupSubmitRequest.model_validate(request)
+    legacy_intent = body.model_dump(mode="json")
+    legacy_intent["run"].pop("automatic_retry")
+    legacy_intent["selection"]["task_ids"] = sorted(
+        legacy_intent["selection"]["task_ids"]
+    )
+    legacy_digest = canonical_run_group_digest(legacy_intent)
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group = await session.get(RunGroup, UUID(created.json()["group_id"]))
+    assert group is not None
+    group.request_digest = legacy_digest
+    await session.flush()
+
+    replay = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == created.json()["group_id"]
+
+
 async def test_automatic_retry_replaces_each_current_failed_slot_once(
     client, session, users
 ) -> None:
@@ -407,6 +434,46 @@ async def test_automatic_retry_records_zero_authority_without_rescanning(
     )
     assert execution is not None
     assert execution.automatic_retry_decision == "retry_count_exhausted"
+
+
+async def test_cancelled_failed_group_does_not_automatically_retry(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id,
+        tasks,
+        key="cancelled-failed-auto-retry",
+        max_retries=1,
+        spend_ceiling="1",
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert cancelled.status_code == 202, cancelled.text
+    await session.refresh(source)
+    assert source.cancel_requested_at is not None
+    assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
 
 
 async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
