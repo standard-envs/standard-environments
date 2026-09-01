@@ -711,7 +711,50 @@ async def test_operator_retry_rejects_a_fail_fast_reason_before_group_lookup(
     )
 
     assert response.status_code == 422, response.text
-    assert response.json()["detail"][0]["loc"][-1] == "reason_codes"
+    assert response.json()["detail"][0]["loc"][-2:] == ["reason_codes", 0]
+
+
+async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) -> None:
+    response = await client.get("/openapi.json")
+
+    assert response.status_code == 200
+    schema = response.json()["components"]["schemas"]["OperatorRetryReason"]
+    assert schema["enum"] == [
+        "rate_limit",
+        "transient_provider_5xx",
+        "sandbox_startup_loss",
+        "worker_lease_loss",
+    ]
+
+
+async def test_retry_spend_authority_rejects_context_exceeding_decimals(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    launch = _request_with_retry(
+        dataset_id,
+        tasks,
+        key="automatic-retry-huge-spend",
+        max_retries=1,
+        spend_ceiling="1e1000000",
+    )
+
+    automatic = await client.post("/run-groups", json=launch, headers=as_user(USER))
+    operator = await client.post(
+        f"/run-groups/{uuid4()}/retry",
+        json={
+            "idempotency_key": "operator-retry-huge-spend",
+            "reason_codes": ["rate_limit"],
+            "max_replacements": 1,
+            "spend_ceiling_usd": "1e1000000",
+        },
+        headers=as_user(USER),
+    )
+
+    assert automatic.status_code == 422, automatic.text
+    assert operator.status_code == 422, operator.text
+    assert automatic.json()["detail"][0]["loc"][-1] == "spend_ceiling_usd"
+    assert operator.json()["detail"][0]["loc"][-1] == "spend_ceiling_usd"
 
 
 async def test_operator_retry_rolls_back_a_partially_affordable_source(

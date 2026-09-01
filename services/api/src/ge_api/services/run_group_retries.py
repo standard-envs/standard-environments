@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryRequest,
     Trial,
 )
+from ge_api.retry_spend import canonical_retry_spend
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -217,7 +218,10 @@ def _operator_retry_request_digest(
 
 
 def _canonical_decimal(value: Decimal) -> str:
-    return "0" if value == 0 else format(value.normalize(), "f")
+    try:
+        return canonical_retry_spend(value)
+    except ValueError as exc:
+        raise RunGroupRefused("retry spend exceeds supported precision") from exc
 
 
 _RETAINED_SYSTEM_FAILURES = {

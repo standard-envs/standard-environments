@@ -44,6 +44,7 @@ from ge_api.services.run_groups import (
 from ge_api.services.sandbox import resolve_sandbox
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
+from ge_core.retry_policy import SystemErrorKind
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 
@@ -211,7 +212,7 @@ async def retry_run_group_route(
             group_id,
             principal,
             idempotency_key=body.idempotency_key,
-            reason_codes=tuple(body.reason_codes),
+            reason_codes=tuple(SystemErrorKind(reason) for reason in body.reason_codes),
             max_replacements=body.max_replacements,
             spend_ceiling_usd=body.spend_ceiling_usd,
             now=datetime.now(UTC),
