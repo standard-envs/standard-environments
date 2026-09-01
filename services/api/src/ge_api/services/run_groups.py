@@ -23,8 +23,11 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptSlot,
     RunGroupEnv,
     RunGroupJob,
+    RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
     Task,
@@ -116,6 +119,15 @@ class AttemptOutcomeCounts:
     scored: int = 0
     void: int = 0
     unscored: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptSlotRead:
+    slot_id: UUID
+    task_id: UUID
+    target_ordinal: int
+    sample_ordinal: int
+    initial_job_id: UUID
 
 
 def _digest(value: object) -> str:
@@ -327,18 +339,103 @@ async def finalize_run_group(
         ]
     )
     await session.flush()
-    session.add_all(
-        [
-            RunGroupJob(
-                group_id=group.group_id,
-                task_id=selected.task.task_id,
-                job_id=job.job_id,
-            )
-            for selected, job in zip(prepared.tasks, jobs, strict=True)
-        ]
-    )
+    initial_memberships = [
+        RunGroupJob(
+            group_id=group.group_id,
+            task_id=selected.task.task_id,
+            job_id=job.job_id,
+        )
+        for selected, job in zip(prepared.tasks, jobs, strict=True)
+    ]
+    sample_ordinals = [
+        RunGroupSampleOrdinal(
+            group_id=group.group_id,
+            sample_ordinal=sample_ordinal,
+            n_attempts=snapshot.n_attempts,
+        )
+        for sample_ordinal in range(snapshot.n_attempts)
+    ]
+    slots: list[RunGroupAttemptSlot] = []
+    initial_jobs: list[RunGroupAttemptInitialJob] = []
+    for selected, job in zip(prepared.tasks, jobs, strict=True):
+        for target_ordinal in range(len(snapshot.targets)):
+            for sample_ordinal in range(snapshot.n_attempts):
+                slot = RunGroupAttemptSlot(
+                    slot_id=uuid4(),
+                    group_id=group.group_id,
+                    task_id=selected.task.task_id,
+                    target_ordinal=target_ordinal,
+                    sample_ordinal=sample_ordinal,
+                )
+                slots.append(slot)
+                initial_jobs.append(
+                    RunGroupAttemptInitialJob(
+                        slot_id=slot.slot_id,
+                        group_id=group.group_id,
+                        task_id=selected.task.task_id,
+                        job_id=job.job_id,
+                    )
+                )
+    session.add_all(initial_memberships)
+    session.add_all(sample_ordinals)
+    await session.flush()
+    session.add_all(slots)
+    await session.flush()
+    session.add_all(initial_jobs)
     await session.flush()
     return group
+
+
+async def read_run_group_attempt_slots(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+) -> tuple[AttemptSlotRead, ...]:
+    group = await session.get(RunGroup, group_id)
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    slots = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptSlot)
+            .join(
+                RunGroupTask,
+                sa.and_(
+                    RunGroupTask.group_id == RunGroupAttemptSlot.group_id,
+                    RunGroupTask.task_id == RunGroupAttemptSlot.task_id,
+                ),
+            )
+            .where(RunGroupAttemptSlot.group_id == group_id)
+            .order_by(
+                RunGroupTask.ordinal,
+                RunGroupAttemptSlot.target_ordinal,
+                RunGroupAttemptSlot.sample_ordinal,
+            )
+        )
+    )
+    initial_rows = await session.execute(
+        sa.select(
+            RunGroupAttemptInitialJob.slot_id,
+            RunGroupAttemptInitialJob.job_id,
+        )
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptInitialJob.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id == group_id)
+    )
+    initial_job_by_slot = dict(initial_rows.tuples().all())
+    return tuple(
+        AttemptSlotRead(
+            slot_id=slot.slot_id,
+            task_id=slot.task_id,
+            target_ordinal=slot.target_ordinal,
+            sample_ordinal=slot.sample_ordinal,
+            initial_job_id=initial_job_by_slot[slot.slot_id],
+        )
+        for slot in slots
+    )
 
 
 async def read_run_group(
