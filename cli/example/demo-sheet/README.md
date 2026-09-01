@@ -31,5 +31,5 @@ rewardkit auto-names them all `sheet_cell_matches:summary.csv`.
 Requires `ge-verifier:0.4.0` to be built locally:
 
 ```bash
-docker build -t ge-verifier:0.4.0 -f images/verifier/Dockerfile .
+uv run python scripts/build_verifier_image.py
 ```
