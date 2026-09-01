@@ -38,6 +38,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import (
     RunGroupAttemptsRead,
+    RunGroupAutomaticRetryPolicy,
     RunGroupChildRead,
     RunGroupHarborAggregateRead,
     RunGroupProgressRead,
@@ -140,6 +141,17 @@ def canonical_run_group_digest(value: object) -> str:
 def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     """Hash only caller intent so replay never depends on mutable catalog state."""
     intent = body.model_dump(mode="json")
+    selection = intent["selection"]
+    if selection["mode"] == "subset":
+        selection["task_ids"] = sorted(selection["task_ids"])
+    return canonical_run_group_digest(intent)
+
+
+def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
+    if body.run.automatic_retry != RunGroupAutomaticRetryPolicy():
+        return None
+    intent = body.model_dump(mode="json")
+    intent["run"].pop("automatic_retry")
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
@@ -251,9 +263,18 @@ async def prepare_run_group(
         )
     )
     if existing is not None:
-        if existing.request_digest != digest:
+        accepted_digests = {digest}
+        if (
+            existing.retry_max_retries == 0
+            and existing.retry_spend_ceiling_usd == 0
+            and (legacy_digest := _legacy_default_retry_digest(body)) is not None
+        ):
+            accepted_digests.add(legacy_digest)
+        if existing.request_digest not in accepted_digests:
             raise RunGroupRefused("idempotency key belongs to another run intent")
-        return PreparedRunGroup(existing.group_id, (), None, digest, True, 0)
+        return PreparedRunGroup(
+            existing.group_id, (), None, existing.request_digest, True, 0
+        )
 
     publication, tasks, total_task_count = await select_tasks(session, principal, body)
     return PreparedRunGroup(
@@ -302,6 +323,8 @@ async def finalize_run_group(
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
+        retry_max_retries=body.run.automatic_retry.max_retries,
+        retry_spend_ceiling_usd=body.run.automatic_retry.spend_ceiling_usd,
         planned_trial_count=(
             len(prepared.tasks) * len(snapshot.targets) * snapshot.n_attempts
         ),
@@ -505,7 +528,10 @@ async def cancel_run_group(
     )
     requested_at = datetime.now(UTC)
     for job in jobs:
-        if job.status not in _TERMINAL:
+        failed = (
+            job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
+        )
+        if job.status not in _TERMINAL or failed:
             job.cancel_requested_at = job.cancel_requested_at or requested_at
     await session.commit()
     return await read_run_group(session, group_id, principal)
@@ -567,6 +593,57 @@ async def _run_group_reads(
         .distinct()
         .subquery()
     )
+    lineage_job_slots = (
+        sa.select(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.task_id,
+            RunGroupAttemptExecution.job_id,
+            sa.func.count().label("slot_count"),
+        )
+        .where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        .group_by(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.task_id,
+            RunGroupAttemptExecution.job_id,
+        )
+        .subquery()
+    )
+    current_job_slots = (
+        sa.select(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptCurrentExecution.job_id,
+            sa.func.count().label("slot_count"),
+        )
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .group_by(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptCurrentExecution.job_id,
+        )
+        .subquery()
+    )
+    metric_jobs = (
+        sa.select(
+            current_job_slots.c.group_id,
+            current_job_slots.c.task_id,
+            current_job_slots.c.job_id,
+        )
+        .join(
+            lineage_job_slots,
+            sa.and_(
+                lineage_job_slots.c.group_id == current_job_slots.c.group_id,
+                lineage_job_slots.c.task_id == current_job_slots.c.task_id,
+                lineage_job_slots.c.job_id == current_job_slots.c.job_id,
+            ),
+        )
+        .where(current_job_slots.c.slot_count == lineage_job_slots.c.slot_count)
+        .subquery()
+    )
     children = await session.execute(
         sa.select(
             current_jobs.c.group_id,
@@ -611,7 +688,17 @@ async def _run_group_reads(
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload,
-        ).outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+            metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
+        )
+        .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(
+            metric_jobs,
+            sa.and_(
+                metric_jobs.c.group_id == lineage_jobs.c.group_id,
+                metric_jobs.c.task_id == lineage_jobs.c.task_id,
+                metric_jobs.c.job_id == lineage_jobs.c.job_id,
+            ),
+        )
     )
     reward_statuses = (
         sa.select(
@@ -620,13 +707,13 @@ async def _run_group_reads(
             sa.func.bool_or(TrialReward.status == "errored").label("has_errored"),
         )
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .join(lineage_jobs, lineage_jobs.c.job_id == Trial.job_id)
+        .join(metric_jobs, metric_jobs.c.job_id == Trial.job_id)
         .group_by(TrialReward.trial_id)
         .subquery()
     )
     trial_outcomes = (
         sa.select(
-            lineage_jobs.c.group_id,
+            metric_jobs.c.group_id,
             sa.case(
                 (
                     sa.or_(
@@ -642,7 +729,7 @@ async def _run_group_reads(
                 else_="unscored",
             ).label("outcome"),
         )
-        .join(Trial, Trial.job_id == lineage_jobs.c.job_id)
+        .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
         .subquery()
     )
@@ -661,6 +748,9 @@ async def _run_group_reads(
         group.group_id: [] for group in groups
     }
     jobs_by_group: dict[UUID, list[RetainedJobProjection]] = {
+        group.group_id: [] for group in groups
+    }
+    metric_jobs_by_group: dict[UUID, list[RetainedJobProjection]] = {
         group.group_id: [] for group in groups
     }
     attempts_by_group: dict[UUID, AttemptOutcomeCounts] = {
@@ -700,17 +790,18 @@ async def _run_group_reads(
             RunGroupTargetRead(harness=harness, model_name=model_name)
         )
     for row in retained_jobs:
-        jobs_by_group[row.group_id].append(
-            RetainedJobProjection(
-                group_id=row.group_id,
-                task_id=row.task_id,
-                job_id=row.job_id,
-                cost_usd=row.cost_usd,
-                started_at=row.started_at,
-                finished_at=row.finished_at,
-                harbor_payload=row.harbor_payload,
-            )
+        retained = RetainedJobProjection(
+            group_id=row.group_id,
+            task_id=row.task_id,
+            job_id=row.job_id,
+            cost_usd=row.cost_usd,
+            started_at=row.started_at,
+            finished_at=row.finished_at,
+            harbor_payload=row.harbor_payload,
         )
+        jobs_by_group[row.group_id].append(retained)
+        if row.is_metric_authority:
+            metric_jobs_by_group[row.group_id].append(retained)
     for group_id, scored, void, unscored in retained_outcomes:
         attempts_by_group[group_id] = AttemptOutcomeCounts(scored, void, unscored)
     return [
@@ -723,6 +814,10 @@ async def _run_group_reads(
             total_task_count=group.total_task_count,
             target_count=group.target_count,
             n_attempts=group.n_attempts,
+            automatic_retry=RunGroupAutomaticRetryPolicy(
+                max_retries=group.retry_max_retries,
+                spend_ceiling_usd=group.retry_spend_ceiling_usd,
+            ),
             planned_trial_count=group.planned_trial_count,
             submitted_by=group.submitted_by,
             created_at=group.created_at,
@@ -734,7 +829,7 @@ async def _run_group_reads(
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
             cost_usd=_cost_usd(jobs_by_group[group.group_id]),
             harbor_aggregates=(
-                _harbor_aggregates(jobs_by_group[group.group_id])
+                _harbor_aggregates(metric_jobs_by_group[group.group_id])
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
                 else []
             ),

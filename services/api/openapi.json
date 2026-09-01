@@ -6846,6 +6846,56 @@
         "title": "RunGroupAttemptsRead",
         "type": "object"
       },
+      "RunGroupAutomaticRetryPolicy-Input": {
+        "additionalProperties": false,
+        "description": "Extra run authority frozen when the group is submitted.",
+        "properties": {
+          "max_retries": {
+            "default": 0,
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Max Retries",
+            "type": "integer"
+          },
+          "spend_ceiling_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0",
+            "title": "Spend Ceiling Usd"
+          }
+        },
+        "title": "RunGroupAutomaticRetryPolicy",
+        "type": "object"
+      },
+      "RunGroupAutomaticRetryPolicy-Output": {
+        "additionalProperties": false,
+        "description": "Extra run authority frozen when the group is submitted.",
+        "properties": {
+          "max_retries": {
+            "default": 0,
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Max Retries",
+            "type": "integer"
+          },
+          "spend_ceiling_usd": {
+            "default": "0",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spend Ceiling Usd",
+            "type": "string"
+          }
+        },
+        "title": "RunGroupAutomaticRetryPolicy",
+        "type": "object"
+      },
       "RunGroupChildRead": {
         "properties": {
           "job_id": {
@@ -6925,6 +6975,9 @@
             },
             "title": "Agents",
             "type": "array"
+          },
+          "automatic_retry": {
+            "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Input"
           },
           "credential_id": {
             "anyOf": [
@@ -7076,6 +7129,9 @@
           "attempts": {
             "$ref": "#/components/schemas/RunGroupAttemptsRead"
           },
+          "automatic_retry": {
+            "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Output"
+          },
           "children": {
             "items": {
               "$ref": "#/components/schemas/RunGroupChildRead"
@@ -7190,6 +7246,7 @@
           "total_task_count",
           "target_count",
           "n_attempts",
+          "automatic_retry",
           "planned_trial_count",
           "submitted_by",
           "created_at",

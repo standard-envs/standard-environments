@@ -69,6 +69,7 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
+from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
@@ -2397,6 +2398,24 @@ class JobService:
                 # must never roll back an earlier job's trials or terminal ack.
                 await session.commit()
                 touched += 1
+
+            automatic_retries = await schedule_automatic_run_group_retries(
+                session,
+                now=datetime.now(UTC),
+                limit=self._settings.max_run_group_retry_sources_per_tick,
+                gateway_route_lifecycle=self._services.gateway_route_lifecycle,
+            )
+            await session.commit()
+            touched += automatic_retries.evaluated
+            if automatic_retries.evaluated:
+                logger.info(
+                    "automatic run-group retry evaluated=%d created=%d exhausted=%d "
+                    "refused=%d",
+                    automatic_retries.evaluated,
+                    automatic_retries.created,
+                    automatic_retries.exhausted,
+                    automatic_retries.refused,
+                )
 
             # Discard before reclaiming: `reclaim_expired` marks an exhausted
             # job FAILED, which is terminal and nothing else cleans up after.

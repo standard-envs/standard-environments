@@ -2097,6 +2097,63 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     assert ScriptDirectory.from_config(config).get_heads() == [ALEMBIC_HEAD]
 
 
+def test_automatic_retry_authority_migration_is_fail_closed(
+    migrated_database: str,
+) -> None:
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    with engine.connect() as connection:
+        group_columns = {
+            row.column_name: (row.column_default, row.is_nullable)
+            for row in connection.execute(
+                sa.text(
+                    "SELECT column_name, column_default, is_nullable "
+                    "FROM information_schema.columns WHERE table_name='run_groups' "
+                    "AND column_name IN "
+                    "('retry_max_retries', 'retry_spend_ceiling_usd')"
+                )
+            )
+        }
+        execution_columns = set(
+            connection.scalars(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name='run_group_attempt_executions' "
+                    "AND column_name IN "
+                    "('automatic_retry_decision', "
+                    "'automatic_retry_evaluated_at', "
+                    "'automatic_retry_error')"
+                )
+            )
+        )
+        constraints = set(
+            connection.scalars(
+                sa.text(
+                    "SELECT conname FROM pg_constraint WHERE conrelid IN "
+                    "('run_groups'::regclass, "
+                    "'run_group_attempt_executions'::regclass)"
+                )
+            )
+        )
+    engine.dispose()
+
+    assert group_columns == {
+        "retry_max_retries": (None, "NO"),
+        "retry_spend_ceiling_usd": (None, "NO"),
+    }
+    assert execution_columns == {
+        "automatic_retry_decision",
+        "automatic_retry_evaluated_at",
+        "automatic_retry_error",
+    }
+    assert {
+        "ck_run_groups_retry_max_retries_nonnegative",
+        "ck_run_groups_retry_spend_ceiling_nonnegative",
+        "ck_run_group_attempt_executions_auto_retry_complete",
+        "ck_run_group_attempt_executions_auto_retry_supported",
+        "ck_run_group_attempt_executions_auto_retry_error_exact",
+    }.issubset(constraints)
+
+
 def test_legacy_group_total_remains_unknown_after_migration(
     migrated_database: str,
 ) -> None:
@@ -2154,9 +2211,10 @@ def test_legacy_group_total_remains_unknown_after_migration(
                     "(group_id, dataset_id, dataset_manifest_digest, submitted_by, "
                     "idempotency_key, request_digest, task_set_digest, n_attempts, "
                     "selected_task_count, total_task_count, target_count, "
-                    "planned_trial_count, environment) VALUES "
+                    "planned_trial_count, retry_max_retries, "
+                    "retry_spend_ceiling_usd, environment) VALUES "
                     "(:group, :dataset, :digest, :user, 'backfill', :digest, "
-                    ":digest, 1, 3, 3, 1, 3, 'docker')"
+                    ":digest, 1, 3, 3, 1, 3, 0, 0, 'docker')"
                 ),
                 {
                     "group": group_id,

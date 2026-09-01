@@ -54,6 +54,8 @@ class WorkerSettings(BaseSettings):
     #: take the host down. Throughput comes from more workers, not a bigger
     #: batch.
     max_launches_per_tick: int = 4
+    #: Failed group source jobs evaluated atomically per tick.
+    max_run_group_retry_sources_per_tick: int = Field(default=16, gt=0, le=100)
     #: Runner cancellation can wait through graceful and forced shutdown. Keep
     #: a single tick bounded so a cancellation backlog cannot stall launches
     #: and polling for minutes at a time.
