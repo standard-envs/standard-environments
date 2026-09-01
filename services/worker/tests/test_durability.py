@@ -33,6 +33,7 @@ from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -3230,6 +3231,32 @@ async def test_tick_drives_the_whole_loop(
     job = await session.scalar(sa.select(JobSubmission))
     assert job.status is RunStatus.SUCCEEDED
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
+async def test_tick_evaluates_a_bounded_automatic_retry_lane(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    calls = []
+
+    async def schedule(session_arg, *, now, limit, gateway_route_lifecycle):
+        calls.append((session_arg, now, limit, gateway_route_lifecycle))
+        return SimpleNamespace(evaluated=2, created=1, exhausted=1, refused=0)
+
+    monkeypatch.setattr(
+        "ge_worker.service.schedule_automatic_run_group_retries", schedule
+    )
+    settings = worker_settings.model_copy(
+        update={"max_launches_per_tick": 0, "max_run_group_retry_sources_per_tick": 7}
+    )
+    service = make_service(session, runner, settings)
+
+    touched = await service.tick()
+
+    assert touched == 2
+    assert len(calls) == 1
+    assert calls[0][0] is session
+    assert calls[0][2] == 7
+    assert calls[0][3] is service._services.gateway_route_lifecycle
 
 
 # --------------------------------------------------------------------------

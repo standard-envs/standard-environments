@@ -651,6 +651,15 @@ class RunGroupSubsetSelection(BaseModel):
         return value
 
 
+class RunGroupAutomaticRetryPolicy(BaseModel):
+    """Extra run authority frozen when the group is submitted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_retries: int = Field(default=0, ge=0, le=8)
+    spend_ceiling_usd: Decimal = Field(default=Decimal(0), ge=0)
+
+
 class RunGroupLaunchRequest(BaseModel):
     """One exact run intent applied to every selected task."""
 
@@ -661,6 +670,9 @@ class RunGroupLaunchRequest(BaseModel):
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
+    automatic_retry: RunGroupAutomaticRetryPolicy = Field(
+        default_factory=RunGroupAutomaticRetryPolicy
+    )
     estimated_usd: float | None = Field(default=None, ge=0)
     credential_id: UUID | None = None
     judge_credential_id: UUID | None = None
@@ -746,6 +758,7 @@ class RunGroupRead(BaseModel):
     total_task_count: int | None
     target_count: int
     n_attempts: int
+    automatic_retry: RunGroupAutomaticRetryPolicy
     planned_trial_count: int
     submitted_by: str
     created_at: datetime

@@ -32,6 +32,12 @@ class RunGroup(Base):
             name="total_covers_selected",
         ),
         sa.CheckConstraint("target_count >= 1", name="targets_positive"),
+        sa.CheckConstraint(
+            "retry_max_retries >= 0", name="retry_max_retries_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "retry_spend_ceiling_usd >= 0", name="retry_spend_ceiling_nonnegative"
+        ),
         sa.CheckConstraint("planned_trial_count >= 1", name="trials_positive"),
         sa.CheckConstraint(
             "planned_trial_count = selected_task_count * target_count * n_attempts",
@@ -62,6 +68,10 @@ class RunGroup(Base):
     selected_task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     total_task_count: Mapped[int | None] = mapped_column(sa.Integer)
     target_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    retry_max_retries: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    retry_spend_ceiling_usd: Mapped[Decimal] = mapped_column(
+        sa.Numeric(), nullable=False
+    )
     planned_trial_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     gateway: Mapped[str | None] = mapped_column(sa.Text)
     agent_credential_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
@@ -291,6 +301,24 @@ class RunGroupAttemptExecution(Base):
             "AND predecessor_job_id IS NOT NULL)",
             name="predecessor_is_immediate",
         ),
+        sa.CheckConstraint(
+            "(automatic_retry_decision IS NULL) = "
+            "(automatic_retry_evaluated_at IS NULL)",
+            name="auto_retry_complete",
+        ),
+        sa.CheckConstraint(
+            "automatic_retry_decision IS NULL OR automatic_retry_decision IN "
+            "('scheduled', 'retry_count_exhausted', "
+            "'spend_ceiling_exceeded', 'schedule_window_exceeded', "
+            "'replacement_refused')",
+            name="auto_retry_supported",
+        ),
+        sa.CheckConstraint(
+            "(automatic_retry_decision IS NOT DISTINCT FROM "
+            "'replacement_refused') = "
+            "(automatic_retry_error IS NOT NULL)",
+            name="auto_retry_error_exact",
+        ),
         sa.Index(
             "uq_run_group_attempt_executions_replacement_job",
             "job_id",
@@ -310,6 +338,11 @@ class RunGroupAttemptExecution(Base):
         pg_enum(SystemErrorKind, "system_error_kind")
     )
     next_attempt_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    automatic_retry_decision: Mapped[str | None] = mapped_column(sa.Text)
+    automatic_retry_evaluated_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    automatic_retry_error: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptRetryRequest,
     RunGroupAttemptSlot,
+    Trial,
 )
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -34,7 +36,8 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_core.ports.identity import Principal
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
     RetryClassification,
@@ -47,6 +50,7 @@ from ge_core.retry_policy import (
 
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
+_REPLACEMENT_REFUSED = "replacement_refused"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +60,9 @@ class AttemptExecutionRead:
     predecessor_job_id: UUID | None
     reason_code: SystemErrorKind | None
     next_attempt_at: datetime | None
+    automatic_retry_decision: str | None
+    automatic_retry_error: str | None
+    automatic_retry_evaluated_at: datetime | None
     is_current: bool
 
 
@@ -63,15 +70,6 @@ class AttemptExecutionRead:
 class AttemptReplacementResult:
     execution: AttemptExecutionRead
     replayed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class PreparedGatewayCredential:
-    """Fresh secret material prepared for one replacement gateway route."""
-
-    key_alias: str
-    token_id: str
-    secret_ref: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +82,50 @@ class AttemptRetryPolicy:
 
 class RunGroupRetryPending(RunGroupRefused):
     """A terminal failure exists but its durable classification has not landed."""
+
+
+class RunGroupRetryExhausted(RunGroupRefused):
+    """A typed retry was eligible but its frozen automatic budget refused it."""
+
+    def __init__(self, reason: RetryScheduleReason) -> None:
+        self.reason = reason
+        message = {
+            RetryScheduleReason.RETRY_COUNT_EXHAUSTED: (
+                "retry count ceiling is exhausted"
+            ),
+            RetryScheduleReason.SPEND_CEILING_EXCEEDED: (
+                "retry spend ceiling is exhausted"
+            ),
+            RetryScheduleReason.SCHEDULE_WINDOW_EXCEEDED: (
+                "retry schedule window is exhausted"
+            ),
+        }[reason]
+        super().__init__(message)
+
+
+@dataclass(frozen=True, slots=True)
+class AutomaticRetryBatchResult:
+    evaluated: int
+    created: int
+    exhausted: int
+    refused: int
+
+
+@dataclass(frozen=True, slots=True)
+class AutomaticRetryCandidate:
+    slot: RunGroupAttemptSlot
+    current: RunGroupAttemptCurrentExecution
+    execution: RunGroupAttemptExecution
+    source: JobSubmission
+    group: RunGroup
+
+
+def _automatic_retry_jitter(
+    slot_id: UUID, attempt_number: int, job_id: UUID
+) -> timedelta:
+    seed = f"{slot_id}:{attempt_number}:{job_id}".encode()
+    milliseconds = int.from_bytes(hashlib.sha256(seed).digest()[:2]) % 5_001
+    return timedelta(milliseconds=milliseconds)
 
 
 async def read_run_group_attempt_execution_history(
@@ -116,6 +158,9 @@ async def read_run_group_attempt_execution_history(
             predecessor_job_id=row.predecessor_job_id,
             reason_code=row.reason_code,
             next_attempt_at=row.next_attempt_at,
+            automatic_retry_decision=row.automatic_retry_decision,
+            automatic_retry_error=row.automatic_retry_error,
+            automatic_retry_evaluated_at=row.automatic_retry_evaluated_at,
             is_current=row.attempt_number == current.attempt_number
             and row.job_id == current.job_id,
         )
@@ -272,23 +317,22 @@ def _clone_model_route(
 
 def _clone_gateway_route(
     source: JobGatewayRoute | None,
-    prepared: PreparedGatewayCredential | None,
+    lifecycle: GatewayRouteLifecycle | None,
+    replacement_job_id: UUID,
     slot_estimate: Decimal | None,
 ) -> JobGatewayRoute | None:
     if source is None:
-        if prepared is not None:
-            raise RunGroupRefused("retry source has no frozen gateway route")
         return None
-    if prepared is None:
-        raise RunGroupRefused("retry replacement requires a fresh gateway credential")
+    if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
+        raise RunGroupRefused("retry replacement gateway route is unavailable")
     return JobGatewayRoute(
         gateway_id=source.gateway_id,
-        key_alias=prepared.key_alias,
+        key_alias=f"ge-job-{replacement_job_id}",
         model=source.model,
         protocol=source.protocol,
         max_budget_usd=slot_estimate or source.max_budget_usd,
-        token_id=prepared.token_id,
-        secret_ref=prepared.secret_ref,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(replacement_job_id),
     )
 
 
@@ -296,7 +340,7 @@ def _build_frozen_replacement(
     source: JobSubmission,
     slot: RunGroupAttemptSlot,
     source_attempt_number: int,
-    prepared_gateway: PreparedGatewayCredential | None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -309,7 +353,9 @@ def _build_frozen_replacement(
     expected_config["n_attempts"] = 1
     has_estimate = source.estimated_usd is not None or source.model_route is not None
     slot_estimate = _estimated_slot_spend(source) if has_estimate else None
+    replacement_job_id = uuid4()
     return JobSubmission(
+        job_id=replacement_job_id,
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
         task_id=slot.task_id,
@@ -332,7 +378,10 @@ def _build_frozen_replacement(
             source.model_route, target_ordinal, slot_estimate
         ),
         gateway_route=_clone_gateway_route(
-            source.gateway_route, prepared_gateway, slot_estimate
+            source.gateway_route,
+            gateway_route_lifecycle,
+            replacement_job_id,
+            slot_estimate,
         ),
         sandbox_images=[
             JobSandboxImage(
@@ -353,6 +402,9 @@ def _execution_read(
         row.predecessor_job_id,
         row.reason_code,
         row.next_attempt_at,
+        row.automatic_retry_decision,
+        row.automatic_retry_error,
+        row.automatic_retry_evaluated_at,
         row.attempt_number == current.attempt_number and row.job_id == current.job_id,
     )
 
@@ -367,7 +419,7 @@ async def create_run_group_attempt_replacement(
     now: datetime,
     jitter: timedelta = timedelta(0),
     provider_retry_after: timedelta | None = None,
-    prepared_gateway: PreparedGatewayCredential | None = None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
 ) -> AttemptReplacementResult:
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
@@ -401,6 +453,11 @@ async def create_run_group_attempt_replacement(
         principal.is_admin or group.submitted_by == principal.user_id
     ):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
+    if (
+        group.retry_max_retries != max_retries
+        or group.retry_spend_ceiling_usd != spend_ceiling_usd
+    ):
+        raise RunGroupRefused("retry policy differs from submitted group authority")
     current = await session.scalar(
         sa.select(RunGroupAttemptCurrentExecution)
         .where(RunGroupAttemptCurrentExecution.slot_id == slot_id)
@@ -447,17 +504,6 @@ async def create_run_group_attempt_replacement(
     ):
         raise RunGroupRefused("only a terminal failed execution can be replaced")
     classification = _retained_retry_classification(source)
-    frozen_policy = await session.scalar(
-        sa.select(RunGroupAttemptRetryRequest)
-        .where(RunGroupAttemptRetryRequest.group_id == slot.group_id)
-        .order_by(RunGroupAttemptRetryRequest.source_attempt_number)
-        .limit(1)
-    )
-    if frozen_policy is not None and (
-        frozen_policy.max_retries != max_retries
-        or frozen_policy.spend_ceiling_usd != spend_ceiling_usd
-    ):
-        raise RunGroupRefused("retry policy differs from the frozen group policy")
     schedule = decide_retry_schedule(
         classification,
         retry_attempt_count=current.attempt_number,
@@ -473,9 +519,11 @@ async def create_run_group_attempt_replacement(
     )
     if schedule.reason is not RetryScheduleReason.SCHEDULED:
         if schedule.reason is RetryScheduleReason.RETRY_COUNT_EXHAUSTED:
-            raise RunGroupRefused("retry count ceiling is exhausted")
+            raise RunGroupRetryExhausted(schedule.reason)
         if schedule.reason is RetryScheduleReason.SPEND_CEILING_EXCEEDED:
-            raise RunGroupRefused("retry spend ceiling is exhausted")
+            raise RunGroupRetryExhausted(schedule.reason)
+        if schedule.reason is RetryScheduleReason.SCHEDULE_WINDOW_EXCEEDED:
+            raise RunGroupRetryExhausted(schedule.reason)
         raise RunGroupRefused(f"logical attempt retry refused: {schedule.reason.value}")
     assert schedule.next_attempt_at is not None
     digest = _retry_request_digest(
@@ -493,7 +541,7 @@ async def create_run_group_attempt_replacement(
     if reserved is not None:
         raise RunGroupRefused("current logical attempt already has a retry request")
     replacement = _build_frozen_replacement(
-        source, slot, current.attempt_number, prepared_gateway
+        source, slot, current.attempt_number, gateway_route_lifecycle
     )
     attempt_number = current.attempt_number + 1
     replacement.available_at = schedule.next_attempt_at
@@ -534,3 +582,267 @@ async def create_run_group_attempt_replacement(
     current.job_id = replacement.job_id
     await session.flush()
     return AttemptReplacementResult(_execution_read(execution, current), False)
+
+
+async def schedule_automatic_run_group_retries(
+    session: AsyncSession,
+    *,
+    now: datetime,
+    limit: int,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+) -> AutomaticRetryBatchResult:
+    """Evaluate a bounded batch of failed source jobs atomically."""
+    if type(limit) is not int or limit < 1 or limit > 100:
+        raise ValueError("automatic retry batch limit must be between 1 and 100")
+    eligible_current = sa.exists(
+        sa.select(sa.literal(1))
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+                RunGroupAttemptExecution.job_id
+                == RunGroupAttemptCurrentExecution.job_id,
+            ),
+        )
+        .where(
+            RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+            RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+        )
+    )
+    source_job_ids = tuple(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .where(
+                JobSubmission.status == RunStatus.FAILED,
+                JobSubmission.cancel_requested_at.is_(None),
+                JobSubmission.failure_stage == "agent",
+                JobSubmission.failure_retryable.is_(True),
+                JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+                eligible_current,
+            )
+            .order_by(JobSubmission.finished_at, JobSubmission.job_id)
+            .limit(limit)
+        )
+    )
+    if not source_job_ids:
+        return AutomaticRetryBatchResult(0, 0, 0, 0)
+    source_group_pairs = tuple(
+        (
+            await session.execute(
+                sa.select(
+                    RunGroupAttemptCurrentExecution.job_id,
+                    RunGroupAttemptSlot.group_id,
+                )
+                .join(
+                    RunGroupAttemptSlot,
+                    RunGroupAttemptSlot.slot_id
+                    == RunGroupAttemptCurrentExecution.slot_id,
+                )
+                .where(RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids))
+                .distinct()
+            )
+        )
+        .tuples()
+        .all()
+    )
+    candidate_group_ids = sorted({group_id for _, group_id in source_group_pairs})
+    locked_group_ids = set(
+        await session.scalars(
+            sa.select(RunGroup.group_id)
+            .where(RunGroup.group_id.in_(candidate_group_ids))
+            .order_by(RunGroup.group_id)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    groups_by_source: dict[UUID, set[UUID]] = {}
+    for source_job_id, group_id in source_group_pairs:
+        groups_by_source.setdefault(source_job_id, set()).add(group_id)
+    source_job_ids = tuple(
+        source_job_id
+        for source_job_id in source_job_ids
+        if (group_ids := groups_by_source.get(source_job_id))
+        and group_ids <= locked_group_ids
+    )
+    if not source_job_ids:
+        return AutomaticRetryBatchResult(0, 0, 0, 0)
+    authoritative_counts = dict(
+        (
+            await session.execute(
+                sa.select(
+                    RunGroupAttemptCurrentExecution.job_id,
+                    sa.func.count(),
+                )
+                .where(RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids))
+                .group_by(RunGroupAttemptCurrentExecution.job_id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    rows = tuple(
+        AutomaticRetryCandidate(*row)
+        for row in (
+            (
+                await session.execute(
+                    sa.select(
+                        RunGroupAttemptSlot,
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptExecution,
+                        JobSubmission,
+                        RunGroup,
+                    )
+                    .join(
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptCurrentExecution.slot_id
+                        == RunGroupAttemptSlot.slot_id,
+                    )
+                    .join(
+                        RunGroupAttemptExecution,
+                        sa.and_(
+                            RunGroupAttemptExecution.slot_id
+                            == RunGroupAttemptCurrentExecution.slot_id,
+                            RunGroupAttemptExecution.attempt_number
+                            == RunGroupAttemptCurrentExecution.attempt_number,
+                            RunGroupAttemptExecution.job_id
+                            == RunGroupAttemptCurrentExecution.job_id,
+                        ),
+                    )
+                    .join(
+                        JobSubmission,
+                        JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                    )
+                    .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+                    .where(
+                        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+                        RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids),
+                        JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                    )
+                    .order_by(
+                        RunGroup.created_at,
+                        RunGroup.group_id,
+                        RunGroupAttemptSlot.task_id,
+                        RunGroupAttemptSlot.target_ordinal,
+                        RunGroupAttemptSlot.sample_ordinal,
+                    )
+                    .with_for_update(
+                        of=RunGroupAttemptCurrentExecution,
+                        skip_locked=True,
+                    )
+                )
+            ).tuples()
+        )
+    )
+    evaluated = 0
+    created = 0
+    exhausted = 0
+    refused = 0
+    retained_trial_jobs = set(
+        await session.scalars(
+            sa.select(Trial.job_id).where(Trial.job_id.in_(source_job_ids)).distinct()
+        )
+    )
+    rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
+    for row in rows:
+        rows_by_source.setdefault(row.source.job_id, []).append(row)
+    complete_source_ids = tuple(
+        source_job_id
+        for source_job_id in source_job_ids
+        if len(rows_by_source.get(source_job_id, []))
+        == authoritative_counts.get(source_job_id, 0)
+    )
+    locked_source_ids = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .where(
+                JobSubmission.job_id.in_(complete_source_ids),
+                JobSubmission.status == RunStatus.FAILED,
+                JobSubmission.cancel_requested_at.is_(None),
+                JobSubmission.failure_stage == "agent",
+                JobSubmission.failure_retryable.is_(True),
+                JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+            )
+            .order_by(JobSubmission.job_id)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    for source_job_id in source_job_ids:
+        source_rows = rows_by_source.get(source_job_id, [])
+        if source_job_id not in locked_source_ids:
+            continue
+        evaluated += len(source_rows)
+        slot_ids = [row.slot.slot_id for row in source_rows]
+        decision: str
+        error: str | None = None
+        if source_job_id in retained_trial_jobs:
+            decision = _REPLACEMENT_REFUSED
+            error = "automatic retry requires a source with no retained trials"
+            refused += len(source_rows)
+            await session.execute(
+                sa.update(RunGroupAttemptExecution)
+                .where(
+                    RunGroupAttemptExecution.slot_id.in_(slot_ids),
+                    RunGroupAttemptExecution.job_id == source_job_id,
+                    RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+                )
+                .values(
+                    automatic_retry_decision=decision,
+                    automatic_retry_error=error,
+                    automatic_retry_evaluated_at=now,
+                )
+            )
+            continue
+        try:
+            async with session.begin_nested():
+                for candidate in source_rows:
+                    slot = candidate.slot
+                    current = candidate.current
+                    source = candidate.source
+                    group = candidate.group
+                    key = (
+                        "run-group-auto-retry/v1:"
+                        f"{slot.slot_id}:{current.attempt_number}:{source.job_id}"
+                    )
+                    await create_run_group_attempt_replacement(
+                        session,
+                        slot.slot_id,
+                        Principal(user_id=group.submitted_by, role=Role.CONTRIBUTOR),
+                        idempotency_key=key,
+                        policy=AttemptRetryPolicy(
+                            max_retries=group.retry_max_retries,
+                            spend_ceiling_usd=group.retry_spend_ceiling_usd,
+                        ),
+                        now=now,
+                        jitter=_automatic_retry_jitter(
+                            slot.slot_id, current.attempt_number, source.job_id
+                        ),
+                        gateway_route_lifecycle=gateway_route_lifecycle,
+                    )
+        except RunGroupRetryExhausted as exc:
+            decision = exc.reason.value
+            exhausted += len(source_rows)
+        except RunGroupRefused as exc:
+            decision = _REPLACEMENT_REFUSED
+            error = str(exc)
+            refused += len(source_rows)
+        else:
+            decision = RetryScheduleReason.SCHEDULED.value
+            created += len(source_rows)
+        await session.execute(
+            sa.update(RunGroupAttemptExecution)
+            .where(
+                RunGroupAttemptExecution.slot_id.in_(slot_ids),
+                RunGroupAttemptExecution.job_id == source_job_id,
+                RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+            )
+            .values(
+                automatic_retry_decision=decision,
+                automatic_retry_error=error,
+                automatic_retry_evaluated_at=now,
+            )
+        )
+    await session.flush()
+    return AutomaticRetryBatchResult(evaluated, created, exhausted, refused)
