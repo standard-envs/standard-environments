@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
@@ -198,7 +198,7 @@ def decide_retry_schedule(
             raise ValueError("provider_retry_after must be non-negative")
     if not isinstance(now, datetime):
         raise TypeError("now must be a datetime")
-    if now.utcoffset() is None:
+    if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     if classification.disposition is RetryDisposition.FAIL_FAST:
         return RetryScheduleDecision(
@@ -242,7 +242,7 @@ def decide_retry_schedule(
         )
     delay = timedelta(microseconds=delay_microseconds)
     try:
-        next_attempt_at = now + delay
+        next_attempt_at = (now.astimezone(UTC) + delay).astimezone(now.tzinfo)
     except OverflowError:
         return RetryScheduleDecision(
             RetryScheduleReason.SCHEDULE_WINDOW_EXCEEDED,

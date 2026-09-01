@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -200,6 +201,38 @@ def test_provider_retry_after_is_a_floor_even_above_the_local_cap() -> None:
 
     assert decision.delay == timedelta(minutes=10)
     assert decision.next_attempt_at == now + timedelta(minutes=10)
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York")),
+        datetime(2026, 3, 8, 1, 30, tzinfo=ZoneInfo("America/New_York")),
+    ],
+)
+def test_schedule_delay_is_elapsed_time_across_dst_transitions(now: datetime) -> None:
+    decision = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE,
+            SystemErrorKind.RATE_LIMIT,
+        ),
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(hours=2),
+        max_delay=timedelta(hours=2),
+        jitter=timedelta(0),
+        now=now,
+    )
+
+    assert decision.delay == timedelta(hours=2)
+    assert decision.next_attempt_at is not None
+    assert (
+        decision.next_attempt_at.astimezone(UTC) - now.astimezone(UTC) == decision.delay
+    )
+    assert decision.next_attempt_at.tzinfo is now.tzinfo
 
 
 @pytest.mark.parametrize("delay_source", ["local", "provider_retry_after"])
