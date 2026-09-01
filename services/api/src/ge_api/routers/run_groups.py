@@ -19,6 +19,7 @@ from ge_api.deps import (
 )
 from ge_api.schemas import (
     Page,
+    RunGroupAttemptExecutionRead,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
     RunGroupRead,
@@ -31,7 +32,10 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_api.services.run_group_retries import retry_run_group_failures
+from ge_api.services.run_group_retries import (
+    list_run_group_attempt_execution_history,
+    retry_run_group_failures,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -187,6 +191,39 @@ async def get_run_group(
 ) -> RunGroupRead:
     try:
         return await read_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/{group_id}/lineage",
+    response_model=Page[RunGroupAttemptExecutionRead],
+    summary="List retained execution lineage for one run group",
+)
+async def list_run_group_lineage(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    group_id: UUID,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[RunGroupAttemptExecutionRead]:
+    limit = min(limit, settings.max_page_size)
+    try:
+        executions, total = await list_run_group_attempt_execution_history(
+            session,
+            group_id,
+            principal,
+            limit=limit,
+            offset=offset,
+        )
+        items = [
+            RunGroupAttemptExecutionRead.model_validate(row, from_attributes=True)
+            for row in executions
+        ]
+        return Page(items=items, total=total, limit=limit, offset=offset)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

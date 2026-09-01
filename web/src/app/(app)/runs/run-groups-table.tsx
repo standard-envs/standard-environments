@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { cancelRunGroup, type RunGroup } from "@/data/run-groups-client";
-import { useRunGroups } from "@/data/run-groups-hooks";
+import { useRunGroupLineage, useRunGroups } from "@/data/run-groups-hooks";
 import { isActiveRunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
@@ -113,6 +113,14 @@ function GroupRow({
   datasetId: string;
 }) {
   const queryClient = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
+  const [lineageOffset, setLineageOffset] = useState(0);
+  const lineage = useRunGroupLineage(
+    devUserId,
+    group.groupId,
+    { limit: 50, offset: lineageOffset },
+    expanded,
+  );
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId, devUserId),
     onSuccess: async () => {
@@ -140,7 +148,10 @@ function GroupRow({
         <span>
           {group.progress.terminalCount} of {group.selectedTaskCount} tasks terminal
         </span>
-        <details className="mt-1 text-faint">
+        <details
+          className="mt-1 text-faint"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
           <div className="mt-2 grid gap-1.5">
             <span>
@@ -233,6 +244,91 @@ function GroupRow({
               </li>
             ))}
           </ul>
+          <div className="mt-3 border-t border-border-soft pt-2">
+            <span className="section-label">execution lineage</span>
+            {lineage.error ? (
+              <p role="alert" className="mt-1 text-err">
+                {lineage.error.message}
+              </p>
+            ) : !expanded || lineage.data === undefined ? (
+              <p className="mt-1">loading lineage…</p>
+            ) : lineage.data.items.length === 0 ? (
+              <p className="mt-1">No retained execution lineage.</p>
+            ) : (
+              <>
+                <ul className="mt-1 grid gap-1.5">
+                  {lineage.data.items.map((execution) => (
+                    <li
+                      key={`${execution.slotId}:${execution.attemptNumber}`}
+                      className="rounded border border-border-soft px-2 py-1.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Chip tone={execution.isCurrent ? "ok" : "neutral"}>
+                          {execution.isCurrent ? "current" : "replaced"} · {execution.status}
+                        </Chip>
+                        <span>
+                          task {execution.taskOrdinal + 1} · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
+                        </span>
+                        <Link
+                          href={`/tasks/${execution.taskId}`}
+                          className="hover:underline"
+                        >
+                          job {execution.jobId.slice(0, 8)}
+                        </Link>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-2 text-[10.5px]">
+                        <span>attempt {execution.attemptNumber}</span>
+                        {execution.reasonCode === null ? null : (
+                          <span>{execution.reasonCode.replaceAll("_", " ")}</span>
+                        )}
+                        {execution.predecessorJobId === null ? null : (
+                          <span>
+                            replaces {execution.predecessorJobId.slice(0, 8)}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {lineage.data.total > lineage.data.limit ? (
+                  <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px]">
+                    <span>
+                      {lineage.data.offset + 1}–
+                      {Math.min(
+                        lineage.data.offset + lineage.data.items.length,
+                        lineage.data.total,
+                      )} of {lineage.data.total}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={lineage.data.offset === 0}
+                      onClick={() =>
+                        setLineageOffset(
+                          Math.max(0, lineageOffset - lineage.data.limit),
+                        )
+                      }
+                      className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                    >
+                      Previous lineage
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        lineage.data.offset + lineage.data.items.length >=
+                        lineage.data.total
+                      }
+                      onClick={() =>
+                        setLineageOffset(lineageOffset + lineage.data.limit)
+                      }
+                      className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                    >
+                      Next lineage
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
         </details>
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px]">

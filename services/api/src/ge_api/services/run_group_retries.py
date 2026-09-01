@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
+    RunGroupTask,
     Trial,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
@@ -62,6 +63,25 @@ class AttemptExecutionRead:
     attempt_number: int
     job_id: UUID
     predecessor_job_id: UUID | None
+    reason_code: SystemErrorKind | None
+    next_attempt_at: datetime | None
+    automatic_retry_decision: str | None
+    automatic_retry_error: str | None
+    automatic_retry_evaluated_at: datetime | None
+    is_current: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GroupAttemptExecutionRead:
+    slot_id: UUID
+    task_id: UUID
+    task_ordinal: int
+    target_ordinal: int
+    sample_ordinal: int
+    attempt_number: int
+    job_id: UUID
+    predecessor_job_id: UUID | None
+    status: RunStatus
     reason_code: SystemErrorKind | None
     next_attempt_at: datetime | None
     automatic_retry_decision: str | None
@@ -179,6 +199,105 @@ async def read_run_group_attempt_execution_history(
             and row.job_id == current.job_id,
         )
         for row in executions
+    )
+
+
+async def list_run_group_attempt_execution_history(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[tuple[GroupAttemptExecutionRead, ...], int]:
+    group = await session.get(RunGroup, group_id)
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+
+    total = int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroupAttemptExecution)
+            .where(RunGroupAttemptExecution.group_id == group_id)
+        )
+        or 0
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                RunGroupAttemptExecution,
+                RunGroupAttemptSlot.target_ordinal,
+                RunGroupAttemptSlot.sample_ordinal,
+                RunGroupTask.ordinal,
+                JobSubmission.status,
+                RunGroupAttemptCurrentExecution.attempt_number,
+                RunGroupAttemptCurrentExecution.job_id,
+            )
+            .join(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptExecution.slot_id,
+            )
+            .join(
+                RunGroupTask,
+                sa.and_(
+                    RunGroupTask.group_id == RunGroupAttemptExecution.group_id,
+                    RunGroupTask.task_id == RunGroupAttemptExecution.task_id,
+                ),
+            )
+            .join(
+                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+            )
+            .outerjoin(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.slot_id
+                == RunGroupAttemptExecution.slot_id,
+            )
+            .where(RunGroupAttemptExecution.group_id == group_id)
+            .order_by(
+                RunGroupTask.ordinal,
+                RunGroupAttemptSlot.target_ordinal,
+                RunGroupAttemptSlot.sample_ordinal,
+                RunGroupAttemptExecution.attempt_number,
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return (
+        tuple(
+            GroupAttemptExecutionRead(
+                slot_id=execution.slot_id,
+                task_id=execution.task_id,
+                task_ordinal=task_ordinal,
+                target_ordinal=target_ordinal,
+                sample_ordinal=sample_ordinal,
+                attempt_number=execution.attempt_number,
+                job_id=execution.job_id,
+                predecessor_job_id=execution.predecessor_job_id,
+                status=job_status,
+                reason_code=execution.reason_code,
+                next_attempt_at=execution.next_attempt_at,
+                automatic_retry_decision=execution.automatic_retry_decision,
+                automatic_retry_error=execution.automatic_retry_error,
+                automatic_retry_evaluated_at=execution.automatic_retry_evaluated_at,
+                is_current=(
+                    execution.attempt_number == current_attempt_number
+                    and execution.job_id == current_job_id
+                ),
+            )
+            for (
+                execution,
+                target_ordinal,
+                sample_ordinal,
+                task_ordinal,
+                job_status,
+                current_attempt_number,
+                current_job_id,
+            ) in rows
+        ),
+        total,
     )
 
 
