@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
 import pytest
 
 from ge_core.retry_policy import (
+    RetryClassification,
     RetryDisposition,
+    RetryScheduleReason,
     SystemError,
     SystemErrorKind,
     TerminalOutcome,
     TerminalOutcomeKind,
     classify_retry_outcome,
+    decide_retry_schedule,
 )
 
 
@@ -89,3 +95,462 @@ def test_classifier_rejects_string_reason_inside_typed_wrapper(
 ) -> None:
     with pytest.raises(TypeError, match="typed retry reason"):
         classify_retry_outcome(untyped)
+
+
+def test_eligible_first_retry_uses_explicit_jitter_and_current_time() -> None:
+    now = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("1.00"),
+        estimated_next_spend_usd=Decimal("0.25"),
+        spend_ceiling_usd=Decimal("2.00"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(seconds=2),
+        now=now,
+    )
+
+    assert decision.reason is RetryScheduleReason.SCHEDULED
+    assert decision.delay == timedelta(seconds=12)
+    assert decision.next_attempt_at == now + timedelta(seconds=12)
+    assert decision.outcome_reason is SystemErrorKind.RATE_LIMIT
+
+
+@pytest.mark.parametrize(
+    ("retry_attempt_count", "expected_delay"),
+    [
+        (1, timedelta(seconds=20)),
+        (2, timedelta(seconds=40)),
+    ],
+)
+def test_ordinary_attempts_use_uncapped_exponential_backoff(
+    retry_attempt_count: int,
+    expected_delay: timedelta,
+) -> None:
+    decision = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE,
+            SystemErrorKind.RATE_LIMIT,
+        ),
+        retry_attempt_count=retry_attempt_count,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.delay == expected_delay
+
+
+def test_exponential_backoff_caps_safely_for_an_enormous_attempt_count() -> None:
+    now = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.WORKER_LEASE_LOSS,
+    )
+
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=10**100,
+        max_retries=10**101,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(seconds=30),
+        now=now,
+    )
+
+    assert decision.delay == timedelta(minutes=5)
+    assert decision.next_attempt_at == now + timedelta(minutes=5)
+
+
+def test_provider_retry_after_is_a_floor_even_above_the_local_cap() -> None:
+    now = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=1,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(seconds=2),
+        now=now,
+        provider_retry_after=timedelta(minutes=10),
+    )
+
+    assert decision.delay == timedelta(minutes=10)
+    assert decision.next_attempt_at == now + timedelta(minutes=10)
+
+
+@pytest.mark.parametrize("delay_source", ["local", "provider_retry_after"])
+def test_unrepresentable_schedule_window_fails_closed(delay_source: str) -> None:
+    maximum = timedelta.max if delay_source == "local" else timedelta(minutes=5)
+    provider_retry_after = (
+        timedelta.max if delay_source == "provider_retry_after" else None
+    )
+
+    decision = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE,
+            SystemErrorKind.RATE_LIMIT,
+        ),
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=maximum,
+        max_delay=maximum,
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+        provider_retry_after=provider_retry_after,
+    )
+
+    assert decision.reason is RetryScheduleReason.SCHEDULE_WINDOW_EXCEEDED
+    assert decision.delay is None
+    assert decision.next_attempt_at is None
+
+
+@pytest.mark.parametrize(
+    ("classification", "expected_reason"),
+    [
+        (
+            RetryClassification(
+                RetryDisposition.FAIL_FAST,
+                SystemErrorKind.AUTHENTICATION_FAILURE,
+            ),
+            RetryScheduleReason.OUTCOME_FAIL_FAST,
+        ),
+        (
+            RetryClassification(
+                RetryDisposition.NOT_RETRYABLE,
+                TerminalOutcomeKind.VALID_ZERO_SCORE,
+            ),
+            RetryScheduleReason.OUTCOME_NOT_RETRYABLE,
+        ),
+    ],
+)
+def test_noneligible_classifications_never_schedule(
+    classification: RetryClassification,
+    expected_reason: RetryScheduleReason,
+) -> None:
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.reason is expected_reason
+    assert decision.delay is None
+    assert decision.next_attempt_at is None
+    assert decision.outcome_reason is classification.reason
+
+
+def test_retry_count_at_the_limit_is_refused() -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.TRANSIENT_PROVIDER_5XX,
+    )
+
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=3,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("0"),
+        estimated_next_spend_usd=Decimal("0"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.reason is RetryScheduleReason.RETRY_COUNT_EXHAUSTED
+    assert decision.delay is None
+    assert decision.next_attempt_at is None
+
+
+def test_projected_spend_above_the_hard_ceiling_is_refused() -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.SANDBOX_STARTUP_LOSS,
+    )
+
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("1.75"),
+        estimated_next_spend_usd=Decimal("0.26"),
+        spend_ceiling_usd=Decimal("2.00"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.reason is RetryScheduleReason.SPEND_CEILING_EXCEEDED
+    assert decision.delay is None
+    assert decision.next_attempt_at is None
+
+
+def test_spend_ceiling_comparison_preserves_exact_decimal_precision() -> None:
+    decision = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE,
+            SystemErrorKind.SANDBOX_STARTUP_LOSS,
+        ),
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("1"),
+        estimated_next_spend_usd=Decimal("1e-28"),
+        spend_ceiling_usd=Decimal("1"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.reason is RetryScheduleReason.SPEND_CEILING_EXCEEDED
+    assert decision.delay is None
+    assert decision.next_attempt_at is None
+
+
+def test_projected_spend_equal_to_the_hard_ceiling_can_schedule() -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+
+    decision = decide_retry_schedule(
+        classification,
+        retry_attempt_count=0,
+        max_retries=1,
+        cumulative_spend_usd=Decimal("1.75"),
+        estimated_next_spend_usd=Decimal("0.25"),
+        spend_ceiling_usd=Decimal("2.00"),
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.reason is RetryScheduleReason.SCHEDULED
+
+
+@pytest.mark.parametrize("invalid_count", [-1, True, 1.5])
+def test_persisted_retry_count_must_be_an_exact_nonnegative_integer(
+    invalid_count: object,
+) -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+
+    with pytest.raises(ValueError, match="non-negative integer"):
+        decide_retry_schedule(
+            classification,
+            retry_attempt_count=invalid_count,  # type: ignore[arg-type]
+            max_retries=3,
+            cumulative_spend_usd=Decimal("0"),
+            estimated_next_spend_usd=Decimal("0"),
+            spend_ceiling_usd=Decimal("1"),
+            base_delay=timedelta(seconds=10),
+            max_delay=timedelta(minutes=5),
+            jitter=timedelta(0),
+            now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+        )
+
+
+@pytest.mark.parametrize("invalid_limit", [-1, True, 1.5])
+def test_max_retries_must_be_an_exact_nonnegative_integer(
+    invalid_limit: object,
+) -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+
+    with pytest.raises(ValueError, match="max_retries must be a non-negative integer"):
+        decide_retry_schedule(
+            classification,
+            retry_attempt_count=0,
+            max_retries=invalid_limit,  # type: ignore[arg-type]
+            cumulative_spend_usd=Decimal("0"),
+            estimated_next_spend_usd=Decimal("0"),
+            spend_ceiling_usd=Decimal("1"),
+            base_delay=timedelta(seconds=10),
+            max_delay=timedelta(minutes=5),
+            jitter=timedelta(0),
+            now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid", "error"),
+    [
+        ("cumulative_spend_usd", Decimal("-0.01"), ValueError),
+        ("estimated_next_spend_usd", Decimal("NaN"), ValueError),
+        ("spend_ceiling_usd", Decimal("Infinity"), ValueError),
+        ("estimated_next_spend_usd", 0.25, TypeError),
+    ],
+)
+def test_spend_budget_inputs_are_finite_nonnegative_decimals(
+    field: str,
+    invalid: object,
+    error: type[Exception],
+) -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+    arguments: dict[str, object] = {
+        "retry_attempt_count": 0,
+        "max_retries": 3,
+        "cumulative_spend_usd": Decimal("0"),
+        "estimated_next_spend_usd": Decimal("0.25"),
+        "spend_ceiling_usd": Decimal("1"),
+        "base_delay": timedelta(seconds=10),
+        "max_delay": timedelta(minutes=5),
+        "jitter": timedelta(0),
+        "now": datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    }
+    arguments[field] = invalid
+
+    with pytest.raises(error, match="finite non-negative Decimal"):
+        decide_retry_schedule(classification, **arguments)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid", "error", "message"),
+    [
+        ("base_delay", 10, TypeError, "base_delay must be a timedelta"),
+        ("base_delay", timedelta(0), ValueError, "base_delay must be positive"),
+        (
+            "max_delay",
+            timedelta(seconds=5),
+            ValueError,
+            "max_delay must be at least base_delay",
+        ),
+        (
+            "jitter",
+            timedelta(microseconds=-1),
+            ValueError,
+            "jitter must be non-negative",
+        ),
+        (
+            "provider_retry_after",
+            timedelta(seconds=-1),
+            ValueError,
+            "provider_retry_after must be non-negative",
+        ),
+        (
+            "now",
+            datetime(2026, 8, 31, 12, 0),
+            ValueError,
+            "now must be timezone-aware",
+        ),
+    ],
+)
+def test_retry_timing_inputs_fail_closed(
+    field: str,
+    invalid: object,
+    error: type[Exception],
+    message: str,
+) -> None:
+    classification = RetryClassification(
+        RetryDisposition.RETRY_ELIGIBLE,
+        SystemErrorKind.RATE_LIMIT,
+    )
+    arguments: dict[str, object] = {
+        "retry_attempt_count": 0,
+        "max_retries": 3,
+        "cumulative_spend_usd": Decimal("0"),
+        "estimated_next_spend_usd": Decimal("0.25"),
+        "spend_ceiling_usd": Decimal("1"),
+        "base_delay": timedelta(seconds=10),
+        "max_delay": timedelta(minutes=5),
+        "jitter": timedelta(0),
+        "now": datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+        "provider_retry_after": None,
+    }
+    arguments[field] = invalid
+
+    with pytest.raises(error, match=message):
+        decide_retry_schedule(classification, **arguments)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("classification", "error", "message"),
+    [
+        (
+            RetryClassification(
+                "retry_eligible",  # type: ignore[arg-type]
+                SystemErrorKind.RATE_LIMIT,
+            ),
+            TypeError,
+            "typed retry classification",
+        ),
+        (
+            RetryClassification(
+                RetryDisposition.RETRY_ELIGIBLE,
+                TerminalOutcomeKind.MODEL_FAILURE,
+            ),
+            ValueError,
+            "inconsistent retry classification",
+        ),
+        (
+            RetryClassification(
+                RetryDisposition.FAIL_FAST,
+                SystemErrorKind.RATE_LIMIT,
+            ),
+            ValueError,
+            "inconsistent retry classification",
+        ),
+    ],
+)
+def test_scheduler_requires_a_valid_merged_classification(
+    classification: RetryClassification,
+    error: type[Exception],
+    message: str,
+) -> None:
+    with pytest.raises(error, match=message):
+        decide_retry_schedule(
+            classification,
+            retry_attempt_count=0,
+            max_retries=3,
+            cumulative_spend_usd=Decimal("0"),
+            estimated_next_spend_usd=Decimal("0"),
+            spend_ceiling_usd=Decimal("1"),
+            base_delay=timedelta(seconds=10),
+            max_delay=timedelta(minutes=5),
+            jitter=timedelta(0),
+            now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+        )
