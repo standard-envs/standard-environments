@@ -16,12 +16,12 @@ Ticket 152 owns the refreshed route-proof matrix and retained smokes.
 
 The historical inventory measured:
 
-- Harbor `0.21.0` and RewardKit `0.1.7` from
-  `davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261`
+- Harbor `0.22.0` and RewardKit `0.1.7` from
+  `davidbzyk/harbor-patches@d18be1ce740308cb3a6dbd6098b78ecef029988c`
   (`packages/ge-core/pyproject.toml:63-66`, `uv.lock:1421-1452`).
-- The pin moved from `501431bc` to `f9065e32` for Ticket 152's gateway matrix:
-  the delta is one line in `agents/installed/codex.py` (keep the
-  provider-qualified model after Harbor's leading prefix) plus its unit test.
+- The pin moved to `d18be1ce` for Ticket 152's gateway matrix: Ticket 163's
+  v0.22.0 patch stack (`7ab7e4e4`) plus one line in `agents/installed/codex.py`
+  (keep the provider-qualified model after Harbor's leading prefix) and its test.
 - Its native factory contains 40 entries
   (`src/harbor/agents/factory.py:24-72`). An isolated import probe loaded all
   40 agent classes with **zero class-load failures**. This proves importability
@@ -147,8 +147,8 @@ the Harbor provider prefix, and invokes Codex with the bare final segment as
 also documents custom `model_provider` / `model_providers.<id>.base_url` /
 `env_key` configuration and the Responses wire API.
 
-Pin `501431bc` could not preserve an OpenRouter identity: the adapter kept
-only the final slash-delimited segment before `--model`. Fork commit `f9065e32`
+Pins `501431bc` and `7ab7e4e4` could not preserve an OpenRouter identity: the
+adapter kept only the final slash-delimited segment before `--model`. Fork commit `d18be1ce`
 strips only Harbor's leading provider segment, so `openai/openrouter/<v>/<m>`
 reaches Codex as `openrouter/<v>/<m>`. The retained registry now records Codex
 as `openai_compatible` with that exact source evidence, and the gateway route is
@@ -255,7 +255,7 @@ Run from the repository worktree unless `$HARBOR` is used:
 ```sh
 git rev-parse HEAD
 rg -n 'harbor(-rewardkit)? @ git' packages/ge-core/pyproject.toml
-rg -n 'name = "harbor"|name = "harbor-rewardkit"|f9065e32' uv.lock
+rg -n 'name = "harbor"|name = "harbor-rewardkit"|d18be1ce' uv.lock
 
 HARBOR=$(uv run python -c "import harbor, pathlib; print(pathlib.Path(harbor.__file__).parents[1])")
 git -C "$HARBOR" rev-parse HEAD

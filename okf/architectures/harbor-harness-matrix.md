@@ -70,7 +70,7 @@ Every agent harness in Harbor 0.21.0 is evaluated and classified across three ri
 |    - gemini-cli      (Google Vertex / AI Studio API channel)            |
 |                                                                         |
 |  Unverified in GE Sandboxes (Fail-Closed Gate):                         |
-|    - codex           (OAuth or OpenAI-compatible gateway, fork f9065e32) |
+|    - codex           (OAuth or OpenAI-compatible gateway, fork d18be1ce) |
 |    - cline-cli       (expects provider:model formatted strings)         |
 |    - hermes          (requires host os.environ bypass)                  |
 |    - kimi-cli        (untested credential delivery channel)             |
