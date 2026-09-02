@@ -101,6 +101,7 @@ export function useRunGroupCohort(
       fetchRunGroupCohort(devUserId, groupId, {}, signal),
     enabled,
     staleTime: 30_000,
+    refetchInterval: enabled ? IDLE_POLL_INTERVAL_MS : false,
   });
 }
 
