@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-08-29T18:39:07.554397+00:00",
+    "extracted_at": "2026-09-02T14:44:01.549007+00:00",
     "root_path": ".",
-    "node_count": 100,
-    "edge_count": 310,
-    "density": 0.031313,
+    "node_count": 119,
+    "edge_count": 348,
+    "density": 0.024783,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -26,7 +26,7 @@
   "nodes": [
     {
       "id": "okf/README.md",
-      "label": "Open Knowledge Format (OKF v0.2) Canonical Knowledge Base",
+      "label": "Open Knowledge Format (OKF v0.2) Knowledge Base",
       "concept_type": "index",
       "file_type": "okf_index",
       "domain": "root",
@@ -39,16 +39,22 @@
         "architecture",
         "documentation"
       ],
-      "description": "Authoritative, graph-validated, content-addressed knowledge repository for general-environments.",
-      "resource": "packages/ge-okf/src/ge_okf/models.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "description": "Graph-validated OKF foundation for selected general-environments architecture, operations, dataset, and research knowledge.",
+      "resource": null,
+      "timestamp": "2026-08-30T12:31:48-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a9524f99fefa78873f8bdf3da14a329545f6896c1072bb305aabb2ddde2e34c9",
-        "word_count": 442,
-        "verified_count": 1
+        "sha256": "721a7536c35e59eb3e7a9d27adf70c36b08625854b77de156ec3f40f99ec7ba1",
+        "word_count": 467,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:31:48-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -244,6 +250,41 @@
       }
     },
     {
+      "id": "okf/architectures/dataset-loading-pipeline.md",
+      "label": "Dataset Loading Pipeline Architecture",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/dataset-loading-pipeline.md",
+      "status": "stable",
+      "tags": [
+        "architecture",
+        "dataset-loading",
+        "admission",
+        "catalog",
+        "temporal",
+        "worker-queue",
+        "gcp-batch"
+      ],
+      "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
+      "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "timestamp": "2026-09-02T12:00:00-04:00",
+      "stale_after": "2027-03-02T00:00:00Z",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "792420a855a56be745f421c46a39d97751d0e598e77333fc784d7c0154753b77",
+        "word_count": 2458,
+        "verified_count": 1,
+        "generated": {
+          "by": "claude-fable/5.1",
+          "at": "2026-09-02T12:00:00-04:00",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
       "id": "okf/architectures/harbor-harness-matrix.md",
       "label": "Harbor Harness and Provider Matrix Architecture",
       "concept_type": "architecture",
@@ -261,13 +302,13 @@
       ],
       "description": "Comprehensive architectural matrix and credential routing contract for the 40 native Harbor 0.21.0 agent harnesses.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-02T00:36:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "21c545f7de3255bb45e1a8afc5c593191cdc0fb873c6dbffdb38fc68e293eb9d",
-        "word_count": 514,
+        "sha256": "0937c54514867e2a7deb9a9af95d0071ab822303743a828aae6f067fb11d4bcf",
+        "word_count": 559,
         "verified_count": 1
       }
     },
@@ -322,7 +363,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5e0ba7f0631c8dac77d973a97db69edb43e30070159ad09432467f2faefa540a",
+        "sha256": "c32c14c91e4cf2889895c139075b0fb9f2e33de0d0a4f2a7499d7c70bf2828d0",
         "word_count": 502,
         "verified_count": 1
       }
@@ -350,7 +391,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6003fa849b9a4e845d92292fa96b7654ed41f9496bc93ff1af24851a2bd5c755",
+        "sha256": "fcb364a3397497e94cce1ac8018d1e9a1d27d83529bba049ac19ebd848e587b2",
         "word_count": 652,
         "verified_count": 1
       }
@@ -433,7 +474,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "156f51b056afdadd00e8119a2d1ad40faccd0dd4c1ffbfe280b2887f2f2ea81f",
+        "sha256": "12450d6423c17afba683985f691da9331a2cd1a74b36e64013076523c03b7553",
         "word_count": 218,
         "verified_count": 1
       }
@@ -674,15 +715,21 @@
         "engineering-standards"
       ],
       "description": "Standard operating procedures for running implementation agents, invoking LLM judges, generating proof packets, and executing code reviews.",
-      "resource": "packages/ge-okf/src/ge_okf/validator.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "resource": ".notes/runbooks/agent-and-review.md",
+      "timestamp": "2026-08-30T12:31:48-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90c206ea93a0ef5281068e1e2468b81438b489ac8b82ef2092dcfd75f85c03bf",
+        "sha256": "36c87ba4af63540c7c1af7c8ca5fded09c9921f0644585366548794b39e5f84d",
         "word_count": 304,
-        "verified_count": 1
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:31:48-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -789,7 +836,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bd2ef71571da45ea01755b5cdb2f5f2d177707fad93482855a2e23ab78d47e4",
+        "sha256": "c9c17bb88206e3f2438ec82a9bcf172eac9ab11d15047c9aca94e726fb7f1c1a",
         "word_count": 339,
         "verified_count": 1
       }
@@ -811,13 +858,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-08-31T00:45:00Z",
+      "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0939edaf4f2e515a59a241f875fd265746a729a5dad7f38923bcd27d2498612e",
-        "word_count": 232,
+        "sha256": "0438e63d23b7647f325eb1ca629a2b129358cb4362e2b45741ee5b1c7d4ebdef",
+        "word_count": 197,
         "verified_count": 1
       }
     },
@@ -866,14 +913,20 @@
       ],
       "description": "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML).",
       "resource": "packages/ge-okf/src/ge_okf/graph.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-08-30T12:31:48-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "77f8be43a609c66087770ca2d2ffe33307539d2c43d74a8235321f6e3e2cf5a6",
-        "word_count": 241,
-        "verified_count": 1
+        "sha256": "f06487672722b5d8c5711c578613b18910b854c9ef0ff48f923bcfec6c36554e",
+        "word_count": 267,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:31:48-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -918,16 +971,22 @@
         "validation-rules",
         "pydantic"
       ],
-      "description": "Formal specification for OKF v0.2 YAML frontmatter fields, type validation, trust signals, and validation rules (VAL-S01..VAL-S09, LNK-001..LNK-006).",
+      "description": "Google OKF v0.2 interoperability fields plus the separate General Environments graph validation profile.",
       "resource": "packages/ge-okf/src/ge_okf/models.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-08-30T12:53:00-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "22be1d7570f0b48b5c0daa93f387667f4166cb15b7027e9a8bf730dbdc9bc5b0",
-        "word_count": 362,
-        "verified_count": 1
+        "sha256": "3c41668e2c8c2114fe70a685bc52d88989f63db56d29a1cdadd8e31f6c2ab319",
+        "word_count": 420,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:53:00-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -1007,25 +1066,6 @@
         "legacy"
       ],
       "description": "Referenced target: docs/harbor-harness-provider-matrix.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-okf/src/ge_okf/models.py",
-      "label": "Models",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-okf/src/ge_okf/models.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-okf/src/ge_okf/models.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1395,6 +1435,367 @@
       "metadata": {}
     },
     {
+      "id": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "label": "Dataset Workflow",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/orchestrator/src/ge_orchestrator/dataset_activities.py",
+      "label": "Dataset Activities",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/orchestrator/src/ge_orchestrator/dataset_activities.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/orchestrator/src/ge_orchestrator/dataset_activities.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/settings.py",
+      "label": "Settings",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/settings.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/settings.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/dataset_catalog.py",
+      "label": "Dataset Catalog",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/dataset_catalog.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/dataset_catalog.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/dataset_admission.py",
+      "label": "Dataset Admission",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/dataset_admission.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/dataset_admission.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/dataset_pipelines.py",
+      "label": "Dataset Pipelines",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/dataset_pipelines.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/dataset_pipelines.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/routers/dataset_pipelines.py",
+      "label": "Dataset Pipelines",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/routers/dataset_pipelines.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/routers/dataset_pipelines.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/db/tables/dataset_pipelines.py",
+      "label": "Dataset Pipelines",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/db/tables/dataset_pipelines.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/db/tables/dataset_pipelines.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/cli.py",
+      "label": "Cli",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/cli.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/cli.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/config.py",
+      "label": "Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/config.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/config.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/ports/runner.py",
+      "label": "Runner",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/ports/runner.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/ports/runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/main.py",
+      "label": "Main",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/main.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/service.py",
+      "label": "Service",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/service.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/service.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/ingest.py",
+      "label": "Ingest",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/ingest.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/ingest.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py",
+      "label": "https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt",
+      "label": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog",
+      "label": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md",
+      "label": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md",
+      "label": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/tickets/functional/152-harbor-harness-provider-matrix.md",
       "label": "152 Harbor Harness Provider Matrix",
       "concept_type": "LegacyDoc",
@@ -1490,17 +1891,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
-      "label": "Pr 132 Ticket 155 Stage Retry Review",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
+      "id": "packages/ge-core/src/ge_core/retry_policy.py",
+      "label": "Retry Policy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/retry_policy.py",
       "status": "unverified",
       "tags": [
-        "legacy"
+        "codebase"
       ],
-      "description": "Referenced target: .notes/issues/pr-132-ticket-155-stage-retry-review.md",
+      "description": "Referenced target: packages/ge-core/src/ge_core/retry_policy.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1642,17 +2043,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/157-benchmark-library-completeness.md",
-      "label": "157 Benchmark Library Completeness",
+      "id": ".notes/tickets/functional/README.md",
+      "label": "Readme",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/157-benchmark-library-completeness.md",
+      "source_file": ".notes/tickets/functional/README.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/157-benchmark-library-completeness.md",
+      "description": "Referenced target: .notes/tickets/functional/README.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1984,44 +2385,6 @@
       "metadata": {}
     },
     {
-      "id": ".notes/issues/code-review-excellence-monorepo.md",
-      "label": "Code Review Excellence Monorepo",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/issues/code-review-excellence-monorepo.md",
-      "status": "unverified",
-      "tags": [
-        "legacy"
-      ],
-      "description": "Referenced target: .notes/issues/code-review-excellence-monorepo.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-okf/src/ge_okf/validator.py",
-      "label": "Validator",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-okf/src/ge_okf/validator.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-okf/src/ge_okf/validator.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": ".notes/runbooks/archipelago-skills.sha256",
       "label": "Archipelago Skills",
       "concept_type": "LegacyDoc",
@@ -2117,25 +2480,6 @@
       "metadata": {}
     },
     {
-      "id": "services/worker/src/ge_worker/main.py",
-      "label": "Main",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/worker/src/ge_worker/main.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/worker/src/ge_worker/main.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": "services/api/openapi.json",
       "label": "Openapi",
       "concept_type": "SourceCode",
@@ -2193,6 +2537,25 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-okf/src/ge_okf/models.py",
+      "label": "Models",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-okf/src/ge_okf/models.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-okf/src/ge_okf/models.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-okf/src/ge_okf/graph.py",
       "label": "Graph",
       "concept_type": "SourceCode",
@@ -2204,6 +2567,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-okf/src/ge_okf/graph.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "label": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-okf/src/ge_okf/validator.py",
+      "label": "Validator",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-okf/src/ge_okf/validator.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-okf/src/ge_okf/validator.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2240,16 +2641,6 @@
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {}
-    },
-    {
-      "source": "okf/README.md",
-      "target": "packages/ge-okf/src/ge_okf/models.py",
-      "relation": "implements_resource",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:resource",
       "weight": 0.9,
       "metadata": {}
     },
@@ -2316,6 +2707,16 @@
     {
       "source": "okf/README.md",
       "target": "okf/architectures/ui-lab-consoles.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/architectures/dataset-loading-pipeline.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
       "confidence_score": 0.85,
@@ -2383,7 +2784,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OKF v0.2 Frontmatter Specification",
-        "line_number": 48,
+        "line_number": 50,
         "reference_count": 2
       }
     },
@@ -2397,7 +2798,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectures",
-        "line_number": 52
+        "line_number": 54
       }
     },
     {
@@ -2410,7 +2811,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Conversion and Import Boundary Architecture",
-        "line_number": 54
+        "line_number": 56
       }
     },
     {
@@ -2423,7 +2824,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 55
+        "line_number": 57
       }
     },
     {
@@ -2436,7 +2837,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 56
+        "line_number": 58
       }
     },
     {
@@ -2449,7 +2850,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 57
+        "line_number": 59
       }
     },
     {
@@ -2462,7 +2863,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 58
+        "line_number": 60
       }
     },
     {
@@ -2475,7 +2876,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 59
+        "line_number": 61
       }
     },
     {
@@ -2488,7 +2889,20 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 60
+        "line_number": 62
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/architectures/dataset-loading-pipeline.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Dataset Loading Pipeline Architecture",
+        "line_number": 63
       }
     },
     {
@@ -2501,7 +2915,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 62
+        "line_number": 65
       }
     },
     {
@@ -2514,7 +2928,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 64
+        "line_number": 67
       }
     },
     {
@@ -2527,7 +2941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 65
+        "line_number": 68
       }
     },
     {
@@ -2540,7 +2954,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 66
+        "line_number": 69
       }
     },
     {
@@ -2553,7 +2967,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 67
+        "line_number": 70
       }
     },
     {
@@ -2566,7 +2980,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 68
+        "line_number": 71
       }
     },
     {
@@ -2579,7 +2993,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 70
+        "line_number": 73
       }
     },
     {
@@ -2592,7 +3006,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 72
+        "line_number": 75
       }
     },
     {
@@ -2605,7 +3019,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 73
+        "line_number": 76
       }
     },
     {
@@ -2618,7 +3032,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 74
+        "line_number": 77
       }
     },
     {
@@ -2631,7 +3045,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 75
+        "line_number": 78
       }
     },
     {
@@ -2644,7 +3058,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 76
+        "line_number": 79
       }
     },
     {
@@ -2657,7 +3071,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 78
+        "line_number": 81
       }
     },
     {
@@ -2670,7 +3084,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 80
+        "line_number": 83
       }
     },
     {
@@ -2683,7 +3097,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 81
+        "line_number": 84
       }
     },
     {
@@ -2696,7 +3110,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 82
+        "line_number": 85
       }
     },
     {
@@ -2709,7 +3123,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 83
+        "line_number": 86
       }
     },
     {
@@ -2722,7 +3136,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 85
+        "line_number": 88
       }
     },
     {
@@ -2735,7 +3149,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 87
+        "line_number": 90
       }
     },
     {
@@ -2748,7 +3162,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 88
+        "line_number": 91
       }
     },
     {
@@ -2761,7 +3175,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 89
+        "line_number": 92
       }
     },
     {
@@ -2774,7 +3188,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 90
+        "line_number": 93
       }
     },
     {
@@ -2787,7 +3201,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 91
+        "line_number": 94
       }
     },
     {
@@ -2800,7 +3214,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 92
+        "line_number": 95
       }
     },
     {
@@ -2813,7 +3227,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 94
+        "line_number": 97
       }
     },
     {
@@ -2826,7 +3240,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 96
+        "line_number": 99
       }
     },
     {
@@ -2839,7 +3253,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 97
+        "line_number": 100
       }
     },
     {
@@ -2852,7 +3266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 98
+        "line_number": 101
       }
     },
     {
@@ -2865,7 +3279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 99
+        "line_number": 102
       }
     },
     {
@@ -2878,7 +3292,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 101
+        "line_number": 104
       }
     },
     {
@@ -3415,6 +3829,378 @@
       }
     },
     {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/adrs/adr-0001-conversion-import-boundary.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/schemas/harbor-dataset-manifest-v1.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/adrs/adr-0001-conversion-import-boundary.md",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:implements",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/orchestrator/src/ge_orchestrator/dataset_activities.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/settings.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/services/dataset_catalog.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/services/dataset_admission.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/services/dataset_pipelines.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/routers/dataset_pipelines.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/db/tables/dataset_pipelines.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/cli.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "packages/ge-core/src/ge_core/dataset_pipeline.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "packages/ge-core/src/ge_core/ports/runner.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/worker/src/ge_worker/main.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/worker/src/ge_worker/service.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/worker/src/ge_worker/ingest.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/conversion-import-boundary.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/content-addressed-storage.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/datasets/dataset-taxonomy-publication.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/conversion-import-boundary.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "conversion-import-boundary.md",
+        "line_number": 182
+      }
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "temporal-orchestration.md",
+        "line_number": 182
+      }
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "two-vm-gcp-batch.md",
+        "line_number": 197
+      }
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/architectures/content-addressed-storage.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "content-addressed-storage.md",
+        "line_number": 197
+      }
+    },
+    {
       "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
       "relation": "depends_on",
@@ -3626,16 +4412,6 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
-      "relation": "supersedes",
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "provenance": "frontmatter:supersedes",
-      "weight": 1.0,
-      "metadata": {}
-    },
-    {
-      "source": "okf/architectures/temporal-orchestration.md",
       "target": ".notes/Research/sandbox-providers-and-byok.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -3656,7 +4432,7 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
+      "target": "packages/ge-core/src/ge_core/retry_policy.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4056,7 +4832,17 @@
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
-      "target": ".notes/tickets/functional/157-benchmark-library-completeness.md",
+      "target": ".notes/tickets/functional/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/datasets/benchmark-suites.md",
+      "target": ".notes/tickets/PROGRESS.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4749,7 +5535,7 @@
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
-      "target": ".notes/issues/code-review-excellence-monorepo.md",
+      "target": ".notes/tickets/PROGRESS.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4759,7 +5545,7 @@
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
-      "target": "packages/ge-okf/src/ge_okf/validator.py",
+      "target": ".notes/runbooks/agent-and-review.md",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -5315,6 +6101,16 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/schemas/okf-frontmatter-v02.md",
+      "target": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
       "metadata": {}
     },
     {
