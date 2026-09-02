@@ -40,14 +40,13 @@ function run(overrides: Partial<Run> = {}): Run {
 
 describe("runHref", () => {
   it("sends an own live run back to its workbench, not to a half-written trial", () => {
-    // The workbench is the only surface that can reattach to a live stream
-    // (it rediscovers through `/jobs/active`), so it wins even once a trial
-    // id exists.
+    // The exact job identity is required because grouped executions are not
+    // part of the task-level `/jobs/active` uniqueness contract.
     expect(runHref(run({ status: "running" }), VIEWER)).toBe(
-      `/tasks/${TASK_ID}`,
+      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
     );
     expect(runHref(run({ status: "pending" }), VIEWER)).toBe(
-      `/tasks/${TASK_ID}`,
+      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
     );
   });
 
@@ -94,7 +93,9 @@ describe("runHref", () => {
         run({ status: "failed", trialIds: [], lastError: "boom" }),
         VIEWER,
       ),
-    ).toBe(`/tasks/${TASK_ID}`);
+    ).toBe(
+      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    );
   });
 
   it("goes nowhere rather than to a broken route when the task is unknown", () => {

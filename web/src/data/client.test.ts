@@ -1127,6 +1127,7 @@ describe("platform jobs", () => {
       .mockResolvedValueOnce(new Response(
         JSON.stringify({
           job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          task_id: fixtures.TASK_ID,
           submitted_at: "2026-08-19T09:00:00Z",
           kind: "harbor_run",
           status: "pending",
@@ -1338,6 +1339,7 @@ describe("platform jobs", () => {
       new Response(
         JSON.stringify({
           job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          task_id: fixtures.TASK_ID,
           submitted_at: "2026-08-19T09:00:00Z",
           kind: "harbor_run",
           status: "succeeded",
@@ -1358,6 +1360,7 @@ describe("platform jobs", () => {
     );
 
     expect(job.status).toBe("succeeded");
+    expect(job.taskId).toBe(fixtures.TASK_ID);
     expect(job.trialIds).toEqual(["36af7554-ad7d-4141-b9bb-d31b12933aa0"]);
     expect(job.liveTrialIds).toEqual([
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0",

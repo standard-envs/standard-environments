@@ -144,7 +144,10 @@ describe("RunsSurface in-progress aggregation", () => {
     renderRuns();
 
     const rows = await screen.findAllByRole("link", { name: /codex/ });
-    expect(rows[0]).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+    expect(rows[0]).toHaveAttribute(
+      "href",
+      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    );
   });
 
   /**

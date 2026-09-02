@@ -179,9 +179,14 @@ function reconcileActiveRun(
 }
 
 /** Launch one run, then poll its durable job row until Harbor is terminal. */
-export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
+export function usePlatformRun(
+  subject: PlatformRunSubject,
+  devUserId: string,
+  initialJobId?: string,
+) {
   const queryClient = useQueryClient();
   const taskId = typeof subject === "string" ? subject : null;
+  const exactJobId = taskId === null ? undefined : initialJobId;
   const draftSubject = typeof subject === "string" ? null : subject;
   const subjectKey = runSubjectKey(subject);
   const taskResolution = useQuery({
@@ -218,6 +223,7 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
         ...(active ? { trackedJobId: active.id, latestSeen: active } : {}),
       };
     },
+    enabled: exactJobId === undefined,
     refetchInterval: 1_000,
     structuralSharing: (current, incoming) =>
       reconcileActiveRun(
@@ -225,8 +231,9 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
         incoming as ActiveRunState,
       ),
   });
-  const activeJob = activeRun.data?.active;
-  const launchedJobId = activeRun.data?.trackedJobId;
+  const activeJob =
+    exactJobId === undefined ? activeRun.data?.active : undefined;
+  const launchedJobId = exactJobId ?? activeRun.data?.trackedJobId;
   const job = useQuery({
     queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
     queryFn: () => api.fetchJob(launchedJobId as string, devUserId),
@@ -236,6 +243,13 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
       return current && TERMINAL_JOB_STATUSES.has(current.status) ? false : 1_000;
     },
   });
+  const exactJobMismatch =
+    exactJobId !== undefined &&
+    job.data !== undefined &&
+    job.data.taskId !== taskId
+      ? new Error("This run does not belong to the requested task.")
+      : null;
+  const visibleJob = exactJobMismatch ? undefined : (job.data ?? activeJob);
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => api.cancelRun(jobId, devUserId),
     onSuccess: (cancelled) => {
@@ -308,22 +322,33 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
   const cancelAsync = cancelMutation.mutateAsync;
   const cancel = useCallback(async () => {
     const trackedActiveJob =
-      job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) ? job.data : undefined;
+      visibleJob && !TERMINAL_JOB_STATUSES.has(visibleJob.status)
+        ? visibleJob
+        : undefined;
     const target = activeJob ?? trackedActiveJob;
     if (target) await cancelAsync(target.id);
-  }, [activeJob, cancelAsync, job.data]);
+  }, [activeJob, cancelAsync, visibleJob]);
 
   return {
-    job: job.data ?? activeJob ?? undefined,
+    job: visibleJob,
     start,
     cancel,
     isStarting: (pending[launchKey] ?? 0) > 0,
     isResolvingTask: taskId !== null && taskResolution.isPending,
-    canStart: (taskId === null || taskResolution.isSuccess) && activeRun.isSuccess,
+    canStart:
+      exactJobId === undefined &&
+      (taskId === null || taskResolution.isSuccess) &&
+      activeRun.isSuccess,
+    isReentering: exactJobId !== undefined && job.isPending,
     unavailableReason:
-      taskResolution.error?.message ?? activeRun.error?.message ?? null,
+      exactJobMismatch?.message ??
+      taskResolution.error?.message ??
+      activeRun.error?.message ??
+      job.error?.message ??
+      null,
     isCancelling: cancelMutation.isPending,
-    error: (launchErrors[launchKey] ??
+    error: (exactJobMismatch ??
+      launchErrors[launchKey] ??
       activeRun.error ??
       job.error ??
       cancelMutation.error) as Error | null,
