@@ -191,8 +191,10 @@ class HarnessProviderSupport:
 def gateway_channel_for(harness: str) -> GatewayChannel:
     """The delivery channel for one source-proven gateway route. Fails closed."""
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
-    if row is None or row.gateway_blocker is not None:
+    if row is None:
         raise ValueError(f"{harness} has no source-proven gateway route")
+    if row.gateway_blocker is not None:
+        raise ValueError(row.gateway_blocker)
     if row.gateway_protocol is GatewayProtocol.UNPROVEN:
         raise ValueError(f"{harness} has no source-proven gateway route")
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)

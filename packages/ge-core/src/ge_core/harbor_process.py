@@ -76,6 +76,11 @@ def _inject_channels(
             for name in agent_channel.unset:
                 existing.pop(name, None)
             existing.update(agent_channel.env)
+            if agent_channel.kwargs:
+                kwargs = agent.setdefault("kwargs", {})
+                if not isinstance(kwargs, dict):
+                    raise ValueError("job config agent kwargs is not a mapping")
+                kwargs.update(agent_channel.kwargs)
 
     if verifier_channel:
         verifier = config.setdefault("verifier", {})
