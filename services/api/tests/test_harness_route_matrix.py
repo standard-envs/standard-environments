@@ -39,7 +39,7 @@ _ROUTING_CLASS_CASES = [
         HarnessRoutingClass.SUBSCRIPTION_CLI,
         HarnessRoutingMechanism.EXTERNAL_CLI,
         False,
-        "subscription-cli/external_cli",
+        "final slash-delimited model segment before --model",
     ),
     (
         "nop",

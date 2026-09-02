@@ -35,7 +35,7 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SMOKE_PROOF_SCHEMA_VERSION = 1
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
@@ -140,6 +140,7 @@ class HarnessRegistryRow:
     credential_channel: KeyResolution
     source_sha256: str | None
     gateway_protocol: GatewayProtocol
+    gateway_blocker: str | None
     gateway_smoke_proven: bool
     gateway_smoke_model: str | None = None
 
@@ -168,6 +169,11 @@ class HarnessRegistryRow:
             ),
             gateway_protocol=GatewayProtocol(
                 str(value.get("gateway_protocol", GatewayProtocol.UNPROVEN))
+            ),
+            gateway_blocker=(
+                value["gateway_blocker"]
+                if isinstance(value.get("gateway_blocker"), str)
+                else None
             ),
             gateway_smoke_proven=value.get("gateway_smoke_proven") is True,
             gateway_smoke_model=(
@@ -239,6 +245,7 @@ class HarnessRegistryView:
             credential_channel=KeyResolution.UNDETERMINED,
             source_sha256=None,
             gateway_protocol=GatewayProtocol.UNPROVEN,
+            gateway_blocker=None,
             gateway_smoke_proven=False,
             gateway_smoke_model=None,
         )
@@ -285,6 +292,8 @@ class HarnessRegistryView:
             row = rows.get(harness)
             if row is None:
                 raise ValueError(f"{harness} has no retained Harbor routing evidence")
+            if row.gateway_blocker is not None:
+                raise ValueError(row.gateway_blocker)
             if row.gateway_protocol is GatewayProtocol.UNPROVEN and (
                 row.classification is not HarnessRoutingClass.SHARED_ROUTING
                 or row.routing_mechanism
@@ -556,6 +565,7 @@ def discover_harness_registry(
                         if support
                         else GatewayProtocol.UNPROVEN.value
                     ),
+                    "gateway_blocker": support.gateway_blocker if support else None,
                     "gateway_smoke_proven": False,
                 }
             )

@@ -105,7 +105,7 @@ are different billing and authentication paths:
 | Route | Credential sent | Catalog source | Current proof boundary |
 |---|---|---|---|
 | Codex CLI / OpenAI | `auth.json` OAuth subscription **or** `OPENAI_API_KEY`, selected explicitly | live-enumerated Codex CLI models | Existing GE route; not an OpenRouter route |
-| Claude Code / Anthropic | `CLAUDE_CODE_OAUTH_TOKEN` with forced OAuth **or** Anthropic API key/token, with API-key precedence unless forced | four frozen-probed Claude choices | Existing GE route; not an OpenRouter route |
+| Claude Code / Anthropic | `CLAUDE_CODE_OAUTH_TOKEN` with forced OAuth **or** Anthropic API key/token, with API-key precedence unless forced | provider catalog or retained gateway canary | Native route plus a separately selected, proven Anthropic-compatible LiteLLM route |
 | Antigravity CLI | Antigravity OAuth token file | frozen-probed AGY choices | Existing GE route; not a general Google/OpenRouter route |
 | OpenRouter | `OPENROUTER_API_KEY` in reachable Harbor agent env | credential-scoped live enumeration | Source-and-channel eligible for DeerFlow, Grok Build, and Trae Agent |
 
@@ -119,10 +119,11 @@ real OpenRouter route proof found in this repository. Job
 shell, completed, and received reward `1`. That proves this combination at the
 recorded revision; it does not prove another harness or model.
 
-`inclusionai/ling-3.0-flash-fin:free` is the **planned Phase 2 live canary**.
-No retained route/trial artifact proving that model was found in this checkout,
-and no live catalog or task run was performed for this inventory. It must not
-be labeled a successful route yet.
+`inclusionai/ling-3.0-flash-fin:free` is now the retained Phase 2 canary. Goose
+trial `ef47fe3e-664f-49e4-be4e-7fd927ce08bd` and Claude Code trial
+`5bfd193e-df57-49e9-b1cc-3223e90ca6ca` each retained verifier reward `1.0`
+through LiteLLM. Each proof is harness-, source-, protocol-, and model-bound;
+neither certifies Codex or another row.
 
 ## Codex and Claude Code override seams
 
@@ -136,13 +137,13 @@ the Harbor provider prefix, and invokes Codex with the bare final segment as
 also documents custom `model_provider` / `model_providers.<id>.base_url` /
 `env_key` configuration and the Responses wire API.
 
-This is a plausible isolated experiment seam, not a proven GE OpenRouter route:
-the pinned Harbor declaration still resolves the connection as OpenAI; GE has
-no distinct OpenRouter credential/config route for `codex`; arbitrary base
-configuration alone does not establish authentication, wire compatibility, or
-a successful task. Do not alias an OpenRouter key to `OPENAI_API_KEY`, and do
-not offer Codex + OpenRouter without adapter-source proof and a retained smoke
-run.
+This pin cannot preserve an OpenRouter identity. A GE gateway target reaches
+Harbor as `openai/openrouter/<provider>/<model>`, but the adapter keeps only the
+final slash-delimited segment before `--model`. The retained registry and
+submission preflight therefore name that exact source-proven blocker while
+leaving Codex OAuth and OpenAI API-key launches available. Codex gateway support
+requires an adapter revision that preserves the provider-qualified model after
+removing only Harbor's leading `openai/`, followed by a real retained smoke.
 
 ### Claude Code
 
@@ -152,11 +153,10 @@ full model name and sets all Claude aliases when `ANTHROPIC_BASE_URL` is custom;
 the source explicitly mentions OpenRouter/self-hosted endpoints
 (`claude_code.py:1588-1633,1679-1705`).
 
-That endpoint seam is still not a proven GE route. The resolver remains
-Anthropic, GE has no distinct OpenRouter credential path for `claude-code`, and
-no retained Claude Code + OpenRouter smoke artifact was found. Parsing an
-OpenRouter-shaped trajectory envelope is not launch proof. Existing Anthropic
-OAuth and API-key choices must remain distinct from any future experiment.
+That endpoint seam is now proven through LiteLLM's native `/v1/messages` route.
+The retained canary preserves the exact Ling model and reward `1.0`. Existing
+Anthropic OAuth/API-key choices remain distinct and selectable; choosing the
+gateway route explicitly records `gateway=litellm` rather than replacing them.
 
 ## Current `/agents` and selector behavior
 

@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-02T00:36:00Z"
+timestamp: "2026-09-02T13:31:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - ".notes/tickets/functional/152-harbor-harness-provider-matrix.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-02T00:36:00Z"
+  at: "2026-09-02T13:31:00Z"
   method: "source review and retained live gateway canary"
   status: pass
 stale_after: "2027-08-29"
@@ -90,4 +90,4 @@ OpenRouter serves as the multi-model virtual gateway in General Environments. Fo
 - **`trae-agent`**: Passes custom OpenAI-compatible endpoint configurations via connection settings.
 - **`claude-code`**: Preserves its primary subscription-CLI identity while an alternative Anthropic-compatible LiteLLM route supplies `ANTHROPIC_BASE_URL` and a scoped gateway key. A retained canary proved exact model identity and reward through LiteLLM's `/v1/messages` endpoint.
 
-Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter truncates provider-qualified gateway model names, so this change does not advertise Codex gateway support.
+Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter keeps only the final slash-delimited model segment before `--model`. The registry and submission preflight expose that exact blocker while leaving Codex's native OAuth and OpenAI API-key route available.

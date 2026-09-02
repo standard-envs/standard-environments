@@ -60,6 +60,27 @@ def test_refresh_rebuilds_snapshot_when_retained_payload_does_not_match_digest(
     assert retained["harnesses"][0]["name"] == "oracle"
 
 
+def test_refresh_rebuilds_v3_snapshot_before_gateway_preflight_reuses_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "harnesses.json"
+    now = datetime(2026, 9, 2, 12, tzinfo=UTC)
+    snapshot = discover_harness_registry(generated_at=now)
+    snapshot["schema_version"] = 3
+    for row in snapshot["harnesses"]:
+        row.pop("gateway_blocker")
+    snapshot["digest"] = harness_registry._snapshot_digest(snapshot)
+    write_harness_registry(path, snapshot)
+
+    result = refresh_harness_registry(path, now=now)
+
+    assert result.refreshed is True
+    with pytest.raises(ValueError, match="final slash-delimited model segment"):
+        result.view().gateway_smoke_plan(
+            "codex", "openrouter/inclusionai/ling-3.0-flash-fin:free"
+        )
+
+
 @pytest.mark.parametrize("retained_payload", [[], "not-a-snapshot", 1])
 def test_refresh_rebuilds_when_retained_json_is_not_an_object(
     tmp_path: Path,
@@ -338,6 +359,19 @@ def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
     assert by_name["goose"]["gateway_protocol"] == "openai_compatible"
     assert by_name["goose"]["gateway_smoke_proven"] is False
     assert by_name["aider"]["gateway_protocol"] == "unproven"
+
+
+def test_discovery_names_the_exact_codex_gateway_blocker() -> None:
+    snapshot = discover_harness_registry(
+        generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
+    )
+    codex = next(row for row in snapshot["harnesses"] if row["name"] == "codex")
+
+    assert codex["gateway_blocker"] == (
+        "Pinned Harbor Codex keeps only the final slash-delimited model segment "
+        "before --model, so an openrouter/<provider>/<model> identity cannot "
+        "reach Codex intact."
+    )
 
 
 def _goose_smoke_proof(*, source_sha256: str) -> GatewaySmokeProof:

@@ -125,5 +125,8 @@ export function harnessOptionLabel(
       : agent.routing.evidenceFreshness === "stale"
         ? ` · stale evidence${agent.routing.evidenceError ? `: ${agent.routing.evidenceError}` : ""}`
         : ` · evidence unavailable${agent.routing.evidenceError ? `: ${agent.routing.evidenceError}` : ""}`;
-  return `${agent.name} — ${providers} · ${route}${mechanism ? ` · ${mechanism}` : ""}${evidence}${reason ? ` — ${reason}` : ""}`;
+  const blocker = agent.routing.gatewayBlocker
+    ? ` · gateway blocked: ${agent.routing.gatewayBlocker}`
+    : "";
+  return `${agent.name} — ${providers} · ${route}${mechanism ? ` · ${mechanism}` : ""}${blocker}${evidence}${reason ? ` — ${reason}` : ""}`;
 }
