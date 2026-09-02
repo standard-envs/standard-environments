@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -64,6 +65,7 @@ from ge_api.services.run_groups import (
     read_run_group_attempt_slots,
 )
 from ge_api.testing import as_user
+from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
     CredentialKind,
@@ -407,6 +409,82 @@ async def test_lane_readiness_names_both_server_owned_boundaries(
     }
     assert response.json()["gcpbatch"]["ready"] is False
     assert "GE_GCPBATCH__PROJECT" in response.json()["gcpbatch"]["reason"]
+
+
+async def test_local_docker_refuses_when_the_worker_does_not_serve_docker(
+    client, session, users, api_app
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    original_services = api_app.state.services
+    api_app.state.services = replace(
+        original_services,
+        settings=Settings(runner={"environment": "gke"}),
+    )
+    try:
+        readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
+        response = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key="docker-unserved"),
+            headers=as_user(USER),
+        )
+        groups = await client.get(
+            "/run-groups",
+            params={"dataset_id": str(dataset_id)},
+            headers=as_user(USER),
+        )
+    finally:
+        api_app.state.services = original_services
+
+    assert readiness.status_code == 200
+    assert readiness.json()["docker"] == {
+        "ready": False,
+        "reason": "Local Docker is unavailable: no worker serves Docker jobs",
+    }
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Local Docker is unavailable: no worker serves Docker jobs"
+    )
+    assert groups.json()["items"] == []
+
+
+async def test_broken_docker_cli_refuses_readiness_and_submission(
+    client, session, users, monkeypatch
+) -> None:
+    from ge_api.services.run_group_lanes import require_local_docker
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def broken_cli(*_args, **_kwargs):
+        raise OSError("cannot execute")
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.shutil.which",
+        lambda *_args, **_kwargs: "docker",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", broken_cli
+    )
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.require_local_docker", require_local_docker
+    )
+    readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="docker-broken-cli"),
+        headers=as_user(USER),
+    )
+    groups = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user(USER),
+    )
+
+    assert readiness.status_code == 200
+    assert readiness.json()["docker"]["ready"] is False
+    assert "cannot start Docker CLI" in readiness.json()["docker"]["reason"]
+    assert response.status_code == 409
+    assert "cannot start Docker CLI" in response.json()["detail"]
+    assert groups.json()["items"] == []
 
 
 async def test_receipt_eligible_groups_pool_across_attributed_users(

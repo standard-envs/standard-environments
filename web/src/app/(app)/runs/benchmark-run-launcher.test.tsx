@@ -239,6 +239,41 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
   });
 
+  it("rechecks readiness after an unavailable lane recovers", async () => {
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness)
+      .mockResolvedValueOnce({
+        docker: { ready: false, reason: "Start Docker" },
+        gcpbatch: { ready: true, reason: null },
+      })
+      .mockResolvedValueOnce({
+        docker: { ready: true, reason: null },
+        gcpbatch: { ready: true, reason: null },
+      });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("Start Docker")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Recheck readiness" }));
+
+    await waitFor(() =>
+      expect(runGroupsApi.fetchRunGroupLaneReadiness).toHaveBeenCalledTimes(2),
+    );
+    expect(await screen.findAllByText("ready")).toHaveLength(2);
+    expect(screen.queryByText("Start Docker")).not.toBeInTheDocument();
+  });
+
   it("submits the task-table selection without rendering a second picker", async () => {
     const fetchTasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2), task(3)],

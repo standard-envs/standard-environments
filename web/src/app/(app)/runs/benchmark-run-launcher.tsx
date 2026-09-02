@@ -469,6 +469,15 @@ function BenchmarkRunLauncherIntent({
             );
           })}
         </fieldset>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={laneReadiness.isFetching || isSubmitting}
+          onClick={() => void laneReadiness.refetch()}
+        >
+          Recheck readiness
+        </Button>
       </div>
 
       {laneReadiness.data

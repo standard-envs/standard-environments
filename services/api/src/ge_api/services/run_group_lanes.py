@@ -34,6 +34,11 @@ async def require_local_docker() -> None:
         stdout, stderr = await asyncio.wait_for(
             process.communicate(), timeout=_DOCKER_TIMEOUT_SECONDS
         )
+    except OSError as exc:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: cannot start Docker CLI; "
+            "reinstall or repair Docker"
+        ) from exc
     except TimeoutError as exc:
         process.kill()
         await process.communicate()

@@ -67,6 +67,14 @@ router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 _LINEAGE_CURSOR = struct.Struct("!IIII")
 
 
+async def _require_local_docker_lane(services: CoreServices) -> None:
+    if services.runner_for("docker") is None:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: no worker serves Docker jobs"
+        )
+    await require_local_docker()
+
+
 def _encode_lineage_cursor(cursor: tuple[int, int, int, int] | None) -> str | None:
     if cursor is None:
         return None
@@ -115,7 +123,7 @@ async def read_run_group_lane_readiness(
     del principal
     docker_reason: str | None = None
     try:
-        await require_local_docker()
+        await _require_local_docker_lane(services)
     except JobSubmissionRefused as exc:
         docker_reason = str(exc)
 
@@ -173,7 +181,7 @@ async def create_run_group(
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if body.run.sandbox.provider == "docker":
-            await require_local_docker()
+            await _require_local_docker_lane(services)
         resolved_sandboxes = []
         for selected in prepared.tasks:
             resolved_sandboxes.append(
