@@ -340,6 +340,19 @@ def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
     assert by_name["aider"]["gateway_protocol"] == "unproven"
 
 
+def test_discovery_names_the_exact_codex_gateway_blocker() -> None:
+    snapshot = discover_harness_registry(
+        generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
+    )
+    codex = next(row for row in snapshot["harnesses"] if row["name"] == "codex")
+
+    assert codex["gateway_blocker"] == (
+        "Pinned Harbor Codex keeps only the final slash-delimited model segment "
+        "before --model, so an openrouter/<provider>/<model> identity cannot "
+        "reach Codex intact."
+    )
+
+
 def _goose_smoke_proof(*, source_sha256: str) -> GatewaySmokeProof:
     return GatewaySmokeProof(
         recorded_at=datetime(2026, 8, 30, 15, tzinfo=UTC),

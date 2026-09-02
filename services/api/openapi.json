@@ -4918,6 +4918,17 @@
             "title": "Evidence Freshness",
             "type": "string"
           },
+          "gateway_blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Blocker"
+          },
           "gateway_smoke_model": {
             "anyOf": [
               {
@@ -4966,6 +4977,7 @@
           "model_name_separator",
           "credential_channel",
           "source_sha256",
+          "gateway_blocker",
           "gateway_smoke_proven",
           "gateway_smoke_model",
           "evidence_freshness",

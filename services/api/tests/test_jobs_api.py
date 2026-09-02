@@ -237,6 +237,7 @@ def _with_gateway_registry(
             credential_channel=support.key_resolution,
             source_sha256=support.source_sha256,
             gateway_protocol=support.gateway_protocol,
+            gateway_blocker=support.gateway_blocker,
             gateway_smoke_proven=(smoke_proven and support.harness == smoke_harness),
             gateway_smoke_model=(
                 smoke_model
@@ -443,8 +444,9 @@ async def test_explicit_litellm_gateway_refuses_external_cli_harness(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "codex uses subscription-cli/external_cli; the platform LiteLLM gateway "
-        "requires shared-routing/resolved_model_connection"
+        "Pinned Harbor Codex keeps only the final slash-delimited model segment "
+        "before --model, so an openrouter/<provider>/<model> identity cannot "
+        "reach Codex intact."
     )
 
 
