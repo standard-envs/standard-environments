@@ -2078,7 +2078,14 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         for name in PINNED_HARNESS_PROVIDER_SUPPORT
         if harness_accepts_provider(name, "openrouter")
     }
-    assert accepts == {"kimi-cli", "trae-agent", "grok-build", "hermes", "deerflow"}
+    assert accepts == {
+        "kimi-cli",
+        "trae-agent",
+        "grok-build",
+        "hermes",
+        "deerflow",
+        "kimi-code",
+    }
     assert harness_accepts_provider("goose", "anthropic") is True
     assert harness_accepts_provider("goose", "openrouter") is False
     assert harness_accepts_provider("not-a-harbor-agent", "openrouter") is False

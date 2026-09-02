@@ -44,14 +44,14 @@ _ROUTING_CLASS_CASES = [
         HarnessRoutingClass.ADAPTER_ROUTING,
         HarnessRoutingMechanism.AGENT_ENV,
         True,
-        "adapter-routing/agent_env",
+        None,
     ),
     (
         "codex",
         HarnessRoutingClass.SUBSCRIPTION_CLI,
         HarnessRoutingMechanism.EXTERNAL_CLI,
         False,
-        "final slash-delimited model segment before --model",
+        None,
     ),
     (
         "nop",
@@ -65,7 +65,7 @@ _ROUTING_CLASS_CASES = [
         HarnessRoutingClass.UNPROVEN,
         HarnessRoutingMechanism.AGENT_ENV,
         False,
-        "unproven/agent_env",
+        "process environment, which the platform credential channel never",
     ),
 ]
 
@@ -110,7 +110,7 @@ def test_each_routing_class_keeps_direct_and_platform_routes_distinct(
 @pytest.mark.parametrize(
     ("harness", "native_provider", "gateway_protocol"),
     [
-        ("codex", "openai", GatewayProtocol.UNPROVEN),
+        ("codex", "openai", GatewayProtocol.OPENAI_COMPATIBLE),
         ("claude-code", "anthropic", GatewayProtocol.ANTHROPIC_COMPATIBLE),
     ],
 )
