@@ -1745,6 +1745,55 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
     assert route.protocol == "openai_compatible"
 
 
+async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-self-hosted")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    # The endpoint that served this alias is gone (revoked, silent, or unlisted).
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias=f"ge-job-{source_id}",
+        model="sh-deadbeef-gone",
+        protocol="openai_compatible",
+        max_budget_usd=1.0,
+        token_id="predecessor-token",
+        secret_ref=f"secret://gateway/{source_id}",
+    )
+
+    result = await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=10,
+        gateway_route_lifecycle=_RetryGatewayLifecycle(),
+    )
+
+    assert (result.created, result.refused) == (0, 1)
+    refused = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.automatic_retry_decision == "replacement_refused"
+        )
+    )
+    assert refused is not None
+    assert refused.automatic_retry_error == (
+        "self-hosted model is no longer served by one of your connected endpoints"
+    )
+    assert await session.scalar(sa.select(JobGatewayRoute.job_id)) == source_id
+
+
 async def test_refused_automatic_candidate_does_not_block_a_sibling(
     client, session, users
 ) -> None:

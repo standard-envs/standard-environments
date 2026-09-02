@@ -58,6 +58,11 @@ Edit `frps.toml`:
   "http://127.0.0.1:8000"`) or put TLS between them.
 - `allowPorts` must equal `GE_RELAY__PORT_RANGE`.
 - `proxyBindAddr = "127.0.0.1"` stays: assigned ports are never public.
+- **The relay and gateway hosts run platform services only.** Assigned
+  ports carry raw TCP with no authentication, and the API and LiteLLM talk
+  over `http://127.0.0.1` carrying the master key, so any local process could
+  use a user's server or read that traffic. No untrusted workloads on either
+  host; put TLS between them if they are ever split (PR 201 review).
 
 ## Settings that must agree
 

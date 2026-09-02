@@ -40,6 +40,7 @@ from ge_core.adapters.self_hosted_probe import (
 )
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialProvider
+from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.self_hosted import (
     EndpointAccess,
     EndpointStatus,
@@ -75,6 +76,7 @@ __all__ = [
     "read_endpoint",
     "refresh_endpoint",
     "revoke_endpoint",
+    "self_hosted_route_refusal",
 ]
 
 #: How long a probe result is considered fresh for the run surface.
@@ -663,6 +665,34 @@ async def owned_alias_facts(
         for model, endpoint in rows.all()
         if endpoint_is_live(endpoint, now)
     }
+
+
+async def self_hosted_route_refusal(
+    session: AsyncSession, *, user_id: str, model: str, judge_model: str | None
+) -> str | None:
+    """Why a frozen route's self-hosted aliases may not run now; None when they may."""
+    aliases = {
+        alias for alias in (model, judge_model) if alias and is_self_hosted_alias(alias)
+    }
+    if not aliases:
+        return None
+    facts = await owned_alias_facts(session, user_id=user_id, aliases=aliases)
+    if is_self_hosted_alias(model) and model not in facts:
+        return (
+            "self-hosted model is no longer served by one of your connected endpoints"
+        )
+    if judge_model and is_self_hosted_alias(judge_model):
+        if judge_model not in facts:
+            return (
+                "self-hosted judge is no longer served by one of your connected "
+                "endpoints"
+            )
+        if not facts[judge_model].judge_certified:
+            return (
+                "self-hosted judge model is no longer certified; "
+                "run certify-judge first"
+            )
+    return None
 
 
 async def endpoint_catalog(

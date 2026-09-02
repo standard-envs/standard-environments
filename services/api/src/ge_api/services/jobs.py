@@ -71,7 +71,11 @@ from ge_api.services.credentials import (
     read_credential,
     select_credentials_for_job,
 )
-from ge_api.services.endpoints import SelfHostedAliasFacts, owned_alias_facts
+from ge_api.services.endpoints import (
+    SelfHostedAliasFacts,
+    owned_alias_facts,
+    self_hosted_route_refusal,
+)
 from ge_api.services.gate import (
     bundle_path,
     digest_from_bundle_path,
@@ -350,30 +354,11 @@ async def _readmit_self_hosted_route(
 ) -> None:
     """A frozen self-hosted alias is retried only while it is still served
     by the submitter's live endpoint and, as a judge, still certified."""
-    aliases = {
-        alias
-        for alias in (source.model, source.judge_model)
-        if alias and is_self_hosted_alias(alias)
-    }
-    if not aliases:
-        return
-    facts = await owned_alias_facts(session, user_id=user_id, aliases=aliases)
-    if is_self_hosted_alias(source.model) and source.model not in facts:
-        raise JobSubmissionRefused(
-            "self-hosted model is no longer served by one of your connected endpoints"
-        )
-    judge = source.judge_model
-    if judge and is_self_hosted_alias(judge):
-        if judge not in facts:
-            raise JobSubmissionRefused(
-                "self-hosted judge is no longer served by one of your connected "
-                "endpoints"
-            )
-        if not facts[judge].judge_certified:
-            raise JobSubmissionRefused(
-                "self-hosted judge model is no longer certified; "
-                "run certify-judge first"
-            )
+    reason = await self_hosted_route_refusal(
+        session, user_id=user_id, model=source.model, judge_model=source.judge_model
+    )
+    if reason is not None:
+        raise JobSubmissionRefused(reason)
 
 
 async def _retry_gateway_route(

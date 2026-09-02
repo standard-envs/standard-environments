@@ -35,6 +35,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
+from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -879,6 +880,16 @@ async def _create_run_group_attempt_replacement(
     )
     if reserved is not None:
         raise RunGroupRefused("current logical attempt already has a retry request")
+    if source.gateway_route is not None:
+        # A frozen self-hosted alias is cloned only while it may still run.
+        reason = await self_hosted_route_refusal(
+            session,
+            user_id=source.submitted_by or "",
+            model=source.gateway_route.model,
+            judge_model=source.gateway_route.judge_model,
+        )
+        if reason is not None:
+            raise RunGroupRefused(reason)
     replacement = _build_frozen_replacement(
         source, slot, current.attempt_number, gateway_route_lifecycle
     )

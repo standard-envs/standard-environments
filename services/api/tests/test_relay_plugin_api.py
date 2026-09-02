@@ -343,6 +343,55 @@ async def test_a_silent_connector_loss_reads_as_disconnected(
     assert row["status"] == "connected"
 
 
+async def test_a_fast_reconnect_with_a_new_session_drops_the_old_catalog(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from ge_core.adapters.self_hosted_probe import HttpResponse
+
+    class Server:
+        async def request(
+            self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
+        ):
+            path = "/" + url.split("://", 1)[1].partition("/")[2]
+            if (method, path) == ("GET", "/api/v1/models"):
+                body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
+                return HttpResponse(200, json.dumps(body).encode())
+            return HttpResponse(404, b"{}")
+
+    api_app.state.endpoint_transport = Server()
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        plugin = f"/relay/plugin/{PLUGIN}"
+
+        def bind(run_id: str) -> dict[str, Any]:
+            return _proxy_op(
+                "NewProxy",
+                user,
+                token,
+                run_id=run_id,
+                proxy_name=f"{user}.models",
+                proxy_type="tcp",
+                remote_port=port,
+            )
+
+        assert (await client.post(plugin, json=bind("first"))).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        refreshed = await client.post(
+            f"/settings/endpoints/{row['endpoint_id']}/refresh", headers=headers
+        )
+        assert refreshed.json()["last_probe_at"] is not None
+        # The connector crashed and came back inside RELAY_LIVE: no CloseProxy,
+        # still effectively connected, but a new frp session.
+        assert (await client.post(plugin, json=bind("second"))).json()[
+            "reject"
+        ] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        assert row["status"] == "connected" and row["last_probe_at"] is None
+    finally:
+        api_app.state.endpoint_transport = None
+
+
 def test_access_log_never_carries_the_plugin_secret() -> None:
     import logging
 
