@@ -57,18 +57,23 @@ class GatewayChannel:
         return f"{self.harbor_model_prefix}/{gateway_model}"
 
     def reported_model(self, gateway_model: str) -> str:
-        if self.reported_model_prefix is None:
-            return gateway_model
-        return gateway_model.removeprefix(f"{self.reported_model_prefix}/")
+        """What Harbor's AgentInfo names: the Harbor model minus its provider."""
+        harbor_model = self.harbor_model(gateway_model)
+        _, separator, remainder = harbor_model.partition("/")
+        return remainder if separator else harbor_model
 
     def endpoint(self, base_url: str) -> str:
         return f"{base_url}{self.base_url_suffix}"
 
     def runtime_env(self, *, key: str, base_url: str) -> dict[str, str]:
+        endpoint = self.endpoint(base_url)
         return {
-            **self.extra_env,
+            **{
+                name: value.format_map({"base_url": endpoint})
+                for name, value in self.extra_env.items()
+            },
             self.api_key_env: key,
-            self.base_url_env: self.endpoint(base_url),
+            self.base_url_env: endpoint,
         }
 
     def agent_kwargs_for(self, *, base_url: str, gateway_model: str) -> dict[str, Any]:

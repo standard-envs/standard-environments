@@ -703,6 +703,14 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'provider not in {"anthropic", "openai"}',
                 '"AIDER_API_KEY": f"{provider}={api_key}"',
                 'f"{restore_flag}{extra_flags}--model={model} "',
+                'provider, model = self.model_name.split("/", 1)',
+            ),
+            # Aider strips Harbor's provider segment and its LiteLLM client
+            # routes `openrouter/` names to OpenRouter itself, so the gateway
+            # model must still carry `openai/` after that strip.
+            gateway_channel=_openai_channel(
+                harbor_model_prefix="openai/openai",
+                extra_env={"OPENAI_API_BASE": "{base_url}"},
             ),
         ),
         _row(
@@ -1090,8 +1098,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'if sep and provider == "openrouter":',
                 "self.openrouter_base_url,",
             ),
+            # DeerFlow strips the openrouter/ segment before calling its
+            # OpenAI-compatible client, so the gateway model carries it twice.
             gateway_channel=_openrouter_named_channel(
-                agent_kwargs={"openrouter_base_url": "{base_url}"}
+                harbor_model_prefix="openrouter",
+                agent_kwargs={"openrouter_base_url": "{base_url}"},
             ),
         ),
         _row(
@@ -1252,7 +1263,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'prov["baseUrl"] = base',
                 'f"--model {shlex.quote(self.model_name)} "',
+                'CliFlag("thinking", cli="--thinking", type="str", default="high")',
             ),
+            # OpenClaw defaults --thinking high, which it refuses for a model
+            # it does not know; the gateway route runs with thinking off.
+            gateway_channel=_openai_channel(agent_kwargs={"thinking": "off"}),
         ),
         _row(
             "openhands",

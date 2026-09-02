@@ -444,7 +444,12 @@ def test_codex_enters_the_gateway_workflow_on_the_forked_pin() -> None:
     ("harness", "api_key_env", "harbor_model", "kwargs_keys"),
     [
         ("kimi-code", "KIMI_MODEL_API_KEY", _LING, set()),
-        ("deerflow", "OPENROUTER_API_KEY", _LING, {"openrouter_base_url"}),
+        (
+            "deerflow",
+            "OPENROUTER_API_KEY",
+            f"openrouter/{_LING}",
+            {"openrouter_base_url"},
+        ),
         ("nemo-agent", "LITELLM_API_KEY", f"openai/{_LING}", {"llm_type"}),
         ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"grok_config"}),
         ("vibe", "OPENAI_API_KEY", f"openai/{_LING}", set()),

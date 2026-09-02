@@ -3363,7 +3363,7 @@ def _gateway_spec(agents: list[dict[str, Any]], **overrides: Any) -> JobSpec:
         ),
         (
             "deerflow",
-            _LING,
+            f"openrouter/{_LING}",
             {
                 "OPENROUTER_API_KEY": "sk-gw-runtime",
                 "OPENROUTER_BASE_URL": "https://gw.test/v1",

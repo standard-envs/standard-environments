@@ -10,4 +10,7 @@ general_settings:
 
 litellm_settings:
   telemetry: false
+  # Harness CLIs send provider-specific knobs (vibe: reasoning_effort) that
+  # OpenRouter rejects; the gateway drops them instead of failing the run.
+  drop_params: true
   include_cost_in_streaming_usage: true

@@ -12,11 +12,11 @@ okf_summary_path: okf/architectures/harbor-harness-matrix.md
 This inventory describes the exact dependency tree pinned by this checkout:
 
 - Harbor `0.21.0` and RewardKit `0.1.7` from
-  `davidbzyk/harbor-patches@501431bc5abc186beb7e9a18438712fb9b5c489b`
+  `davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261`
   (`packages/ge-core/pyproject.toml:63-66`, `uv.lock:1421-1452`).
-- The resolved Harbor checkout used for inspection was
-  `/Users/djb/.cache/uv/git-v0/checkouts/df8e1b1ef226dece/501431bc`; its
-  `git rev-parse HEAD` is the same full commit.
+- The pin moved from `501431bc` to `f9065e32` for Ticket 152's gateway matrix:
+  the delta is one line in `agents/installed/codex.py` (keep the
+  provider-qualified model after Harbor's leading prefix) plus its unit test.
 - Its native factory contains 40 entries
   (`src/harbor/agents/factory.py:24-72`). An isolated import probe loaded all
   40 agent classes with **zero class-load failures**. This proves importability
@@ -44,6 +44,11 @@ GE through Harbor agent configuration), `agent env` (Harbor `_get_env` /
 `os.environ`, **not** populated by GE), and `?` (not statically established).
 The GE exposure column is what `/agents` can currently represent, not every
 capability a CLI might have outside GE.
+
+The per-harness gateway route matrix (subscription route, alternate gateway
+route, credential channel, model transformation, source evidence, smoke
+evidence, remaining blocker) is generated from the pinned table at
+`okf/research/harbor-gateway-route-matrix.md`.
 
 ## Complete pinned-native inventory
 
@@ -137,13 +142,13 @@ the Harbor provider prefix, and invokes Codex with the bare final segment as
 also documents custom `model_provider` / `model_providers.<id>.base_url` /
 `env_key` configuration and the Responses wire API.
 
-This pin cannot preserve an OpenRouter identity. A GE gateway target reaches
-Harbor as `openai/openrouter/<provider>/<model>`, but the adapter keeps only the
-final slash-delimited segment before `--model`. The retained registry and
-submission preflight therefore name that exact source-proven blocker while
-leaving Codex OAuth and OpenAI API-key launches available. Codex gateway support
-requires an adapter revision that preserves the provider-qualified model after
-removing only Harbor's leading `openai/`, followed by a real retained smoke.
+Pin `501431bc` could not preserve an OpenRouter identity: the adapter kept
+only the final slash-delimited segment before `--model`. Fork commit `f9065e32`
+strips only Harbor's leading provider segment, so `openai/openrouter/<v>/<m>`
+reaches Codex as `openrouter/<v>/<m>`. The retained registry now records Codex
+as `openai_compatible` with that exact source evidence, and the gateway route is
+offered only once `okf/research/gateway-smokes.json` holds its retained smoke.
+Codex OAuth and OpenAI API-key launches remain separate, selectable routes.
 
 ### Claude Code
 
@@ -245,9 +250,9 @@ Run from the repository worktree unless `$HARBOR` is used:
 ```sh
 git rev-parse HEAD
 rg -n 'harbor(-rewardkit)? @ git' packages/ge-core/pyproject.toml
-rg -n 'name = "harbor"|name = "harbor-rewardkit"|501431bc' uv.lock
+rg -n 'name = "harbor"|name = "harbor-rewardkit"|f9065e32' uv.lock
 
-HARBOR=/Users/djb/.cache/uv/git-v0/checkouts/df8e1b1ef226dece/501431bc
+HARBOR=$(uv run python -c "import harbor, pathlib; print(pathlib.Path(harbor.__file__).parents[1])")
 git -C "$HARBOR" rev-parse HEAD
 sed -n '24,72p' "$HARBOR/src/harbor/agents/factory.py"
 

@@ -1,0 +1,295 @@
+{
+  "digest": "sha256:f80f92e75abda6a7e685bfc775726d27a9752b04776203e7169bc5dddf50d1c1",
+  "proofs": [
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "goose",
+      "harness_source_sha256": "20d429a3a734cdf009010968cb524c11dd0b2d367cc3cc91dc79086422b890ac",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:28:55.029737Z",
+      "trial_id": "23484de9-951a-474b-98b3-fe029b1d8414",
+      "trial_result_sha256": "sha256:a6bdec371de6b0945c219ea2cab5825b5f6876582ae93517f1d88cd3d406e065"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "codex",
+      "harness_source_sha256": "ea526d03d551363f7b32b31b276892e2453f6e24f207ab9b9135dad9bee27dd0",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:29:22.112600Z",
+      "trial_id": "a442c277-d8bf-489b-8418-c11ce6514835",
+      "trial_result_sha256": "sha256:0ae005dfd662f91a86f32bec6b7c00158cf502f27102aedb3d0a0986601acd75"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "mini-swe-agent",
+      "harness_source_sha256": "d4284dc68b5765f2545d1ca3836c278205d03aeb9d5fd34b4b4f23a87dd63636",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:30:34.211493Z",
+      "trial_id": "c7147d28-ea7a-4297-8dc0-dca792e6c1c8",
+      "trial_result_sha256": "sha256:26d6dd9f9b5ddf8d14cba173749270602496224da2c7aeb3247842a28e714f34"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "claude-code",
+      "harness_source_sha256": "2e6f4b5d6394887e6b0a438a13465cbe5deb1652d5536f2c5fd916b9fea15ab8",
+      "protocol": "anthropic_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:30:47.350349Z",
+      "trial_id": "ef22be61-f3e7-4ce5-9768-1ae1cdb6d690",
+      "trial_result_sha256": "sha256:65f11483f296727806d894085c37b2e5b7337a361d0c93b4c43baedac8dbde1c"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "opencode",
+      "harness_source_sha256": "b243082a88d4ad608a4dd758e177c91c500e71c41d7e5952315d417e54e89bb5",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:33:33.424003Z",
+      "trial_id": "719905aa-d7f7-4c3a-9661-9dcf50dcea31",
+      "trial_result_sha256": "sha256:f8e167e03be757c2bc559d669c7514c81a074ffaaff256e2f18163e5449fd9f6"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "mcode",
+      "harness_source_sha256": "065ca27e69c012ea688695e739ba5769c40426ddb22729e95ef91b6ee99ebdd3",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:34:16.448582Z",
+      "trial_id": "40dc0bfb-b775-4c9b-b8c2-40b3bef9caab",
+      "trial_result_sha256": "sha256:b39bede24b292f1b87dfbf4f23e92d28ae5fb428db0dbf3c7e5496ff6395afc9"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "pi",
+      "harness_source_sha256": "17304778a023e2f214ae7d7bb8d4b14a6e84a0df2ed999857b5fffac2c2510a6",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:34:24.646652Z",
+      "trial_id": "a51f57de-508f-454a-a12e-3a0857b8f4ef",
+      "trial_result_sha256": "sha256:f9444a1effb24104c023650b4a05fabaa07ccb9ee1bbe8a16e6568a724bd4f7d"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "qwen-coder",
+      "harness_source_sha256": "be710640f59a95d56c09c019874ed51ca371fb6b944478594fdb40e01b1977ce",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:34:46.049372Z",
+      "trial_id": "3daafbb7-b9d6-4722-b6ed-5d5ffd48d943",
+      "trial_result_sha256": "sha256:062659dad5be3d859e82bcc8a720c7515f8cdb7d24893f401b815472e77e5b57"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "trae-agent",
+      "harness_source_sha256": "dc51162964a4d52812f60f55b302e29bdf86505ae28c756da3042f834a66441b",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:34:59.738503Z",
+      "trial_id": "a78638a9-885a-438e-9b31-a3143cc5ca73",
+      "trial_result_sha256": "sha256:58fb8d1e3426e459e4a96cec876cccfaa169640431fe853d7bec63d279781d4d"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "grok-build",
+      "harness_source_sha256": "63c7b621fd6150b1c3695e0ef68c088f584d9fb557367b50db68992aac7fc49a",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:35:29.823101Z",
+      "trial_id": "3da8e5c0-cf44-4920-a72e-39516cf4061e",
+      "trial_result_sha256": "sha256:62f7146cb7cffac3ce34c88c7be818c411ebf71fc937532fa5a81d78ca0ab18f"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "nemo-agent",
+      "harness_source_sha256": "43d725ed605792c218dc2e0fe4c0263e495248aed3b4fd4b22a98d34b8a8f658",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:36:18.730208Z",
+      "trial_id": "bdcd48d6-98ee-4cc1-83d0-e6634536efb3",
+      "trial_result_sha256": "sha256:d652bd95c9378c3eb7e5a163666af2f38b6c71172137245c2753615031aba152"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "openhands-sdk",
+      "harness_source_sha256": "d2fc8e242e5b55396d42dc4fce18176ece8a33ac98a2bdb9d1821a1ad3cff93c",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:36:24.774528Z",
+      "trial_id": "1c7fc2cb-3b81-4ba1-b759-dd80d92fc52b",
+      "trial_result_sha256": "sha256:a33160eb76d8208723db2a5d0358c216160f186bcd78476b50e1baa3fa87f109"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "vibe",
+      "harness_source_sha256": "b364fb7aee94ce757665f72fa6f60540707090d23d2e94a7893cd325da0df577",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:38:04.594730Z",
+      "trial_id": "29d50664-59bf-434a-bdf6-fadaa574b68e",
+      "trial_result_sha256": "sha256:6320ba7bd17fe2eb2d04b499289c1dcb186bc32acbee70cd54db570e920a6ed0"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "aider",
+      "harness_source_sha256": "d507e19484d7e627c071f698a0751265534d749f3e23b92aa9202da85a0bf08f",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:38:08.624520Z",
+      "trial_id": "e96d7f28-5860-4256-b7cf-aaa777b39653",
+      "trial_result_sha256": "sha256:e0c1b8026fb729134de570c5183386a993f58f0cc169fdfad795987abc0fbf90"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "kimi-code",
+      "harness_source_sha256": "1a5c13e8fd4d055843d1f9609177fccb12ca7531f5a4d356b34ea35e471ffbe1",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:38:31.793628Z",
+      "trial_id": "701a45ed-e4bf-4136-b1d8-edbd8e30289a",
+      "trial_result_sha256": "sha256:80d030de24af43f23729a0bd8037e13eb30c90f5c982822a397ff93c2bb725d3"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openrouter/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "deerflow",
+      "harness_source_sha256": "914f0c58347fdd59c2ec819507ddb027a4094f1d6a1dff5e5372f62098472bbb",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:38:42.956758Z",
+      "trial_id": "ad4ece1d-bed9-4583-b0a1-4b785c81ba25",
+      "trial_result_sha256": "sha256:7e8417590fce4b71291b9351cd5f9e33834452a92462e2f35a1c740d2f715ada"
+    },
+    {
+      "gateway_model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_model": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "harbor_source": {
+        "command": "ge registry refresh-harnesses",
+        "harbor_pin": "https://github.com/davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261",
+        "harbor_version": "0.21.0",
+        "installed_harbor_commit": "f9065e3205138977a5fe564038a71ae3f1b47261"
+      },
+      "harness": "openclaw",
+      "harness_source_sha256": "c1a6511b54a926feda887f457df815b6a9e95873e2783d35be7a112849a0a0a7",
+      "protocol": "openai_compatible",
+      "provider": "openrouter",
+      "recorded_at": "2026-09-02T18:38:50.008320Z",
+      "trial_id": "7f3bde3d-3eec-4e10-8d5a-dcfa8478b4bf",
+      "trial_result_sha256": "sha256:cb3a2b9ec241c56696e37b86481be984c1c205f4f464bb324df0a3c51460cc0f"
+    }
+  ],
+  "schema_version": 1
+}
