@@ -76,6 +76,7 @@ _CONFIG_FILE = "job.yaml"
 _EXIT_CODE_FILE = "exit_code"
 _CANCEL_REQUESTED_FILE = "cancel_requested"
 _LOG_FILE = "harbor.log"
+_FAILURE_LOG_START_FILE = ".harbor-log-start"
 _JOBS_SUBDIR = LOCAL_JOBS_SUBDIR
 _SECRETS_SUBDIR = "secrets"
 _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
@@ -137,8 +138,39 @@ class UnsafeRuntimeState(RuntimeError):
     """The previous Harbor runtime is active or cannot be disproved."""
 
 
+def _read_private_nonnegative_integer(path: Path) -> int | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        metadata = os.fstat(fd)
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or metadata.st_nlink != 1
+            or stat.S_IMODE(metadata.st_mode) != 0o600
+            or metadata.st_size > 32
+        ):
+            return None
+        payload = os.read(fd, 33)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    try:
+        value = int(payload.decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
 def _failed_run_error(job_dir: Path, exit_code: int) -> str:
     generic = f"harbor exited {exit_code}; see {_LOG_FILE}"
+    attempt_start = _read_private_nonnegative_integer(job_dir / _FAILURE_LOG_START_FILE)
+    if attempt_start is None:
+        return generic
     path = job_dir / _LOG_FILE
     try:
         metadata = path.lstat()
@@ -151,7 +183,10 @@ def _failed_run_error(job_dir: Path, exit_code: int) -> str:
             opened = os.fstat(fd)
             if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
                 return generic
-            os.lseek(fd, max(0, opened.st_size - _MAX_FAILURE_LOG_TAIL), os.SEEK_SET)
+            if opened.st_size < attempt_start:
+                return generic
+            tail_start = max(attempt_start, opened.st_size - _MAX_FAILURE_LOG_TAIL)
+            os.lseek(fd, tail_start, os.SEEK_SET)
             tail = os.read(fd, _MAX_FAILURE_LOG_TAIL)
         finally:
             os.close(fd)
@@ -442,6 +477,35 @@ class LocalHarborRunner:
         finally:
             if descriptor >= 0:
                 os.close(descriptor)
+
+    def _record_failure_log_start(self, job_dir: Path) -> None:
+        log = job_dir / _LOG_FILE
+        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        try:
+            descriptor = os.open(log, flags)
+        except FileNotFoundError:
+            offset = 0
+        except OSError:
+            offset = -1
+        else:
+            try:
+                metadata = os.fstat(descriptor)
+                if (
+                    not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_uid != os.geteuid()
+                    or metadata.st_nlink != 1
+                ):
+                    offset = -1
+                else:
+                    offset = metadata.st_size
+            finally:
+                os.close(descriptor)
+
+        path = job_dir / _FAILURE_LOG_START_FILE
+        staged = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+        self._write_private_file(staged, str(offset).encode("ascii"))
+        os.replace(staged, path)
 
     def _child_env(
         self,
@@ -781,6 +845,7 @@ class LocalHarborRunner:
         # umask by an older worker. Tighten it before job.yaml, runtime links,
         # or role-channel material can appear beneath it.
         os.chmod(job_dir, 0o700)
+        self._record_failure_log_start(job_dir)
         run_id = str(uuid4())
         plugin_root, plugin_state = self._prepare_harbor_plugin(
             job_dir, spec.job_id, run_id
