@@ -19,9 +19,36 @@ describe("run group polling cadence", () => {
 
 describe("operator retry lineage polling cadence", () => {
   it.each([
-    ["active", true, [{ status: "running", isCurrent: true }], 5_000],
-    ["terminal", true, [{ status: "failed", isCurrent: true }], false],
-    ["disabled", false, [{ status: "running", isCurrent: true }], false],
+    [
+      "active",
+      true,
+      [{ status: "running", isCurrent: true, automaticRetryDecision: null }],
+      5_000,
+    ],
+    [
+      "unclassified failure",
+      true,
+      [{ status: "failed", isCurrent: true, automaticRetryDecision: null }],
+      5_000,
+    ],
+    [
+      "classified failure",
+      true,
+      [
+        {
+          status: "failed",
+          isCurrent: true,
+          automaticRetryDecision: "retry_count_exhausted",
+        },
+      ],
+      false,
+    ],
+    [
+      "disabled",
+      false,
+      [{ status: "running", isCurrent: true, automaticRetryDecision: null }],
+      false,
+    ],
   ] as const)("%s full lineage uses the expected cadence", (_name, enabled, items, interval) => {
     expect(runGroupRetryLineagePollingInterval(items, enabled)).toBe(interval);
   });
