@@ -130,14 +130,20 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
         "\n  lint:\n", maxsplit=1
     )[0]
 
+    assert 'NO_COLOR: "1"' in full_tests
     assert (
         "image: postgres:18@sha256:"
         "06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941" in full_tests
     )
-    assert "POSTGRES_DB: ge_test" in full_tests
+    assert (
+        "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+        "        with:\n"
+        "          fetch-depth: 0" in full_tests
+    )
+    assert "POSTGRES_DB: ge_test_ci" in full_tests
     assert (
         "GE_API_TEST_DATABASE_URL: "
-        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test" in full_tests
+        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci" in full_tests
     )
     assert "\n      - run: uv sync --locked --all-packages\n" in full_tests
     assert "\n      - run: cd web && pnpm install --frozen-lockfile\n" in full_tests
@@ -171,7 +177,9 @@ def test_full_python_suite_excludes_machine_local_markers() -> None:
 )
 def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite: str):
     repo = Path(__file__).parents[2]
-    command = subprocess.check_output(["make", "-n", target], cwd=repo, text=True)
+    command = subprocess.check_output(
+        ["make", "--no-print-directory", "-n", target], cwd=repo, text=True
+    )
     assert command.strip() == (
         f"uv run python scripts/suite_lock.py -- uv run pytest {suite}"
     )
