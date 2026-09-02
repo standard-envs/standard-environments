@@ -76,7 +76,7 @@ _CONFIG_FILE = "job.yaml"
 _EXIT_CODE_FILE = "exit_code"
 _CANCEL_REQUESTED_FILE = "cancel_requested"
 _LOG_FILE = "harbor.log"
-_FAILURE_LOG_START_FILE = ".harbor-log-start"
+_FAILURE_LOG_START_FILE = ".failure-log-start"
 _JOBS_SUBDIR = LOCAL_JOBS_SUBDIR
 _SECRETS_SUBDIR = "secrets"
 _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
@@ -1132,7 +1132,11 @@ class LocalHarborRunner:
             # The trusted supervisor writes this only after its Harbor group
             # has been reaped. It is stronger evidence than a supervisor PID,
             # which may still be a zombie until its parent reaps it.
-            if persisted.status is RunStatus.CANCELLED:
+            if persisted.status in (
+                RunStatus.SUCCEEDED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+            ):
                 self._retire_completed_runtime_record(handle.job_id)
                 return persisted
             code = _read_exit_code(exit_code_path)
@@ -1151,6 +1155,9 @@ class LocalHarborRunner:
             else:
                 persisted.error = None
             self._write_handle(persisted)
+            (self.job_dir(handle.job_id) / _FAILURE_LOG_START_FILE).unlink(
+                missing_ok=True
+            )
             self._retire_completed_runtime_record(handle.job_id)
             return persisted
 

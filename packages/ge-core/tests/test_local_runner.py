@@ -1053,6 +1053,8 @@ async def test_a_retry_ignores_a_prior_docker_daemon_failure(tmp_path: Path) -> 
         "Please start Docker and try again."
     )
     assert second.error == "harbor exited 1; see harbor.log"
+    assert (await runner.status(second)).error == second.error
+    assert not (runner.job_dir(spec.job_id) / ".failure-log-start").exists()
 
 
 async def test_status_survives_a_restart(tmp_path: Path) -> None:
