@@ -46,6 +46,11 @@ class PluginRequest(BaseModel):
         return str(metas.get("token") or "")
 
     @property
+    def run_id(self) -> str:
+        """frps' id for one connector session; a replacement gets a new one."""
+        return str(self._user_info.get("run_id") or "")
+
+    @property
     def proxy_name(self) -> str:
         return str(self.content.get("proxy_name") or "")
 

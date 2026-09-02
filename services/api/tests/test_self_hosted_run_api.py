@@ -446,5 +446,16 @@ def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:
         now,
     )
     assert not endpoint_is_live(row(status=EndpointStatus.DISCONNECTED), now)
+    from ge_api.services.endpoints import effective_status
+
+    assert effective_status(row(), now) is EndpointStatus.CONNECTED
+    assert (
+        effective_status(row(last_seen_at=now - timedelta(minutes=4)), now)
+        is EndpointStatus.DISCONNECTED
+    )
+    assert (
+        effective_status(row(access=EndpointAccess.PUBLIC_URL, last_seen_at=None), now)
+        is EndpointStatus.CONNECTED
+    )
     # Connected again but not yet probed since: the old catalog is not offered.
     assert not endpoint_is_live(row(last_probe_at=None), now)

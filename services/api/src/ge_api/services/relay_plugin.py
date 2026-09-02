@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import ModelEndpoint
+from ge_api.services.endpoints import effective_status
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.relay.plugin_protocol import (
@@ -61,6 +62,15 @@ async def _authenticated(
     return None
 
 
+def _owns_proxy(endpoint: ModelEndpoint, request: PluginRequest) -> bool:
+    """False only when both sides name a run and they differ: a replaced connector."""
+    return not (
+        request.run_id
+        and endpoint.relay_run_id
+        and request.run_id != endpoint.relay_run_id
+    )
+
+
 async def decide(
     session: AsyncSession, store: SecretStore, request: PluginRequest
 ) -> PluginResponse:
@@ -72,8 +82,9 @@ async def decide(
     if request.op in (PluginOp.NEW_WORK_CONN, PluginOp.NEW_USER_CONN):
         return accept()
     if request.op is PluginOp.LOGIN:
-        endpoint.last_seen_at = now
-        await session.flush()
+        if _owns_proxy(endpoint, request):
+            endpoint.last_seen_at = now
+            await session.flush()
         return accept()
     if request.op is PluginOp.NEW_PROXY:
         if request.proxy_type != "tcp":
@@ -82,20 +93,24 @@ async def decide(
             return reject("remote port does not match the assigned relay port")
         if request.proxy_name not in (f"{request.user}.models", "models"):
             return reject("proxy name must be 'models'")
-        if endpoint.status is not EndpointStatus.CONNECTED:
+        if effective_status(endpoint, now) is not EndpointStatus.CONNECTED:
             # What the server offers may have changed while it was away.
             endpoint.last_probe_at = None
         endpoint.status = EndpointStatus.CONNECTED
+        endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now
         await session.flush()
         return accept()
     if request.op is PluginOp.CLOSE_PROXY:
-        endpoint.status = EndpointStatus.DISCONNECTED
-        endpoint.last_seen_at = now
-        await session.flush()
+        if _owns_proxy(endpoint, request):
+            endpoint.status = EndpointStatus.DISCONNECTED
+            endpoint.relay_run_id = None
+            endpoint.last_seen_at = now
+            await session.flush()
         return accept()
     if request.op is PluginOp.PING:
-        endpoint.last_seen_at = now
-        await session.flush()
+        if _owns_proxy(endpoint, request):
+            endpoint.last_seen_at = now
+            await session.flush()
         return accept()
     return reject(f"unsupported operation {request.op.value}")

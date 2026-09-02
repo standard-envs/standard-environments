@@ -115,6 +115,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("relay_run_id", sa.Text(), nullable=True),
         sa.Column("last_probe_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(

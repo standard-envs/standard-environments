@@ -1855,13 +1855,24 @@ export function useVault(devUserId: string): Vault {
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: ({ signal }) => api.fetchEndpoints(devUserId, signal),
-    refetchInterval: (query) =>
-      query.state.data?.some(
-        (endpoint) =>
-          endpoint.status === "pending" || endpoint.status === "disconnected",
+    refetchInterval: (query) => {
+      const rows = query.state.data ?? [];
+      if (
+        rows.some(
+          (endpoint) =>
+            endpoint.status === "pending" || endpoint.status === "disconnected",
+        )
+      ) {
+        return 5_000;
+      }
+      // A connected relay's status is its heartbeat; the API reports it
+      // disconnected once three heartbeats are missed, so keep looking.
+      return rows.some(
+        (endpoint) => endpoint.status === "connected" && endpoint.access === "relay",
       )
-        ? 5_000
-        : false,
+        ? 60_000
+        : false;
+    },
   });
 
   const invalidatePrivateMetadata = useCallback(

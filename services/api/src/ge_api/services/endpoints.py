@@ -67,6 +67,7 @@ __all__ = [
     "SelfHostedAliasFacts",
     "certify_endpoint_judge",
     "create_endpoint",
+    "effective_status",
     "endpoint_catalog",
     "list_endpoints",
     "owned_alias_facts",
@@ -84,21 +85,29 @@ RELAY_LIVE = timedelta(minutes=3)
 MAX_LIVE_ENDPOINTS = 16
 
 
+def effective_status(endpoint: ModelEndpoint, now: datetime) -> EndpointStatus:
+    """What reads report and admission uses: a relay whose heartbeat is older
+    than RELAY_LIVE is disconnected even when no CloseProxy ever arrived."""
+    if (
+        endpoint.status is EndpointStatus.CONNECTED
+        and endpoint.access is EndpointAccess.RELAY
+        and (endpoint.last_seen_at is None or now - endpoint.last_seen_at > RELAY_LIVE)
+    ):
+        return EndpointStatus.DISCONNECTED
+    return endpoint.status
+
+
 def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
     """Runnable right now: relay heartbeating, or a public probe still fresh."""
     if (
         endpoint.revoked_at is not None
-        or endpoint.status is not EndpointStatus.CONNECTED
+        or effective_status(endpoint, now) is not EndpointStatus.CONNECTED
     ):
         return False
     if endpoint.last_probe_at is None:
         return False
     if endpoint.access is EndpointAccess.RELAY:
-        return (
-            endpoint.last_seen_at is not None
-            and now - endpoint.last_seen_at <= RELAY_LIVE
-            and now - endpoint.last_probe_at <= CATALOG_STALE
-        )
+        return now - endpoint.last_probe_at <= CATALOG_STALE
     return now - endpoint.last_probe_at <= CATALOG_FRESH
 
 

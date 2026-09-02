@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import shutil
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -57,8 +58,47 @@ async def _submit_despite_cancellation(runner, spec):
     return handle, cancelled
 
 
-def record_job(job_dir: Path, *, record_dir: Path, tag: str, proof_note: str) -> Path:
-    """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``."""
+#: Never copied into a record: the runner's credential channels.
+_CHANNEL_NAMES = ("secrets", "agent-channel.json", "verifier-channel.json")
+_REDACTED = "[redacted-gateway-key]"
+
+
+def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
+    """Redact each secret in text files; drop a binary file that holds one."""
+    needles = [secret.encode("utf-8") for secret in secrets if secret]
+    dropped: list[str] = []
+    if not needles:
+        return dropped
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        data = path.read_bytes()
+        if not any(needle in data for needle in needles):
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            path.unlink()
+            dropped.append(str(path.relative_to(root)))
+            continue
+        for secret in secrets:
+            text = text.replace(secret, _REDACTED)
+        path.write_text(text, encoding="utf-8")
+    for path in root.rglob("*"):
+        if path.is_file() and any(n in path.read_bytes() for n in needles):
+            shutil.rmtree(root)
+            raise ValueError("gateway smoke record still held key material")
+    return dropped
+
+
+def record_job(
+    job_dir: Path,
+    *,
+    record_dir: Path,
+    tag: str,
+    proof_note: str,
+    secrets: Sequence[str] = (),
+) -> Path:
+    """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``
+    without the credential channels and with every *secret* redacted."""
     trials = resolve_trial_dirs(job_dir)
     starts = []
     for trial in trials:
@@ -70,7 +110,8 @@ def record_job(job_dir: Path, *, record_dir: Path, tag: str, proof_note: str) ->
     dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
     if dest.exists():
         raise ValueError(f"gateway smoke record already exists: {dest}")
-    shutil.copytree(job_dir, dest)
+    shutil.copytree(job_dir, dest, ignore=shutil.ignore_patterns(*_CHANNEL_NAMES))
+    dropped = _scrub_secrets(dest, secrets)
     lines = [
         "# Provenance",
         "",
@@ -91,6 +132,7 @@ def record_job(job_dir: Path, *, record_dir: Path, tag: str, proof_note: str) ->
             f"finished {payload.get('finished_at')}, "
             f"rewards {rewards}, exception {payload.get('exception_info')}"
         )
+    lines.extend(f"- Dropped (held gateway key material): `{name}`" for name in dropped)
     (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return dest
 
@@ -199,6 +241,7 @@ async def run_gateway_smoke(
                 tag=record_tag or f"real-{harness}-self-hosted",
                 proof_note=f"Proof: {proof.provider} {proof.gateway_model}, "
                 f"trial `{proof.trial_id}`, {proof.trial_result_sha256}",
+                secrets=[key],
             )
             logger.info("gateway smoke recorded at %s", recorded)
     except BaseException as exc:

@@ -170,6 +170,8 @@ under the run's key. LiteLLM must listen on an address the task containers
 can route to (the host's LAN address, not loopback), and
 `GE_METER__LITELLM_BASE_URL` must carry that address for the canary.
 The job lands at `<record-dir>/<YYYY-MM-DD>__<tag>/<YYYY-MM-DD__HH-MM-SS>`
-with a `PROVENANCE.md` naming the proof trial id and result digest; the
+without the runner's credential channels and with the gateway key redacted
+from every text file (a binary file holding it is dropped and named in the
+provenance), with a `PROVENANCE.md` naming the proof trial id and result digest; the
 proof itself goes to `<data_dir>/registry/gateway-smokes.json` and the
 roster flips `self_hosted_smoke_proven` for that agent.

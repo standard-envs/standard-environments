@@ -4,6 +4,7 @@ returns a secret, the connector config comes back once (ticket 144)."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -25,6 +26,7 @@ from ge_api.services.endpoints import (
     certify_endpoint_judge,
     create_endpoint,
     destroy_endpoint_secrets,
+    effective_status,
     list_endpoints,
     read_endpoint,
     refresh_endpoint,
@@ -66,7 +68,7 @@ def _read(endpoint: ModelEndpoint, *, probe_reason: str | None = None) -> Endpoi
         relay_port=endpoint.slot.port if endpoint.slot is not None else None,
         has_upstream_key=endpoint.upstream_key_secret_ref is not None,
         anthropic_dialect=endpoint.anthropic_dialect,
-        status=endpoint.status,
+        status=effective_status(endpoint, datetime.now(UTC)),
         created_at=endpoint.created_at,
         last_seen_at=endpoint.last_seen_at,
         last_probe_at=endpoint.last_probe_at,

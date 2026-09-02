@@ -416,6 +416,13 @@ async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
     trial.mkdir(parents=True)
     (output / "result.json").write_text("{}")
     (trial / "result.json").write_text(json.dumps(_trial_result()))
+    key = "sk-test-gateway-secret"
+    channels = output / "secrets"
+    channels.mkdir()
+    (channels / "agent-channel.json").write_text(json.dumps({"OPENAI_API_KEY": key}))
+    (trial / "agent").mkdir()
+    (trial / "agent" / "log.txt").write_text(f"Authorization: Bearer {key}\nok\n")
+    (trial / "agent" / "state.db").write_bytes(b"\x00\xff" + key.encode() + b"\x00")
     runner = _Runner(output)
     monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
     monkeypatch.setattr(
@@ -442,6 +449,16 @@ async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
     assert (recorded / "trial" / "result.json").exists()
     provenance = (recorded / "PROVENANCE.md").read_text()
     assert proof.trial_id in provenance and "goose" in provenance
+    # The record never carries the gateway key: channels skipped, text
+    # redacted, a binary holding it dropped and named in the provenance.
+    assert not (recorded / "secrets").exists()
+    log = (recorded / "trial" / "agent" / "log.txt").read_text()
+    assert key not in log and "[redacted-gateway-key]" in log
+    assert not (recorded / "trial" / "agent" / "state.db").exists()
+    assert "Dropped (held gateway key material): `trial/agent/state.db`" in provenance
+    assert not any(
+        key.encode() in p.read_bytes() for p in recorded.rglob("*") if p.is_file()
+    )
 
 
 @pytest.mark.asyncio

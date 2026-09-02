@@ -39,11 +39,24 @@ def _op(op: str, **content: Any) -> dict[str, Any]:
     return {"version": "0.1.0", "op": op, "content": content}
 
 
-def _proxy_op(op: str, user: str, token: str, **content: Any) -> dict[str, Any]:
+def _proxy_op(
+    op: str, user: str, token: str, run_id: str = "r1", **content: Any
+) -> dict[str, Any]:
     """The real frps shape: `user` is a nested UserInfo, unlike Login."""
     return _op(
-        op, user={"user": user, "metas": {"token": token}, "run_id": "r1"}, **content
+        op, user={"user": user, "metas": {"token": token}, "run_id": run_id}, **content
     )
+
+
+async def _backdate_heartbeat(session, endpoint_id: str, minutes: int) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from ge_api.db.tables import ModelEndpoint
+
+    row = await session.get(ModelEndpoint, UUID(endpoint_id))
+    row.last_seen_at = datetime.now(UTC) - timedelta(minutes=minutes)
+    await session.commit()
 
 
 async def _registered(client: httpx.AsyncClient, user_id: str) -> tuple[str, str, int]:
@@ -255,6 +268,79 @@ async def test_a_reconnect_takes_the_old_catalog_off_the_run_surface_until_refre
         assert source["models"] == []
     finally:
         api_app.state.endpoint_transport = None
+
+
+async def test_a_replaced_connectors_close_does_not_disconnect_its_successor(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    def bind(run_id: str) -> dict[str, Any]:
+        return _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            run_id=run_id,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+
+    def close(run_id: str) -> dict[str, Any]:
+        return _proxy_op(
+            "CloseProxy", user, token, run_id=run_id, proxy_name=f"{user}.models"
+        )
+
+    assert (await client.post(plugin, json=bind("old"))).json()["reject"] is False
+    assert (await client.post(plugin, json=bind("new"))).json()["reject"] is False
+    # The old connector closes after its replacement bound the port.
+    assert (await client.post(plugin, json=close("old"))).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+    ping = _proxy_op("Ping", user, token, run_id="new")
+    assert (await client.post(plugin, json=ping)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+    # The live connector's own close still disconnects.
+    assert (await client.post(plugin, json=close("new"))).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "disconnected"
+
+
+async def test_a_silent_connector_loss_reads_as_disconnected(
+    client: httpx.AsyncClient, users: dict[str, str], session
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(plugin, json=bind)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+
+    # Three missed heartbeats and no CloseProxy: the read says so.
+    await _backdate_heartbeat(session, row["endpoint_id"], minutes=4)
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "disconnected"
+    # A client whose proxy is not the bound one cannot heartbeat for it.
+    stranger = _proxy_op("Ping", user, token, run_id="other")
+    assert (await client.post(plugin, json=stranger)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "disconnected"
+    # The bound connector's heartbeat brings it back.
+    owner = _proxy_op("Ping", user, token, run_id="r1")
+    assert (await client.post(plugin, json=owner)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
 
 
 def test_access_log_never_carries_the_plugin_secret() -> None:
