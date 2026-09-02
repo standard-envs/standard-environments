@@ -58,6 +58,8 @@ _TEST_DATABASE_URL = make_url(
         f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_NAME}",
     )
 )
+if _TEST_DATABASE_URL.host == "127.0.0.1":
+    _TEST_DATABASE_URL = _TEST_DATABASE_URL.set(host="localhost")
 DEFAULT_DSN = _TEST_DATABASE_URL.set(database=DATABASE_NAME).render_as_string(
     hide_password=False
 )

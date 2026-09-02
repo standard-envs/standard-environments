@@ -21,6 +21,7 @@ from p1_109_playwright import (
     WEB_ROOT,
     PlaywrightInvocation,
     _cleanup_recorded_resources,
+    _prefer_localhost,
     _stop_process_group,
     build_invocation,
 )
@@ -52,6 +53,7 @@ def test_launcher_builds_unique_coherent_invocations(tmp_path: Path) -> None:
 
     assert first.database_url.endswith("/ge_test_p1_109_b1a_pw_a1b2c3d4e5f6")
     assert second.database_url.endswith("/ge_test_p1_109_b1a_pw_0f1e2d3c4b5a")
+    assert make_url(first.database_url).host == "localhost"
     assert first.receipt != second.receipt
     assert first.receipt.parent == tmp_path
     assert first.playwright_environment() == {
@@ -143,7 +145,9 @@ def _database_exists(database: str) -> bool:
         "GE_API_TEST_DATABASE_URL",
         f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_PREFIX}",
     )
-    admin_url = make_url(base_url).set(drivername="postgresql", database="postgres")
+    admin_url = _prefer_localhost(make_url(base_url)).set(
+        drivername="postgresql", database="postgres"
+    )
     with psycopg.connect(
         admin_url.render_as_string(hide_password=False), autocommit=True
     ) as connection:
@@ -164,7 +168,9 @@ def _invocation_from_receipt(receipt: Path) -> PlaywrightInvocation:
         f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_PREFIX}",
     )
     database_url = (
-        make_url(base_url).set(database=database).render_as_string(hide_password=False)
+        _prefer_localhost(make_url(base_url))
+        .set(database=database)
+        .render_as_string(hide_password=False)
     )
     return PlaywrightInvocation(
         database_url=database_url,
