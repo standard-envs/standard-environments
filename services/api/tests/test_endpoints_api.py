@@ -769,6 +769,59 @@ async def test_a_relay_transition_during_a_refresh_is_never_overwritten(
     assert listed.json()["status"] == expected
 
 
+async def test_a_failed_probe_under_a_live_heartbeat_unpublishes_the_catalog(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    from ge_api.services.endpoints import owned_alias_facts
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    user, token, port = _relay_identity(created.json())
+    connect = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_type="tcp",
+        remote_port=port,
+        proxy_name=f"{user}.models",
+    )
+    plugin = f"/relay/plugin/{PLUGIN}"
+    assert (await client.post(plugin, json=connect)).json()["reject"] is False
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (200, LMSTUDIO_V1)}
+    )
+    good = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert good.status_code == 200 and good.json()["last_probe_at"] is not None
+    alias = good.json()["models"][0]["gateway_alias"]
+    assert alias in await owned_alias_facts(
+        session, user_id=users["contributor"], aliases=[alias]
+    )
+
+    # The server stops answering while the connector keeps heartbeating.
+    ping = _proxy_op("Ping", user, token)
+    api_app.state.endpoint_transport = _TransitionDuringProbe(
+        {("GET", "/api/v1/models"): (500, {})}, client, ping
+    )
+    failed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["status"] == "connected"
+    assert failed.json()["last_probe_at"] is None
+    assert failed.json()["models"], "the catalog is kept for reconciliation"
+    assert (
+        await owned_alias_facts(session, user_id=users["contributor"], aliases=[alias])
+        == {}
+    )
+
+
 async def test_the_catalog_is_dated_by_its_oldest_contributing_probe(
     client: httpx.AsyncClient, users: dict[str, str], session
 ) -> None:

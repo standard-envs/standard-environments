@@ -479,7 +479,9 @@ async def refresh_endpoint(
         result = ProbeResult(None, (), False, target)
     else:
         result = await probe_endpoint(target, transport)
-    endpoint.last_probe_at = now
+    # `last_probe_at` dates the catalog: a failed probe observed nothing, so
+    # the previous catalog leaves the run surface until a probe succeeds.
+    endpoint.last_probe_at = now if result.ok else None
     # The relay plugin owns a relay endpoint's connection state; a transition
     # that committed while the probe ran is newer than the probe and wins.
     settled = False
