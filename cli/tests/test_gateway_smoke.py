@@ -397,3 +397,43 @@ async def test_operator_smoke_routes_a_self_hosted_judge_through_the_gateway(
         judge="sh-0123abcd-qwen",
     )
     assert runner.spec.extra_env == {"REWARDKIT_JUDGE": "openai/sh-0123abcd-qwen"}
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    jobs = tmp_path / "jobs" / "bench"
+
+    proof = await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=tmp_path / "gateway-smokes.json",
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+        record_dir=jobs,
+        record_tag="real-goose-canary",
+    )
+    payload = _trial_result()
+    started = str(payload.get("started_at") or payload["finished_at"])[:10]
+    (day_dir,) = list(jobs.iterdir())
+    assert day_dir.name == f"{started}__real-goose-canary"
+    (recorded,) = list(day_dir.iterdir())
+    assert (recorded / "trial" / "result.json").exists()
+    provenance = (recorded / "PROVENANCE.md").read_text()
+    assert proof.trial_id in provenance and "goose" in provenance

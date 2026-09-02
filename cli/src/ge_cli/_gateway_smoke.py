@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -53,6 +56,44 @@ async def _submit_despite_cancellation(runner, spec):
     return handle, cancelled
 
 
+def record_job(job_dir: Path, *, record_dir: Path, tag: str, proof_note: str) -> Path:
+    """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``."""
+    trials = resolve_trial_dirs(job_dir)
+    starts = []
+    for trial in trials:
+        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        stamp = payload.get("started_at") or payload.get("finished_at")
+        if stamp:
+            starts.append(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")))
+    started = min(starts) if starts else datetime.now(UTC)
+    dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
+    if dest.exists():
+        raise ValueError(f"gateway smoke record already exists: {dest}")
+    shutil.copytree(job_dir, dest)
+    lines = [
+        "# Provenance",
+        "",
+        f"- Recorded: {datetime.now(UTC).isoformat(timespec='seconds')}",
+        f"- Source: `ge registry smoke-gateway`, Harbor job `{job_dir.name}`",
+        f"- {proof_note}",
+        "",
+    ]
+    for trial in sorted(trials):
+        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        agent = payload.get("agent_info") or {}
+        model = (agent.get("model_info") or {}).get("name")
+        rewards = (payload.get("verifier_result") or {}).get("rewards")
+        lines.append(
+            f"- Trial `{payload.get('id')}` ({trial.name}): "
+            f"{agent.get('name')} {agent.get('version')}, model `{model}`, "
+            f"started {payload.get('started_at')}, "
+            f"finished {payload.get('finished_at')}, "
+            f"rewards {rewards}, exception {payload.get('exception_info')}"
+        )
+    (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dest
+
+
 async def run_gateway_smoke(
     *,
     settings: Settings,
@@ -63,6 +104,8 @@ async def run_gateway_smoke(
     registry_path: Path,
     timeout_seconds: float,
     judge: str | None = None,
+    record_dir: Path | None = None,
+    record_tag: str | None = None,
 ) -> GatewaySmokeProof:
     """Run one sanitized Harbor trial and retain proof only after success."""
     task = task.resolve()
@@ -135,6 +178,17 @@ async def run_gateway_smoke(
             gateway_model=gateway_model,
             protocol=GatewayProtocol(plan.protocol),
         )
+        if record_dir is not None:
+            # The runner's evidence GC removes the run dir; the benchmark's
+            # dated jobs folder is the durable record.
+            recorded = record_job(
+                trials[0].parent,
+                record_dir=record_dir,
+                tag=record_tag or f"real-{harness}-self-hosted",
+                proof_note=f"Proof: {proof.provider} {proof.gateway_model}, "
+                f"trial `{proof.trial_id}`, {proof.trial_result_sha256}",
+            )
+            logger.info("gateway smoke recorded at %s", recorded)
     except BaseException as exc:
         failure = exc
         try:
