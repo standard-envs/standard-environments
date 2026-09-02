@@ -7,9 +7,14 @@ okf_summary_path: okf/architectures/harbor-harness-matrix.md
 
 # Harbor harness/provider matrix
 
-**Phase 1 evidence inventory — 2026-08-28. No new route is authorized by this document.**
+**Historical phase 1 inventory — 2026-08-28. No route is authorized by this document.**
 
-This inventory describes the exact dependency tree pinned by this checkout:
+This inventory describes the former Harbor 0.21 dependency tree. The checkout
+now pins Harbor 0.22; its authoritative fail-closed source inventory is
+`packages/ge-core/src/ge_core/harbor/provider_support.py`, re-derived in tests.
+Ticket 152 owns the refreshed route-proof matrix and retained smokes.
+
+The historical inventory measured:
 
 - Harbor `0.21.0` and RewardKit `0.1.7` from
   `davidbzyk/harbor-patches@f9065e3205138977a5fe564038a71ae3f1b47261`

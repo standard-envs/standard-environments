@@ -380,7 +380,7 @@ def test_every_external_cli_has_exactly_one_gateway_verdict() -> None:
     )
     external = [row for row in snapshot["harnesses"] if row["external_cli"]]
 
-    assert len(external) == 35
+    assert len(external) == 36
     for row in external:
         proven = row["gateway_protocol"] != "unproven"
         blocked = row["gateway_blocker"] is not None
@@ -545,7 +545,7 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
     [
         lambda proof: replace(proof, harness_source_sha256="0" * 64),
         lambda proof: replace(
-            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.22.0"}
+            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.21.0"}
         ),
     ],
 )

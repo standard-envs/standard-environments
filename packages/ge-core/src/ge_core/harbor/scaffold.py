@@ -4,7 +4,7 @@ The CLI and API both consume this byte model.  Keeping one renderer matters:
 the first API revision must be the same bundle a contributor gets from
 ``ge task init``, including modes, canary, task identity, and RewardKit layout.
 
-This is a deliberately small supported subset of Harbor 0.21.0's single-step
+This is a deliberately small supported subset of Harbor 0.22.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
 as their sole verifier entry point; shipping both makes the authoring contract
 ambiguous.  A Harbor pin change fails closed until this snapshot is reviewed.
@@ -22,8 +22,8 @@ from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
-#: `HarborRecord(version=...)`; the fork builds 0.21.0 like upstream does.
-SUPPORTED_HARBOR_VERSION = "0.21.0"
+#: `HarborRecord(version=...)`; the fork builds 0.22.0 like upstream does.
+SUPPORTED_HARBOR_VERSION = "0.22.0"
 
 #: The exact *pin* this scaffold snapshot was reviewed against.
 #:
@@ -32,9 +32,9 @@ SUPPORTED_HARBOR_VERSION = "0.21.0"
 #: gate below unnoticed. Move this line in the same commit that moves the pin,
 #: having actually re-read the scaffold -- that is the whole point of the gate.
 #:
-#: Moved to `f9065e32` for ticket 152: one Codex model-prefix line plus its
-#: test; nothing this scaffold renders changed. `501431bc` was ticket 145.
-SUPPORTED_HARBOR_PIN = "git+f9065e320513"
+#: Moved to `d18be1ce` for ticket 152: ticket 163's `7ab7e4e4` v0.22 stack plus
+#: one Codex model-prefix line and its test; nothing this scaffold renders changed.
+SUPPORTED_HARBOR_PIN = "git+d18be1ce7403"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"

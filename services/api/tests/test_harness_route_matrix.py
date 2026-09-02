@@ -27,7 +27,6 @@ _SOURCE_PROVEN_OPENAI_HANDOFFS = (
     "mimo",
     "mcode",
     "openhands",
-    "pi",
     "qwen-coder",
     "trae-agent",
 )
@@ -159,3 +158,16 @@ def test_source_proven_openai_handoffs_can_enter_the_smoke_workflow(
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
         view.platform_litellm_plan((harness,), _LING)
+
+
+def test_pi_custom_endpoint_route_carries_its_model_api_kwarg() -> None:
+    """Harbor v0.22 Pi refuses a custom endpoint without model_api; the
+    channel supplies the one Harbor's own tests pair with OPENAI_BASE_URL."""
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+
+    plan = view.gateway_smoke_plan("pi", _LING)
+
+    assert plan.harbor_model == f"openai/{_LING}"
+    assert plan.delivery().agent_kwargs == {"model_api": "openai-completions"}

@@ -288,7 +288,7 @@ async def test_source_proven_gateway_handoff_names_the_missing_smoke(
     assert mini_swe["state"] == "unavailable"
     assert mini_swe["routing"]["classification"] == "shared-routing"
     assert mini_swe["reason"] == (
-        "Pinned Harbor 0.21.0 mini-swe-agent has a source-proven "
+        "Pinned Harbor 0.22.0 mini-swe-agent has a source-proven "
         "OpenAI-compatible LiteLLM handoff; this exact harness/model route is "
         "awaiting a retained smoke run."
     )
@@ -934,7 +934,7 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from ge_api.adapters.harbor_roster import load_native_agent_definitions
-    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
+    from ge_core.models.agent_roster import HARBOR_0_22_NATIVE_AGENT_NAMES
 
     confirmed = load_native_agent_definitions()
     original_import = builtins.__import__
@@ -948,8 +948,8 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
 
     definitions = load_native_agent_definitions()
 
-    assert len(definitions) == len(HARBOR_0_21_NATIVE_AGENT_NAMES)
-    assert tuple(item.name for item in definitions) == HARBOR_0_21_NATIVE_AGENT_NAMES
+    assert len(definitions) == len(HARBOR_0_22_NATIVE_AGENT_NAMES)
+    assert tuple(item.name for item in definitions) == HARBOR_0_22_NATIVE_AGENT_NAMES
     assert [
         (item.name, item.credential_provider, item.credential_kinds)
         for item in definitions
@@ -1109,7 +1109,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     client: httpx.AsyncClient, users: dict[str, str], monkeypatch
 ) -> None:
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
-    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
+    from ge_core.models.agent_roster import HARBOR_0_22_NATIVE_AGENT_NAMES
 
     original_import = builtins.__import__
     attempted_factory_imports = 0
@@ -1136,7 +1136,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     assert attempted_factory_imports == 1
     assert all(response.status_code == 200 for response in responses)
     assert [entry["name"] for entry in responses[0].json()["items"]] == list(
-        HARBOR_0_21_NATIVE_AGENT_NAMES
+        HARBOR_0_22_NATIVE_AGENT_NAMES
     )
     by_name = {entry["name"]: entry for entry in responses[0].json()["items"]}
     assert by_name["nop"]["state"] == "available"
@@ -1170,7 +1170,7 @@ async def _register(
 async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
+    from ge_core.models.agent_roster import HARBOR_0_22_NATIVE_AGENT_NAMES
 
     response = await client.get(
         "/agents?limit=2&offset=1", headers=as_user(users["contributor"])
@@ -1183,7 +1183,7 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     # invariant that made this line wrong once: live discovery and the offline
     # fallback have to name the same roster. A Harbor bump that adds an agent
     # moves both, and a bump that moves only one is the bug worth catching.
-    assert page["total"] == len(HARBOR_0_21_NATIVE_AGENT_NAMES)
+    assert page["total"] == len(HARBOR_0_22_NATIVE_AGENT_NAMES)
     assert page["limit"] == 2
     assert page["offset"] == 1
     assert [item["name"] for item in page["items"]] == ["nop", "acp"]
@@ -1915,7 +1915,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
 async def test_pinned_provider_support_gates_the_openrouter_roster(
     client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
 ) -> None:
-    """Harbor 0.21 enforces provider support inside each agent's ``run()``.
+    """Harbor 0.22 enforces provider support inside each agent's ``run()``.
 
     The declarative ``ModelConnectionSpec`` answers only whether an
     ``openrouter/<id>`` name *can* be plumbed to OpenRouter.  Nine harnesses
@@ -2010,7 +2010,7 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
         assert by_name[harness]["model_catalog"]["choices"] == [], harness
         assert by_name[harness]["satisfying_credential_id"] is None, harness
         assert by_name[harness]["reason"] == (
-            f"Pinned Harbor 0.21.0 {harness} reads OPENROUTER_API_KEY from the "
+            f"Pinned Harbor 0.22.0 {harness} reads OPENROUTER_API_KEY from the "
             "process environment, which the platform never populates; the "
             "credential reaches Harbor only through the agent's configured env."
         ), harness
@@ -2023,7 +2023,7 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
         assert by_name[harness]["satisfying_credential_id"] is None, harness
     for harness in ("goose", "aider"):
         assert by_name[harness]["reason"] == (
-            f"Pinned Harbor 0.21.0 {harness} does not accept provider "
+            f"Pinned Harbor 0.22.0 {harness} does not accept provider "
             "openrouter, and declares no supported credential provider of its "
             "own; provider-selectable models are not offered until their "
             "credential path can be proven."
@@ -2043,7 +2043,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
 ) -> None:
     """Re-derive every pinned row from the installed Harbor source.
 
-    The table is a measurement of Harbor 0.21.0, not an opinion about it.  A
+    The table is a measurement of Harbor 0.22.0, not an opinion about it.  A
     Harbor bump must fail here rather than silently keep answering with a
     stale measurement.
     """
@@ -2063,7 +2063,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         rederive_harness_provider_support,
     )
 
-    assert HARBOR_PINNED_VERSION == "0.21.0"
+    assert HARBOR_PINNED_VERSION == "0.22.0"
     assert metadata_version("harbor") == HARBOR_PINNED_VERSION
     assert PROVIDERS["openrouter"].api_key_envs[0] == OPENROUTER_API_KEY_ENV
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
@@ -2079,12 +2079,13 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         if harness_accepts_provider(name, "openrouter")
     }
     assert accepts == {
-        "kimi-cli",
-        "trae-agent",
+        "deerflow",
         "grok-build",
         "hermes",
-        "deerflow",
+        "junie",
+        "kimi-cli",
         "kimi-code",
+        "trae-agent",
     }
     assert harness_accepts_provider("goose", "anthropic") is True
     assert harness_accepts_provider("goose", "openrouter") is False
@@ -2101,6 +2102,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     assert by_resolution["hermes"] is KeyResolution.OS_ENVIRON
     assert by_resolution["deerflow"] is KeyResolution.HARBOR_ENV
     assert by_resolution["grok-build"] is KeyResolution.HARBOR_ENV
+    assert by_resolution["junie"] is KeyResolution.HARBOR_ENV
     assert by_resolution["trae-agent"] is KeyResolution.MODEL_CONNECTION
     assert by_resolution["goose"] is KeyResolution.MODEL_CONNECTION
     assert by_resolution["opencode"] is KeyResolution.MODEL_CONNECTION
@@ -2114,7 +2116,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         if harness_accepts_provider(name, "openrouter")
         and harness_key_path_is_reachable(name)
     }
-    assert launchable == {"trae-agent", "grok-build", "deerflow"}
+    assert launchable == {"trae-agent", "grok-build", "deerflow", "junie"}
 
 
 def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> None:

@@ -1,6 +1,6 @@
 """Per-harness provider support, measured from the exactly pinned Harbor.
 
-Harbor 0.21 publishes provider *access* declaratively -- ``PROVIDERS`` and
+Harbor 0.22 publishes provider *access* declaratively -- ``PROVIDERS`` and
 ``ModelConnectionSpec`` -- but enforces per-harness provider *support*
 imperatively, inside each agent's ``run()``.  ``resolve_model_connection``
 answers "can an ``openrouter/<id>`` name be plumbed to OpenRouter for this
@@ -12,7 +12,7 @@ OpenRouter (``kimi-cli``, ``hermes``, ``grok-build``, ``deerflow``) declare no
 ``MODEL_CONNECTION`` at all, so the declarative probe reports them unusable.
 
 This module is the missing half: one version-pinned table, measured by reading
-the installed ``harbor==0.21.0`` agents' source.  Each row carries two
+the installed ``harbor==0.22.0`` agents' source.  Each row carries two
 independent properties, because a launch needs both and either one failing is
 equally fatal:
 
@@ -75,11 +75,12 @@ __all__ = [
 #: The Harbor release this table was measured against.
 #:
 #: The version alone stopped identifying the tree when the pin became a fork
-#: commit (`ge_core.harbor.pin`): the fork still reports ``0.21.0``.  What
+#: commit (`ge_core.harbor.pin`): the fork still reports the upstream release
+#: version. What
 #: identifies the tree is each row's ``source_sha256``, which the re-derivation
 #: test compares file by file -- a strictly finer check than a version string,
 #: and the reason no commit is restated here to drift out of date.
-HARBOR_PINNED_VERSION = "0.21.0"
+HARBOR_PINNED_VERSION = "0.22.0"
 
 #: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
 #: only shape our immutable model routes mint.
@@ -651,13 +652,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.claude_code",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"anthropic"}),
-            "2e6f4b5d6394887e6b0a438a13465cbe5deb1652d5536f2c5fd916b9fea15ab8",
+            "5aa620f164533f0ca382d77dab5f846ca08a8681dd430b87c76485868557903d",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
             ),
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
-            key_symbol="run",
+            key_symbol="_resolve_auth_env",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
@@ -666,7 +667,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'base_url_envs=("ANTHROPIC_BASE_URL",)',
                 '"ANTHROPIC_BASE_URL": (None if use_bedrock else '
                 "access.configured_base_url)",
-                'elif "ANTHROPIC_BASE_URL" in env:',
+                'if "ANTHROPIC_BASE_URL" in env and "ANTHROPIC_MODEL" in env:',
             ),
         ),
         _row(
@@ -776,7 +777,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.cortex_code",
             GateKind.UNDETERMINED,
             frozenset(),
-            "ca8f5defe4882841065d7e414c80cab3f82d6685602178a1d8e47661da495652",
+            "4c2db0fc401bf99836b335afe66b49b94af53dca0f441e56dceca2c27c69acef",
             _UNDETERMINED_NOTE,
             gateway_evidence=(
                 'model = self.model_name.split("/")[-1]',
@@ -807,13 +808,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.gemini_cli",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"google"}),
-            "c020eb05d2e9ee363a26fd7cdc4d017cd8155b80b610f602003f694324b464a6",
+            "d521c00679fc20d363ef295538d3b828385d61ccf606710c678612ff38983a1a",
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
             ),
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
-            key_symbol="run",
+            key_symbol="_resolve_auth_env",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
@@ -832,26 +833,19 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "180dde083251447a324594a2dda172aea0c056a3aebff704ca0218bcf23f31bb",
+            "339cf41a0d5cd2f8ad16b0aba7f2feb955913d53d67c80bf071eeff7f124b02e",
             (
-                "`run()` demands a `provider/model` name and then discards the "
-                "prefix -- `model = self.model_name.split('/')[-1]` -- so there "
-                "is no provider gate to measure and no provider-selectable "
-                "model is offered. That is the right answer rather than a gap: "
-                "`agy` authenticates to Google alone, via an OAuth token file "
-                "and no API key at all, so an `openrouter/...` route would be "
-                "accepted here and then fail inside the CLI. The credential "
-                "axis is separately measurable and reachable -- see "
-                "`key_symbol` -- which is what lets the harness be offered "
-                "under its own Antigravity credential."
+                "`run()` demands a `provider/model` name and discards the prefix, "
+                "so no provider-selectable route is inferred. Harbor v0.22 does "
+                "support headless Gemini API-key and ADC auth, but the helper "
+                "indirection leaves that credential path unproven here."
             ),
             evidence=(
                 'raise ValueError("Model name must be in the format '
                 'provider/model_name")',
-                "def _resolve_auth_token_path",
+                "def _resolve_api_key",
             ),
-            key_symbol="_resolve_auth_token_path",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_symbol="_resolve_api_key",
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
             gateway_evidence=(
@@ -992,6 +986,33 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
         ),
         _row(
+            "junie",
+            "harbor.agents.installed.junie",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset({"anthropic", "google", "openai", "openrouter", "xai"}),
+            "5037ca3d06944b1f09e0bb353e19b38d0ae8e3d7e9e4513413edfc4e2c7b370a",
+            (
+                "Junie maps canonical BYO provider prefixes to dedicated key "
+                "variables; aliases are accepted by Harbor but GE emits only "
+                "canonical provider identities."
+            ),
+            gate_symbol="_PROVIDER_KEY_ENV",
+            evidence=("junie_provider = _PROVIDER_ALIASES.get(provider)",),
+            key_symbol="_build_auth_env",
+            key_resolution=KeyResolution.HARBOR_ENV,
+            routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
+            gateway_evidence=(
+                'env["JUNIE_LLM_PROVIDER"] = provider',
+                '"openrouter": ("JUNIE_OPENROUTER_API_KEY", ("OPENROUTER_API_KEY",)),',
+            ),
+            gateway_blocker=(
+                "junie selects a provider by name and reads that provider's key; "
+                "it exposes no base-URL seam, so the gateway cannot replace the "
+                "provider endpoint."
+            ),
+        ),
+        _row(
             "kimi-code",
             "harbor.agents.installed.kimi_code",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
@@ -1109,7 +1130,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.mini_swe_agent",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "d4284dc68b5765f2545d1ca3836c278205d03aeb9d5fd34b4b4f23a87dd63636",
+            "6775eca2f1307cad0d671f2d84529ad1aee7728800c75f673d55add085204284",
             "The resolved connection supplies the model, key, and OpenAI base URL.",
             evidence=(
                 'base_url_envs=("OPENAI_BASE_URL", "OPENAI_API_BASE")',
@@ -1181,7 +1202,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.opencode",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "b243082a88d4ad608a4dd758e177c91c500e71c41d7e5952315d417e54e89bb5",
+            "444a6b90f9f6cfa5e0e6731951ef4b9a60a6410259bfdda9f3f8847aac764f49",
             "The generated OpenAI provider config carries the resolved base URL.",
             evidence=(
                 'provider in {"anthropic", "google", "openai"}',
@@ -1225,7 +1246,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.mcode",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "065ca27e69c012ea688695e739ba5769c40426ddb22729e95ef91b6ee99ebdd3",
+            "2ed17a00e0d10bd583c2c4a12c0e55b100588fdacaffaadbea55428e8e09a41e",
             (
                 "The custom-provider command receives the resolved OpenAI base URL, "
                 "model, and key environment."
@@ -1295,7 +1316,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.openhands_sdk",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "d2fc8e242e5b55396d42dc4fce18176ece8a33ac98a2bdb9d1821a1ad3cff93c",
+            "a5da8472b7cd8f4f3c461d203b0eb01be6317eb47b55039943cc065b0d782a58",
             (
                 "The SDK receives LLM_API_KEY, LLM_BASE_URL, and the LiteLLM model "
                 "name verbatim."
@@ -1324,12 +1345,15 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.pi",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "17304778a023e2f214ae7d7bb8d4b14a6e84a0df2ed999857b5fffac2c2510a6",
-            "Pi receives the resolved OpenAI provider, model, key, and base URL env.",
+            "2a4d99fc1f229ced58bc8ded5c9795cdce7065400212cf26c3952a5ca980e4db",
+            (
+                "A configured base URL becomes a Pi custom provider whose API is "
+                "the model_api kwarg; the resolved key and model id pass verbatim."
+            ),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
-                'f"--provider {provider} --model '
-                "{self.model_name.split('/', 1)[1]} \"",
+                "endpoint = access.configured_base_url",
+                'model_args = f"--provider {provider} --model {model_id} "',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1337,8 +1361,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'f"--provider {provider} --model '
-                "{self.model_name.split('/', 1)[1]} \"",
+                "endpoint = access.configured_base_url",
+                '"Pi custom endpoints require the model_api agent argument"',
+                "provider = _CUSTOM_PROVIDER",
+            ),
+            gateway_channel=_openai_channel(
+                agent_kwargs={"model_api": "openai-completions"}
             ),
         ),
         _row(

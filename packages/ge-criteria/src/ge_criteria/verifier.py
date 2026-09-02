@@ -22,6 +22,7 @@ import random
 import stat
 import tempfile
 import time
+import tomllib
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -30,14 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from rewardkit.models import AgentJudge, Criterion, LLMJudge, Score
-from rewardkit.reward import Reward
-from rewardkit.runner import (
-    _apply_specs,
-    _group_scores,
-    _load_reward_specs,
-    _validate_reward_specs,
-    discover,
-)
+from rewardkit.reward import Reward, aggregate_scores
+from rewardkit.runner import discover
 
 from ge_criteria._scrub import load_redaction_values, scrub_value
 
@@ -47,6 +42,87 @@ PER_ATTEMPT_TIMEOUT_SECONDS = 180.0
 BACKOFF_BASE_SECONDS = 1.0
 BACKOFF_MAX_SECONDS = 8.0
 BACKOFF_JITTER_FRACTION = 0.25
+
+
+def _load_reward_specs(tests_dir: str | Path) -> list[dict[str, Any]] | None:
+    """Load GE's flat aggregate declarations without RewardKit internals."""
+    path = Path(tests_dir) / "reward.toml"
+    if not path.is_file():
+        return None
+    return tomllib.loads(path.read_text()).get("reward", [])
+
+
+def _validate_reward_specs(
+    specs: list[dict[str, Any]], dimension_names: set[str]
+) -> None:
+    """Reject aggregate names that would make ``reward.json`` ambiguous."""
+    seen: set[str] = set()
+    for spec in specs:
+        name = spec.get("name")
+        if not name:
+            raise ValueError("Each [[reward]] table in reward.toml requires a 'name'.")
+        if name in dimension_names:
+            raise ValueError(
+                f"[[reward]] name {name!r} collides with a dimension of the same "
+                "name; pick a distinct name."
+            )
+        if name in seen:
+            raise ValueError(f"Duplicate [[reward]] name in reward.toml: {name!r}.")
+        seen.add(name)
+
+
+def _group_scores(
+    rewards: list[Reward],
+) -> tuple[dict[str, list[Reward]], dict[str, float]]:
+    """Collapse duplicate dimension inputs using their declared weights."""
+    by_name: dict[str, list[Reward]] = {}
+    for reward in rewards:
+        by_name.setdefault(reward.name, []).append(reward)
+    flat: dict[str, float] = {}
+    for name, grouped in by_name.items():
+        total_weight = sum(reward.reward_weight for reward in grouped)
+        flat[name] = (
+            0.0
+            if total_weight == 0
+            else round(
+                sum(reward.score * reward.reward_weight for reward in grouped)
+                / total_weight,
+                4,
+            )
+        )
+    return by_name, flat
+
+
+def _apply_specs(
+    flat: dict[str, float],
+    by_name: dict[str, list[Reward]],
+    specs: list[dict[str, Any]] | None,
+) -> dict[str, float]:
+    """Add root aggregate scores while retaining each dimension score."""
+    if not specs:
+        return dict(flat)
+    dimension_scores = [
+        Score(
+            name=name,
+            value=value,
+            raw=value,
+            weight=sum(reward.reward_weight for reward in by_name[name]),
+        )
+        for name, value in flat.items()
+    ]
+    aggregates = {
+        spec["name"]: round(
+            aggregate_scores(
+                dimension_scores,
+                spec.get("aggregation", "weighted_mean"),
+                spec.get("threshold", 0.5),
+            ),
+            4,
+        )
+        for spec in specs
+    }
+    return {**flat, **aggregates}
+
 
 _TRANSIENT_EXCEPTION_NAMES = frozenset(
     {

@@ -344,7 +344,7 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     # RewardKit imports LiteLLM, whose default is a mutable remote model-map
     # fetch during import. Force its pinned local backup before importing it.
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
-    from rewardkit.agents import get_agent, known_agents
+    from rewardkit.agents import CodexBackend, get_agent, known_agents
     from rewardkit.models import AgentJudge
     from rewardkit.runner import _build_judge_from_toml
 
@@ -387,13 +387,15 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     assert judge.model == selectors["REWARDKIT_MODEL"]
     # RewardKit 0.1.7's Codex backend passes the selected model through without
     # the provider prefix that Codex itself does not accept.
-    backend = get_agent(judge.agent)
-    command = backend.build_command("judge", {"type": "object"})
-    try:
-        assert command[-2:] == ["-c", "model_reasoning_effort=ultra"]
-        assert backend.model_args(judge.model) == ["-m", "gpt-5.6-sol"]
-    finally:
-        backend.cleanup()
+    backend = get_agent(judge)
+    assert isinstance(backend, CodexBackend)
+    backend.binary = Path("codex")
+    command = backend._build_command(Path("schema.json"), Path("output.json"))
+    assert command[-3:] == ["-c", "model_reasoning_effort=ultra", "-"]
+    assert command[command.index("-m") : command.index("-m") + 2] == [
+        "-m",
+        "gpt-5.6-sol",
+    ]
     assert os.environ["REWARDKIT_MODEL"] == selectors["REWARDKIT_MODEL"]
     assert os.environ["ANTHROPIC_API_KEY"] == ""
     assert os.environ["OPENAI_API_KEY"] == ""

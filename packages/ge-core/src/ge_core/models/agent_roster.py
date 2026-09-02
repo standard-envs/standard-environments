@@ -15,7 +15,7 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 
 __all__ = [
     "AgentAvailability",
-    "HARBOR_0_21_NATIVE_AGENT_NAMES",
+    "HARBOR_0_22_NATIVE_AGENT_NAMES",
     "HarnessRoutingClass",
     "HarnessRoutingMechanism",
     "ModelCatalogState",
@@ -23,14 +23,14 @@ __all__ = [
 ]
 
 
-# Harbor 0.21 is exactly pinned by the workspace lock -- since the agy patches,
+# Harbor 0.22 is exactly pinned by the workspace lock -- since the agy patches,
 # at a fork commit rather than a released version (`ge_core.harbor.pin`), whose
 # upstream base adds `mcode` and `fx` to the factory.  This ordered fallback is
 # the API-only process's last-resort contract when Harbor is not installed: it
 # keeps startup and validation deterministic without pretending an optional
 # import succeeded.  The lazy adapter still retries discovery on every request
 # until it can confirm these names from AgentFactory itself.
-HARBOR_0_21_NATIVE_AGENT_NAMES = (
+HARBOR_0_22_NATIVE_AGENT_NAMES = (
     "oracle",
     "nop",
     "acp",
@@ -49,6 +49,7 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
     "goose",
     "grok-build",
     "hermes",
+    "junie",
     "kimi-code",
     "kimi-cli",
     "langgraph",

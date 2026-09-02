@@ -1330,7 +1330,9 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
             )
 
 
-async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) -> None:
+async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(
+    engine, monkeypatch
+) -> None:
     from ge_core.adapters.factory import build_services
 
     class SequencedRunner(FakeRunner):
@@ -1367,16 +1369,23 @@ async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) ->
         job_ids = [job.job_id for job in jobs]
         await session.commit()
 
+    heartbeat_entered = asyncio.Event()
+    original_heartbeat = store.heartbeat
+
+    async def observed_heartbeat(session, job, *, lease_seconds=300):
+        if runner.second_started.is_set():
+            heartbeat_entered.set()
+        await original_heartbeat(session, job, lease_seconds=lease_seconds)
+
+    monkeypatch.setattr(store, "heartbeat", observed_heartbeat)
     tick = asyncio.create_task(worker.tick())
     try:
         await asyncio.wait_for(runner.first_started.wait(), timeout=1)
         runner.first_release.set()
         await asyncio.wait_for(runner.second_started.wait(), timeout=1)
-        # The first handle is flushed but uncommitted. Let its independent
-        # heartbeat reach Postgres and wait on that row lock.
-        await asyncio.sleep(0.5)
+        await asyncio.wait_for(heartbeat_entered.wait(), timeout=5)
         runner.second_release.set()
-        await asyncio.wait_for(asyncio.shield(tick), timeout=0.5)
+        await asyncio.wait_for(asyncio.shield(tick), timeout=5)
     finally:
         runner.first_release.set()
         runner.second_release.set()
