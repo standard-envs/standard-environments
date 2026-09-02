@@ -765,3 +765,45 @@ async def test_a_relay_transition_during_a_refresh_is_never_overwritten(
     assert refreshed.json()["status"] == expected
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert listed.json()["status"] == expected
+
+
+async def test_the_catalog_is_dated_by_its_oldest_contributing_probe(
+    client: httpx.AsyncClient, users: dict[str, str], session
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import ModelEndpoint
+    from ge_api.services.endpoints import endpoint_catalog
+    from ge_core.ports.model_gateway import CatalogFreshness
+
+    headers = as_user(users["contributor"])
+    ids = []
+    for port in (1234, 1235):
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": port},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        refreshed = await client.post(
+            f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        ids.append(endpoint_id)
+    old_probe = datetime.now(UTC) - timedelta(hours=23)
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(ids[1]))
+        .values(last_probe_at=old_probe, last_seen_at=datetime.now(UTC))
+    )
+    await session.flush()
+    session.expire_all()
+    catalog = await endpoint_catalog(session, user_id=users["contributor"])
+    # Both endpoints are live and contribute, so the aggregate is 23 h old.
+    assert len(catalog.models) == 2
+    assert catalog.observed_at is not None
+    assert abs(catalog.observed_at - old_probe) < timedelta(seconds=5)
+    assert catalog.freshness is CatalogFreshness.STALE

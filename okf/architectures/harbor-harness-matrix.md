@@ -111,7 +111,7 @@ the caller is then admitted for that harness through
 
 | Harness | Protocol through the gateway | Self-hosted proof |
 |---------|------------------------------|-------------------|
-| goose | OpenAI-compatible | retained 2026-09-02: ace-diy task 4 on `sh-695e164a-qwen-qwen3.8-27b-401f`, trial `912ffa89…`, reward 0.375, judge through the same alias |
+| goose | OpenAI-compatible | retained 2026-09-02: ace-diy task 4 on `sh-695e164a-qwen-qwen3.8-27b-401f`, three runs (`912ffa89…` 0.375, `c8d13f4e…` 0.625, `e1230fb4…` 0.875), judge through the same alias, jobs recorded with dates |
 | claude-code | Anthropic-compatible (`/v1/messages`, translated by LiteLLM) | not yet retained |
 | codex | OpenAI Responses (`/v1/responses`) with the slash-free alias | not yet retained |
 | qwen-coder, aider, trae-agent, pi | OpenAI-compatible | not yet retained |

@@ -607,15 +607,13 @@ async def endpoint_catalog(
     """The user's connected self-hosted models as one provider catalog."""
     endpoints = await list_endpoints(session, user_id=user_id)
     models: list[CatalogModel] = []
-    latest: datetime | None = None
+    # The aggregate is only as fresh as the oldest probe that contributed.
+    oldest: datetime | None = None
     now = datetime.now(UTC)
     for endpoint in endpoints:
         if not endpoint_is_live(endpoint, now):
             continue
-        if endpoint.last_probe_at is not None and (
-            latest is None or endpoint.last_probe_at > latest
-        ):
-            latest = endpoint.last_probe_at
+        before = len(models)
         for model in endpoint.models:
             if model.disappeared_at is not None:
                 continue
@@ -638,6 +636,9 @@ async def endpoint_catalog(
                     ),
                 )
             )
+        if len(models) > before and endpoint.last_probe_at is not None:
+            if oldest is None or endpoint.last_probe_at < oldest:
+                oldest = endpoint.last_probe_at
     if not models:
         return ModelCatalog(
             provider=CredentialProvider.SELF_HOSTED,
@@ -650,7 +651,7 @@ async def endpoint_catalog(
             stale_until=None,
             reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
         )
-    observed = latest or datetime.now(UTC)
+    observed = oldest or datetime.now(UTC)
     fresh = datetime.now(UTC) - observed <= CATALOG_FRESH
     return ModelCatalog(
         provider=CredentialProvider.SELF_HOSTED,

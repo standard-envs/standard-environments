@@ -180,6 +180,8 @@ so the verifier grades through the same gateway alias.
 | verifier (`ace-diy-grader:0.1.0`, RewardKit) | five judge calls through `openai/sh-695e164a-qwen-qwen3.8-27b-401f`; `reward 0.375` (3 of 8 criteria, hurdle gate passed) |
 | trial `912ffa89-4966-4e9f-aa51-9a201fb26bd6` | `exception_info: null`; 4 min 46 s wall clock; proof retained in `registry/gateway-smokes.json` with `provider: self-hosted` |
 | `GET /agents` after the proof | `goose.routing.self_hosted_smoke_proven: true`; claude-code and codex still `false` |
+| two more runs, same task and model | `c8d13f4e…` reward 0.625 and `e1230fb4…` reward 0.875 (7 of 8); the spread is the model's, the pipeline held |
+| `--record-dir jobs/ace-diy --record-tag real-goose-lmstudio-qwen-relay` | all three jobs recorded under `jobs/ace-diy/2026-09-02__real-goose-lmstudio-qwen-relay/<start>` with `PROVENANCE.md`; `bin/jobs-index` lists them as `real` goose rows |
 
 Two operating facts from the canary: LiteLLM must listen on an address the
 task containers can route to (the LAN address, not loopback), and the judge

@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-02T22:02:23.172243+00:00",
+    "extracted_at": "2026-09-02T22:20:01.142526+00:00",
     "root_path": ".",
-    "node_count": 125,
-    "edge_count": 386,
-    "density": 0.024903,
+    "node_count": 126,
+    "edge_count": 390,
+    "density": 0.024762,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -301,8 +301,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "477be4d3a5db535a8bd64a53cbdc92de5e196139e3b4b6a540351f5ccd09d79f",
-        "word_count": 758,
+        "sha256": "642a44e001b6dd443516f6ebd2e63d934ef1ef428fb8d2a9b94a4a99e947df0b",
+        "word_count": 784,
         "verified_count": 1
       }
     },
@@ -358,8 +358,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "570c6bf32b760d19558a07932ce61b95e61e343dbca122a51e1c89b72efd23d6",
-        "word_count": 1284,
+        "sha256": "2b21e5948d5a6c63913947091ef2840b9781632c25e546df96c84b7840231742",
+        "word_count": 1334,
         "verified_count": 1
       }
     },
@@ -582,6 +582,32 @@
       "metadata": {
         "sha256": "d910012ebd14bd811f950ccca7d24afcb1d86450c44cdc685872c8bc5584d1ae",
         "word_count": 173,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/research/harbor-gateway-route-matrix.md",
+      "label": "Harbor gateway route matrix (Ticket 152)",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "research",
+      "source_file": "okf/research/harbor-gateway-route-matrix.md",
+      "status": "stable",
+      "tags": [
+        "research",
+        "harbor",
+        "gateway",
+        "harness-registry"
+      ],
+      "description": "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason.",
+      "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "timestamp": "2026-09-02T20:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "1c04c60d7d3de92999e4970c79b26e3897cf9b7323cf128cb4214d16a377687e",
+        "word_count": 1469,
         "verified_count": 1
       }
     },
@@ -5364,6 +5390,46 @@
     {
       "source": "okf/research/acceptance-trials.md",
       "target": "okf/schemas/ctrf-test-results.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
       "confidence_score": 0.85,
