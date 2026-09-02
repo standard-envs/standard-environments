@@ -69,17 +69,23 @@ export function BenchmarkDetail({
   datasetId,
   initialDomain = "",
   initialCategory = "",
+  initialView = "tasks",
+  initialGroupId,
 }: {
   datasetId: string;
   initialDomain?: string;
   initialCategory?: string;
+  initialView?: View;
+  initialGroupId?: string;
 }) {
   return (
     <BenchmarkDetailForDataset
-      key={datasetId}
+      key={`${datasetId}:${initialView}:${initialGroupId ?? ""}`}
       datasetId={datasetId}
       initialDomain={initialDomain}
       initialCategory={initialCategory}
+      initialView={initialView}
+      initialGroupId={initialGroupId}
     />
   );
 }
@@ -88,13 +94,17 @@ function BenchmarkDetailForDataset({
   datasetId,
   initialDomain = "",
   initialCategory = "",
+  initialView = "tasks",
+  initialGroupId,
 }: {
   datasetId: string;
   initialDomain?: string;
   initialCategory?: string;
+  initialView?: View;
+  initialGroupId?: string;
 }) {
   const { identity } = useIdentity();
-  const [view, setView] = useState<View>("tasks");
+  const [view, setView] = useState<View>(initialView);
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialDomain);
   const [category, setCategory] = useState(initialCategory);
@@ -305,7 +315,7 @@ function BenchmarkDetailForDataset({
       </div>
 
       {view === "runs" ? (
-        <BenchmarkRuns datasetId={datasetId} />
+        <BenchmarkRuns datasetId={datasetId} initialGroupId={initialGroupId} />
       ) : (
       <>
       {/* Membership is what the per-task Runs column below is scoped by, so

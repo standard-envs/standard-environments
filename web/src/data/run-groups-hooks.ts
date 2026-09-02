@@ -1,6 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchRunGroupLineage, fetchRunGroups } from "./run-groups-client";
+import {
+  fetchRunGroup,
+  fetchRunGroupLineage,
+  fetchRunGroups,
+} from "./run-groups-client";
 import { isActiveRunStatus, type RunStatus } from "./runs-client";
 
 const ACTIVE_POLL_INTERVAL_MS = 5_000;
@@ -52,6 +56,23 @@ export function useRunGroups(
     queryFn: ({ signal }) => fetchRunGroups(devUserId, datasetId, page, signal),
     refetchInterval: (query) =>
       runGroupsPollingInterval(query.state.data?.items),
+  });
+}
+
+export function useRunGroup(devUserId: string, groupId?: string) {
+  return useQuery({
+    queryKey: ["run-group", devUserId, groupId],
+    queryFn: ({ signal }) => {
+      if (!groupId) throw new Error("run group ID is required");
+      return fetchRunGroup(devUserId, groupId, signal);
+    },
+    enabled: Boolean(groupId),
+    refetchInterval: (query) =>
+      query.state.data &&
+      (query.state.data.progress.queuedCount > 0 ||
+        query.state.data.progress.runningCount > 0)
+        ? ACTIVE_POLL_INTERVAL_MS
+        : IDLE_POLL_INTERVAL_MS,
   });
 }
 

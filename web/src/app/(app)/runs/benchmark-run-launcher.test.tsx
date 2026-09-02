@@ -1100,6 +1100,20 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
     );
+    expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${DATASET_ID}?view=runs&group=63e9790c-66c5-489b-90de-09fe18ed07fa`,
+    );
+    expect(screen.getByRole("link", { name: "View runs" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${DATASET_ID}?view=runs`,
+    );
+    expect(view.client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["run-groups", "dev-contributor", DATASET_ID],
+    });
+    expect(view.client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["runs"],
+    });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
   });

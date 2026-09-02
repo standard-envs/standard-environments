@@ -56,6 +56,7 @@ const CATEGORIES: TaxonomyFacets = {
 function renderDetail(
   datasetId = datasetApi.DERIVED_CORPUS_ID,
   initialDomain = "",
+  initialView: "tasks" | "runs" = "tasks",
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -64,7 +65,11 @@ function renderDetail(
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return render(
-    <BenchmarkDetail datasetId={datasetId} initialDomain={initialDomain} />,
+    <BenchmarkDetail
+      datasetId={datasetId}
+      initialDomain={initialDomain}
+      initialView={initialView}
+    />,
     { wrapper: Wrapper },
   );
 }
@@ -891,6 +896,21 @@ describe("BenchmarkDetail runs tab", () => {
     expect(
       screen.queryByRole("tab", { name: "Results" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens the Runs surface directly from a durable receipt URL", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID, "", "runs");
+
+    expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByText("No run groups recorded yet.")).toBeVisible();
   });
 
   it("keeps Runs as history without prospective launch controls", async () => {

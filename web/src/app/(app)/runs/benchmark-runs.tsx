@@ -20,7 +20,13 @@ import { RunsTable } from "./runs-table";
  * client already holds, so the count beside the table is this benchmark's own
  * total rather than the size of a client-side slice.
  */
-export function BenchmarkRuns({ datasetId }: { datasetId: string }) {
+export function BenchmarkRuns({
+  datasetId,
+  initialGroupId,
+}: {
+  datasetId: string;
+  initialGroupId?: string;
+}) {
   const { identity } = useIdentity();
   /* The derived-corpus sentinel ("benchmark") is not a dataset UUID — sending
      it as a server filter 422'd the whole tab (Devin, PR 102). The derived
@@ -33,7 +39,11 @@ export function BenchmarkRuns({ datasetId }: { datasetId: string }) {
   return (
     <div>
       {datasetId === DERIVED_CORPUS_ID ? null : (
-        <RunGroupsTable devUserId={identity.userId} datasetId={datasetId} />
+        <RunGroupsTable
+          devUserId={identity.userId}
+          datasetId={datasetId}
+          initialGroupId={initialGroupId}
+        />
       )}
       <RunsActivity devUserId={identity.userId} scope={scope} />
       <RunsTable devUserId={identity.userId} scope={scope} title="individual runs" />

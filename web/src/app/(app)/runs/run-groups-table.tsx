@@ -2,23 +2,50 @@
 
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { cancelRunGroup, type RunGroup } from "@/data/run-groups-client";
-import { useRunGroupLineage, useRunGroups } from "@/data/run-groups-hooks";
+import {
+  OPERATOR_RUN_GROUP_RETRY_REASONS,
+  cancelRunGroup,
+  retryRunGroupFailures,
+  type OperatorRunGroupRetryReason,
+  type RunGroup,
+  type RunGroupAttemptExecution,
+  type RetryRunGroupFailuresInput,
+} from "@/data/run-groups-client";
+import {
+  useRunGroup,
+  useRunGroupLineage,
+  useRunGroups,
+} from "@/data/run-groups-hooks";
 import { isActiveRunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
   devUserId,
   datasetId,
+  initialGroupId,
 }: {
   devUserId: string;
   datasetId: string;
+  initialGroupId?: string;
 }) {
   const [offset, setOffset] = useState(0);
   const page = { limit: 50, offset } as const;
   const groups = useRunGroups(devUserId, datasetId, page);
+  const pageItems = groups.data?.items ?? [];
+  const pinnedGroupId =
+    groups.data &&
+    initialGroupId &&
+    !pageItems.some((group) => group.groupId === initialGroupId)
+      ? initialGroupId
+      : undefined;
+  const pinnedGroup = useRunGroup(devUserId, pinnedGroupId);
+  const visibleItems =
+    pinnedGroup.data &&
+    !pageItems.some((group) => group.groupId === pinnedGroup.data?.groupId)
+      ? [pinnedGroup.data, ...pageItems]
+      : pageItems;
 
   return (
     <section className="surface-card m-4 overflow-hidden sm:m-5">
@@ -28,13 +55,14 @@ export function RunGroupsTable({
           {groups.data ? groups.data.total : "—"}
         </span>
       </div>
-      {groups.error ? (
+      {groups.error || pinnedGroup.error ? (
         <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-          {groups.error.message}
+          {(groups.error ?? pinnedGroup.error)?.message}
         </p>
-      ) : groups.data === undefined ? (
+      ) : groups.data === undefined ||
+        (pinnedGroupId && pinnedGroup.data === undefined) ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
-      ) : groups.data.items.length === 0 ? (
+      ) : visibleItems.length === 0 ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">
           No run groups recorded yet.
         </p>
@@ -63,12 +91,13 @@ export function RunGroupsTable({
             </tr>
           </thead>
           <tbody>
-            {groups.data.items.map((group) => (
+            {visibleItems.map((group) => (
               <GroupRow
                 key={group.groupId}
                 group={group}
                 devUserId={devUserId}
                 datasetId={datasetId}
+                initiallyExpanded={group.groupId === initialGroupId}
               />
             ))}
           </tbody>
@@ -107,13 +136,17 @@ function GroupRow({
   group,
   devUserId,
   datasetId,
+  initiallyExpanded,
 }: {
   group: RunGroup;
   devUserId: string;
   datasetId: string;
+  initiallyExpanded: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const [retrySpend, setRetrySpend] = useState("0");
+  const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -122,7 +155,7 @@ function GroupRow({
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
-    expanded,
+    expanded || group.progress.failedCount > 0,
   );
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId, devUserId),
@@ -135,6 +168,49 @@ function GroupRow({
         queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],
         }),
+      ]);
+    },
+  });
+  const currentFailures =
+    lineage.data?.items.filter(
+      (execution) => execution.isCurrent && execution.status === "failed",
+    ) ?? [];
+  const retryableFailures = currentFailures.filter(
+    (execution): execution is typeof execution & {
+      reasonCode: OperatorRunGroupRetryReason;
+    } =>
+      execution.reasonCode !== null &&
+      OPERATOR_RUN_GROUP_RETRY_REASONS.includes(
+        execution.reasonCode as OperatorRunGroupRetryReason,
+      ) &&
+      (execution.automaticRetryDecision === "retry_count_exhausted" ||
+        execution.automaticRetryDecision === "spend_ceiling_exceeded"),
+  );
+  const nonRetryableFailures = currentFailures.filter(
+    (execution) =>
+      !retryableFailures.some(
+        (retryable) => retryable.slotId === execution.slotId,
+      ),
+  );
+  const retry = useMutation({
+    mutationFn: () => {
+      const intent = (retryIntent.current ??= {
+        idempotencyKey: crypto.randomUUID(),
+        reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
+        maxReplacements: Math.min(group.progress.failedCount, 100),
+        spendCeilingUsd: retrySpend,
+      });
+      return retryRunGroupFailures(group.groupId, devUserId, intent);
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["run-groups", devUserId, datasetId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["run-group-lineage", devUserId, group.groupId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);
     },
   });
@@ -152,10 +228,20 @@ function GroupRow({
           {group.progress.terminalCount} of {group.selectedTaskCount} tasks terminal
         </span>
         <details
+          open={expanded}
           className="mt-1 text-faint"
           onToggle={(event) => setExpanded(event.currentTarget.open)}
         >
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
+          <div className="mt-1">
+            <Link
+              href={`/benchmarks/${datasetId}?view=runs&group=${group.groupId}`}
+              aria-label={`run group ${group.groupId}`}
+              className="hover:underline"
+            >
+              open durable group
+            </Link>
+          </div>
           <div className="mt-2 grid gap-1.5">
             <span>
               {group.totalTaskCount === null
@@ -237,13 +323,62 @@ function GroupRow({
                 {cancellation.error.message}
               </span>
             ) : null}
+            {nonRetryableFailures.map((execution) => (
+              <span key={execution.slotId}>
+                {retryUnavailableReason(execution)}
+              </span>
+            ))}
+            {retryableFailures.length > 0 || retry.data ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="grid gap-1">
+                  Additional retry spend
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={retrySpend}
+                    onChange={(event) => {
+                      setRetrySpend(event.target.value);
+                      retryIntent.current = null;
+                    }}
+                    className="input w-24"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={retry.isPending || retrySpend === "" || Number(retrySpend) < 0}
+                  onClick={() => retry.mutate()}
+                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {retry.isPending ? "Retrying…" : "Retry failed"}
+                </button>
+              </div>
+            ) : null}
+            {retry.data ? (
+              <span role="status" className="text-ok">
+                {retry.data.affectedCount} affected · {retry.data.createdCount} created · {retry.data.skippedCount} skipped
+                {retry.data.replayed ? " · idempotent replay" : ""}
+              </span>
+            ) : null}
+            {retry.error ? (
+              <span role="alert" className="text-err">
+                {retry.error.message}
+              </span>
+            ) : null}
           </div>
           <ul className="mt-1 grid gap-1">
             {group.children.map((child) => (
-              <li key={child.jobId}>
+              <li key={child.jobId} className="flex flex-wrap gap-2">
                 <Link href={`/tasks/${child.taskId}`} className="hover:underline">
-                  {child.taskId.slice(0, 8)} · {child.status}
+                  task {child.taskId.slice(0, 8)}
                 </Link>
+                <Link
+                  href={`/runs?q=${encodeURIComponent(child.jobId)}`}
+                  className="hover:underline"
+                >
+                  job {child.jobId.slice(0, 8)}
+                </Link>
+                <span>{child.status}</span>
               </li>
             ))}
           </ul>
@@ -270,7 +405,13 @@ function GroupRow({
                           {execution.isCurrent ? "current" : "replaced"} · {execution.status}
                         </Chip>
                         <span>
-                          task {execution.taskOrdinal + 1} · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
+                          <Link
+                            href={`/tasks/${execution.taskId}`}
+                            className="hover:underline"
+                          >
+                            task {execution.taskId.slice(0, 8)}
+                          </Link>{" "}
+                          · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                         </span>
                         <Link
                           href={`/runs?q=${encodeURIComponent(execution.jobId)}`}
@@ -417,6 +558,24 @@ function GroupRow({
       </td>
     </tr>
   );
+}
+
+function retryUnavailableReason(
+  execution: RunGroupAttemptExecution,
+): string {
+  const reason = (execution.reasonCode ?? "failure reason unavailable").replaceAll(
+    "_",
+    " ",
+  );
+  if (
+    execution.reasonCode &&
+    OPERATOR_RUN_GROUP_RETRY_REASONS.includes(
+      execution.reasonCode as OperatorRunGroupRetryReason,
+    )
+  ) {
+    return `${reason} awaits automatic retry exhaustion`;
+  }
+  return `${reason} is not retryable`;
 }
 
 function formatElapsed(seconds: number): string {

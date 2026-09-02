@@ -75,10 +75,15 @@ function renderTable(
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   }),
+  initialGroupId?: string,
 ) {
   render(
     <QueryClientProvider client={queryClient}>
-      <RunGroupsTable devUserId="dev-contributor" datasetId={DATASET_ID} />
+      <RunGroupsTable
+        devUserId="dev-contributor"
+        datasetId={DATASET_ID}
+        initialGroupId={initialGroupId}
+      />
     </QueryClientProvider>,
   );
   return queryClient;
@@ -183,9 +188,13 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
   expect(await screen.findByText("replaced · failed")).toBeInTheDocument();
   expect(screen.getByText("current · running")).toBeInTheDocument();
   expect(screen.getByText("rate limit")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "job 4990fc52" })).toHaveAttribute(
+  expect(screen.getAllByRole("link", { name: "job 4990fc52" })[0]).toHaveAttribute(
     "href",
     "/runs?q=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+  );
+  expect(screen.getAllByRole("link", { name: "task 138920ac" })[0]).toHaveAttribute(
+    "href",
+    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
   expect(
     screen.getByText("automatic retry decision: scheduled"),
@@ -221,6 +230,177 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
   expect(
     await screen.findByText("page 1 · 51 retained executions"),
   ).toBeInTheDocument();
+});
+
+it("opens a durable group target and links every compact child to its task and run", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    if (url === `http://localhost:8000/run-groups/${GROUP_ID}`) {
+      return Promise.resolve(
+        new Response(JSON.stringify(groupWire()), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, GROUP_ID);
+
+  expect(await screen.findByText("3 selected tasks · historical total not retained")).toBeVisible();
+  expect(screen.getByRole("link", { name: `run group ${GROUP_ID}` })).toHaveAttribute(
+    "href",
+    `/benchmarks/${DATASET_ID}?view=runs&group=${GROUP_ID}`,
+  );
+  expect(screen.getByRole("link", { name: "task 138920ac" })).toHaveAttribute(
+    "href",
+    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+  );
+  expect(screen.getByRole("link", { name: "job 3990fc52" })).toHaveAttribute(
+    "href",
+    "/runs?q=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+  );
+});
+
+it("retries only current typed failures and reports affected, created, and skipped counts", async () => {
+  const retryResponses = [
+    { replayed: false },
+    { replayed: true },
+  ];
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+                task_ordinal: 0,
+                target_ordinal: 0,
+                sample_ordinal: 0,
+                attempt_number: 4,
+                job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                predecessor_job_id: null,
+                status: "failed",
+                reason_code: "sandbox_startup_loss",
+                next_attempt_at: null,
+                automatic_retry_decision: "retry_count_exhausted",
+                automatic_retry_error: null,
+                automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
+                is_current: true,
+              },
+              {
+                slot_id: "8390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+                task_ordinal: 1,
+                target_ordinal: 0,
+                sample_ordinal: 0,
+                attempt_number: 0,
+                job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                predecessor_job_id: null,
+                status: "failed",
+                reason_code: "configuration_failure",
+                next_attempt_at: null,
+                automatic_retry_decision: "not_retryable",
+                automatic_retry_error: null,
+                automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
+                is_current: true,
+              },
+            ],
+            total: 2,
+            limit: 50,
+            next_cursor: null,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      const replay = retryResponses.shift() ?? { replayed: true };
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            group_id: GROUP_ID,
+            affected_count: 2,
+            created_count: 1,
+            skipped_count: 1,
+            replacement_job_ids: ["5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10"],
+            ...replay,
+          }),
+          { status: 202, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(
+      pageResponse(
+        groupWire({
+          children: [
+            {
+              task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "failed",
+            },
+            {
+              task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "failed",
+            },
+          ],
+          progress: {
+            queued_count: 0,
+            running_count: 0,
+            terminal_count: 2,
+            succeeded_count: 0,
+            failed_count: 2,
+            cancelled_count: 0,
+          },
+        }),
+      ),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, GROUP_ID);
+
+  expect(await screen.findByText("configuration failure is not retryable")).toBeVisible();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Additional retry spend" }), {
+    target: { value: "2.50" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "2 affected · 1 created · 1 skipped",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("idempotent replay");
+  const retryCalls = fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/retry"));
+  expect(retryCalls).toHaveLength(2);
+  expect(retryCalls[0]?.[1]?.body).toBe(retryCalls[1]?.[1]?.body);
+  expect(JSON.parse(String(retryCalls[0]?.[1]?.body))).toMatchObject({
+    reason_codes: [
+      "rate_limit",
+      "transient_provider_5xx",
+      "sandbox_startup_loss",
+      "worker_lease_loss",
+    ],
+    max_replacements: 2,
+    spend_ceiling_usd: "2.50",
+  });
 });
 
 it("exposes retained Harbor metrics only for a terminal group", async () => {
