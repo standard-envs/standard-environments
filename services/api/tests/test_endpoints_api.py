@@ -32,6 +32,27 @@ LMSTUDIO_V1 = {
 }
 
 
+PLUGIN = "plugin-secret-endpoints"
+
+
+def _relay_identity(created: dict[str, Any]) -> tuple[str, str, int]:
+    lines = created["connector"]["frpc_toml"].splitlines()
+    token = next(line.split('"')[1] for line in lines if line.startswith("token = "))
+    user = next(line.split('"')[1] for line in lines if line.startswith("user = "))
+    return user, token, created["connector"]["assigned_port"]
+
+
+def _proxy_op(op: str, user: str, token: str, **content: Any) -> dict[str, Any]:
+    return {
+        "version": "0.1.0",
+        "op": op,
+        "content": {
+            "user": {"user": user, "metas": {"token": token}, "run_id": "r1"},
+            **content,
+        },
+    }
+
+
 class FakeServer:
     def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
         self.routes = dict(routes)
@@ -105,7 +126,9 @@ def relay_services(api_app, tmp_path):
     settings = services.settings.model_copy(
         update={
             "relay": RelaySettings(
-                public_host="relay.example.com", port_range="23000-23001"
+                public_host="relay.example.com",
+                port_range="23000-23001",
+                plugin_token=PLUGIN,
             )
         }
     )
@@ -684,3 +707,61 @@ async def test_gateway_work_never_blocks_a_relay_heartbeat(isolated_engine) -> N
             row = await beat.get(ModelEndpoint, endpoint.endpoint_id)
             row.last_seen_at = datetime.now(UTC)
             await asyncio.wait_for(beat.flush(), timeout=5)
+
+
+class _TransitionDuringProbe(FakeServer):
+    """Answers the probe only after a relay transition has committed."""
+
+    def __init__(self, routes, client: httpx.AsyncClient, op: dict[str, Any]) -> None:
+        super().__init__(routes)
+        self.client = client
+        self.op = op
+        self.fired = False
+
+    async def request(self, method, url, **kwargs):
+        if not self.fired:
+            self.fired = True
+            answered = await self.client.post(f"/relay/plugin/{PLUGIN}", json=self.op)
+            assert answered.json()["reject"] is False, answered.text
+        return await super().request(method, url, **kwargs)
+
+
+@pytest.mark.parametrize("ordering", ["close-during-success", "open-during-failure"])
+async def test_a_relay_transition_during_a_refresh_is_never_overwritten(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, ordering: str
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    user, token, port = _relay_identity(created.json())
+    connect = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_type="tcp",
+        remote_port=port,
+        proxy_name=f"{user}.models",
+    )
+    close = _proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models")
+    plugin = f"/relay/plugin/{PLUGIN}"
+    if ordering == "close-during-success":
+        assert (await client.post(plugin, json=connect)).json()["reject"] is False
+        routes = {("GET", "/api/v1/models"): (200, LMSTUDIO_V1)}
+        during, expected = close, "disconnected"
+    else:
+        assert (await client.post(plugin, json=connect)).json()["reject"] is False
+        assert (await client.post(plugin, json=close)).json()["reject"] is False
+        routes = {("GET", "/api/v1/models"): (500, {})}
+        during, expected = connect, "connected"
+    api_app.state.endpoint_transport = _TransitionDuringProbe(routes, client, during)
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["status"] == expected
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert listed.json()["status"] == expected

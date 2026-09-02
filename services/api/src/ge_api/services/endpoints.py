@@ -418,14 +418,21 @@ async def refresh_endpoint(
     else:
         result = await probe_endpoint(target, transport)
     endpoint.last_probe_at = now
+    # The relay plugin owns a relay endpoint's connection state; a transition
+    # that committed while the probe ran is newer than the probe and wins.
+    settled = False
+    if endpoint.access is EndpointAccess.RELAY:
+        await session.refresh(endpoint, ["status", "last_seen_at"])
+        settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
     if not result.ok:
-        if endpoint.status is not EndpointStatus.PENDING:
+        if not settled and endpoint.status is not EndpointStatus.PENDING:
             endpoint.status = EndpointStatus.DISCONNECTED
         await session.flush()
         return endpoint, result
 
-    endpoint.status = EndpointStatus.CONNECTED
-    endpoint.last_seen_at = now
+    if not settled:
+        endpoint.status = EndpointStatus.CONNECTED
+        endpoint.last_seen_at = now
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
     existing = {model.model_id: model for model in endpoint.models}
