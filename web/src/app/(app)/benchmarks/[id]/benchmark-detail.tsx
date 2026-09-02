@@ -73,6 +73,25 @@ export function BenchmarkDetail({
   initialDomain?: string;
   initialCategory?: string;
 }) {
+  return (
+    <BenchmarkDetailForDataset
+      key={datasetId}
+      datasetId={datasetId}
+      initialDomain={initialDomain}
+      initialCategory={initialCategory}
+    />
+  );
+}
+
+function BenchmarkDetailForDataset({
+  datasetId,
+  initialDomain = "",
+  initialCategory = "",
+}: {
+  datasetId: string;
+  initialDomain?: string;
+  initialCategory?: string;
+}) {
   const { identity } = useIdentity();
   const [view, setView] = useState<View>("tasks");
   const [search, setSearch] = useState("");

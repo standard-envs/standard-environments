@@ -32,6 +32,34 @@ const EMPTY_GROUP_DETAIL = {
   harborAggregates: [],
 } as const;
 
+function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
+  return {
+    ...EMPTY_GROUP_DETAIL,
+    groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+    datasetId: DATASET_ID,
+    datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+    taskSetDigest: `sha256:${"b".repeat(64)}`,
+    selectedTaskCount: 1,
+    targetCount: 1,
+    nAttempts: 1,
+    plannedTrialCount: 1,
+    submittedBy: "dev-contributor",
+    createdAt: "2026-08-31T15:00:00Z",
+    environment: "docker",
+    targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+    children: [],
+    progress: {
+      queuedCount: 1,
+      runningCount: 0,
+      terminalCount: 0,
+      succeededCount: 0,
+      failedCount: 0,
+      cancelledCount: 0,
+    },
+    ...overrides,
+  };
+}
+
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
     id: "codex",
@@ -169,7 +197,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
   it("submits the task-table selection without rendering a second picker", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+    const fetchTasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2), task(3)],
       total: 5,
       limit: 500,
@@ -228,6 +256,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByText("3 of 5 tasks selected")).toBeVisible();
     expect(screen.queryByRole("group", { name: "Task selection mode" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Tasks" })).toBeNull();
+    expect(fetchTasks).not.toHaveBeenCalled();
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Add harness" }),
@@ -244,6 +273,67 @@ describe("BenchmarkRunLauncher", () => {
       },
       run: { nAttempts: 4 },
     });
+  });
+
+  it("does not show stale success or failure after controlled selection changes", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2), task(3)],
+      total: 3,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let resolveFirst!: (group: RunGroup) => void;
+    let rejectSecond!: (cause: Error) => void;
+    vi.spyOn(runGroupsApi, "submitRunGroup")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectSecond = reject;
+        }),
+      );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    const controlled = (selected: number) => (
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={3}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(controlled(1));
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    view.rerender(controlled(2));
+    await act(async () => resolveFirst(runGroup({ selectedTaskCount: 1 })));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    view.rerender(controlled(3));
+    await act(async () => rejectSecond(new Error("old selection failed")));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps judge selection unresolved while its catalog is loading", async () => {

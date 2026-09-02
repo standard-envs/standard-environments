@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -66,12 +66,17 @@ function BenchmarkRunLauncherIntent({
   totalTaskCount?: number;
 }) {
   const queryClient = useQueryClient();
+  const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);
-  const tasks = useCorpusTasks(devUserId, {
-    datasetId,
-    limit: TASK_PAGE_SIZE,
-    offset: taskOffset,
-  });
+  const tasks = useCorpusTasks(
+    devUserId,
+    {
+      datasetId,
+      limit: TASK_PAGE_SIZE,
+      offset: taskOffset,
+    },
+    !controlled,
+  );
   const agents = useAgentRoster(devUserId);
   const judge = useJudgeSetup(devUserId);
   const roster = agents.data ?? [];
@@ -92,9 +97,9 @@ function BenchmarkRunLauncherIntent({
       )
     : null;
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
+  const currentControlledSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
-  const controlled = taskSelection !== undefined;
   const totalTasks = controlled
     ? (controlledTotalCount ?? 0)
     : (page?.total ?? 0);
@@ -121,12 +126,17 @@ function BenchmarkRunLauncherIntent({
   const previousTaskOffset = page ? Math.max(0, page.offset - page.limit) : 0;
   const nextTaskOffset = page ? page.offset + page.limit : 0;
 
+  useLayoutEffect(() => {
+    currentControlledSelectionKey.current = controlledSelectionKey;
+  }, [controlledSelectionKey]);
+
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
       return;
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
     idempotencyKey.current = null;
+    setIsSubmitting(false);
     setError(null);
     setLaunched(null);
   }, [controlledSelectionKey]);
@@ -167,6 +177,7 @@ function BenchmarkRunLauncherIntent({
       sandboxProvider: "docker",
     });
     if (!configured || selectedCount === 0 || refusal) return;
+    const submissionSelectionKey = controlledSelectionKey;
     const key = (idempotencyKey.current ??= crypto.randomUUID());
     const run: SubmitRunGroupInput["run"] = {
       ...(typeof configured.selection === "string"
@@ -207,6 +218,7 @@ function BenchmarkRunLauncherIntent({
         },
         devUserId,
       );
+      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);
       void queryClient
@@ -215,9 +227,12 @@ function BenchmarkRunLauncherIntent({
         })
         .catch(() => undefined);
     } catch (cause) {
+      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
     } finally {
-      setIsSubmitting(false);
+      if (currentControlledSelectionKey.current === submissionSelectionKey) {
+        setIsSubmitting(false);
+      }
     }
   }
 

@@ -255,6 +255,30 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByText("2 of 480 tasks selected")).toBeVisible();
   });
 
+  it("does not carry task selection into a different benchmark", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) =>
+        query?.datasetId === AGENCY_BENCH_ID
+          ? { items: [task(9)], total: 14, limit: 50, offset: 0 }
+          : { items: [task(1)], total: 480, limit: 50, offset: 0 },
+    );
+    const user = userEvent.setup();
+    const view = renderDetail(APEX_AGENTS_ID);
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    );
+    expect(screen.getByText("1 of 480 tasks selected")).toBeVisible();
+
+    view.rerender(<BenchmarkDetail datasetId={AGENCY_BENCH_ID} />);
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 9" }),
+    ).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+  });
+
   it("selects and clears the whole benchmark from the TASK header", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
