@@ -30,6 +30,7 @@ related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/temporal-orchestration.md"
   - "okf/architectures/ui-lab-consoles.md"
+  - "okf/architectures/dataset-loading-pipeline.md"
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/runbooks/benchmark-onboarding.md"
   - "okf/datasets/harbor-task-shape.md"
@@ -59,6 +60,7 @@ System blueprints, component topologies, and runtime data flows:
 - [OIDC and BYOK Credential Vaulting Architecture](architectures/oidc-byok-vaulting.md)
 - [Temporal Workflow Orchestration Architecture](architectures/temporal-orchestration.md)
 - [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
+- [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:

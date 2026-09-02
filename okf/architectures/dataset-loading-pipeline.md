@@ -1,0 +1,266 @@
+---
+type: architecture
+title: "Dataset Loading Pipeline Architecture"
+description: "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers."
+resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+tags:
+  - architecture
+  - dataset-loading
+  - admission
+  - catalog
+  - temporal
+  - worker-queue
+  - gcp-batch
+status: stable
+sources:
+  - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+  - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
+  - resource: "services/api/src/ge_api/settings.py"
+  - resource: "services/api/src/ge_api/services/dataset_catalog.py"
+  - resource: "services/api/src/ge_api/services/dataset_admission.py"
+  - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/cli.py"
+  - resource: "packages/ge-core/src/ge_core/dataset_pipeline.py"
+  - resource: "packages/ge-core/src/ge_core/config.py"
+  - resource: "packages/ge-core/src/ge_core/ports/runner.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
+  - resource: "services/worker/src/ge_worker/main.py"
+  - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "services/worker/src/ge_worker/ingest.py"
+  - resource: "https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py"
+  - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt"
+  - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog"
+  - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
+  - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
+generated:
+  by: "claude-fable/5.1"
+  at: "2026-09-02T12:00:00-04:00"
+verified:
+  by: "ge-okf/0.1.0"
+  at: "2026-09-02T12:00:00-04:00"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-03-02T00:00:00Z"
+related:
+  - "okf/architectures/conversion-import-boundary.md"
+  - "okf/architectures/temporal-orchestration.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/content-addressed-storage.md"
+  - "okf/datasets/dataset-taxonomy-publication.md"
+  - "okf/runbooks/worker-loop.md"
+depends_on:
+  - "okf/adrs/adr-0001-conversion-import-boundary.md"
+  - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  - "okf/schemas/harbor-dataset-manifest-v1.md"
+implements:
+  - "okf/adrs/adr-0001-conversion-import-boundary.md"
+supersedes: []
+---
+
+# Dataset Loading Pipeline Architecture
+
+## Executive Overview
+
+Loading is everything that happens *after* a bundle has been converted and gated on the build box and *before* a trial can run against it on the platform. It spans two repositories: the datasets workspace (`/mnt/HDD14TB/datasets`, remote `davidbzyk/harbor-workspace`, with the bundle tree under `harbor-datasets/`) produces three file-based signals, and `general-environments` consumes exactly one of them, the catalog, through a fail-closed Temporal workflow. The seam is the local filesystem on the build box, not git: the API setting `dataset_catalog_root` points straight at `~/HDD14TB/datasets/harbor-datasets`, and bundles reach GCS from that tree. Git is a replayable structural record only.
+
+```
+   DATASETS WORKSPACE (build box, file-based signals)
+   ============================================================================
+   conversion lane ──gate passes──> hp_emit_completed.py
+                                          │ appends one line per (slug, hp_verify)
+                                          v
+                              docs/inventory/completed.jsonl      [Stage 1: feed]
+                                          │ read as nop/oracle attestation
+                                          v
+   portfolio.toml + dataset.toml + task-index.json + verification.json
+                  ──> bin/build-admission-receipt ──> <bundle>/admission.json
+                                          │            + <bundle>/_work/…        [Stage 2: admission]
+                                          v
+   every bundle ──> bin/harbor-catalog build ──> harbor-datasets/catalog.json
+                                                 + <bundle>/task-index.json   [Stage 3: catalog]
+   ============================================================================
+                                          │ dataset_catalog_root (local path)
+                                          v
+   GENERAL ENVIRONMENTS (platform)
+   ============================================================================
+   POST /dataset-pipelines/sync  ──> DatasetPipelineDefinition rows (+ blockers)   [Stage 4: sync]
+   POST /dataset-pipelines/{id}/runs ──> Temporal DatasetPublishWorkflow
+        prepare -> convert -> curate -> publish -> verify -> replay -> cleanup     [Stage 5: publish]
+        envelope: ~/HDD14TB/envelopes/<run_id>/ ; bytes -> CAS ; rows -> Postgres
+                                          │
+                                          v
+   ge_worker: submit -> queue -> run via JobRunner -> poll -> ingest -> ack        [Stage 6: trials]
+        LocalHarborRunner (docker)  |  GcpBatchRunner (general-envs-poc-20260824)
+   ============================================================================
+```
+
+## Stage 1: Completion Feed (`docs/inventory/completed.jsonl`)
+
+The feed is the append-only, local-filesystem signal that a bundle passed its hp_verify gate. It is written by `hp_emit_completed.py` in the `harbor-portfolio` plugin (`~/Projects/plugins/plugins/harbor-portfolio/scripts/`), which conversion and finisher lanes call immediately after their commit; `hp_finish.py` appends the same record as its final step.
+
+- **Record**: `{"slug","hp_verify","nop","oracle","task_count","commit","ts","bundle_path"}`, keys sorted, one JSON object per line. `bundle_path` is `harbor-datasets/<slug>` relative to the workspace root.
+- **Idempotency key**: `(slug, hp_verify)`. Re-emitting the same pass is a no-op; a re-gate that changes the bundle appends a *new* line with a new hash, which is the re-ingest signal. The file only grows; consumers tail by byte offset.
+- **Hold gate**: a truthy `hold` field in the bundle's `verification.json` blocks emission regardless of nop/oracle status. Emission, not hp_verify, is the choke point for withholding a mechanically sound bundle.
+- **Backfill**: `hp_emit_completed.py --backfill` rescans every bundle whose `verification.json` shows `nop == "passed"` and `oracle == "passed"` and emits any missing record using the bundle's last commit sha as the pass identity.
+- **Loadable record**: both `nop` and `oracle` equal `"passed"`. The direct (non-backfill) path copies whatever `verification.json` holds, so a consumer must filter on those two fields rather than assume every line is loadable. On 2026-09-02 one of the 121 fed slugs carried `oracle: "failed"`.
+
+The platform does **not** tail this file itself. Its only consumer in the loading path is Stage 2, which reads it as the nop/oracle attestation for the admission receipt.
+
+## Stage 2: Admission Receipt (`bin/build-admission-receipt`)
+
+`build-admission-receipt <slug> --domain D --category C [--source-date YYYY-MM-DD]` writes `harbor-datasets/<slug>/admission.json`, the closed receipt the platform's `validate_dataset_admission` later re-checks byte-for-byte. Its inputs are the bundle's `portfolio.toml`, the first `dataset.toml` found under the bundle, `task-index.json`, `verification.json`, `generate.sh`, and the completion feed.
+
+Intermediates are written under `<slug>/_work/`:
+
+| Path | Content |
+|---|---|
+| `_work/admission-source.jsonl` | One canonical-JSON row per task: `source_task_id`, `name`, `instruction`, `environment_subtype`, `title`, `summary`, `domain`, `category` (+ `source_publication_date`). Declared in the receipt's `source_inventory` with a row count and column list. |
+| `_work/conversion-index.jsonl` | One row per task binding source identity to the Harbor task: `instruction_digest`, `task_tree_digest` (a digest over every regular file in the task directory; symlinks are refused), and the `source_values_digest`. |
+| `_work/evidence/nop.json`, `_work/evidence/oracle.json` | Coverage evidence. `status` is `passed` only when every task in `task-index.json` shows that mode passed in `verification.json`, **or** the feed carries an `hp_verify` attestation for the slug with that mode `passed`. `source` records which of the two proved it. |
+| `_work/evidence/real-agent-NN.json` | Up to ten summaries of real-agent trials taken from `verification.json` `runs[]` entries with `kind == "real_agent"` whose trials have `trajectory_present: true`. |
+
+The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [...]}`. Admission requires execution evidence, and the three blocker codes it can emit are:
+
+| Blocker | Condition |
+|---|---|
+| `execution_evidence:nop_incomplete` | Full-corpus nop coverage not proven |
+| `execution_evidence:oracle_incomplete` | Full-corpus oracle coverage not proven |
+| `execution_evidence:real_agent_incomplete` | Fewer than three real-agent trial summaries, **or** the set of `environment_subtype` values covered by those trials differs from the set present across the bundle's tasks |
+
+The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
+
+## Stage 3: App-Facing Catalog (`bin/harbor-catalog`)
+
+`harbor-catalog build` scans every non-hidden, non-underscore directory under `harbor-datasets/`, reads each bundle's `portfolio.toml`, every `dataset.toml` beneath it, every `tasks/*/task.toml`, `verification.json`, and (when present) `admission.json`, then writes:
+
+- `harbor-datasets/catalog.json` (schema `1.1`): one entry per logical dataset with `id`, `path`, `family`, `apps`, `images`, `manifest_path`, `tasks_path`, `task_index`, `task_count`, `source.{id,revision}`, `readiness`, and, when the receipt exists, `admission.{path,digest}`.
+- `<bundle>/task-index.json`: the per-task rows (`id`, `name`, `path`, `instruction`, `source_task_id`, `environment_subtype`, `has_*` flags, per-task `nop`/`oracle`/`real_agent` states) that Stage 2 consumes.
+
+Readiness is computed per dataset from `verification.json` plus any structural problems found during the scan:
+
+| Readiness | Rule |
+|---|---|
+| `blocked` | Any structural problem (missing `README.md`, `generate.sh`, `portfolio.toml` keys, `dataset.toml`, `instruction.md`, `environment/`, `solution/`, `tests/`, task-count drift against `expected_task_counts`, duplicate task names) **or** `verification.status == "blocked"` |
+| `benchmark-faithful` | `verification.parity == "passed"` |
+| `runnable` | Bundle-level `nop` and `oracle` outcomes pass (`passed`, `passed_*`, `functional_pass`; oracle may also be `not_applicable_no_gold_shipped`) |
+| `generated` | Everything else: converted but not yet gated |
+
+`check` performs the same scan without writing anything and exits `1` when problems exist. A bare `build` rewrites **every** bundle's `task-index.json` and the whole `catalog.json`. When other lanes are working in the tree, scope it: `harbor-catalog build --dataset SLUG [--dataset SLUG2]` rewrites only the named bundles' task indexes, and adding `--update-catalog` replaces only those entries in `catalog.json` while preserving every other entry. A typo'd slug fails loudly with exit `2`.
+
+## Stage 4: Catalog Sync into the Platform
+
+The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_root`, default `~/HDD14TB/datasets/harbor-datasets`, and `dataset_envelope_root`, default `~/HDD14TB/envelopes`. Both defaults name this build box.
+
+`POST /dataset-pipelines/sync` (admin) or `ge dataset-pipeline-sync [--catalog PATH]` calls `load_catalog_snapshot`:
+
+1. Parse `catalog.json` as a closed model (schema `1.0` or `1.1`; unknown keys and unknown readiness values are refused with `catalog_invalid`, duplicate logical keys with `catalog_duplicate`, an unreadable file with `catalog_unreadable`).
+2. Build one `DatasetPipelineDefinition` per entry (`ge_core.dataset_pipeline`): catalog id, dataset/tasks/manifest/task-index paths, source identity, family, readiness, task count, the catalog adapter name/version, a `mapping_digest` over the entry, and the admission path/digest when present.
+3. Derive blockers. `generated` and `blocked` readiness become `catalog_readiness:generated` / `catalog_readiness:blocked`; a missing receipt becomes `admission_receipt:missing`; otherwise `validate_dataset_admission(..., mode="sync")` re-validates the receipt and contributes its finding codes (`admission_receipt:digest_mismatch`, `source_inventory:*`, `conversion_index:coverage_mismatch`, `output_inventory:*`, `metadata:*`, `execution_evidence:*`).
+4. `replace_catalog_snapshot` replaces the registry rows and reports `active` (every entry) and `blocked` (entries with at least one blocker) counts plus the catalog digest.
+
+A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard.
+
+## Stage 5: Temporal `DatasetPublishWorkflow`
+
+`POST /dataset-pipelines/{definition_id}/runs` (or `ge dataset-pipeline-start <definition_id>`) inserts a `dataset_pipeline_runs` row (`status = queued`, `stage = queued`, `workflow_id = dataset-publish-<run_id>`) and starts the workflow with the definition **pinned** in the request. Activities live in `dataset_activities.py`; the workflow body is deterministic and runs each activity with a 24-hour timeout and a five-attempt exponential retry policy. Every activity re-reads the definition and refuses with `catalog_definition_drift` if the registered row is no longer active or no longer equals the pinned copy.
+
+| Stage | Activity | What it does | Distinct failure codes |
+|---|---|---|---|
+| `prepare` | `dataset_prepare` | Full admission re-validation; counts tasks in `dataset.toml`; resolves source publication metadata; marks the run `running` | `catalog_task_count_drift` (manifest task count differs from the catalog), `catalog_path_forbidden` (dataset or envelope path escapes its root), `catalog_path_incoherent`, `pipeline_registration_missing`, admission finding codes |
+| `convert` | `dataset_convert` | No-op stage marker; the bundle is already Harbor-shaped | — |
+| `curate` | `dataset_curate` | Atomically curates the bundle into the envelope (`harbor-dataset-manifest.v1.json` plus `admission-report.v1.json`) and records manifest digest, task/failure totals, and dedup metrics. An existing envelope is re-verified against the receipt rather than rebuilt | `admission_receipt:digest_mismatch`, `incomplete_envelope_requires_operator`, curation refusal codes |
+| (workflow) | — | Refuses when `failure_total != 0` or any of inventory, converted, and curated task totals disagree | `curation_incomplete` |
+| `publish` | `dataset_publish` | `HarborDatasetImporter` + `PostgresDatasetPublisher`: uploads manifest and task trees to object storage (CAS) and commits the dataset/task rows in one transaction. Requires the requesting user to be an admin | `publisher_not_admin`, `pipeline_manifest_missing`, `publication_<status>`, `publication_missing` |
+| `verify` | `dataset_verify` | Confirms the canonical membership count and the legacy `datasets.task_count` both equal the curated total | `publication_count_mismatch` |
+| `replay` | `dataset_replay` | Re-runs publish and requires `duplicate` with the same dataset id, proving idempotency | `publication_replay_mismatch` |
+| `cleanup` | `dataset_cleanup` | Marks `stage = complete`, `status = succeeded`; envelopes are retained as evidence | — |
+
+Terminal handling: any activity failure calls `dataset_mark_failed` with the cause's error type (or `pipeline_activity_failed`) and sets `status = failed`; cancellation calls `dataset_mark_cancelled` (`status = cancelled`). The closed vocabularies are `status ∈ {dispatching, queued, running, succeeded, failed, cancel_requested, cancelled}` and `stage ∈ {queued, prepare, convert, curate, publish, verify, replay, cleanup, complete}`. A `succeeded` run is what the platform surfaces as a loaded dataset.
+
+The publish step is the Import Module of [conversion-import-boundary.md](conversion-import-boundary.md); the workflow shape follows [temporal-orchestration.md](temporal-orchestration.md).
+
+## Stage 6: Trial Execution and Ingest (`ge_worker`)
+
+Once published, tasks are runnable through the durable job service in `services/worker/src/ge_worker/service.py`:
+
+```
+submit -> queue -> run via JobRunner -> poll -> ingest -> ack
+```
+
+- **Startup** (`main.py`): asserts the database schema is current and that the verifier image can run the judge (`assert_verifier_parity`) before claiming anything, then runs `JobService.run_forever`.
+- **Claim and launch**: `store.claim` takes one job matching the worker's `kinds` and served environments under a lease; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
+- **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
+- **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
+
+GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
+
+## Configuration Reference
+
+| Setting | Where | Default / value |
+|---|---|---|
+| `ApiSettings.dataset_catalog_root` | `services/api/src/ge_api/settings.py` | `~/HDD14TB/datasets/harbor-datasets` |
+| `ApiSettings.dataset_envelope_root` | same | `~/HDD14TB/envelopes` |
+| `ApiSettings.database_url` | same | `postgresql+asyncpg://ge:ge@localhost:5432/ge` |
+| Temporal frontend | `services/orchestrator` | `localhost:7233` |
+| API | `services/api` | `localhost:8000` |
+| `GcpBatchSettings.{project,region,bucket,dataset_boot_images}` | `packages/ge-core/src/ge_core/config.py` | unset refuses `gcpbatch` at submit time |
+| `StorageSettings.bucket` (`GE_STORAGE__BUCKET`) | same | `general-envs-poc-20260824-cas` in the acceptance plans |
+| Feed path | `hp_emit_completed.py` | `<root>/docs/inventory/completed.jsonl`, root default `/mnt/HDD14TB/datasets` |
+| Catalog root for the datasets tools | `bin/harbor-catalog --root`, `bin/build-admission-receipt` | `<workspace>/harbor-datasets` |
+
+## Operating Steps
+
+Run on the build box, in this order, for one bundle `SLUG`:
+
+```bash
+# 1. Emit (or confirm) the completion record after the gate passes
+python3 ~/Projects/plugins/plugins/harbor-portfolio/scripts/hp_emit_completed.py SLUG --hp-verify <hash>
+python3 ~/Projects/plugins/plugins/harbor-portfolio/scripts/hp_emit_completed.py --backfill   # idempotent rescan
+
+# 2. Refresh the bundle's task index without touching other lanes' bundles
+/mnt/HDD14TB/datasets/bin/harbor-catalog build --dataset SLUG
+
+# 3. Build the admission receipt (needs task-index.json from step 2)
+/mnt/HDD14TB/datasets/bin/build-admission-receipt SLUG --domain <domain> --category <category> [--source-date YYYY-MM-DD]
+
+# 4. Publish the entry (with its admission digest) into catalog.json; check is read-only
+/mnt/HDD14TB/datasets/bin/harbor-catalog build --dataset SLUG --update-catalog
+/mnt/HDD14TB/datasets/bin/harbor-catalog check
+
+# 5. Platform side (stack must be up: postgres :5432, temporal :7233, api :8000)
+uv run ge dataset-pipeline-sync            # registry <- catalog.json, prints active/blocked + catalog digest
+uv run ge dataset-pipeline-list            # find the definition_id and its blocked_reasons
+uv run ge dataset-pipeline-start <definition_id>
+# or: POST /dataset-pipelines/sync ; POST /dataset-pipelines/{id}/runs {"force_add": false}
+
+# 6. Trials
+uv run ge job-submit <task> --agent <agent> --model <model> --sandbox docker|gcpbatch [--project P --region R]
+```
+
+Rules that fall out of the code:
+
+1. Never run a bare `harbor-catalog build` while other builders are active; it rewrites every `task-index.json` in the tree.
+2. A bundle is admissible only with full-corpus nop and oracle coverage **and** three to ten real-agent trials whose `environment_subtype` coverage matches the bundle's. Add trials to `verification.json` `runs[]` (kind `real_agent`, `trajectory_present: true`) and rebuild the receipt; the platform will not accept the receipt until `decision.status == "pass"`, except through `force_add` for execution-evidence blockers alone.
+3. Any edit to the bundle after the receipt is built (manifest, task index, generator, task files) invalidates it: rebuild the receipt, then re-run the scoped catalog build so the catalog carries the new `admission.digest`, then re-sync.
+4. `dataset_catalog_root` must contain the dataset path; anything resolving outside it is `catalog_path_forbidden`.
+
+## State Snapshot (2026-09-02)
+
+Verified by reading the working tree and the GCP project on the build box:
+
+| Measure | Value |
+|---|---|
+| `catalog.json` datasets | 132 (122 `runnable`, 5 `generated`, 5 `blocked`; 73 carry an `admission` entry) |
+| Feed | 143 lines, 121 unique slugs (120 with nop+oracle `passed`, 1 with oracle `failed`) |
+| Admission across the 121 fed slugs | 34 `pass`, 14 `blocked` (all `execution_evidence:real_agent_incomplete`), 73 without a receipt |
+| Platform stack on this box | postgres 5432, temporal 7233, api 8000 all **not listening**; config still points here |
+
+Reported by the orchestrator's investigation on the same day but not re-derivable from this box's files: the platform shows 81 datasets loaded, and GCP Batch trials last ran 2026-08-30 (36 succeeded, 12 cancelled, 5 failed).
+
+## Not Confirmed From Code
+
+- "Loaded" is operator vocabulary, not a string in the schema; the durable state is a `dataset_pipeline_runs` row with `status = succeeded` and a canonical publication row.
+- Whether any platform process tails `completed.jsonl` directly. Nothing under `services/` or `packages/` references it; the only reader found is `build-admission-receipt`.
+- The uncommitted working-tree changes to `bin/harbor-catalog` (scoped `--dataset` inspection, `--update-catalog`, `admission` entries, catalog schema `1.1`) and `bin/build-admission-receipt` (task-index rows that lack admission fields are hydrated from `task.toml`) were read from the tree on 2026-09-02; they were not yet in a commit on the datasets branch `work/non-apex-conformance` at that time.
