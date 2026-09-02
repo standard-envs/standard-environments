@@ -262,8 +262,8 @@ describe("BenchmarkRunLauncher", () => {
         [harness, model, credential, judge, rounds, runOn, launch].map(
           (element) => element.closest("[data-launch-step]"),
         ),
-      ),
-    ).toHaveLength(7);
+      ).size,
+    ).toBe(7);
     harness.focus();
     await user.tab();
     expect(model).toHaveFocus();
