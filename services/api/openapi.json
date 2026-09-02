@@ -6880,6 +6880,17 @@
             "title": "Automatic Retry State",
             "type": "string"
           },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
           "is_current": {
             "title": "Is Current",
             "type": "boolean"
@@ -6900,6 +6911,16 @@
               }
             ],
             "title": "Next Attempt At"
+          },
+          "operator_retry_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperatorRetryReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "predecessor_job_id": {
             "anyOf": [
@@ -6963,6 +6984,8 @@
           "predecessor_job_id",
           "status",
           "reason_code",
+          "failure_reason",
+          "operator_retry_reason",
           "next_attempt_at",
           "automatic_retry_decision",
           "automatic_retry_error",
@@ -7465,7 +7488,7 @@
             "type": "string"
           },
           "max_replacements": {
-            "maximum": 100.0,
+            "maximum": 256.0,
             "minimum": 1.0,
             "title": "Max Replacements",
             "type": "integer"

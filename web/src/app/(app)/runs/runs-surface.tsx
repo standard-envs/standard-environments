@@ -39,7 +39,7 @@ import { RunsTable } from "./runs-table";
  * snapshot: a snapshot cannot contain a run that started a minute ago, which
  * is exactly the run this page exists to show.
  */
-export function RunsSurface() {
+export function RunsSurface({ initialSearch = "" }: { initialSearch?: string }) {
   const { identity } = useIdentity();
 
   return (
@@ -54,7 +54,11 @@ export function RunsSurface() {
 
       <div className="mx-auto max-w-[1440px]">
         <RunsActivity devUserId={identity.userId} />
-        <RunsTable devUserId={identity.userId} title="all runs" />
+        <RunsTable
+          devUserId={identity.userId}
+          title="all runs"
+          initialSearch={initialSearch}
+        />
       </div>
     </div>
   );

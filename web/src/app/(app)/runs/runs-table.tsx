@@ -78,13 +78,15 @@ export function RunsTable({
   devUserId,
   scope = {},
   title = "runs",
+  initialSearch = "",
 }: {
   devUserId: string;
   scope?: RunQuery;
   title?: string;
+  initialSearch?: string;
 }) {
   const router = useRouter();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [status, setStatus] = useState<RunStatus | "">("");
   const [sinceHours, setSinceHours] = useState<number | null>(null);
   /**

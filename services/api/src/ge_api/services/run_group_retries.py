@@ -85,6 +85,8 @@ class GroupAttemptExecutionRead:
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
+    failure_reason: str | None
+    operator_retry_reason: SystemErrorKind | None
     next_attempt_at: datetime | None
     automatic_retry_decision: str | None
     automatic_retry_error: str | None
@@ -284,6 +286,15 @@ async def list_run_group_attempt_execution_history(
                 predecessor_job_id=execution.predecessor_job_id,
                 status=source.status,
                 reason_code=execution.reason_code,
+                failure_reason=source.failure_reason,
+                operator_retry_reason=_operator_retry_reason(
+                    execution,
+                    source,
+                    is_current=(
+                        execution.attempt_number == current_attempt_number
+                        and execution.job_id == current_job_id
+                    ),
+                ),
                 next_attempt_at=execution.next_attempt_at,
                 automatic_retry_decision=execution.automatic_retry_decision,
                 automatic_retry_error=execution.automatic_retry_error,
@@ -334,6 +345,30 @@ def _automatic_retry_state(
     ):
         return "pending"
     return "not_applicable"
+
+
+def _operator_retry_reason(
+    execution: RunGroupAttemptExecution,
+    source: JobSubmission,
+    *,
+    is_current: bool,
+) -> SystemErrorKind | None:
+    if (
+        not is_current
+        or source.status != RunStatus.FAILED
+        or source.cancel_requested_at is not None
+        or execution.automatic_retry_decision
+        not in {
+            RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
+            RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
+        }
+    ):
+        return None
+    try:
+        reason = _retained_retry_classification(source).reason
+    except (RunGroupRetryPending, RunGroupRefused):
+        return None
+    return reason if isinstance(reason, SystemErrorKind) else None
 
 
 def _retry_request_digest(
@@ -836,8 +871,8 @@ async def retry_run_group_failures(
         for reason in reason_codes
     ):
         raise RunGroupRefused("retry reason codes must contain retryable failures")
-    if type(max_replacements) is not int or not 1 <= max_replacements <= 100:
-        raise RunGroupRefused("max replacements must be between 1 and 100")
+    if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
+        raise RunGroupRefused("max replacements must be between 1 and 256")
     if (
         not isinstance(spend_ceiling_usd, Decimal)
         or not spend_ceiling_usd.is_finite()

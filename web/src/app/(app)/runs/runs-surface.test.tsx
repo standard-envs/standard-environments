@@ -10,6 +10,7 @@ import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
 import RunsPage from "./page";
+import { RunsSurface } from "./runs-surface";
 import { formatRunTimestamp } from "./runs-table";
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -65,7 +66,20 @@ function renderRuns() {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<RunsPage />, { wrapper: Wrapper });
+  return render(<RunsSurface />, { wrapper: Wrapper });
+}
+
+async function renderRunsPage(searchParams: Promise<{ q?: string }>) {
+  const Page = RunsPage as unknown as (props: {
+    searchParams: Promise<{ q?: string }>;
+  }) => ReactNode | Promise<ReactNode>;
+  const page = await Page({ searchParams });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
+  );
 }
 
 /** The last query object the table sent, which is the server's own filter. */
@@ -170,6 +184,18 @@ describe("RunsSurface in-progress aggregation", () => {
 });
 
 describe("RunsSurface table", () => {
+  it("uses a direct job query in the first runs request", async () => {
+    await renderRunsPage(
+      Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),
+    );
+
+    await waitFor(() =>
+      expect(lastListQuery()).toMatchObject({
+        q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      }),
+    );
+  });
+
   it("formats run times in the viewer's timezone", () => {
     expect(
       formatRunTimestamp("2026-08-27T02:15:00Z", "America/New_York"),

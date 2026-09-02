@@ -195,12 +195,9 @@ function GroupRow({
     ) ?? [];
   const retryableFailures = currentFailures.filter(
     (execution): execution is typeof execution & {
-      reasonCode: OperatorRunGroupRetryReason;
+      operatorRetryReason: OperatorRunGroupRetryReason;
     } =>
-      execution.reasonCode !== null &&
-      OPERATOR_RUN_GROUP_RETRY_REASONS.includes(
-        execution.reasonCode as OperatorRunGroupRetryReason,
-      ) &&
+      execution.operatorRetryReason !== null &&
       (execution.automaticRetryDecision === "retry_count_exhausted" ||
         execution.automaticRetryDecision === "spend_ceiling_exceeded"),
   );
@@ -218,7 +215,7 @@ function GroupRow({
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
-        maxReplacements: Math.min(retryableFailures.length, 100),
+        maxReplacements: Math.min(retryableFailures.length, 256),
         spendCeilingUsd: retrySpend,
       });
       return retryRunGroupFailures(group.groupId, devUserId, intent);
@@ -593,16 +590,10 @@ function GroupRow({
 function retryUnavailableReason(
   execution: RunGroupAttemptExecution,
 ): string {
-  const reason = (execution.reasonCode ?? "failure reason unavailable").replaceAll(
-    "_",
-    " ",
-  );
-  if (
-    execution.reasonCode &&
-    OPERATOR_RUN_GROUP_RETRY_REASONS.includes(
-      execution.reasonCode as OperatorRunGroupRetryReason,
-    )
-  ) {
+  const reason = (
+    execution.failureReason ?? "failure reason unavailable"
+  ).replaceAll("_", " ");
+  if (execution.automaticRetryState === "pending") {
     return `${reason} awaits automatic retry exhaustion`;
   }
   return `${reason} is not retryable`;

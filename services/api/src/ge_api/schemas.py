@@ -839,7 +839,7 @@ class RunGroupOperatorRetryRequest(BaseModel):
 
     idempotency_key: str = Field(min_length=1, max_length=200)
     reason_codes: list[OperatorRetryReason] = Field(min_length=1, max_length=4)
-    max_replacements: int = Field(ge=1, le=100)
+    max_replacements: int = Field(ge=1, le=256)
     spend_ceiling_usd: RetrySpendCeiling
 
     @field_validator("idempotency_key")
@@ -886,6 +886,8 @@ class RunGroupAttemptExecutionRead(BaseModel):
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
+    failure_reason: str | None
+    operator_retry_reason: OperatorRetryReason | None
     next_attempt_at: datetime | None
     automatic_retry_decision: str | None
     automatic_retry_error: str | None

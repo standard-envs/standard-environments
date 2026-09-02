@@ -111,6 +111,8 @@ const lineageWireSchema = z.object({
   predecessor_job_id: z.string().uuid().nullable(),
   status: runStatusSchema,
   reason_code: z.enum(RUN_GROUP_RETRY_REASONS).nullable(),
+  failure_reason: z.string().nullable(),
+  operator_retry_reason: z.enum(OPERATOR_RUN_GROUP_RETRY_REASONS).nullable(),
   next_attempt_at: z.string().datetime({ offset: true }).nullable(),
   automatic_retry_decision: z.string().nullable(),
   automatic_retry_state: z.enum(["pending", "evaluated", "not_applicable"]),
@@ -210,6 +212,8 @@ export interface RunGroupAttemptExecution {
   readonly predecessorJobId: string | null;
   readonly status: RunStatus;
   readonly reasonCode: RunGroupRetryReason | null;
+  readonly failureReason: string | null;
+  readonly operatorRetryReason: OperatorRunGroupRetryReason | null;
   readonly nextAttemptAt: string | null;
   readonly automaticRetryDecision: string | null;
   readonly automaticRetryState: "pending" | "evaluated" | "not_applicable";
@@ -405,6 +409,8 @@ export async function fetchRunGroupLineage(
       predecessorJobId: item.predecessor_job_id,
       status: item.status,
       reasonCode: item.reason_code,
+      failureReason: item.failure_reason,
+      operatorRetryReason: item.operator_retry_reason,
       nextAttemptAt: item.next_attempt_at,
       automaticRetryDecision: item.automatic_retry_decision,
       automaticRetryState: item.automatic_retry_state,
