@@ -169,3 +169,8 @@ way these decide.
 
 Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "sonnet"`. Never omit the model field: an omitted field inherits the main session's pinned rung (Fable/Opus), which has twice now maxed out usage within minutes. This applies to every lane type — conversion, scout, docs, receipts, trials, acquisition. Escalating one specific task to Opus/Fable requires Dave's explicit OK in the conversation first; spawn on Sonnet with a "report the design before building" checkpoint instead. If you catch a lane running above Sonnet, stop it and respawn on Sonnet with the same brief (briefs must be idempotent: check existing state before acting).
 
+
+## Delegated agents may not spawn agents — repository rule (Dave, 2026-09-02)
+
+A lane/agent spawned from this repo MUST NOT spawn subagents, teams, workflows, or any further agents. Parallelism is sized only by the orchestrating session (the main loop), which spawns every lane directly on Sonnet. Every Agent brief must state "Do NOT spawn subagents or teams." A lane that believes it needs parallel help reports back to the orchestrator instead.
+
