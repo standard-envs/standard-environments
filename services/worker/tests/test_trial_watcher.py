@@ -202,6 +202,31 @@ def test_reconcile_job_publishes_scrubbed_authoritative_terminal_state(
     assert watcher.active_tail_count == 0
 
 
+def test_missing_terminal_output_logs_no_secondary_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings: list[tuple[str, dict[str, object]]] = []
+
+    def record_warning(message: str, *args: object, **kwargs: object) -> None:
+        warnings.append((message % args, kwargs))
+
+    monkeypatch.setattr(watcher_module.logger, "warning", record_warning)
+    reconciled = TrialWatcher().reconcile_job(
+        tmp_path / "missing",
+        job_id=JOB_ID,
+        trial_ids={},
+        state=LiveStreamState.FAILED,
+    )
+
+    assert reconciled == []
+    assert warnings == [
+        (
+            f"terminal live trial output unavailable for job {JOB_ID}",
+            {},
+        )
+    ]
+
+
 def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
     tmp_path: Path,
 ) -> None:

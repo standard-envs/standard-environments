@@ -115,6 +115,14 @@ _PLUGIN_SOURCE_SHA256 = (
 )
 _PLUGIN_STATE_FILE = "hmac.key"
 _MAX_HANDLE_BYTES = 64 * 1024
+_MAX_FAILURE_LOG_TAIL = 128 * 1024
+_DOCKER_DAEMON_DIAGNOSTIC = (
+    "Docker daemon is not running. Please start Docker and try again."
+)
+_DOCKER_DAEMON_MARKERS = (
+    _DOCKER_DAEMON_DIAGNOSTIC.encode(),
+    b"Cannot connect to the Docker daemon",
+)
 
 
 class UnsafeJobEnvironment(ValueError):
@@ -127,6 +135,31 @@ class UnsafeModelRoute(RuntimeError):
 
 class UnsafeRuntimeState(RuntimeError):
     """The previous Harbor runtime is active or cannot be disproved."""
+
+
+def _failed_run_error(job_dir: Path, exit_code: int) -> str:
+    generic = f"harbor exited {exit_code}; see {_LOG_FILE}"
+    path = job_dir / _LOG_FILE
+    try:
+        metadata = path.lstat()
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            return generic
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(path, flags)
+        try:
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+                return generic
+            os.lseek(fd, max(0, opened.st_size - _MAX_FAILURE_LOG_TAIL), os.SEEK_SET)
+            tail = os.read(fd, _MAX_FAILURE_LOG_TAIL)
+        finally:
+            os.close(fd)
+    except OSError:
+        return generic
+    if any(marker in tail for marker in _DOCKER_DAEMON_MARKERS):
+        return f"harbor exited {exit_code}: {_DOCKER_DAEMON_DIAGNOSTIC}"
+    return generic
 
 
 class EvidenceCleanupIncomplete(RuntimeError):
@@ -1049,7 +1082,7 @@ class LocalHarborRunner:
                 persisted.status = RunStatus.FAILED
             persisted.finished_at = datetime.now(UTC)
             if persisted.status is RunStatus.FAILED:
-                persisted.error = f"harbor exited {code}; see {_LOG_FILE}"
+                persisted.error = _failed_run_error(self.job_dir(handle.job_id), code)
             else:
                 persisted.error = None
             self._write_handle(persisted)
