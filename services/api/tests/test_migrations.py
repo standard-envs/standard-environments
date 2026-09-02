@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_api.testing import API_ROOT
 
 
@@ -3174,7 +3175,7 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
             )
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "154g1a2b3c4d"
+                == ALEMBIC_HEAD
             )
     finally:
         command.upgrade(config, "head")

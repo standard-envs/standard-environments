@@ -103,6 +103,10 @@ class CredentialProvider(StrEnum):
     #: would make an existing credential runnable without anybody re-consenting
     #: to it.
     ANTIGRAVITY = "antigravity"
+    #: A model server the user runs (LM Studio, Ollama, vLLM, LiteLLM), reached
+    #: only through the platform gateway (ticket 144). Never a vault row: the
+    #: endpoint record owns its secrets, so `env_for` refuses every kind.
+    SELF_HOSTED = "self_hosted"
 
 
 #: The name a person would recognise, keyed by provider id.
@@ -122,6 +126,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.GOOGLE: "Google",
     CredentialProvider.OPENROUTER: "OpenRouter",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
+    CredentialProvider.SELF_HOSTED: "Self-hosted server",
 }
 
 
@@ -339,6 +344,14 @@ class CredentialNotMaterialisable(Exception):
             "all -- only an OAuth token file (harbor's antigravity_cli.py: "
             "216-231) -- so there is no key for this pair to carry"
         ),
+        **{
+            ("self_hosted", kind): (
+                "a self-hosted server is registered as an endpoint and reached "
+                "through the platform gateway, never as a vault credential "
+                "(ticket 144)"
+            )
+            for kind in ("api_key", "oauth_subscription")
+        },
     }
 
     def __init__(self, provider: CredentialProvider, kind: CredentialKind) -> None:

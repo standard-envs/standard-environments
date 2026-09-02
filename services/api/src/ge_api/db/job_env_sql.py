@@ -19,6 +19,7 @@ from ge_core.models.model_providers import (
 from ge_core.models.model_shapes import (
     CODEX_JUDGE_MODEL_PATTERN,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
+    SELF_HOSTED_JUDGE_ROUTE_PATTERN,
 )
 
 __all__ = ["render_exact_selector_check", "render_mapping_function_body"]
@@ -26,6 +27,12 @@ __all__ = ["render_exact_selector_check", "render_mapping_function_body"]
 #: SQL shape per shaped judge row. Patterns live in ``model_shapes`` (one
 #: source for Python and SQL); this maps provider id -> its SQL pattern.
 _SQL_SHAPES: dict[str, str] = {"codex": CODEX_JUDGE_MODEL_PATTERN}
+
+#: SQL shape per routed (provider-route) judge row, in clause order.
+_ROUTED_SQL_SHAPES: tuple[tuple[str, str], ...] = (
+    ("openrouter", OPENROUTER_JUDGE_ROUTE_PATTERN),
+    ("self-hosted", SELF_HOSTED_JUDGE_ROUTE_PATTERN),
+)
 
 
 def _cli_judges() -> list:
@@ -46,11 +53,20 @@ def render_exact_selector_check() -> str:
         )
         for name, values in sorted(JOB_ENV_SELECTOR_VALUES.items())
     ]
-    clauses.append(
-        "(name = 'REWARDKIT_JUDGE'"
-        f" AND value ~ '{OPENROUTER_JUDGE_ROUTE_PATTERN}'"
-        " AND value NOT LIKE '%sk-%')"
-    )
+    routed = {
+        provider.id
+        for provider in MODEL_PROVIDERS.values()
+        if provider.serves(ModelSurface.JUDGE)
+        and provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
+    }
+    if routed != {provider_id for provider_id, _ in _ROUTED_SQL_SHAPES}:
+        raise ValueError("every routed judge row needs exactly one SQL shape")
+    for _provider_id, pattern in _ROUTED_SQL_SHAPES:
+        clauses.append(
+            "(name = 'REWARDKIT_JUDGE'"
+            f" AND value ~ '{pattern}'"
+            " AND value NOT LIKE '%sk-%')"
+        )
     for provider_id in sorted(_SQL_SHAPES):
         clauses.append(
             "(name = 'REWARDKIT_MODEL'"

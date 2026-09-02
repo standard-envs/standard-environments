@@ -1,0 +1,162 @@
+"""Category B -- self-hosted model endpoints and relay slots (ticket 144).
+
+Three tables and the same rule as the vault: no column may hold a secret.
+`connector_secret_ref` and `upstream_key_secret_ref` resolve through
+`SecretStore`. Revocation is a timestamp so a past trial's model provenance
+survives; the material and the relay port are released, the row is not.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+
+class ModelEndpoint(Base):
+    """One self-hosted server belonging to one user."""
+
+    __tablename__ = "model_endpoints"
+    __table_args__ = (
+        sa.CheckConstraint("length(label) > 0", name="label_not_empty"),
+        sa.CheckConstraint(
+            "(access = 'relay' AND connector_secret_ref IS NOT NULL "
+            "AND public_url IS NULL) OR "
+            "(access = 'public_url' AND public_url IS NOT NULL "
+            "AND connector_secret_ref IS NULL)",
+            name="access_shape",
+        ),
+        sa.CheckConstraint(
+            "public_url IS NULL OR public_url LIKE 'https://%'",
+            name="public_url_https",
+        ),
+        sa.CheckConstraint(
+            "(status = 'revoked') = (revoked_at IS NOT NULL)", name="revoked_shape"
+        ),
+        sa.Index(
+            "ix_model_endpoints_live",
+            "user_id",
+            postgresql_where=sa.text("revoked_at IS NULL"),
+        ),
+    )
+
+    endpoint_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    access: Mapped[EndpointAccess] = mapped_column(
+        pg_enum(EndpointAccess, "endpoint_access"), nullable=False
+    )
+    #: Detected by the probe; NULL until the first successful probe.
+    server_kind: Mapped[ServerKind | None] = mapped_column(
+        pg_enum(ServerKind, "server_kind")
+    )
+    public_url: Mapped[str | None] = mapped_column(sa.Text)
+    connector_secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    upstream_key_secret_ref: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    #: ``/v1/messages`` answered the dialect probe.
+    anthropic_dialect: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false(), default=False
+    )
+    status: Mapped[EndpointStatus] = mapped_column(
+        pg_enum(EndpointStatus, "endpoint_status"),
+        nullable=False,
+        default=EndpointStatus.PENDING,
+    )
+    created_at: Mapped[datetime] = created_at()
+    last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_probe_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    slot: Mapped[RelaySlot | None] = relationship(
+        back_populates="endpoint", uselist=False
+    )
+    models: Mapped[list[EndpointModel]] = relationship(
+        back_populates="endpoint", cascade="all, delete-orphan"
+    )
+
+    @property
+    def is_live(self) -> bool:
+        return self.revoked_at is None
+
+
+class RelaySlot(Base):
+    """One relay port from the configured range; free when unassigned."""
+
+    __tablename__ = "relay_slots"
+    __table_args__ = (
+        sa.CheckConstraint("port BETWEEN 1025 AND 65535", name="port_bounded"),
+        sa.CheckConstraint(
+            "(endpoint_id IS NULL) = (assigned_at IS NULL)", name="assigned_shape"
+        ),
+        sa.Index(
+            "uq_relay_slots_live_endpoint",
+            "endpoint_id",
+            unique=True,
+            postgresql_where=sa.text("endpoint_id IS NOT NULL"),
+        ),
+    )
+
+    port: Mapped[int] = mapped_column(sa.Integer, primary_key=True, autoincrement=False)
+    endpoint_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("model_endpoints.endpoint_id", ondelete="SET NULL")
+    )
+    assigned_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    endpoint: Mapped[ModelEndpoint | None] = relationship(back_populates="slot")
+
+
+class EndpointModel(Base):
+    """One model the probe saw on one endpoint, with its gateway alias."""
+
+    __tablename__ = "endpoint_models"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "length(model_id) BETWEEN 1 AND 500", name="model_id_bounded"
+        ),
+        sa.CheckConstraint(
+            "gateway_alias ~ '^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$'",
+            name="gateway_alias_shape",
+        ),
+        sa.CheckConstraint(
+            "context_length IS NULL OR context_length > 0",
+            name="context_length_positive",
+        ),
+    )
+
+    endpoint_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("model_endpoints.endpoint_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: Exactly as the server reports it (``qwen/qwen3.8-27b``, ``gpt-oss:20b``).
+    model_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    display_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    gateway_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    #: Capability flags are tri-state: the generic ``/v1/models`` says nothing.
+    supports_tools: Mapped[bool | None] = mapped_column(sa.Boolean)
+    supports_vision: Mapped[bool | None] = mapped_column(sa.Boolean)
+    supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
+    context_length: Mapped[int | None] = mapped_column(sa.Integer)
+    loaded: Mapped[bool | None] = mapped_column(sa.Boolean)
+    #: Set only by a passed RewardKit-shaped certification probe.
+    judge_certified_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    judge_certification_reason: Mapped[str | None] = mapped_column(sa.Text)
+    seen_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    disappeared_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    endpoint: Mapped[ModelEndpoint] = relationship(back_populates="models")
+
+    @property
+    def is_listed(self) -> bool:
+        return self.disappeared_at is None
