@@ -92,7 +92,7 @@ async def test_initial_harness_registry_failure_keeps_the_exact_error(
 
     calls = 0
 
-    def fail_refresh(path):
+    def fail_refresh(path, **kwargs):
         nonlocal calls
         calls += 1
         raise RuntimeError("pinned Harbor package is unavailable")
@@ -126,7 +126,7 @@ async def test_harness_registry_retry_is_single_flight_and_resettable(
     }
     fresh_snapshot = {"freshness": "fresh", "harnesses": []}
 
-    def refresh(path):
+    def refresh(path, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -190,7 +190,7 @@ async def test_expired_registry_is_not_admissible_during_refresh(
             "harnesses": [],
         }
 
-    def refresh(path):
+    def refresh(path, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -2084,6 +2084,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         "hermes",
         "junie",
         "kimi-cli",
+        "kimi-code",
         "trae-agent",
     }
     assert harness_accepts_provider("goose", "anthropic") is True

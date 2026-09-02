@@ -41,6 +41,10 @@ Harbor (version 0.21.0) provides a unified benchmark execution harness supportin
 
 The `ge-core` provider support layer (`packages/ge-core/src/ge_core/harbor/provider_support.py`) establishes a formal gatekeeper and routing architecture that validates model-agent compatibility prior to launching sandbox trials.
 
+The per-harness route matrix with source, smoke, and blocker evidence lives in
+`okf/research/harbor-gateway-route-matrix.md`; the retained proof ledger is
+`okf/research/gateway-smokes.json`.
+
 ## Harness Verification Taxonomy
 
 Every agent harness in Harbor 0.21.0 is evaluated and classified across three rigorous tiers of verification:
@@ -66,7 +70,7 @@ Every agent harness in Harbor 0.21.0 is evaluated and classified across three ri
 |    - gemini-cli      (Google Vertex / AI Studio API channel)            |
 |                                                                         |
 |  Unverified in GE Sandboxes (Fail-Closed Gate):                         |
-|    - codex           (gateway model identity is not yet preserved)      |
+|    - codex           (OAuth or OpenAI-compatible gateway, fork d18be1ce) |
 |    - cline-cli       (expects provider:model formatted strings)         |
 |    - hermes          (requires host os.environ bypass)                  |
 |    - kimi-cli        (untested credential delivery channel)             |

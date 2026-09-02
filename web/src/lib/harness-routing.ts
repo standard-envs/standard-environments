@@ -94,6 +94,20 @@ export function agentUsesGatewayRoute(
   );
 }
 
+const NATIVE_ROUTE_LABELS: Record<string, string> = {
+  codex: "Codex OAuth / OpenAI credential",
+  "claude-code": "Claude OAuth / Anthropic credential",
+  "antigravity-cli": "Antigravity OAuth",
+};
+
+export function nativeRouteLabel(agent?: AgentRosterEntry): string {
+  if (!agent) return "Native credential";
+  const named = NATIVE_ROUTE_LABELS[agent.name];
+  if (named) return named;
+  if (agent.credentialProvider) return `${agent.credentialProvider} credential`;
+  return "Native credential";
+}
+
 function routingLabel(classification: AgentRosterEntry["routing"]["classification"]): string {
   if (classification === "subscription-cli") return "subscription CLI";
   return classification.replaceAll("-", " ");

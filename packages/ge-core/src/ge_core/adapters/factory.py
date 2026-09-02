@@ -255,6 +255,7 @@ def build_services(settings: Settings | None = None) -> Services:
             proxy=LiteLlmProxyClient(
                 base_url=resolved.meter.litellm_base_url,
                 master_key=resolved.meter.litellm_master_key,
+                runtime_base_url=resolved.meter.litellm_runtime_base_url,
             ),
             secrets=secrets,
             retired_proxies=[

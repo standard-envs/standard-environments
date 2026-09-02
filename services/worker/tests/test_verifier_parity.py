@@ -48,7 +48,7 @@ GE_CRITERIA_PYPROJECT = (
 def _labels(judges: str, **extra: str) -> dict[str, str]:
     return {
         JUDGES_LABEL: judges,
-        COMMIT_LABEL: "501431bc5abc186beb7e9a18438712fb9b5c489b",
+        COMMIT_LABEL: "d18be1ce740308cb3a6dbd6098b78ecef029988c",
         VERSION_LABEL: "0.4.0",
         **extra,
     }
@@ -78,7 +78,7 @@ def test_labels_parse_into_a_sorted_manifest() -> None:
     manifest = parse_manifest(_labels("codex,agy,claude-code"))
     assert manifest.judges == ("agy", "claude-code", "codex")
     assert manifest.image_version == "0.4.0"
-    assert manifest.rewardkit_commit == "501431bc5abc186beb7e9a18438712fb9b5c489b"
+    assert manifest.rewardkit_commit == "d18be1ce740308cb3a6dbd6098b78ecef029988c"
     assert manifest.labelled is True
 
 

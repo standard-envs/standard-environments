@@ -58,6 +58,7 @@ from ge_core.harbor.evidence import (
     gc_plugin_state_pass,
 )
 from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -67,6 +68,7 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import refused_job_env_selector_names
+from ge_core.ports.gateway_route import GatewayChannel
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
 logger = logging.getLogger(__name__)
@@ -576,8 +578,23 @@ class LocalHarborRunner:
         values, so absence is real and no empty credential-shaped value enters
         Harbor's persisted config, scrubber, or downstream consumer.
         """
+        agent_kwargs: dict[str, Any] = {}
         if spec.gateway_runtime is not None:
+            if spec.credential is not None:
+                raise UnsafeModelRoute(
+                    "a platform gateway run cannot also carry an agent credential"
+                )
+            channel, gateway_model = self._gateway_delivery(spec)
             platform_env = spec.gateway_runtime.as_env()
+            # An agent-less config (the batch regrade) gets no agent channel.
+            agent_platform_env = (
+                spec.gateway_runtime.as_env(channel) if channel is not None else {}
+            )
+            if channel is not None and gateway_model is not None:
+                agent_kwargs = channel.agent_kwargs_for(
+                    base_url=spec.gateway_runtime.base_url,
+                    gateway_model=gateway_model,
+                )
         elif spec.litellm_key:
             platform_env = {
                 "OPENAI_API_KEY": spec.litellm_key,
@@ -585,7 +602,9 @@ class LocalHarborRunner:
             }
         else:
             platform_env = {}
-        agent_env = dict(platform_env)
+        if spec.gateway_runtime is None:
+            agent_platform_env = platform_env
+        agent_env = dict(agent_platform_env)
         verifier_env = dict(platform_env)
         agent_unset: frozenset[str] = frozenset()
         verifier_unset: frozenset[str] = frozenset()
@@ -607,9 +626,51 @@ class LocalHarborRunner:
             )
             verifier_unset = spec.judge_credential.unset
         return (
-            RoleCredentialChannel(env=agent_env, unset=agent_unset),
+            RoleCredentialChannel(
+                env=agent_env, unset=agent_unset, kwargs=agent_kwargs
+            ),
             RoleCredentialChannel(env=verifier_env, unset=verifier_unset),
         )
+
+    @staticmethod
+    def _gateway_delivery(spec: JobSpec) -> tuple[GatewayChannel | None, str | None]:
+        """Resolve the one delivery channel every gateway agent entry shares.
+        No entries keeps the protocol default; mismatches refuse before staging."""
+        entries = spec.harbor_job_config.get("agents") or []
+        if not isinstance(entries, list):
+            raise UnsafeModelRoute("gateway job agents is not a list")
+        channels: set[GatewayChannel] = set()
+        models: set[str] = set()
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                raise UnsafeModelRoute("gateway job agent entry has no name")
+            try:
+                channel = gateway_channel_for(entry["name"])
+            except ValueError as exc:
+                raise UnsafeModelRoute(str(exc)) from exc
+            model = entry.get("model_name")
+            if not isinstance(model, str) or not model:
+                raise UnsafeModelRoute(f"{entry['name']} gateway entry has no model")
+            prefix = channel.harbor_model_prefix
+            gateway_model = (
+                model.removeprefix(f"{prefix}/") if prefix is not None else model
+            )
+            if (
+                not gateway_model.startswith("openrouter/")
+                or channel.harbor_model(gateway_model) != model
+            ):
+                raise UnsafeModelRoute(
+                    f"{entry['name']} model {model} does not fit its gateway channel"
+                )
+            channels.add(channel)
+            models.add(gateway_model)
+        if not entries:
+            return None, None
+        if len(channels) != 1 or len(models) != 1:
+            raise UnsafeModelRoute(
+                "one platform gateway job must use one delivery channel and model"
+            )
+        return next(iter(channels)), next(iter(models))
 
     def _materialise_agent_credential_files(
         self, env: dict[str, str], job_dir: Path
