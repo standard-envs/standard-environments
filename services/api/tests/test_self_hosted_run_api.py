@@ -1,0 +1,341 @@
+"""Self-hosted models on the run surface: roster, judges, submission (144)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import JobGatewayRoute
+from ge_api.deps import get_harness_registry
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.config import MeterSettings, RelaySettings
+from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
+from ge_core.ports.identity import Principal, Role
+
+pytestmark = pytest.mark.anyio
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+LMSTUDIO_V1 = {
+    "models": [
+        {
+            "type": "llm",
+            "key": "qwen/qwen3.8-27b",
+            "display_name": "Qwen 3.8 27B",
+            "max_context_length": 40553,
+            "loaded_instances": [{"id": "x"}],
+            "capabilities": {"vision": False, "trained_for_tool_use": True},
+        },
+        {
+            "type": "llm",
+            "key": "gemma-4-2b",
+            "display_name": "Gemma 4 2B",
+            "loaded_instances": [],
+        },
+    ]
+}
+
+
+class FakeServer:
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        path = "/" + url.split("://", 1)[1].partition("/")[2]
+        if (method, path) == ("GET", "/api/v1/models"):
+            return HttpResponse(200, json.dumps(LMSTUDIO_V1).encode())
+        if (method, path) == ("POST", "/v1/messages"):
+            return HttpResponse(400, b"{}")
+        return HttpResponse(404, b"{}")
+
+
+class RecordingLifecycle:
+    def __init__(self) -> None:
+        self.prepared: list[GatewayRouteRequest] = []
+
+    @property
+    def gateway_id(self) -> str:
+        return "https://gateway.example"
+
+    def secret_ref(self, job_id: UUID) -> str:
+        return f"secret://gateway/{job_id}"
+
+    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+        self.prepared.append(request)
+        return GatewayRoute(
+            job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
+            token_id="tok",
+            secret_ref=self.secret_ref(request.job_id),
+        )
+
+    async def runtime(self, route):  # pragma: no cover
+        raise AssertionError("the API must not resolve a gateway secret")
+
+    async def release(self, route) -> None:  # pragma: no cover
+        raise AssertionError("a successful submission must retain its route")
+
+
+def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
+    rows = tuple(
+        HarnessRegistryRow(
+            name=support.harness,
+            classification=support.routing_class,
+            routing_mechanism=support.routing_mechanism,
+            accepted_providers=tuple(sorted(support.accepted_providers)),
+            model_name_separator=support.model_name_separator,
+            credential_channel=support.key_resolution,
+            source_sha256=support.source_sha256,
+            gateway_protocol=support.gateway_protocol,
+            gateway_blocker=support.gateway_blocker,
+            gateway_smoke_proven=False,
+            gateway_smoke_model=None,
+            self_hosted_smoke_proven=support.harness == self_hosted_harness,
+            self_hosted_smoke_model=(
+                "sh-00000000-proof" if support.harness == self_hosted_harness else None
+            ),
+        )
+        for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
+    )
+    view = HarnessRegistryView(
+        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
+    )
+
+    async def registry() -> HarnessRegistryView:
+        return view
+
+    api_app.dependency_overrides[get_harness_registry] = registry
+
+
+@pytest.fixture(autouse=True)
+def wired(api_app, tmp_path):
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        seen.append((request.url.path, body))
+        if request.url.path == "/model/delete":
+            return httpx.Response(
+                400, json={"detail": {"error": "Model with id=x not found in db"}}
+            )
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-virtual", "token_id": "tok-1"})
+        return httpx.Response(200, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000", master_key="sk-master", http=http
+    )
+    services = api_app.state.services
+    settings = services.settings.model_copy(
+        update={
+            "relay": RelaySettings(
+                public_host="relay.example.com", port_range="25000-25001"
+            ),
+            "meter": MeterSettings(default_max_job_usd=10.0),
+        }
+    )
+    lifecycle = RecordingLifecycle()
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=settings,
+        secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        litellm_proxy=proxy,
+        gateway_route_lifecycle=lifecycle,
+        meter=NoopCostMeter(settings.meter),
+    )
+    api_app.state.endpoint_transport = FakeServer()
+    _registry(api_app)
+    yield lifecycle
+    api_app.state.endpoint_transport = None
+    api_app.dependency_overrides.pop(get_harness_registry, None)
+
+
+@pytest.fixture
+async def task(session, users, bundle_storage, tmp_path):
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    return result.task
+
+
+async def _connected_endpoint(client: httpx.AsyncClient, api_app) -> dict[str, Any]:
+    headers = as_user("dev-contributor")
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert isinstance(body, dict), refreshed.text[:300]
+    return body
+
+
+async def test_roster_offers_self_hosted_models_only_where_proven(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    aliases = sorted(model["gateway_alias"] for model in endpoint["models"])
+
+    roster = await client.get("/agents", headers=as_user("dev-contributor"))
+    assert roster.status_code == 200, roster.text
+    rows = {row["name"]: row for row in roster.json()["items"]}
+    goose = rows["goose"]
+    assert goose["routing"]["self_hosted_smoke_proven"] is True
+    assert goose["state"] == "available"
+    assert goose["self_hosted_models"]["choices"] == aliases
+    assert goose["self_hosted_models"]["state"] == "gateway_proven"
+    assert rows["aider"].get("self_hosted_models") is None
+    assert rows["aider"]["routing"]["self_hosted_smoke_proven"] is False
+
+    other = await client.get("/agents", headers=as_user("dev-lab"))
+    items = other.json()["items"]
+    assert items and all(row.get("self_hosted_models") is None for row in items)
+
+
+async def test_judges_list_only_certified_self_hosted_models(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    headers = as_user("dev-contributor")
+    before = await client.get("/judges/models", headers=headers)
+    source = next(s for s in before.json()["sources"] if s["id"] == "self-hosted")
+    assert source["state"] == "unavailable" and source["models"] == []
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    alias = endpoint["models"][0]["gateway_alias"]
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.status_code == 200, certified.text
+    after = await client.get("/judges/models", headers=headers)
+    source = next(s for s in after.json()["sources"] if s["id"] == "self-hosted")
+    assert source["state"] == "live"
+    assert [m["slug"] for m in source["models"]] == [alias]
+    assert source["judge_selector"] == "provider_route"
+
+
+async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+    headers = as_user("dev-contributor")
+
+    unproven = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=headers,
+    )
+    assert unproven.status_code == 409, unproven.text
+    assert "self-hosted gateway smoke" in unproven.text
+
+    foreign = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "sh-deadbeef-nope"}],
+            "gateway": "litellm",
+        },
+        headers=headers,
+    )
+    assert foreign.status_code == 409 and "connected endpoints" in foreign.text
+
+    uncertified_judge = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=headers,
+    )
+    assert (
+        uncertified_judge.status_code == 409
+        and "not certified" in uncertified_judge.text
+    )
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/models/{judge_alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.status_code == 200
+
+    accepted = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=headers,
+    )
+    assert accepted.status_code == 202, accepted.text
+    route = await session.get(JobGatewayRoute, UUID(accepted.json()["job_id"]))
+    assert route is not None
+    assert route.model == alias
+    assert route.judge_model == judge_alias
+    assert route.protocol == "openai_compatible"
+    assert wired.prepared == []
+    config = (
+        await session.execute(
+            sa.text("SELECT harbor_job_config FROM job_submissions WHERE job_id = :j"),
+            {"j": route.job_id},
+        )
+    ).scalar_one()
+    assert config["agents"][0]["model_name"] == f"openai/{alias}"

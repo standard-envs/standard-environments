@@ -29,6 +29,7 @@ from ge_core.harbor.provider_support import (
     rederive_harness_provider_support,
 )
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
+from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoutePlan,
@@ -59,6 +60,16 @@ class HarnessRegistryRefresh:
         return HarnessRegistryView.from_snapshot(self.snapshot, error=self.error)
 
 
+#: Proof providers: OpenRouter routes carry the exact model; a self-hosted
+#: proof certifies the harness transport through the gateway alias shape.
+SELF_HOSTED_PROVIDER = "self-hosted"
+GATEWAY_SMOKE_PROVIDERS = frozenset({"openrouter", SELF_HOSTED_PROVIDER})
+
+
+def smoke_provider_for(gateway_model: str) -> str:
+    return SELF_HOSTED_PROVIDER if is_self_hosted_alias(gateway_model) else "openrouter"
+
+
 @dataclass(frozen=True)
 class GatewaySmokeProof:
     """One successful real harness run through the platform gateway."""
@@ -77,10 +88,16 @@ class GatewaySmokeProof:
     def __post_init__(self) -> None:
         if self.recorded_at.tzinfo is None or self.recorded_at.utcoffset() is None:
             raise ValueError("gateway smoke timestamp must be timezone-aware")
-        if self.provider != "openrouter":
-            raise ValueError("gateway smoke provider must be openrouter")
-        if not self.gateway_model.startswith("openrouter/"):
+        if self.provider not in GATEWAY_SMOKE_PROVIDERS:
+            raise ValueError("gateway smoke provider must be openrouter or self-hosted")
+        if self.provider == "openrouter" and not self.gateway_model.startswith(
+            "openrouter/"
+        ):
             raise ValueError("gateway smoke model must be an OpenRouter route")
+        if self.provider == SELF_HOSTED_PROVIDER and not is_self_hosted_alias(
+            self.gateway_model
+        ):
+            raise ValueError("gateway smoke model must be a self-hosted alias")
         expected = gateway_protocol_definition(self.protocol).harbor_model(
             self.gateway_model
         )
@@ -143,6 +160,9 @@ class HarnessRegistryRow:
     gateway_blocker: str | None
     gateway_smoke_proven: bool
     gateway_smoke_model: str | None = None
+    #: A retained real run against a self-hosted alias (ticket 144).
+    self_hosted_smoke_proven: bool = False
+    self_hosted_smoke_model: str | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
@@ -179,6 +199,12 @@ class HarnessRegistryRow:
             gateway_smoke_model=(
                 value["gateway_smoke_model"]
                 if isinstance(value.get("gateway_smoke_model"), str)
+                else None
+            ),
+            self_hosted_smoke_proven=value.get("self_hosted_smoke_proven") is True,
+            self_hosted_smoke_model=(
+                value["self_hosted_smoke_model"]
+                if isinstance(value.get("self_hosted_smoke_model"), str)
                 else None
             ),
         )
@@ -270,6 +296,23 @@ class HarnessRegistryView:
     def gateway_smoke_plan(self, harness: str, gateway_model: str) -> GatewayRoutePlan:
         """Build the operator-only bootstrap route from source evidence."""
         return self._litellm_plan((harness,), gateway_model, require_smoke=False)
+
+    def self_hosted_plan(
+        self, harnesses: tuple[str, ...], alias: str
+    ) -> GatewayRoutePlan:
+        """A self-hosted alias route: the retained proof certifies the harness
+        transport through the gateway, and the alias is the user's model."""
+        if not is_self_hosted_alias(alias):
+            raise ValueError("self-hosted gateway model must be a reviewed alias")
+        plan = self._litellm_plan(harnesses, alias, require_smoke=False)
+        rows = self.by_name()
+        for harness in harnesses:
+            row = rows.get(harness)
+            if row is None or not row.self_hosted_smoke_proven:
+                raise ValueError(
+                    f"{harness} is awaiting a retained self-hosted gateway smoke run"
+                )
+        return plan
 
     def _litellm_plan(
         self,
@@ -486,7 +529,7 @@ def gateway_smoke_proof_from_trial_result(
         recorded_at=_utcnow(),
         harness=harness,
         harness_source_sha256=support.source_sha256,
-        provider="openrouter",
+        provider=smoke_provider_for(gateway_model),
         gateway_model=gateway_model,
         harbor_model=expected_harbor_model,
         protocol=protocol,
@@ -501,20 +544,34 @@ def _apply_gateway_smoke_proofs(
 ) -> None:
     current_source = _current_source()
     for row in snapshot["harnesses"]:
-        matches = [
+        admissible = [
             proof
             for proof in proofs
             if proof.harness == row["name"]
             and proof.harbor_source == current_source
             and proof.harness_source_sha256 == row["source_sha256"]
-            and proof.provider == "openrouter"
-            and proof.gateway_model.startswith("openrouter/")
             and proof.protocol.value == row["gateway_protocol"]
+        ]
+        matches = [
+            proof
+            for proof in admissible
+            if proof.provider == "openrouter"
+            and proof.gateway_model.startswith("openrouter/")
         ]
         if matches:
             newest = max(matches, key=lambda proof: proof.recorded_at)
             row["gateway_smoke_proven"] = True
             row["gateway_smoke_model"] = newest.gateway_model
+        self_hosted = [
+            proof
+            for proof in admissible
+            if proof.provider == SELF_HOSTED_PROVIDER
+            and is_self_hosted_alias(proof.gateway_model)
+        ]
+        if self_hosted:
+            newest = max(self_hosted, key=lambda proof: proof.recorded_at)
+            row["self_hosted_smoke_proven"] = True
+            row["self_hosted_smoke_model"] = newest.gateway_model
 
 
 def discover_harness_registry(
@@ -567,6 +624,7 @@ def discover_harness_registry(
                     ),
                     "gateway_blocker": support.gateway_blocker if support else None,
                     "gateway_smoke_proven": False,
+                    "self_hosted_smoke_proven": False,
                 }
             )
     source = _current_source()

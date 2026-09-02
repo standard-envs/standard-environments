@@ -376,6 +376,8 @@ async def test_agents_expose_retained_harness_routing_facts(
         "gateway_blocker": None,
         "gateway_smoke_proven": False,
         "gateway_smoke_model": None,
+        "self_hosted_smoke_proven": False,
+        "self_hosted_smoke_model": None,
         "evidence_freshness": "fresh",
         "evidence_error": None,
     }
@@ -394,6 +396,8 @@ async def test_agents_expose_retained_harness_routing_facts(
         "gateway_blocker": None,
         "gateway_smoke_proven": False,
         "gateway_smoke_model": None,
+        "self_hosted_smoke_proven": False,
+        "self_hosted_smoke_model": None,
         "evidence_freshness": "fresh",
         "evidence_error": None,
     }

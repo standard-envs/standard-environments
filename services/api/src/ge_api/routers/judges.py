@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from ge_api.deps import CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import list_credentials
+from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
 from ge_core.models.model_providers import (
     AccessMode,
@@ -61,6 +62,11 @@ async def judge_model_catalogs(
     scope = credential_scope(catalogs.providers, credentials)
     served, _ = await surface_catalogs(
         session, catalogs, ModelSurface.JUDGE, scope=scope
+    )
+    # Self-hosted judges are the caller's certified endpoint models, not a
+    # credential-scoped provider fetch (ticket 144).
+    served["self-hosted"] = await endpoint_catalog(
+        session, user_id=principal.user_id, judge_only=True
     )
     sources = []
     for provider in catalogs.providers_for(ModelSurface.JUDGE):

@@ -71,6 +71,7 @@ from ge_api.services.credentials import (
     read_credential,
     select_credentials_for_job,
 )
+from ge_api.services.endpoints import SelfHostedAliasFacts, owned_alias_facts
 from ge_api.services.gate import (
     bundle_path,
     digest_from_bundle_path,
@@ -96,7 +97,11 @@ from ge_core.models.credential import (
     CredentialRole,
     credential_source_for,
 )
-from ge_core.models.model_shapes import is_openrouter_judge_route
+from ge_core.models.model_shapes import (
+    is_openrouter_judge_route,
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+)
 from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
     GatewayRoutePlan,
@@ -147,6 +152,8 @@ class ActiveJobInvariantError(RuntimeError):
 class PlatformGatewayIntent:
     lifecycle: GatewayRouteLifecycle
     plan: GatewayRoutePlan
+    #: A self-hosted judge alias the run's key must also reach (ticket 144).
+    judge_model: str | None = None
 
     @property
     def identity(self) -> tuple[str, str]:
@@ -163,6 +170,7 @@ class PlatformGatewayIntent:
             gateway_id=self.lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=self.plan.gateway_model,
+            judge_model=self.judge_model,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -179,9 +187,15 @@ def _platform_gateway_intent(
     submitted_by: str | None,
     credential_id: UUID | None,
     litellm_key: str | None,
+    self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
+    judge_selector: str | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
+        if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
+            raise JobSubmissionRefused(
+                "a self-hosted judge requires the platform gateway route"
+            )
         return None
     if registry is None:
         raise JobSubmissionRefused("retained harness routing evidence is unavailable")
@@ -191,23 +205,22 @@ def _platform_gateway_intent(
         raise JobSubmissionRefused(
             "platform gateway routing cannot be combined with another agent key"
         )
-    requested = (
-        {f"openrouter/{target.provider_model_id}" for target in targets}
+    named = (
+        [target.provider_model_id for target in targets]
         if targets
-        else {
-            model if model.startswith("openrouter/") else f"openrouter/{model}"
-            for model in models or ()
-        }
+        else list(models or ())
     )
+    requested = {
+        model
+        if is_self_hosted_alias(model)
+        else (model if model.startswith("openrouter/") else f"openrouter/{model}")
+        for model in named
+    }
     if len(requested) != 1:
         raise JobSubmissionRefused(
             "one platform gateway job must use one exact provider model"
         )
     model = next(iter(requested))
-    if not is_openrouter_judge_route(model):
-        raise JobSubmissionRefused(
-            "platform gateway model must be an openrouter/<provider>/<model> route"
-        )
     harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
         dict.fromkeys(agents)
     )
@@ -215,11 +228,39 @@ def _platform_gateway_intent(
         raise JobSubmissionRefused(
             "zero-cost harnesses do not use the platform model gateway"
         )
+    facts = self_hosted or {}
     try:
-        plan = registry.platform_litellm_plan(harnesses, model)
+        if is_self_hosted_alias(model):
+            if model not in facts:
+                raise JobSubmissionRefused(
+                    "self-hosted model is not served by one of your connected endpoints"
+                )
+            plan = registry.self_hosted_plan(harnesses, model)
+        else:
+            if not is_openrouter_judge_route(model):
+                raise JobSubmissionRefused(
+                    "platform gateway model must be an openrouter/<provider>/<model> "
+                    "route"
+                )
+            plan = registry.platform_litellm_plan(harnesses, model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
-    return PlatformGatewayIntent(lifecycle=lifecycle, plan=plan)
+    judge_model: str | None = None
+    if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
+        alias = judge_selector.removeprefix("openai/")
+        judge_facts = facts.get(alias)
+        if judge_facts is None:
+            raise JobSubmissionRefused(
+                "self-hosted judge is not served by one of your connected endpoints"
+            )
+        if not judge_facts.judge_certified:
+            raise JobSubmissionRefused(
+                "self-hosted judge model is not certified; run certify-judge first"
+            )
+        judge_model = alias
+    return PlatformGatewayIntent(
+        lifecycle=lifecycle, plan=plan, judge_model=judge_model
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1230,6 +1271,21 @@ async def submit_task_job(
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
+    judge_selector = (env or {}).get("REWARDKIT_JUDGE")
+    named_aliases = {
+        value
+        for value in (
+            *(target.provider_model_id for target in normalized_targets),
+            *(models or ()),
+            (judge_selector or "").removeprefix("openai/"),
+        )
+        if is_self_hosted_alias(value)
+    }
+    self_hosted_facts = (
+        await owned_alias_facts(session, user_id=submitted_by, aliases=named_aliases)
+        if submitted_by is not None and named_aliases
+        else {}
+    )
     gateway_intent = _platform_gateway_intent(
         platform_gateway,
         registry=harness_registry,
@@ -1239,6 +1295,8 @@ async def submit_task_job(
         submitted_by=submitted_by,
         credential_id=credential_id,
         litellm_key=litellm_key,
+        self_hosted=self_hosted_facts,
+        judge_selector=judge_selector,
     )
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (

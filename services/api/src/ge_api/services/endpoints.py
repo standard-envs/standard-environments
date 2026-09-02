@@ -12,6 +12,8 @@ import asyncio
 import contextlib
 import secrets as _secrets
 import socket
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -63,10 +65,12 @@ __all__ = [
     "EndpointForbidden",
     "EndpointNotFound",
     "EndpointRefused",
+    "SelfHostedAliasFacts",
     "certify_endpoint_judge",
     "create_endpoint",
     "endpoint_catalog",
     "list_endpoints",
+    "owned_alias_facts",
     "read_endpoint",
     "refresh_endpoint",
     "revoke_endpoint",
@@ -426,7 +430,7 @@ async def certify_endpoint_judge(
         raise EndpointRefused("the platform LiteLLM gateway is not configured")
     grant = await proxy.mint_scoped_key(
         alias=f"ge-certify-{row.gateway_alias}-{_secrets.token_hex(4)}",
-        model=row.gateway_alias,
+        models=(row.gateway_alias,),
         max_budget_usd=_CERTIFY_BUDGET_USD,
         duration="10m",
         metadata={"user_id": endpoint.user_id, "purpose": "judge-certification"},
@@ -447,7 +451,46 @@ async def certify_endpoint_judge(
     return row, result
 
 
-async def endpoint_catalog(session: AsyncSession, *, user_id: str) -> ModelCatalog:
+@dataclass(frozen=True)
+class SelfHostedAliasFacts:
+    """What submission needs to know about one alias the caller named."""
+
+    alias: str
+    endpoint_id: UUID
+    judge_certified: bool
+
+
+async def owned_alias_facts(
+    session: AsyncSession, *, user_id: str, aliases: Iterable[str]
+) -> dict[str, SelfHostedAliasFacts]:
+    """Aliases among *aliases* the caller may run right now (connected, listed)."""
+    wanted = sorted(set(aliases))
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        sa.select(EndpointModel, ModelEndpoint)
+        .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
+        .where(
+            EndpointModel.gateway_alias.in_(wanted),
+            EndpointModel.disappeared_at.is_(None),
+            ModelEndpoint.user_id == user_id,
+            ModelEndpoint.revoked_at.is_(None),
+            ModelEndpoint.status == EndpointStatus.CONNECTED,
+        )
+    )
+    return {
+        model.gateway_alias: SelfHostedAliasFacts(
+            alias=model.gateway_alias,
+            endpoint_id=endpoint.endpoint_id,
+            judge_certified=model.judge_certified_at is not None,
+        )
+        for model, endpoint in rows.all()
+    }
+
+
+async def endpoint_catalog(
+    session: AsyncSession, *, user_id: str, judge_only: bool = False
+) -> ModelCatalog:
     """The user's connected self-hosted models as one provider catalog."""
     endpoints = await list_endpoints(session, user_id=user_id)
     models: list[CatalogModel] = []
@@ -461,6 +504,8 @@ async def endpoint_catalog(session: AsyncSession, *, user_id: str) -> ModelCatal
             latest = endpoint.last_probe_at
         for model in endpoint.models:
             if model.disappeared_at is not None:
+                continue
+            if judge_only and model.judge_certified_at is None:
                 continue
             models.append(
                 CatalogModel(

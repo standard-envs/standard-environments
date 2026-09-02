@@ -90,10 +90,14 @@ class GatewayRouteRequest:
     user_id: str
     model: str
     max_budget_usd: float
+    #: Further gateway models the same key may reach (a self-hosted judge).
+    extra_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.user_id or not self.model:
             raise ValueError("gateway route user and model must be nonempty")
+        if any(not model for model in self.extra_models):
+            raise ValueError("gateway route extra models must be nonempty")
         if not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0:
             raise ValueError("gateway route budget must be finite and positive")
 

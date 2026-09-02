@@ -433,6 +433,16 @@
               }
             ]
           },
+          "self_hosted_models": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentModelCatalogRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/AgentAvailability"
           }
@@ -5415,6 +5425,22 @@
           },
           "routing_mechanism": {
             "$ref": "#/components/schemas/HarnessRoutingMechanism"
+          },
+          "self_hosted_smoke_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Self Hosted Smoke Model"
+          },
+          "self_hosted_smoke_proven": {
+            "default": false,
+            "title": "Self Hosted Smoke Proven",
+            "type": "boolean"
           },
           "source_sha256": {
             "anyOf": [

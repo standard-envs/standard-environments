@@ -64,6 +64,7 @@ from ge_core.models.job_env import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
+from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.models.review import (
     AuthoredRunStatus,
     ReviewDecision,
@@ -429,10 +430,10 @@ class OpenRouterJudgeJobEnvSelectors(BaseModel):
     @classmethod
     def _shaped_route(cls, value: str) -> str:
         # Message must not restate the supplied value.
-        if not is_openrouter_judge_route(value):
+        if not (is_openrouter_judge_route(value) or is_self_hosted_judge_route(value)):
             raise ValueError(
-                "REWARDKIT_JUDGE must be a CLI judge name or an "
-                "openrouter/<vendor>/<model> route"
+                "REWARDKIT_JUDGE must be a CLI judge name, an "
+                "openrouter/<vendor>/<model> route, or a self-hosted openai/sh-… route"
             )
         return value
 
@@ -1885,6 +1886,9 @@ class HarnessRoutingRead(BaseModel):
     gateway_blocker: str | None
     gateway_smoke_proven: bool
     gateway_smoke_model: str | None
+    #: A retained real run through the gateway against a self-hosted alias.
+    self_hosted_smoke_proven: bool = False
+    self_hosted_smoke_model: str | None = None
     evidence_freshness: Literal["fresh", "stale", "unavailable"]
     evidence_error: str | None
 
@@ -1901,6 +1905,9 @@ class AgentRosterRead(BaseModel):
     reason: str | None
     model_catalog: AgentModelCatalogRead
     routing: HarnessRoutingRead
+    #: The caller's connected self-hosted models this harness can run through
+    #: the platform gateway; None when unproven or none are connected.
+    self_hosted_models: AgentModelCatalogRead | None = None
 
 
 # --------------------------------------------------------------------------

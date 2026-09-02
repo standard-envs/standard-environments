@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from ipaddress import ip_address
 from typing import Any
 from uuid import UUID
@@ -35,6 +35,7 @@ class VirtualKeyRequest(BaseModel):
     model: str = Field(min_length=1)
     max_budget_usd: float = Field(gt=0, allow_inf_nan=False)
     duration: str = Field(default="24h", min_length=1)
+    extra_models: tuple[str, ...] = ()
 
 
 class ModelRegistration(BaseModel):
@@ -108,7 +109,7 @@ class LiteLlmProxyClient:
             metadata["trial_id"] = str(request.trial_id)
         return await self.mint_scoped_key(
             alias=alias,
-            model=request.model,
+            models=(request.model, *request.extra_models),
             max_budget_usd=request.max_budget_usd,
             duration=request.duration,
             metadata=metadata,
@@ -118,7 +119,7 @@ class LiteLlmProxyClient:
         self,
         *,
         alias: str,
-        model: str,
+        models: Sequence[str],
         max_budget_usd: float,
         duration: str,
         metadata: Mapping[str, str],
@@ -126,7 +127,7 @@ class LiteLlmProxyClient:
         payload = {
             "key_alias": alias,
             "duration": duration,
-            "models": [model],
+            "models": list(dict.fromkeys(models)),
             "max_budget": max_budget_usd,
             "metadata": dict(metadata),
             "key_type": "llm_api",
