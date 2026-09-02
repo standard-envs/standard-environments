@@ -48,6 +48,7 @@ function qualifiedSlug(dataset: DatasetSummary): string {
 type View = "tasks" | "runs";
 
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
+const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 
 /**
  * One benchmark, its own domain/category breakdown, and every task in it.
@@ -73,11 +74,9 @@ export function BenchmarkDetail({
   initialDomain?: string;
   initialCategory?: string;
 }) {
-  const { identity } = useIdentity();
-
   return (
     <BenchmarkDetailForDataset
-      key={`${datasetId}:${identity.userId}`}
+      key={datasetId}
       datasetId={datasetId}
       initialDomain={initialDomain}
       initialCategory={initialCategory}
@@ -101,8 +100,11 @@ function BenchmarkDetailForDataset({
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
-  const [allTasksSelected, setAllTasksSelected] = useState(false);
-  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
+  const [selectionState, setSelectionState] = useState(() => ({
+    userId: identity.userId,
+    allTasksSelected: false,
+    selectedTaskIds: new Set<string>(),
+  }));
   /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
      click shows THAT task's runs, not the whole Results tab). */
   const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
@@ -160,6 +162,15 @@ function BenchmarkDetailForDataset({
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
   const totalTaskCount =
     dataset.data?.taskCount ?? domains.data?.total ?? page?.total ?? 0;
+  const activeSelection =
+    selectionState.userId === identity.userId
+      ? selectionState
+      : {
+          userId: identity.userId,
+          allTasksSelected: false,
+          selectedTaskIds: EMPTY_TASK_IDS,
+        };
+  const { allTasksSelected, selectedTaskIds } = activeSelection;
   const selectedTaskCount = allTasksSelected
     ? Math.max(0, totalTaskCount - selectedTaskIds.size)
     : selectedTaskIds.size;
@@ -182,21 +193,35 @@ function BenchmarkDetailForDataset({
         } as const);
 
   function toggleTaskSelection(taskId: string) {
-    setSelectedTaskIds((current) => {
-      const next = new Set(current);
-      if (allTasksSelected) {
-        if (!canExcludeFromAll) return next;
+    setSelectionState((current) => {
+      const currentAllTasksSelected =
+        current.userId === identity.userId ? current.allTasksSelected : false;
+      const currentTaskIds =
+        current.userId === identity.userId
+          ? current.selectedTaskIds
+          : EMPTY_TASK_IDS;
+      const next = new Set(currentTaskIds);
+      if (currentAllTasksSelected) {
+        if (!canExcludeFromAll) return current;
         if (next.has(taskId)) next.delete(taskId);
         else next.add(taskId);
       } else if (next.has(taskId)) next.delete(taskId);
       else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
-      return next;
+      return {
+        userId: identity.userId,
+        allTasksSelected: currentAllTasksSelected,
+        selectedTaskIds: next,
+      };
     });
   }
 
   function toggleAllTasks() {
-    setAllTasksSelected((current) => !current);
-    setSelectedTaskIds(new Set());
+    setSelectionState((current) => ({
+      userId: identity.userId,
+      allTasksSelected:
+        current.userId === identity.userId ? !current.allTasksSelected : true,
+      selectedTaskIds: new Set(),
+    }));
   }
 
   return (

@@ -290,6 +290,7 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
+    await user.type(screen.getByRole("textbox", { name: "Search" }), "needle");
     await user.click(
       await screen.findByRole("checkbox", { name: "Select Task 1" }),
     );
@@ -300,6 +301,9 @@ describe("BenchmarkDetail", () => {
     expect(
       await screen.findByRole("checkbox", { name: "Select Task 1" }),
     ).not.toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue(
+      "needle",
+    );
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
   });
 
