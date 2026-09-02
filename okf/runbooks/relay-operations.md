@@ -93,6 +93,17 @@ but registers nothing and the run surface offers none.
   proxy already has a router (any configured model); a proxy started with an
   empty `model_list` routes new deployments only after its periodic DB sync.
   Keep the platform wildcard route configured.
+- **Egress policy on the gateway host (SPEC §11 R34, ruled 2026-09-02).** The
+  platform LiteLLM resolves a pasted public hostname itself on every model
+  call, after our registration and probe checks. A user who controls that
+  name could re-point it at a private address later. The host that runs the
+  proxy must therefore deny outbound traffic to `10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `169.254.0.0/16` (the
+  cloud metadata address included), `::1`, `fc00::/7` and `fe80::/10`,
+  except the relay's own internal ports. This is a deploy-checklist item,
+  not a code path; relay mode is unaffected because its upstream is always
+  the relay host. A scheduled re-resolve that revokes a public endpoint
+  whose name turns private is a follow-up (ticket 144 debt).
 
 ## Check the relay
 

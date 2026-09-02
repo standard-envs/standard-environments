@@ -118,6 +118,13 @@ reach that gateway over the OpenAI and Anthropic protocols.
 - Upstream server tokens are vault secrets: write-only, scrubbed from
   artifacts like any credential, never returned by any route.
 
+The gateway host carries an egress obligation (ruled 2026-09-02): because the
+platform LiteLLM re-resolves a pasted public hostname on every call, the host
+running it must deny outbound traffic to private, link-local, loopback and
+cloud-metadata ranges, except the relay's internal ports. `relay-operations.md`
+holds the exact ranges; a scheduled re-resolve that revokes a public endpoint
+whose name turns private is a follow-up.
+
 ## Consequences
 
 - LiteLLM must run with `store_model_in_db: true` and its own database.
