@@ -32,9 +32,9 @@ SUPPORTED_HARBOR_VERSION = "0.22.0"
 #: gate below unnoticed. Move this line in the same commit that moves the pin,
 #: having actually re-read the scaffold -- that is the whole point of the gate.
 #:
-#: Moved to `e846250c` for ticket 163 after the exact upstream v0.22.0 commit
+#: Moved to `7ab7e4e4` for ticket 163 after the exact upstream v0.22.0 commit
 #: and retained GE patch stack passed Aikido review and focused validation.
-SUPPORTED_HARBOR_PIN = "git+e846250c81fb"
+SUPPORTED_HARBOR_PIN = "git+7ab7e4e42c7f"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"

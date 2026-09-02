@@ -706,7 +706,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "bbd79bfedc8dabd5bb675a5e1abe6ad0cb9186dba117a9b93fdabcadb17bda68",
+            "339cf41a0d5cd2f8ad16b0aba7f2feb955913d53d67c80bf071eeff7f124b02e",
             (
                 "`run()` demands a `provider/model` name and discards the prefix, "
                 "so no provider-selectable route is inferred. Harbor v0.22 does "
