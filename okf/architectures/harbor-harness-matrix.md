@@ -115,4 +115,3 @@ the caller is then admitted for that harness through
 Until a proof is retained the roster offers no self-hosted alias for that
 harness and the settings page says so; the launcher disables the harness
 with its reason.
-

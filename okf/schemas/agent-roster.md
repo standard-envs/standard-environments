@@ -125,4 +125,3 @@ stale evidence, or a moved source proof keeps the harness unavailable.
   It is caller-private: another user's roster never lists these aliases.
 - `/judges/models` lists the `self-hosted` source with only certified
   aliases, `credential_required: false`, and `judge_route_prefix: "openai"`.
-

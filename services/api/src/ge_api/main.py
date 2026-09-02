@@ -225,6 +225,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # one of them.
         or path == "/datasets"
         or path.startswith("/datasets/")
+        # One user's servers and certified judges (ticket 144).
+        or path.startswith("/settings/endpoints")
+        or path == "/judges/models"
     )
     if (
         existing_private_read

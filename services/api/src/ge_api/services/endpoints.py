@@ -310,6 +310,7 @@ async def revoke_endpoint(
     endpoint: ModelEndpoint,
 ) -> ModelEndpoint:
     """Release the port, destroy the material, drop the gateway deployments."""
+    await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         return endpoint
     for model in endpoint.models:
@@ -384,6 +385,16 @@ async def _probe_target(
     return ProbeTarget(base_url=base_url, resolved_ip=addresses[0], api_key=api_key)
 
 
+async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
+    """Serialize gateway work per endpoint; re-read the row under the lock."""
+    await session.execute(
+        sa.select(ModelEndpoint.endpoint_id)
+        .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+        .with_for_update()
+    )
+    await session.refresh(endpoint, ["status", "revoked_at", "models"])
+
+
 async def refresh_endpoint(
     session: AsyncSession,
     store: SecretStore,
@@ -395,6 +406,7 @@ async def refresh_endpoint(
     resolver: Resolver | None = None,
 ) -> tuple[ModelEndpoint, ProbeResult]:
     """Probe the server, upsert its models, and register them on the gateway."""
+    await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
     now = datetime.now(UTC)
@@ -503,6 +515,9 @@ async def certify_endpoint_judge(
     transport: JudgeTransport | None = None,
 ) -> tuple[EndpointModel, CertificationResult]:
     """Run the exact RewardKit-shaped call through the gateway; record it."""
+    await _lock(session, endpoint)
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("a revoked endpoint cannot certify a judge")
     row = next(
         (
             model

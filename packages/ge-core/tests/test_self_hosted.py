@@ -235,3 +235,14 @@ def test_public_url_policy_accepts_bracketed_ipv6_literals() -> None:
         validate_public_base_url("https://[2606:4700::1111]:8443/")
         == "https://[2606:4700::1111]:8443"
     )
+
+
+def test_alias_digest_separates_ids_that_slug_alike() -> None:
+    endpoint = UUID("0123456789abcdef0123456789abcdef")
+    one = gateway_alias(endpoint, "a@ _b")
+    two = gateway_alias(endpoint, "a_@/@b")
+    assert one != two
+    assert one.startswith("sh-01234567-a-b-") and two.startswith("sh-01234567-a-b-")
+    assert len(one.rsplit("-", 1)[1]) == 8
+    longest = gateway_alias(endpoint, "x" * 200)
+    assert len(longest) <= len("sh-01234567-") + 61

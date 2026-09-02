@@ -64,7 +64,7 @@ DEFAULT_LOCAL_PORTS = MappingProxyType(
 )
 
 _SLUG_JUNK = re.compile(r"[^a-z0-9.-]+")
-_SLUG_MAX = 54
+_SLUG_MAX = 50
 
 
 def gateway_alias(endpoint_id: UUID, model_id: str) -> str:
@@ -78,7 +78,7 @@ def gateway_alias(endpoint_id: UUID, model_id: str) -> str:
     if not slug or not slug[0].isalnum():
         slug = "model"
     if slug != model_id:
-        digest = hashlib.sha256(model_id.encode("utf-8")).hexdigest()[:4]
+        digest = hashlib.sha256(model_id.encode("utf-8")).hexdigest()[:8]
         slug = f"{slug}-{digest}"
     alias = f"sh-{endpoint_id.hex[:8]}-{slug}"
     if not is_self_hosted_alias(alias):

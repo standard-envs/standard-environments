@@ -613,3 +613,41 @@ async def test_a_failed_gateway_delete_is_retried_until_the_deployment_is_gone(
     assert revoked.status_code == 200, revoked.text
     # The gateway that failed earlier is asked again for the unlisted model.
     assert ("/model/delete", {"id": zeta["gateway_alias"]}) in relay_services
+
+
+async def test_a_revoked_endpoint_refuses_refresh_and_certification(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    alias = refreshed.json()["models"][0]["gateway_alias"]
+    assert (
+        await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    ).status_code == 200
+    again = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert again.status_code == 409 and "revoked" in again.text
+    certify = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certify.status_code == 409 and "revoked" in certify.text
+
+
+async def test_endpoint_and_judge_catalogs_are_private_reads(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    listed = await client.get("/settings/endpoints", headers=headers)
+    judges = await client.get("/judges/models", headers=headers)
+    assert listed.headers["cache-control"] == "private, no-store"
+    assert judges.headers["cache-control"] == "private, no-store"
