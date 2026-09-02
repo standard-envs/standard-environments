@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import shlex
+import signal
 import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -118,13 +120,14 @@ async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         stdin=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        await process.wait()
         if isinstance(exc, asyncio.CancelledError):
             raise
         raise ImagePublishError("command_timeout", " ".join(argv)[:200]) from None
