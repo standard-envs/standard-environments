@@ -15,6 +15,7 @@ predictable rather than accidental.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -262,7 +263,27 @@ async def _unhandled_error_response(request: Request, exc: Exception) -> Respons
     return _apply_private_cache_boundary(request, response)
 
 
+class RedactRelayPluginPath(logging.Filter):
+    """frps can only carry its secret in the path; keep it out of access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                _RELAY_PLUGIN_PATH.sub(r"\1[redacted]", arg)
+                if isinstance(arg, str)
+                else arg
+                for arg in record.args
+            )
+        if isinstance(record.msg, str) and "/relay/plugin/" in record.msg:
+            record.msg = _RELAY_PLUGIN_PATH.sub(r"\1[redacted]", record.msg)
+        return True
+
+
+_RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
+
+
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
+    logging.getLogger("uvicorn.access").addFilter(RedactRelayPluginPath())
     settings = api_settings or get_api_settings()
     app = FastAPI(
         title=settings.title,

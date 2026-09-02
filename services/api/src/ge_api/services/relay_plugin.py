@@ -82,6 +82,9 @@ async def decide(
             return reject("remote port does not match the assigned relay port")
         if request.proxy_name not in (f"{request.user}.models", "models"):
             return reject("proxy name must be 'models'")
+        if endpoint.status is not EndpointStatus.CONNECTED:
+            # What the server offers may have changed while it was away.
+            endpoint.last_probe_at = None
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.last_seen_at = now
         await session.flush()

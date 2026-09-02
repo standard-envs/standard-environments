@@ -10,6 +10,7 @@ import socket
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -76,6 +77,8 @@ CATALOG_FRESH = timedelta(minutes=30)
 CATALOG_STALE = timedelta(hours=24)
 #: A relay connector heartbeats every 30s (frpc default); three misses is gone.
 RELAY_LIVE = timedelta(minutes=3)
+#: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
+MAX_LIVE_ENDPOINTS = 16
 
 
 def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
@@ -85,15 +88,14 @@ def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
         or endpoint.status is not EndpointStatus.CONNECTED
     ):
         return False
+    if endpoint.last_probe_at is None:
+        return False
     if endpoint.access is EndpointAccess.RELAY:
         return (
             endpoint.last_seen_at is not None
             and now - endpoint.last_seen_at <= RELAY_LIVE
         )
-    return (
-        endpoint.last_probe_at is not None
-        and now - endpoint.last_probe_at <= CATALOG_FRESH
-    )
+    return now - endpoint.last_probe_at <= CATALOG_FRESH
 
 
 _CERTIFY_BUDGET_USD = 0.01
@@ -195,6 +197,18 @@ async def _insert_endpoint(
     public_url: str | None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
     bundle: ConnectorBundle | None = None
+    live = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ModelEndpoint)
+        .where(
+            ModelEndpoint.user_id == endpoint.user_id,
+            ModelEndpoint.revoked_at.is_(None),
+        )
+    )
+    if (live or 0) >= MAX_LIVE_ENDPOINTS:
+        raise EndpointRefused(
+            f"at most {MAX_LIVE_ENDPOINTS} live endpoints per user; revoke one first"
+        )
     if access is EndpointAccess.PUBLIC_URL:
         if not public_url:
             raise EndpointRefused("a public endpoint needs its HTTPS URL")
@@ -284,8 +298,14 @@ async def revoke_endpoint(
         return endpoint
     for model in endpoint.models:
         if proxy is not None:
-            with contextlib.suppress(LiteLlmProxyError):
+            try:
                 await proxy.delete_model(model.gateway_alias)
+            except LiteLlmProxyError as exc:
+                # The port must not be reused while a deployment still points
+                # at it; keep the endpoint live and let the caller retry.
+                raise EndpointRefused(
+                    "the gateway kept a deployment; revocation not applied, retry"
+                ) from exc
         if model.disappeared_at is None:
             model.disappeared_at = datetime.now(UTC)
     await release_slot(session, endpoint_id=endpoint.endpoint_id)
@@ -326,7 +346,7 @@ async def _probe_target(
     base_url = base_url_for(endpoint, settings)
     if base_url is None:
         return CatalogUnavailableReason.PROVIDER_UNAVAILABLE
-    host = base_url.split("://", 1)[1].split("/", 1)[0].rsplit(":", 1)[0].strip("[]")
+    host = urlsplit(base_url).hostname or ""
     try:
         addresses = await resolver.resolve(host)
     except OSError:

@@ -32,6 +32,7 @@ from ge_core.models.self_hosted import (
     PortRange,
     ServerKind,
     gateway_alias,
+    validate_public_base_url,
 )
 from ge_core.relay.connector_config import (
     ConnectorTarget,
@@ -208,3 +209,29 @@ def test_run_commands_name_the_config_per_os() -> None:
     commands = run_commands("frpc.toml")
     assert set(commands) == {"linux", "macos", "windows"}
     assert commands["windows"].startswith(".\\frpc.exe")
+
+
+def test_alias_separates_ids_that_differ_only_by_case() -> None:
+    endpoint = UUID("1a2b3c4d-1111-2222-3333-444444444444")
+    assert gateway_alias(endpoint, "Qwen/x") != gateway_alias(endpoint, "qwen/x")
+    assert gateway_alias(endpoint, "Model-A") != gateway_alias(endpoint, "model-a")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://models.example.net/%252e%252e/admin",
+        "https://models.example.net/v1%2F..%2Fx",
+        "https://models.example.net/a%2eb",
+    ],
+)
+def test_public_url_policy_refuses_percent_encoded_paths(url: str) -> None:
+    with pytest.raises(ValueError):
+        validate_public_base_url(url)
+
+
+def test_public_url_policy_accepts_bracketed_ipv6_literals() -> None:
+    assert (
+        validate_public_base_url("https://[2606:4700::1111]:8443/")
+        == "https://[2606:4700::1111]:8443"
+    )

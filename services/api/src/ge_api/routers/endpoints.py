@@ -166,9 +166,12 @@ async def revoke_user_endpoint(
     services: CoreServices,
 ) -> EndpointRead:
     endpoint = await _owned(session, endpoint_id, principal.user_id)
-    revoked = await revoke_endpoint(
-        session, services.secrets, services.litellm_proxy, endpoint
-    )
+    try:
+        revoked = await revoke_endpoint(
+            session, services.secrets, services.litellm_proxy, endpoint
+        )
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return _read(revoked)
 
 

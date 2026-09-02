@@ -77,7 +77,7 @@ def gateway_alias(endpoint_id: UUID, model_id: str) -> str:
     slug = re.sub(r"-{2,}", "-", slug)[:_SLUG_MAX].rstrip("-.")
     if not slug or not slug[0].isalnum():
         slug = "model"
-    if slug != lowered:
+    if slug != model_id:
         digest = hashlib.sha256(model_id.encode("utf-8")).hexdigest()[:4]
         slug = f"{slug}-{digest}"
     alias = f"sh-{endpoint_id.hex[:8]}-{slug}"
@@ -135,6 +135,7 @@ def validate_public_base_url(value: str) -> str:
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
+        or "%" in parsed.path
         or "\\" in path
         or "//" in path
         or any(part in {".", ".."} for part in path.split("/"))

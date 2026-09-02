@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from typing import Any
 
 import httpx
@@ -204,3 +205,72 @@ async def test_two_endpoints_sharing_a_short_id_are_told_apart_by_token(
         plugin, json=_op("Login", user=user, metas={"token": "neither"})
     )
     assert wrong.json()["reject"] is True
+
+
+async def test_a_reconnect_takes_the_old_catalog_off_the_run_surface_until_refreshed(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from ge_core.adapters.self_hosted_probe import HttpResponse
+
+    class Server:
+        async def request(
+            self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
+        ):
+            path = "/" + url.split("://", 1)[1].partition("/")[2]
+            if (method, path) == ("GET", "/api/v1/models"):
+                body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
+                return HttpResponse(200, json.dumps(body).encode())
+            return HttpResponse(404, b"{}")
+
+    api_app.state.endpoint_transport = Server()
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        plugin = f"/relay/plugin/{PLUGIN}"
+        bind = _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        refreshed = await client.post(
+            f"/settings/endpoints/{row['endpoint_id']}/refresh", headers=headers
+        )
+        assert (
+            refreshed.status_code == 200
+            and refreshed.json()["last_probe_at"] is not None
+        )
+
+        closed = _proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models")
+        assert (await client.post(plugin, json=closed)).json()["reject"] is False
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        assert row["status"] == "connected" and row["last_probe_at"] is None
+        judges = await client.get("/judges/models", headers=headers)
+        source = next(s for s in judges.json()["sources"] if s["id"] == "self-hosted")
+        assert source["models"] == []
+    finally:
+        api_app.state.endpoint_transport = None
+
+
+def test_access_log_never_carries_the_plugin_secret() -> None:
+    import logging
+
+    from ge_api.main import RedactRelayPluginPath
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1", "POST", "/relay/plugin/plugin-secret-xyz", "1.1", 200),
+        None,
+    )
+    assert RedactRelayPluginPath().filter(record)
+    assert "plugin-secret-xyz" not in record.getMessage()
+    assert "/relay/plugin/[redacted]" in record.getMessage()

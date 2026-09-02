@@ -446,3 +446,5 @@ def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:
         now,
     )
     assert not endpoint_is_live(row(status=EndpointStatus.DISCONNECTED), now)
+    # Connected again but not yet probed since: the old catalog is not offered.
+    assert not endpoint_is_live(row(last_probe_at=None), now)

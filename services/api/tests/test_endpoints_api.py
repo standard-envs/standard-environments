@@ -391,3 +391,81 @@ async def test_a_changed_or_revived_model_must_be_certified_again(
     )
     (row,) = back.json()["models"]
     assert row["judge_certified"] is False
+
+
+async def test_revocation_is_refused_while_the_gateway_keeps_a_deployment(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/delete":
+            return httpx.Response(500, json={"error": "db"})
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    broken = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(failing)),
+    )
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=broken)
+    refused = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert refused.status_code == 409, refused.text
+    still = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert still.json()["status"] == "connected" and still.json()["relay_port"] == 23000
+
+    api_app.state.services = services
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+
+
+async def test_public_ipv6_literal_is_probed_at_its_own_address(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://[2606:4700::1111]:8443"},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["server_kind"] == "lmstudio"
+    origins = {call[1] for call in api_app.state.endpoint_transport.calls}
+    assert origins == {"[2606:4700::1111]:8443"}
+
+
+async def test_a_user_holds_a_bounded_endpoint_inventory(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    from ge_api.services.endpoints import MAX_LIVE_ENDPOINTS
+
+    headers = as_user(users["contributor"])
+    for index in range(MAX_LIVE_ENDPOINTS):
+        created = await client.post(
+            "/settings/endpoints",
+            json={
+                "access": "public_url",
+                "public_url": f"https://m{index}.example.net",
+            },
+            headers=headers,
+        )
+        assert created.status_code == 201, created.text
+    over = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://one-too-many.example.net"},
+        headers=headers,
+    )
+    assert over.status_code == 422 and "live endpoints" in over.text
