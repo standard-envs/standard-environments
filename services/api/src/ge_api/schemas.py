@@ -70,6 +70,7 @@ from ge_core.models.review import (
     ReviewState,
     SubmissionTarget,
 )
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -1628,6 +1629,87 @@ class ComponentRead(ORMModel):
     review_state: SecurityReviewState
     superseded_by_component_id: UUID | None
     created_at: datetime
+
+
+# --------------------------------------------------------------------------
+# self-hosted endpoints (ticket 144, ADR-0006)
+# --------------------------------------------------------------------------
+
+
+class EndpointCreate(BaseModel):
+    """Register a self-hosted model server the platform may route to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    access: EndpointAccess
+    #: Relay mode: the port the server listens on at the user's machine.
+    local_port: int | None = Field(default=None, ge=1, le=65535)
+    #: Public mode: the HTTPS origin (optional path) the platform fetches.
+    public_url: str | None = Field(default=None, max_length=2048)
+    #: Write-only bearer the server itself requires (LM Studio token, vLLM
+    #: --api-key, a LiteLLM virtual key). Never returned.
+    upstream_api_key: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def access_names_its_route(self) -> EndpointCreate:
+        if self.access is EndpointAccess.RELAY and self.public_url:
+            raise ValueError("a relay endpoint takes no public URL")
+        if self.access is EndpointAccess.PUBLIC_URL and self.local_port:
+            raise ValueError("a public endpoint takes no local port")
+        return self
+
+
+class EndpointModelRead(BaseModel):
+    model_id: str
+    display_name: str
+    #: The slash-free gateway alias; also the run-surface provider model id.
+    gateway_alias: str
+    harbor_model_name: str
+    supports_tools: bool | None
+    supports_vision: bool | None
+    supports_reasoning: bool | None
+    context_length: int | None
+    loaded: bool | None
+    judge_certified: bool
+    judge_certified_at: datetime | None
+    judge_certification_reason: str | None
+    seen_at: datetime
+    disappeared_at: datetime | None
+
+
+class EndpointRead(BaseModel):
+    endpoint_id: UUID
+    label: str
+    access: EndpointAccess
+    server_kind: ServerKind | None
+    public_url: str | None
+    relay_port: int | None
+    has_upstream_key: bool
+    anthropic_dialect: bool
+    status: EndpointStatus
+    created_at: datetime
+    last_seen_at: datetime | None
+    last_probe_at: datetime | None
+    revoked_at: datetime | None
+    #: Why the last probe in this response failed, when it did.
+    probe_reason: str | None = None
+    models: list[EndpointModelRead] = Field(default_factory=list)
+
+
+class ConnectorRead(BaseModel):
+    """Shown once, at creation: the token inside is never readable again."""
+
+    frpc_toml: str
+    run_commands: dict[str, str]
+    relay_host: str
+    relay_port: int
+    assigned_port: int
+
+
+class EndpointCreated(BaseModel):
+    endpoint: EndpointRead
+    connector: ConnectorRead | None
 
 
 # --------------------------------------------------------------------------

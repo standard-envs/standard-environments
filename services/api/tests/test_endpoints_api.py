@@ -1,0 +1,304 @@
+"""Self-hosted endpoints over HTTP: allocate, probe, register, revoke (144)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Mapping
+from typing import Any
+
+import httpx
+import pytest
+
+from ge_api.testing import as_user
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.config import RelaySettings
+
+pytestmark = pytest.mark.anyio
+
+LMSTUDIO_V1 = {
+    "models": [
+        {
+            "type": "llm",
+            "key": "qwen/qwen3.8-27b",
+            "display_name": "Qwen 3.8 27B",
+            "max_context_length": 40553,
+            "loaded_instances": [{"id": "x"}],
+            "capabilities": {"vision": False, "trained_for_tool_use": True},
+        }
+    ]
+}
+
+
+class FakeServer:
+    def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
+        self.routes = dict(routes)
+        self.calls: list[tuple[str, str, str]] = []
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        origin, _, path = url.split("://", 1)[1].partition("/")
+        self.calls.append((method, origin, f"/{path}"))
+        status, body = self.routes.get((method, f"/{path}"), (404, {}))
+        return HttpResponse(status, json.dumps(body).encode())
+
+
+class FakeResolver:
+    def __init__(self, mapping: Mapping[str, tuple[str, ...]]) -> None:
+        self.mapping = dict(mapping)
+
+    async def resolve(self, host: str) -> tuple[str, ...]:
+        return self.mapping.get(host, (host,))
+
+
+@pytest.fixture(autouse=True)
+def relay_services(api_app, tmp_path):
+    """Relay on, a temp secret store, and a mocked LiteLLM control plane."""
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        seen.append((request.url.path, body))
+        if request.url.path == "/model/delete":
+            return httpx.Response(
+                400, json={"detail": {"error": "Model with id=x not found in db"}}
+            )
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-virtual", "token_id": "tok-1"})
+        return httpx.Response(200, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000", master_key="sk-master", http=http
+    )
+    services = api_app.state.services
+    settings = services.settings.model_copy(
+        update={
+            "relay": RelaySettings(
+                public_host="relay.example.com", port_range="23000-23001"
+            )
+        }
+    )
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=settings,
+        secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        litellm_proxy=proxy,
+    )
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("203.0.113.9",), "evil.example.com": ("10.0.0.5",)}
+    )
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/api/v1/models"): (200, LMSTUDIO_V1),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    yield seen
+    api_app.state.endpoint_transport = None
+    api_app.state.endpoint_resolver = None
+
+
+async def test_relay_endpoint_gets_the_next_port_and_a_one_time_connector(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    first = await client.post(
+        "/settings/endpoints",
+        json={"label": "desk", "access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    assert first.status_code == 201, first.text
+    payload = first.json()
+    assert payload["endpoint"]["relay_port"] == 23000
+    assert payload["endpoint"]["status"] == "pending"
+    connector = payload["connector"]
+    assert connector["assigned_port"] == 23000
+    assert 'serverAddr = "relay.example.com"' in connector["frpc_toml"]
+    assert "remotePort = 23000" in connector["frpc_toml"]
+    token = next(
+        line.split('"')[1]
+        for line in connector["frpc_toml"].splitlines()
+        if line.startswith("token = ")
+    )
+
+    second = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 11434},
+        headers=headers,
+    )
+    assert second.json()["endpoint"]["relay_port"] == 23001
+
+    third = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 8000},
+        headers=headers,
+    )
+    assert third.status_code == 422 and "free relay port" in third.text
+
+    listed = await client.get("/settings/endpoints", headers=headers)
+    assert [row["relay_port"] for row in listed.json()] == [23000, 23001]
+    assert token not in listed.text
+    one = await client.get(
+        f"/settings/endpoints/{payload['endpoint']['endpoint_id']}", headers=headers
+    )
+    assert token not in one.text and one.status_code == 200
+
+    other = await client.get(
+        f"/settings/endpoints/{payload['endpoint']['endpoint_id']}",
+        headers=as_user(users["admin"]),
+    )
+    assert other.status_code == 403
+
+
+async def test_public_url_policy_is_enforced_at_registration(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    for url in (
+        "http://models.example.com",
+        "https://192.168.1.4:1234",
+        "https://localhost",
+    ):
+        refused = await client.post(
+            "/settings/endpoints",
+            json={"access": "public_url", "public_url": url},
+            headers=headers,
+        )
+        assert refused.status_code == 422, url
+    mixed = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://x.example",
+            "local_port": 1,
+        },
+        headers=headers,
+    )
+    assert mixed.status_code == 422
+    accepted = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com/",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    assert accepted.status_code == 201, accepted.text
+    body = accepted.json()
+    assert body["connector"] is None
+    assert body["endpoint"]["public_url"] == "https://models.example.com"
+    assert body["endpoint"]["has_upstream_key"] is True
+    assert "lm-studio-token" not in accepted.text
+
+
+async def test_refresh_probes_registers_models_and_revoke_releases_everything(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert body["status"] == "connected"
+    assert body["server_kind"] == "lmstudio"
+    assert body["anthropic_dialect"] is True
+    assert body["probe_reason"] is None
+    (model,) = body["models"]
+    assert model["model_id"] == "qwen/qwen3.8-27b"
+    assert model["gateway_alias"].startswith(f"sh-{endpoint_id.replace('-', '')[:8]}-")
+    assert model["harbor_model_name"] == f"openai/{model['gateway_alias']}"
+    assert model["supports_tools"] is True and model["loaded"] is True
+    assert model["judge_certified"] is False
+
+    # The probe went to the relay's internal address, never a user URL.
+    origins = {call[1] for call in api_app.state.endpoint_transport.calls}
+    assert origins == {"127.0.0.1:23000"}
+
+    registered = [body for path, body in relay_services if path == "/model/new"]
+    assert len(registered) == 1
+    params = registered[0]["litellm_params"]
+    assert params["model"] == "openai/qwen/qwen3.8-27b"
+    assert params["api_base"] == "http://127.0.0.1:23000/v1"
+    assert params["drop_params"] is True and params["input_cost_per_token"] == 0.0
+    assert registered[0]["model_info"]["ge_user_id"] == users["contributor"]
+
+    # Judge certification runs the exact RewardKit-shaped call and records it.
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            assert url == "http://localhost:4000/v1/chat/completions"
+            assert headers["Authorization"] == "Bearer sk-virtual"
+            assert json_body["model"] == model["gateway_alias"]
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/certify-judge",
+        headers=headers,
+    )
+    assert certified.status_code == 200, certified.text
+    assert certified.json()["judge_certified"] is True
+    assert any(path == "/key/delete" for path, _ in relay_services)
+
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200
+    assert revoked.json()["status"] == "revoked" and revoked.json()["models"] == []
+    deletes = [body for path, body in relay_services if path == "/model/delete"]
+    assert any(body.get("id") == model["gateway_alias"] for body in deletes)
+
+    # The port is free again for the next registration.
+    again = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    assert again.json()["endpoint"]["relay_port"] == 23000
+    listed = await client.get("/settings/endpoints", headers=headers)
+    assert [row["endpoint_id"] for row in listed.json()] == [
+        again.json()["endpoint"]["endpoint_id"]
+    ]
+    stale = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert stale.status_code == 409
+
+
+async def test_public_hostname_resolving_privately_is_refused_at_fetch(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://evil.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json()["status"] == "pending"
+    assert refreshed.json()["probe_reason"] == "provider_unavailable"
+    assert api_app.state.endpoint_transport.calls == []

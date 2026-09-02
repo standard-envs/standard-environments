@@ -37,6 +37,40 @@ class VirtualKeyRequest(BaseModel):
     duration: str = Field(default="24h", min_length=1)
 
 
+class ModelRegistration(BaseModel):
+    """One self-hosted model as a LiteLLM deployment (ticket 144)."""
+
+    alias: str = Field(min_length=1, max_length=120)
+    #: LiteLLM upstream, ``openai/<model id as the server reports it>``.
+    upstream_model: str = Field(min_length=1)
+    api_base: str = Field(min_length=1)
+    api_key: SecretStr | None = None
+    user_id: str = Field(min_length=1)
+    endpoint_id: UUID
+
+    def payload(self) -> dict[str, Any]:
+        key = self.api_key.get_secret_value() if self.api_key else "none"
+        return {
+            "model_name": self.alias,
+            "litellm_params": {
+                "model": self.upstream_model,
+                "api_base": self.api_base,
+                "api_key": key,
+                # Local servers reject reasoning_effort and friends; a judge
+                # is certified per model, never assumed (ticket 144 probes).
+                "drop_params": True,
+                "input_cost_per_token": 0.0,
+                "output_cost_per_token": 0.0,
+            },
+            "model_info": {
+                "id": self.alias,
+                "ge_user_id": self.user_id,
+                "ge_endpoint_id": str(self.endpoint_id),
+                "ge_provenance": "self_hosted",
+            },
+        }
+
+
 class VirtualKeyGrant(BaseModel):
     secret: SecretStr
     token_id: str = Field(min_length=1)
@@ -72,12 +106,29 @@ class LiteLlmProxyClient:
         metadata = {"job_id": str(request.job_id), "user_id": request.user_id}
         if request.trial_id is not None:
             metadata["trial_id"] = str(request.trial_id)
+        return await self.mint_scoped_key(
+            alias=alias,
+            model=request.model,
+            max_budget_usd=request.max_budget_usd,
+            duration=request.duration,
+            metadata=metadata,
+        )
+
+    async def mint_scoped_key(
+        self,
+        *,
+        alias: str,
+        model: str,
+        max_budget_usd: float,
+        duration: str,
+        metadata: Mapping[str, str],
+    ) -> VirtualKeyGrant:
         payload = {
             "key_alias": alias,
-            "duration": request.duration,
-            "models": [request.model],
-            "max_budget": request.max_budget_usd,
-            "metadata": metadata,
+            "duration": duration,
+            "models": [model],
+            "max_budget": max_budget_usd,
+            "metadata": dict(metadata),
             "key_type": "llm_api",
         }
         response = await self._request("POST", "/key/generate", json=payload)
@@ -101,7 +152,17 @@ class LiteLlmProxyClient:
             secret=SecretStr(secret),
             token_id=token_id,
             key_alias=alias,
-            max_budget_usd=request.max_budget_usd,
+            max_budget_usd=max_budget_usd,
+        )
+
+    async def add_model(self, registration: ModelRegistration) -> None:
+        """Register (or replace) one deployment; needs ``store_model_in_db``."""
+        await self.delete_model(registration.alias)
+        await self._request("POST", "/model/new", json=registration.payload())
+
+    async def delete_model(self, alias: str) -> None:
+        await self._request(
+            "POST", "/model/delete", json={"id": alias}, accept_missing_model=True
         )
 
     async def revoke_virtual_key(self, key: str) -> None:
@@ -142,6 +203,7 @@ class LiteLlmProxyClient:
         *,
         json: Mapping[str, Any] | None = None,
         accept_missing_key: bool = False,
+        accept_missing_model: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
         try:
@@ -162,7 +224,10 @@ class LiteLlmProxyClient:
                         json=json,
                     )
             missing_key = accept_missing_key and self._is_missing_key_response(response)
-            if not missing_key:
+            missing_model = accept_missing_model and self._is_missing_model_response(
+                response
+            )
+            if not (missing_key or missing_model):
                 response.raise_for_status()
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             status = (
@@ -192,6 +257,17 @@ class LiteLlmProxyClient:
             and error.get("code") == "404"
             and "No keys found" in str(error.get("message", ""))
         )
+
+    @staticmethod
+    def _is_missing_model_response(response: httpx.Response) -> bool:
+        # Pinned LiteLLM 1.97.0: model_management_endpoints.py delete_model.
+        if response.status_code not in (400, 404):
+            return False
+        try:
+            error = response.json().get("detail", {}).get("error", "")
+        except (AttributeError, ValueError):
+            return False
+        return "not found" in str(error)
 
     @staticmethod
     def _json_object(response: httpx.Response, *, endpoint: str) -> dict[str, Any]:

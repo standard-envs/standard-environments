@@ -1,0 +1,220 @@
+"""Self-hosted endpoints over HTTP (ticket 144, ADR-0006).
+
+Same rule as the credential vault: every operation is scoped to the caller's
+own endpoints, admin included, and no route returns a secret. The connector
+configuration is returned exactly once, from the create call.
+"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
+
+from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.deps import CoreServices, CurrentUser, DbSession
+from ge_api.schemas import (
+    ConnectorRead,
+    EndpointCreate,
+    EndpointCreated,
+    EndpointModelRead,
+    EndpointRead,
+)
+from ge_api.services.endpoints import (
+    EndpointForbidden,
+    EndpointNotFound,
+    EndpointRefused,
+    certify_endpoint_judge,
+    create_endpoint,
+    list_endpoints,
+    read_endpoint,
+    refresh_endpoint,
+    revoke_endpoint,
+)
+from ge_core.relay.connector_config import run_commands
+
+router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
+
+
+def _model_read(model: EndpointModel) -> EndpointModelRead:
+    return EndpointModelRead(
+        model_id=model.model_id,
+        display_name=model.display_name,
+        gateway_alias=model.gateway_alias,
+        harbor_model_name=f"openai/{model.gateway_alias}",
+        supports_tools=model.supports_tools,
+        supports_vision=model.supports_vision,
+        supports_reasoning=model.supports_reasoning,
+        context_length=model.context_length,
+        loaded=model.loaded,
+        judge_certified=model.judge_certified_at is not None,
+        judge_certified_at=model.judge_certified_at,
+        judge_certification_reason=model.judge_certification_reason,
+        seen_at=model.seen_at,
+        disappeared_at=model.disappeared_at,
+    )
+
+
+def _read(endpoint: ModelEndpoint, *, probe_reason: str | None = None) -> EndpointRead:
+    return EndpointRead(
+        endpoint_id=endpoint.endpoint_id,
+        label=endpoint.label,
+        access=endpoint.access,
+        server_kind=endpoint.server_kind,
+        public_url=endpoint.public_url,
+        relay_port=endpoint.slot.port if endpoint.slot is not None else None,
+        has_upstream_key=endpoint.upstream_key_secret_ref is not None,
+        anthropic_dialect=endpoint.anthropic_dialect,
+        status=endpoint.status,
+        created_at=endpoint.created_at,
+        last_seen_at=endpoint.last_seen_at,
+        last_probe_at=endpoint.last_probe_at,
+        revoked_at=endpoint.revoked_at,
+        probe_reason=probe_reason,
+        models=[
+            _model_read(model)
+            for model in sorted(endpoint.models, key=lambda item: item.model_id)
+            if model.disappeared_at is None
+        ],
+    )
+
+
+async def _owned(session, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
+    try:
+        return await read_endpoint(session, endpoint_id=endpoint_id, user_id=user_id)
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "endpoint not found") from exc
+    except EndpointForbidden as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "that endpoint belongs to another user"
+        ) from exc
+
+
+@router.post(
+    "",
+    response_model=EndpointCreated,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a self-hosted model server",
+)
+async def create_user_endpoint(
+    body: EndpointCreate,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+) -> EndpointCreated:
+    try:
+        endpoint, bundle = await create_endpoint(
+            session,
+            services.secrets,
+            services.settings,
+            user_id=principal.user_id,
+            label=body.label,
+            access=body.access,
+            local_port=body.local_port,
+            public_url=body.public_url,
+            upstream_api_key=body.upstream_api_key,
+        )
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    connector = None
+    if bundle is not None:
+        connector = ConnectorRead(
+            frpc_toml=bundle.frpc_toml,
+            run_commands=dict(run_commands()),
+            relay_host=bundle.relay_host,
+            relay_port=bundle.relay_port,
+            assigned_port=bundle.assigned_port,
+        )
+    return EndpointCreated(endpoint=_read(endpoint), connector=connector)
+
+
+@router.get("", response_model=list[EndpointRead], summary="List your endpoints")
+async def list_user_endpoints(
+    principal: CurrentUser,
+    session: DbSession,
+    include_revoked: bool = Query(False),
+) -> list[EndpointRead]:
+    rows = await list_endpoints(
+        session, user_id=principal.user_id, include_revoked=include_revoked
+    )
+    return [_read(row) for row in rows]
+
+
+@router.get("/{endpoint_id}", response_model=EndpointRead, summary="One endpoint")
+async def read_user_endpoint(
+    endpoint_id: UUID, principal: CurrentUser, session: DbSession
+) -> EndpointRead:
+    return _read(await _owned(session, endpoint_id, principal.user_id))
+
+
+@router.delete(
+    "/{endpoint_id}", response_model=EndpointRead, summary="Revoke an endpoint"
+)
+async def revoke_user_endpoint(
+    endpoint_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+) -> EndpointRead:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    revoked = await revoke_endpoint(
+        session, services.secrets, services.litellm_proxy, endpoint
+    )
+    return _read(revoked)
+
+
+@router.post(
+    "/{endpoint_id}/refresh",
+    response_model=EndpointRead,
+    summary="Probe the server and refresh its model list",
+)
+async def refresh_user_endpoint(
+    endpoint_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+) -> EndpointRead:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    try:
+        refreshed, result = await refresh_endpoint(
+            session,
+            services.secrets,
+            services.settings,
+            services.litellm_proxy,
+            endpoint,
+            transport=getattr(request.app.state, "endpoint_transport", None),
+            resolver=getattr(request.app.state, "endpoint_resolver", None),
+        )
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return _read(refreshed, probe_reason=result.reason.value if result.reason else None)
+
+
+@router.post(
+    "/{endpoint_id}/models/{gateway_alias}/certify-judge",
+    response_model=EndpointModelRead,
+    summary="Certify one model as an LLM judge through the gateway",
+)
+async def certify_user_endpoint_judge(
+    endpoint_id: UUID,
+    gateway_alias: str,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+) -> EndpointModelRead:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    try:
+        row, _ = await certify_endpoint_judge(
+            session,
+            services.litellm_proxy,
+            endpoint,
+            gateway_alias_value=gateway_alias,
+            transport=getattr(request.app.state, "judge_transport", None),
+        )
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return _model_read(row)

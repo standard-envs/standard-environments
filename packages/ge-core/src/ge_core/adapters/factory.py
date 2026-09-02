@@ -227,6 +227,8 @@ class Services:
     secrets: SecretStore
     model_gateway: ModelGateway
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None
+    #: The platform LiteLLM control plane, for endpoint model registration.
+    litellm_proxy: LiteLlmProxyClient | None = None
     #: Per-environment runners beyond the default (`gcpbatch` today). A job
     #: whose environment has no row here and is not the default is refused at
     #: claim time with the environment named -- never silently run locally.
@@ -248,14 +250,16 @@ def build_services(settings: Settings | None = None) -> Services:
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
     gateway_route_lifecycle = None
+    litellm_proxy = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
         if not isinstance(secrets, ReservedSecretStore):
             raise TypeError("LiteLLM routing requires a reserved secret store")
+        litellm_proxy = LiteLlmProxyClient(
+            base_url=resolved.meter.litellm_base_url,
+            master_key=resolved.meter.litellm_master_key,
+        )
         gateway_route_lifecycle = LiteLlmRouteLifecycle(
-            proxy=LiteLlmProxyClient(
-                base_url=resolved.meter.litellm_base_url,
-                master_key=resolved.meter.litellm_master_key,
-            ),
+            proxy=litellm_proxy,
             secrets=secrets,
             retired_proxies=[
                 LiteLlmProxyClient(
@@ -275,6 +279,7 @@ def build_services(settings: Settings | None = None) -> Services:
         secrets=secrets,
         model_gateway=build_model_gateway(resolved, secrets),
         gateway_route_lifecycle=gateway_route_lifecycle,
+        litellm_proxy=litellm_proxy,
         runners=runners,
     )
 

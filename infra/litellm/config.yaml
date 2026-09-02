@@ -7,6 +7,9 @@ model_list:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/LITELLM_DATABASE_URL
+  # Self-hosted endpoint models are registered at runtime via /model/new
+  # (ticket 144); the rows live in LiteLLM's own database.
+  store_model_in_db: true
 
 litellm_settings:
   telemetry: false

@@ -1,0 +1,304 @@
+"""Probing a self-hosted server: kind detection, listing, dialects (ticket 144)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, ModelRegistration
+from ge_core.adapters.self_hosted_judge import (
+    certify_judge_model,
+    rewardkit_shaped_request,
+)
+from ge_core.adapters.self_hosted_probe import (
+    HttpResponse,
+    ProbeTarget,
+    probe_endpoint,
+)
+from ge_core.models.self_hosted import (
+    ServerKind,
+    address_is_public,
+    validate_public_base_url,
+)
+from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+LMSTUDIO_V1 = {
+    "models": [
+        {
+            "type": "llm",
+            "publisher": "qwen",
+            "key": "qwen/qwen3.8-27b",
+            "display_name": "Qwen 3.8 27B",
+            "max_context_length": 40553,
+            "loaded_instances": [{"id": "x", "config": {"context_length": 40553}}],
+            "capabilities": {
+                "vision": True,
+                "trained_for_tool_use": True,
+                "reasoning": {"allowed_options": ["off", "on"], "default": "on"},
+            },
+        },
+        {
+            "type": "llm",
+            "key": "deepseek-r1",
+            "display_name": "DeepSeek R1",
+            "max_context_length": 8192,
+            "loaded_instances": [],
+            "capabilities": {"vision": False, "trained_for_tool_use": False},
+        },
+        {"type": "embedding", "key": "nomic-embed", "display_name": "Nomic"},
+    ]
+}
+OLLAMA_TAGS = {"models": [{"name": "gpt-oss:20b", "model": "gpt-oss:20b"}]}
+OPENAI_MODELS = {"data": [{"id": "served-model", "object": "model"}]}
+
+
+class FakeServer:
+    """Routes by path; records every call. Anything unlisted answers 404."""
+
+    def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
+        self.routes = dict(routes)
+        self.calls: list[tuple[str, str, dict[str, str]]] = []
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        path = url.split("://", 1)[1].split("/", 1)[1]
+        self.calls.append((method, f"/{path}", dict(headers)))
+        status, body = self.routes.get((method, f"/{path}"), (404, {}))
+        payload = body if isinstance(body, bytes) else json.dumps(body).encode()
+        return HttpResponse(status, payload)
+
+
+TARGET = ProbeTarget(base_url="http://127.0.0.1:20001", resolved_ip="127.0.0.1")
+
+
+async def test_lm_studio_is_detected_with_capabilities_and_loaded_state() -> None:
+    server = FakeServer(
+        {
+            ("GET", "/api/v1/models"): (200, LMSTUDIO_V1),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    assert result.ok and result.server_kind is ServerKind.LMSTUDIO
+    assert result.anthropic_dialect is True
+    ids = [model.model_id for model in result.models]
+    assert ids == ["deepseek-r1", "qwen/qwen3.8-27b"]
+    qwen = result.models[1]
+    assert qwen.supports_tools and qwen.supports_vision and qwen.supports_reasoning
+    assert qwen.context_length == 40553 and qwen.loaded is True
+    assert (
+        result.models[0].loaded is False and result.models[0].supports_reasoning is None
+    )
+
+
+async def test_ollama_is_detected_and_keeps_tags() -> None:
+    server = FakeServer({("GET", "/api/tags"): (200, OLLAMA_TAGS)})
+    result = await probe_endpoint(TARGET, server)
+    assert result.server_kind is ServerKind.OLLAMA
+    assert [m.model_id for m in result.models] == ["gpt-oss:20b"]
+    assert result.anthropic_dialect is False
+
+
+async def test_vllm_and_litellm_are_detected_by_their_own_routes() -> None:
+    vllm = FakeServer(
+        {
+            ("GET", "/version"): (200, {"version": "0.9"}),
+            ("GET", "/v1/models"): (200, OPENAI_MODELS),
+        }
+    )
+    assert (await probe_endpoint(TARGET, vllm)).server_kind is ServerKind.VLLM
+    litellm = FakeServer(
+        {
+            ("GET", "/health/liveliness"): (200, b'"I\'m alive!"'),
+            ("GET", "/v1/models"): (200, OPENAI_MODELS),
+            ("POST", "/v1/messages"): (422, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, litellm)
+    assert result.server_kind is ServerKind.LITELLM and result.anthropic_dialect
+
+
+async def test_generic_openai_floor_and_bearer_header() -> None:
+    server = FakeServer({("GET", "/v1/models"): (200, OPENAI_MODELS)})
+    keyed = ProbeTarget(
+        base_url=TARGET.base_url, resolved_ip="127.0.0.1", api_key="tok"
+    )
+    result = await probe_endpoint(keyed, server)
+    assert result.server_kind is ServerKind.OPENAI_COMPATIBLE
+    assert all(call[2]["Authorization"] == "Bearer tok" for call in server.calls)
+    assert "tok" not in repr(keyed)
+
+
+async def test_auth_refusal_and_unreachable_are_named() -> None:
+    denied = FakeServer({("GET", "/api/v1/models"): (401, {})})
+    assert (await probe_endpoint(TARGET, denied)).reason is (
+        CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    )
+    nothing = FakeServer({})
+    assert (await probe_endpoint(TARGET, nothing)).reason is (
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    )
+
+    class Down:
+        async def request(self, *args: Any, **kwargs: Any) -> HttpResponse:
+            raise httpx.ConnectError("refused")
+
+    assert (await probe_endpoint(TARGET, Down())).reason is (
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    )
+
+
+async def test_malformed_lists_fall_through_to_an_honest_reason() -> None:
+    server = FakeServer(
+        {
+            ("GET", "/api/v1/models"): (200, b"not json"),
+            ("GET", "/v1/models"): (200, {"data": "x"}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    assert not result.ok and result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+# -- URL policy ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "http://models.example.com",
+        "https://user:pw@models.example.com",
+        "https://models.example.com/?x=1",
+        "https://models.example.com/a/../b",
+        "https://localhost:1234",
+        "https://lmstudio.local",
+        "https://192.168.1.10:1234",
+        "https://[::1]",
+        "https://169.254.169.254",
+    ),
+)
+def test_public_url_policy_refuses_unsafe_shapes(url: str) -> None:
+    with pytest.raises(ValueError):
+        validate_public_base_url(url)
+
+
+def test_public_url_policy_accepts_an_https_origin_with_a_path() -> None:
+    assert validate_public_base_url(" https://models.example.com/v1/ ") == (
+        "https://models.example.com/v1"
+    )
+    assert address_is_public("8.8.8.8") and not address_is_public("10.0.0.1")
+    assert not address_is_public("not-an-ip")
+
+
+# -- judge certification --------------------------------------------------------
+
+
+class FakeGateway:
+    def __init__(self, status: int, payload: Any) -> None:
+        self.status, self.payload = status, payload
+        self.requests: list[dict[str, Any]] = []
+
+    async def post(self, url: str, *, headers, json_body) -> tuple[int, bytes]:
+        self.requests.append(dict(json_body))
+        return self.status, json.dumps(self.payload).encode()
+
+
+def _completion(content: Any) -> dict[str, Any]:
+    return {"choices": [{"message": {"role": "assistant", "content": content}}]}
+
+
+async def test_certification_requires_exact_schema_output() -> None:
+    passing = FakeGateway(200, _completion('{"verdict": "pass", "reason": "READY"}'))
+    result = await certify_judge_model(
+        gateway_base_url="http://localhost:4000",
+        gateway_key="k",
+        alias="sh-x",
+        transport=passing,
+    )
+    assert result.passed
+    sent = passing.requests[0]
+    assert sent["reasoning_effort"] == "low"
+    assert sent["response_format"]["json_schema"]["strict"] is True
+    assert sent == rewardkit_shaped_request("sh-x")
+
+    for payload, fragment in (
+        (_completion(""), "empty"),
+        (_completion("not json"), "not JSON"),
+        (_completion('{"verdict": "maybe", "reason": "x"}'), "schema"),
+        (_completion('{"verdict": "fail", "reason": "x"}'), "failed"),
+        ({"choices": []}, "no message"),
+    ):
+        outcome = await certify_judge_model(
+            gateway_base_url="http://localhost:4000",
+            gateway_key="k",
+            alias="sh-x",
+            transport=FakeGateway(200, payload),
+        )
+        assert not outcome.passed and fragment in outcome.reason
+    http_error = await certify_judge_model(
+        gateway_base_url="http://localhost:4000",
+        gateway_key="k",
+        alias="sh-x",
+        transport=FakeGateway(400, {}),
+    )
+    assert "HTTP 400" in http_error.reason
+
+
+# -- LiteLLM deployment registration -----------------------------------------------
+
+
+async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((request.url.path, body))
+        if request.url.path == "/model/delete":
+            return httpx.Response(
+                400,
+                json={
+                    "detail": {"error": f"Model with id={body['id']} not found in db"}
+                },
+            )
+        return httpx.Response(200, json={"model_id": body["model_info"]["id"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        await client.add_model(
+            ModelRegistration(
+                alias="sh-1a2b3c4d-qwen",
+                upstream_model="openai/qwen/qwen3.8-27b",
+                api_base="http://127.0.0.1:20001/v1",
+                api_key=SecretStr("lm-token"),
+                user_id="dev-contributor",
+                endpoint_id=UUID("1a2b3c4d-1111-2222-3333-444444444444"),
+            )
+        )
+    assert [path for path, _ in seen] == ["/model/delete", "/model/new"]
+    payload = seen[1][1]
+    params = payload["litellm_params"]
+    assert payload["model_name"] == "sh-1a2b3c4d-qwen"
+    assert params["model"] == "openai/qwen/qwen3.8-27b"
+    assert params["api_base"] == "http://127.0.0.1:20001/v1"
+    assert params["api_key"] == "lm-token"
+    assert params["drop_params"] is True
+    assert (
+        params["input_cost_per_token"] == 0.0 and params["output_cost_per_token"] == 0.0
+    )
+    assert payload["model_info"]["id"] == "sh-1a2b3c4d-qwen"
+    assert payload["model_info"]["ge_provenance"] == "self_hosted"

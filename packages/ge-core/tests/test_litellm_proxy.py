@@ -460,4 +460,5 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
     assert config["general_settings"] == {
         "master_key": "os.environ/LITELLM_MASTER_KEY",
         "database_url": "os.environ/LITELLM_DATABASE_URL",
+        "store_model_in_db": True,
     }

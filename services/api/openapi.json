@@ -5,7 +5,8 @@
         "description": "How the account is paid for and reached.",
         "enum": [
           "subscription_cli",
-          "api_key"
+          "api_key",
+          "user_endpoint"
         ],
         "title": "AccessMode",
         "type": "string"
@@ -2207,6 +2208,43 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "ConnectorRead": {
+        "description": "Shown once, at creation: the token inside is never readable again.",
+        "properties": {
+          "assigned_port": {
+            "title": "Assigned Port",
+            "type": "integer"
+          },
+          "frpc_toml": {
+            "title": "Frpc Toml",
+            "type": "string"
+          },
+          "relay_host": {
+            "title": "Relay Host",
+            "type": "string"
+          },
+          "relay_port": {
+            "title": "Relay Port",
+            "type": "integer"
+          },
+          "run_commands": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Run Commands",
+            "type": "object"
+          }
+        },
+        "required": [
+          "frpc_toml",
+          "run_commands",
+          "relay_host",
+          "relay_port",
+          "assigned_port"
+        ],
+        "title": "ConnectorRead",
+        "type": "object"
+      },
       "CostMeasurementSource": {
         "description": "Which retained artifact supplied a trial's measured cost.",
         "enum": [
@@ -2355,7 +2393,8 @@
           "openai",
           "google",
           "openrouter",
-          "antigravity"
+          "antigravity",
+          "self_hosted"
         ],
         "title": "CredentialProvider",
         "type": "string"
@@ -4314,6 +4353,384 @@
         ],
         "title": "DraftWorkspaceRead",
         "type": "object"
+      },
+      "EndpointAccess": {
+        "description": "How the platform reaches the server.",
+        "enum": [
+          "relay",
+          "public_url"
+        ],
+        "title": "EndpointAccess",
+        "type": "string"
+      },
+      "EndpointCreate": {
+        "additionalProperties": false,
+        "description": "Register a self-hosted model server the platform may route to.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EndpointAccess"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "local_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Port"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "upstream_api_key": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Api Key"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "title": "EndpointCreate",
+        "type": "object"
+      },
+      "EndpointCreated": {
+        "properties": {
+          "connector": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endpoint": {
+            "$ref": "#/components/schemas/EndpointRead"
+          }
+        },
+        "required": [
+          "endpoint",
+          "connector"
+        ],
+        "title": "EndpointCreated",
+        "type": "object"
+      },
+      "EndpointModelRead": {
+        "properties": {
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "disappeared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disappeared At"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "gateway_alias": {
+            "title": "Gateway Alias",
+            "type": "string"
+          },
+          "harbor_model_name": {
+            "title": "Harbor Model Name",
+            "type": "string"
+          },
+          "judge_certification_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Certification Reason"
+          },
+          "judge_certified": {
+            "title": "Judge Certified",
+            "type": "boolean"
+          },
+          "judge_certified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Certified At"
+          },
+          "loaded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "seen_at": {
+            "format": "date-time",
+            "title": "Seen At",
+            "type": "string"
+          },
+          "supports_reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Reasoning"
+          },
+          "supports_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Tools"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
+          }
+        },
+        "required": [
+          "model_id",
+          "display_name",
+          "gateway_alias",
+          "harbor_model_name",
+          "supports_tools",
+          "supports_vision",
+          "supports_reasoning",
+          "context_length",
+          "loaded",
+          "judge_certified",
+          "judge_certified_at",
+          "judge_certification_reason",
+          "seen_at",
+          "disappeared_at"
+        ],
+        "title": "EndpointModelRead",
+        "type": "object"
+      },
+      "EndpointRead": {
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EndpointAccess"
+          },
+          "anthropic_dialect": {
+            "title": "Anthropic Dialect",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "format": "uuid",
+            "title": "Endpoint Id",
+            "type": "string"
+          },
+          "has_upstream_key": {
+            "title": "Has Upstream Key",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_probe_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Probe At"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointModelRead"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "probe_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Reason"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "relay_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relay Port"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "server_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServerKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/EndpointStatus"
+          }
+        },
+        "required": [
+          "endpoint_id",
+          "label",
+          "access",
+          "server_kind",
+          "public_url",
+          "relay_port",
+          "has_upstream_key",
+          "anthropic_dialect",
+          "status",
+          "created_at",
+          "last_seen_at",
+          "last_probe_at",
+          "revoked_at"
+        ],
+        "title": "EndpointRead",
+        "type": "object"
+      },
+      "EndpointStatus": {
+        "enum": [
+          "pending",
+          "connected",
+          "disconnected",
+          "revoked"
+        ],
+        "title": "EndpointStatus",
+        "type": "string"
       },
       "FailureAttributionBucket": {
         "enum": [
@@ -8298,6 +8715,18 @@
           "revoked"
         ],
         "title": "SecurityReviewState",
+        "type": "string"
+      },
+      "ServerKind": {
+        "description": "Detected by probing, never asserted by the user (ticket 144 probes).",
+        "enum": [
+          "lmstudio",
+          "ollama",
+          "vllm",
+          "litellm",
+          "openai_compatible"
+        ],
+        "title": "ServerKind",
         "type": "string"
       },
       "ShareCreate": {
@@ -16836,6 +17265,369 @@
           }
         },
         "summary": "Make a credential the default for its provider path",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints": {
+      "get": {
+        "operationId": "listUserEndpoints",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_revoked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Revoked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EndpointRead"
+                  },
+                  "title": "Response Listuserendpoints",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List your endpoints",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "createUserEndpoint",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndpointCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register a self-hosted model server",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}": {
+      "delete": {
+        "operationId": "revokeUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke an endpoint",
+        "tags": [
+          "settings"
+        ]
+      },
+      "get": {
+        "operationId": "readUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One endpoint",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}/certify-judge": {
+      "post": {
+        "operationId": "certifyUserEndpointJudge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointModelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certify one model as an LLM judge through the gateway",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/refresh": {
+      "post": {
+        "operationId": "refreshUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Probe the server and refresh its model list",
         "tags": [
           "settings"
         ]

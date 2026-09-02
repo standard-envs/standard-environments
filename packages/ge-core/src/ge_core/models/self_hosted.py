@@ -10,10 +10,12 @@ slash-free alias. This module holds the enums and the two pure derivations
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from ge_core.models.model_shapes import is_self_hosted_alias
@@ -24,7 +26,9 @@ __all__ = [
     "EndpointStatus",
     "PortRange",
     "ServerKind",
+    "address_is_public",
     "gateway_alias",
+    "validate_public_base_url",
 ]
 
 
@@ -118,3 +122,46 @@ class PortRange:
 
     def ports(self) -> range:
         return range(self.first, self.last + 1)
+
+
+def address_is_public(address: str) -> bool:
+    """Globally routable, and not loopback/private/link-local/multicast."""
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return parsed.is_global and not parsed.is_multicast
+
+
+def validate_public_base_url(value: str) -> str:
+    """The pasted-URL policy (ADR-0006): HTTPS origin, optional path prefix.
+
+    No userinfo, query, fragment, or traversal; a literal host must be public.
+    Hostnames are resolved and re-checked by the caller before every fetch.
+    """
+    parsed = urlsplit(value.strip())
+    path = unquote(parsed.path)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or "\\" in path
+        or "//" in path
+        or any(part in {".", ".."} for part in path.split("/"))
+    ):
+        raise ValueError("endpoint URL must be an HTTPS origin with an optional path")
+    host = parsed.hostname
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        if host.casefold() in {"localhost", "localhost.localdomain"} or host.endswith(
+            (".local", ".internal", ".localhost")
+        ):
+            raise ValueError("endpoint URL host must be publicly resolvable") from None
+    else:
+        if not address_is_public(str(literal)):
+            raise ValueError("endpoint URL literal host must be globally routable")
+    return value.strip().rstrip("/")
