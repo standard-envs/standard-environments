@@ -176,6 +176,63 @@ async def test_malformed_lists_fall_through_to_an_honest_reason() -> None:
 # -- URL policy ----------------------------------------------------------------
 
 
+def test_lmstudio_merges_one_key_per_downloaded_build() -> None:
+    from ge_core.adapters.self_hosted_probe import parse_lmstudio
+
+    payload = {
+        "models": [
+            {
+                "type": "llm",
+                "key": "qwen/qwen3.8-27b",
+                "display_name": "Qwen",
+                "loaded_instances": [],
+                "max_context_length": 262144,
+                "capabilities": {"trained_for_tool_use": True},
+            },
+            {"type": "embedding", "key": "nomic-embed", "loaded_instances": []},
+            {
+                "type": "llm",
+                "key": "qwen/qwen3.8-27b",
+                "display_name": "Qwen",
+                "loaded_instances": [{"id": "x"}],
+                "max_context_length": 262144,
+                "capabilities": {"trained_for_tool_use": True},
+            },
+        ]
+    }
+    (model,) = parse_lmstudio(json.dumps(payload).encode())
+    assert model.model_id == "qwen/qwen3.8-27b"
+    assert model.loaded is True
+    assert model.supports_tools is True
+
+
+async def test_certification_reason_carries_the_upstream_message() -> None:
+    class Gateway:
+        async def post(self, url, *, headers, json_body):
+            body = {
+                "error": {
+                    "message": (
+                        'Failed to load model "meta/muse-glimmer". '
+                        "Error: Failed to load model."
+                    ),
+                    "type": "invalid_request_error",
+                }
+            }
+            return 400, json.dumps(body).encode()
+
+    result = await certify_judge_model(
+        gateway_base_url="http://gateway",
+        gateway_key="k",
+        alias="sh-x-y",
+        transport=Gateway(),
+    )
+    assert result.passed is False
+    assert result.reason == (
+        'the gateway answered HTTP 400: Failed to load model "meta/muse-glimmer". '
+        "Error: Failed to load model."
+    )
+
+
 @pytest.mark.parametrize(
     "url",
     (
@@ -230,7 +287,8 @@ async def test_certification_requires_exact_schema_output() -> None:
     )
     assert result.passed
     sent = passing.requests[0]
-    assert sent["reasoning_effort"] == "low"
+    assert sent["reasoning_effort"] == "medium"
+    assert "max_tokens" not in sent
     assert sent["response_format"]["json_schema"]["strict"] is True
     assert sent == rewardkit_shaped_request("sh-x")
 

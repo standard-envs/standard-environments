@@ -38,6 +38,13 @@ def _op(op: str, **content: Any) -> dict[str, Any]:
     return {"version": "0.1.0", "op": op, "content": content}
 
 
+def _proxy_op(op: str, user: str, token: str, **content: Any) -> dict[str, Any]:
+    """The real frps shape: `user` is a nested UserInfo, unlike Login."""
+    return _op(
+        op, user={"user": user, "metas": {"token": token}, "run_id": "r1"}, **content
+    )
+
+
 async def _registered(client: httpx.AsyncClient, user_id: str) -> tuple[str, str, int]:
     created = await client.post(
         "/settings/endpoints",
@@ -92,10 +99,10 @@ async def test_one_token_authorises_exactly_its_port(
 
     wrong_port = await client.post(
         plugin,
-        json=_op(
+        json=_proxy_op(
             "NewProxy",
-            user=user,
-            metas={"token": token},
+            user,
+            token,
             proxy_name=f"{user}.models",
             proxy_type="tcp",
             remote_port=port + 1,
@@ -105,10 +112,10 @@ async def test_one_token_authorises_exactly_its_port(
     assert "assigned relay port" in wrong_port.json()["reject_reason"]
     not_tcp = await client.post(
         plugin,
-        json=_op(
+        json=_proxy_op(
             "NewProxy",
-            user=user,
-            metas={"token": token},
+            user,
+            token,
             proxy_name=f"{user}.models",
             proxy_type="http",
             remote_port=port,
@@ -118,10 +125,10 @@ async def test_one_token_authorises_exactly_its_port(
 
     bound = await client.post(
         plugin,
-        json=_op(
+        json=_proxy_op(
             "NewProxy",
-            user=user,
-            metas={"token": token},
+            user,
+            token,
             proxy_name=f"{user}.models",
             proxy_type="tcp",
             remote_port=port,
@@ -136,9 +143,7 @@ async def test_one_token_authorises_exactly_its_port(
 
     closed = await client.post(
         plugin,
-        json=_op(
-            "CloseProxy", user=user, metas={"token": token}, proxy_name=f"{user}.models"
-        ),
+        json=_proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models"),
     )
     assert closed.json()["reject"] is False
     listed = await client.get(

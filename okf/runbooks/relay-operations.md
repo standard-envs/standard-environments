@@ -89,6 +89,10 @@ but registers nothing and the run surface offers none.
 - Each registered model is a deployment named by its alias with
   `model_info.ge_user_id` and `ge_endpoint_id`; `GET /model/info` with the
   master key lists them for an audit.
+- `/model/new` adds the deployment to the live router immediately when the
+  proxy already has a router (any configured model); a proxy started with an
+  empty `model_list` routes new deployments only after its periodic DB sync.
+  Keep the platform wildcard route configured.
 
 ## Check the relay
 

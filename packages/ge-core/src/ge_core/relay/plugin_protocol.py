@@ -32,12 +32,19 @@ class PluginRequest(BaseModel):
     content: dict[str, Any] = Field(default_factory=dict)
 
     @property
+    def _user_info(self) -> dict[str, Any]:
+        # Login carries `user`/`metas` flat; NewProxy, CloseProxy, and Ping
+        # nest them under `user` (frps `UserInfo`). Observed live, 2026-09-02.
+        user = self.content.get("user")
+        return user if isinstance(user, dict) else self.content
+
+    @property
     def user(self) -> str:
-        return str(self.content.get("user") or "")
+        return str(self._user_info.get("user") or "")
 
     @property
     def token(self) -> str:
-        metas = self.content.get("metas")
+        metas = self._user_info.get("metas")
         if not isinstance(metas, dict):
             return ""
         return str(metas.get("token") or "")

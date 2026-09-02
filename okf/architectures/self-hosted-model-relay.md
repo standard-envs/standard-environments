@@ -119,7 +119,8 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    endpoint), delete models that disappeared.
 4. **Certify judge** — mint a key scoped to the alias, send the
    RewardKit-shaped request (strict `{verdict, reason}` schema,
-   `reasoning_effort: "low"`), revoke the key, record pass or the reason.
+   `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record
+   pass or the upstream's reason.
 5. **Revoke** — delete every LiteLLM deployment, release the slot, delete
    the secrets, status `revoked`; the row stays for receipts.
 
@@ -142,12 +143,32 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 
 ## Status of the live evidence (2026-09-02)
 
-- LM Studio at `127.0.0.1:1234` answered the native model list with
-  capability facts; the probe's LM Studio row parses it.
-- frp 0.71.0 `linux_amd64` was downloaded, digest-verified against the
-  manifest, and `frps` ran locally with the plugin route.
-- Harness canaries (`ge registry smoke-gateway --harness … --model sh-…`)
-  need a Docker daemon for Harbor trials and were not run on the research
-  box, which has none; no self-hosted proof is retained yet. Until one is,
-  the roster offers no self-hosted alias for any harness and the settings
-  page says so.
+The whole chain below the harness ran for real on one Linux box: the API
+with relay settings, LiteLLM 1.97.0 with `store_model_in_db` and its own
+Postgres database, frps 0.71.0 (digest-verified) with the plugin route,
+frpc 0.71.0 with the rendered `frpc.toml`, and LM Studio at
+`127.0.0.1:1234` serving `qwen/qwen3.8-27b`.
+
+| Step | Result |
+|------|--------|
+| `POST /settings/endpoints` (relay, port 1234) | `201`, slot `20000`, connector for six platforms, `frpc.toml` rendered |
+| frpc login + `NewProxy` | plugin accepted; status `pending` → `connected`, `last_seen_at` set |
+| `POST …/refresh` through `127.0.0.1:20000` | `server_kind: lmstudio`, `anthropic_dialect: true`, three LLMs with tools/vision/reasoning/context/loaded facts, embedding model excluded |
+| LiteLLM `/model/info` | three `sh-06773e82-…` deployments, `api_base http://127.0.0.1:20000/v1`, `drop_params: true`, costs `0.0` |
+| chat completion via a model-scoped virtual key | `200`, `model: sh-06773e82-qwen-qwen3.8-27b-401f`, usage reported |
+| certify judge, unloadable model (`meta/muse-glimmer`) | not certified: `the gateway answered HTTP 400: … Failed to load model "meta/muse-glimmer"` |
+| certify judge, loaded `qwen/qwen3.8-27b` | certified: `exact RewardKit-shaped structured output parsed`; `/judges/models` lists the alias under `self-hosted` |
+
+Four defects surfaced only live and are fixed in the same change: frps
+nests `user`/`metas` under `user` for `NewProxy`, `CloseProxy`, and `Ping`
+(Login is flat); LiteLLM renders a missing model on `/model/delete` as
+`{"error": {"message": …}}`, not `{"detail": …}`; LM Studio lists one key
+per downloaded build (GGUF and MLX share it), which the parser now merges;
+and a `max_tokens` cap on the certification call failed thinking models
+that pinned RewardKit (no cap, `reasoning_effort: medium`) would grade
+with.
+
+Harness canaries (`ge registry smoke-gateway --harness … --model sh-…`)
+need a Docker daemon for Harbor trials and were not run on that box, which
+has none; no self-hosted proof is retained yet. Until one is, the roster
+offers no self-hosted alias for any harness and the settings page says so.

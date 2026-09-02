@@ -181,7 +181,7 @@ def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
     items = payload.get("models") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-    models: list[ProbedModel] = []
+    models: dict[str, ProbedModel] = {}
     for item in items:
         if not isinstance(item, dict) or item.get("type") != "llm":
             continue
@@ -193,24 +193,27 @@ def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
         reasoning = capabilities.get("reasoning")
         loaded = item.get("loaded_instances")
         context = item.get("max_context_length")
-        models.append(
-            ProbedModel(
-                model_id=model_id,
-                display_name=str(item.get("display_name") or model_id),
-                supports_tools=_flag(capabilities.get("trained_for_tool_use")),
-                supports_vision=_flag(capabilities.get("vision")),
-                supports_reasoning=(
-                    bool(reasoning.get("allowed_options"))
-                    if isinstance(reasoning, dict)
-                    else None
-                ),
-                context_length=context
-                if isinstance(context, int) and context > 0
-                else None,
-                loaded=bool(loaded) if isinstance(loaded, list) else None,
-            )
+        parsed = ProbedModel(
+            model_id=model_id,
+            display_name=str(item.get("display_name") or model_id),
+            supports_tools=_flag(capabilities.get("trained_for_tool_use")),
+            supports_vision=_flag(capabilities.get("vision")),
+            supports_reasoning=(
+                bool(reasoning.get("allowed_options"))
+                if isinstance(reasoning, dict)
+                else None
+            ),
+            context_length=context
+            if isinstance(context, int) and context > 0
+            else None,
+            loaded=bool(loaded) if isinstance(loaded, list) else None,
         )
-    return _model_ids_unique(models)
+        # One key per downloaded build (GGUF and MLX share it, observed
+        # live 2026-09-02): keep the loaded build, else the first.
+        current = models.get(model_id)
+        if current is None or (parsed.loaded and not current.loaded):
+            models[model_id] = parsed
+    return _model_ids_unique(list(models.values()))
 
 
 def parse_ollama(body: bytes) -> tuple[ProbedModel, ...]:

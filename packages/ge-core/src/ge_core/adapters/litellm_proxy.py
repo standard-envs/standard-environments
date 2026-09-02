@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from ipaddress import ip_address
+from json import dumps as json_dumps
 from typing import Any
 from uuid import UUID
 
@@ -261,14 +262,15 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _is_missing_model_response(response: httpx.Response) -> bool:
-        # Pinned LiteLLM 1.97.0: model_management_endpoints.py delete_model.
+        # Pinned LiteLLM 1.97.0 renders delete_model's refusal as
+        # {"error": {"message": "{'error': 'Model with id=… not found in db'}"}}.
         if response.status_code not in (400, 404):
             return False
         try:
-            error = response.json().get("detail", {}).get("error", "")
-        except (AttributeError, ValueError):
+            payload = response.json()
+        except ValueError:
             return False
-        return "not found" in str(error)
+        return "not found" in json_dumps(payload)
 
     @staticmethod
     def _json_object(response: httpx.Response, *, endpoint: str) -> dict[str, Any]:

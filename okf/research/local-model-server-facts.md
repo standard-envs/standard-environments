@@ -58,6 +58,9 @@ together.
 | Anthropic endpoint | `POST /v1/messages` with tools and streaming | docs |
 | Native model list | `GET /api/v1/models` → `{"models": [...]}`; items carry `type`, `publisher`, `key`, `display_name`, `architecture`, `quantization{name,bits_per_weight}`, `size_bytes`, `params_string`, `format`, `max_context_length`, `loaded_instances[]`, `capabilities{vision, trained_for_tool_use, reasoning{allowed_options, default}}` | verified (live) |
 | Model ids | `publisher/slug`, optionally `@quant` | docs + live (`qwen/qwen3.8-27b`, `meta/muse-glimmer`) |
+| One key per downloaded build | The list repeats a key once per build (a GGUF and an MLX download of `qwen/qwen3.8-27b` both appear as `qwen/qwen3.8-27b`); the OpenAI route serves the key. The probe merges duplicates and keeps the loaded build's facts. | verified (live) |
+| Thinking models | With `reasoning_effort: medium` and no `max_tokens`, `qwen/qwen3.8-27b` returned the strict-schema JSON and was certified; with a 256-token cap it returned reasoning only and empty `content`. | verified (live) |
+| Unloadable model | A model that cannot load answers `400 Failed to load model "<key>"` on first use (JIT) | verified (live, `meta/muse-glimmer`) |
 | Loading | JIT loading loads a model on first request; Auto-Evict (default on) keeps one JIT-loaded model resident, so a run that alternates models thrashes unless Auto-Evict is off | docs |
 | LM Link | A private Tailscale-backed mesh between devices the user enrols. Consumers keep pointing at `localhost:1234`; it is **not** a public URL and cannot reach the platform's workers. | docs |
 | `reasoning_effort` | Rejected by some models through the OpenAI route; a thinking model returned empty `content` to a strict JSON-schema request. The judge certification probe exists because of this. | ticket-144 probes |

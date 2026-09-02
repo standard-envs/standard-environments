@@ -49,7 +49,7 @@ class HttpxJudgeTransport:
     async def post(
         self, url: str, *, headers: Mapping[str, str], json_body: Mapping[str, Any]
     ) -> tuple[int, bytes]:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as http:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=5.0)) as http:
             response = await http.post(url, headers=dict(headers), json=json_body)
             return response.status_code, response.content
 
@@ -66,9 +66,22 @@ def rewardkit_shaped_request(alias: str) -> dict[str, Any]:
             "type": "json_schema",
             "json_schema": {"name": "verdict", "strict": True, "schema": _SCHEMA},
         },
-        "reasoning_effort": "low",
-        "max_tokens": 256,
+        # Pinned RewardKit sends no max_tokens and defaults reasoning_effort to
+        # "medium" (rewardkit/runner.py); a cap here would fail thinking models
+        # RewardKit itself would grade with.
+        "reasoning_effort": "medium",
     }
+
+
+def _upstream_detail(body: bytes) -> str:
+    try:
+        error = json.loads(body).get("error")
+    except (ValueError, AttributeError):
+        return ""
+    message = error.get("message") if isinstance(error, dict) else error
+    if not isinstance(message, str) or not message.strip():
+        return ""
+    return ": " + " ".join(message.split())[:200]
 
 
 async def certify_judge_model(
@@ -90,7 +103,9 @@ async def certify_judge_model(
     except httpx.HTTPError:
         return CertificationResult(False, "the gateway was unreachable")
     if status != 200:
-        return CertificationResult(False, f"the gateway answered HTTP {status}")
+        return CertificationResult(
+            False, f"the gateway answered HTTP {status}{_upstream_detail(body)}"
+        )
     try:
         payload = json.loads(body)
         content = payload["choices"][0]["message"]["content"]

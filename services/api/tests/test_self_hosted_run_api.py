@@ -137,7 +137,15 @@ def wired(api_app, tmp_path):
         seen.append((request.url.path, body))
         if request.url.path == "/model/delete":
             return httpx.Response(
-                400, json={"detail": {"error": "Model with id=x not found in db"}}
+                400,
+                json={
+                    "error": {
+                        "message": "{'error': 'Model with id=x not found in db'}",
+                        "type": "auth_error",
+                        "param": "None",
+                        "code": "400",
+                    }
+                },
             )
         if request.url.path == "/key/generate":
             return httpx.Response(200, json={"key": "sk-virtual", "token_id": "tok-1"})
