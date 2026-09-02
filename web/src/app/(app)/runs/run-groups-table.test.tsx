@@ -276,6 +276,54 @@ it("opens a durable group target and links every compact child to its task and r
   );
 });
 
+it("keeps benchmark history visible when a pinned receipt target is missing", async () => {
+  const missingGroupId = "73e9790c-66c5-489b-90de-09fe18ed07fa";
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    if (String(input).endsWith(`/run-groups/${missingGroupId}`)) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ detail: "Run group not found" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, missingGroupId);
+
+  expect(await screen.findByText("grok-build")).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Run group not found",
+  );
+});
+
+it("does not expose a pinned run group owned by another benchmark", async () => {
+  const otherGroupId = "73e9790c-66c5-489b-90de-09fe18ed07fa";
+  const otherDatasetId = "4ca16ac3-0000-4000-8000-000000000001";
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    if (String(input).endsWith(`/run-groups/${otherGroupId}`)) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify(groupWire({ group_id: otherGroupId, dataset_id: otherDatasetId })),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, otherGroupId);
+
+  expect(await screen.findByText("grok-build")).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "does not belong to this benchmark",
+  );
+  expect(
+    screen.queryByRole("link", { name: `run group ${otherGroupId}` }),
+  ).not.toBeInTheDocument();
+});
+
 it("retries only current typed failures and reports affected, created, and skipped counts", async () => {
   const retryResponses = [
     { replayed: false },
@@ -283,6 +331,37 @@ it("retries only current typed failures and reports affected, created, and skipp
   ];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes("/lineage?") && url.includes("cursor=retry-page-two")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                slot_id: "9390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+                task_ordinal: 0,
+                target_ordinal: 0,
+                sample_ordinal: 1,
+                attempt_number: 4,
+                job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                predecessor_job_id: null,
+                status: "failed",
+                reason_code: "sandbox_startup_loss",
+                next_attempt_at: null,
+                automatic_retry_decision: "retry_count_exhausted",
+                automatic_retry_error: null,
+                automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
+                is_current: true,
+              },
+            ],
+            total: 3,
+            limit: 2,
+            next_cursor: null,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
     if (url.includes("/lineage?")) {
       return Promise.resolve(
         new Response(
@@ -323,9 +402,9 @@ it("retries only current typed failures and reports affected, created, and skipp
                 is_current: true,
               },
             ],
-            total: 2,
+            total: 3,
             limit: 50,
-            next_cursor: null,
+            next_cursor: "retry-page-two",
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         ),
@@ -367,7 +446,7 @@ it("retries only current typed failures and reports affected, created, and skipp
             running_count: 0,
             terminal_count: 2,
             succeeded_count: 0,
-            failed_count: 2,
+            failed_count: 1,
             cancelled_count: 0,
           },
         }),

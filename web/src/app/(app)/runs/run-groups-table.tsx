@@ -15,6 +15,7 @@ import {
   type RetryRunGroupFailuresInput,
 } from "@/data/run-groups-client";
 import {
+  useAllRunGroupLineage,
   useRunGroup,
   useRunGroupLineage,
   useRunGroups,
@@ -41,8 +42,10 @@ export function RunGroupsTable({
       ? initialGroupId
       : undefined;
   const pinnedGroup = useRunGroup(devUserId, pinnedGroupId);
+  const pinnedGroupMatchesDataset = pinnedGroup.data?.datasetId === datasetId;
   const visibleItems =
     pinnedGroup.data &&
+    pinnedGroupMatchesDataset &&
     !pageItems.some((group) => group.groupId === pinnedGroup.data?.groupId)
       ? [pinnedGroup.data, ...pageItems]
       : pageItems;
@@ -55,12 +58,20 @@ export function RunGroupsTable({
           {groups.data ? groups.data.total : "—"}
         </span>
       </div>
-      {groups.error || pinnedGroup.error ? (
-        <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-          {(groups.error ?? pinnedGroup.error)?.message}
+      {pinnedGroup.error ? (
+        <p role="alert" className="px-4 pb-2 font-mono text-[11.5px] text-err">
+          {pinnedGroup.error.message}
         </p>
-      ) : groups.data === undefined ||
-        (pinnedGroupId && pinnedGroup.data === undefined) ? (
+      ) : pinnedGroup.data && !pinnedGroupMatchesDataset ? (
+        <p role="alert" className="px-4 pb-2 font-mono text-[11.5px] text-err">
+          Requested run group does not belong to this benchmark.
+        </p>
+      ) : null}
+      {groups.error ? (
+        <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+          {groups.error.message}
+        </p>
+      ) : groups.data === undefined ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : visibleItems.length === 0 ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">
@@ -155,7 +166,12 @@ function GroupRow({
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
-    expanded || group.progress.failedCount > 0,
+    expanded,
+  );
+  const retryLineage = useAllRunGroupLineage(
+    devUserId,
+    group.groupId,
+    expanded && group.progress.failedCount > 0,
   );
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId, devUserId),
@@ -172,7 +188,7 @@ function GroupRow({
     },
   });
   const currentFailures =
-    lineage.data?.items.filter(
+    retryLineage.data?.filter(
       (execution) => execution.isCurrent && execution.status === "failed",
     ) ?? [];
   const retryableFailures = currentFailures.filter(
@@ -197,7 +213,7 @@ function GroupRow({
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
-        maxReplacements: Math.min(group.progress.failedCount, 100),
+        maxReplacements: Math.min(retryableFailures.length, 100),
         spendCeilingUsd: retrySpend,
       });
       return retryRunGroupFailures(group.groupId, devUserId, intent);
@@ -209,6 +225,9 @@ function GroupRow({
         }),
         queryClient.invalidateQueries({
           queryKey: ["run-group-lineage", devUserId, group.groupId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["run-group-retry-lineage", devUserId, group.groupId],
         }),
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  fetchAllRunGroupLineage,
   fetchRunGroup,
   fetchRunGroupLineage,
   fetchRunGroups,
@@ -89,5 +90,19 @@ export function useRunGroupLineage(
     enabled,
     refetchInterval: (query) =>
       runGroupLineagePollingInterval(query.state.data?.items, enabled),
+  });
+}
+
+export function useAllRunGroupLineage(
+  devUserId: string,
+  groupId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["run-group-retry-lineage", devUserId, groupId],
+    queryFn: ({ signal }) => fetchAllRunGroupLineage(devUserId, groupId, signal),
+    enabled,
+    refetchInterval: (query) =>
+      runGroupLineagePollingInterval(query.state.data, enabled),
   });
 }

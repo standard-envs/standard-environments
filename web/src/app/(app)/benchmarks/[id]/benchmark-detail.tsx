@@ -31,16 +31,10 @@ import {
 } from "../../runs/benchmark-run-launcher";
 import { runHref } from "../../runs/run-link";
 
-/* Selectable page size (principal, 2026-08-26): up to 500, matching the
-   server's max_page_size — offering more than the API serves would clamp
-   silently and lie about the window. */
+/* Match the server's 500-row cap so the selector never promises a larger window. */
 const PAGE_SIZES = [50, 100, 200, 500] as const;
 
-/**
- * The live wire already qualifies `name` with its own org prefix (see the
- * matching helper in `benchmarks-index.tsx`), so `name` is shown as-is when
- * it already contains a `/` rather than prepending `org` a second time.
- */
+/** Avoid duplicating the org prefix already present in qualified wire names. */
 function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
@@ -50,21 +44,8 @@ type View = "tasks" | "runs";
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 
-/**
- * One benchmark, its own domain/category breakdown, and every task in it.
- *
- * "They all need to be listed" is discharged here: the benchmark's own
- * corpus, paged, with a truthful count beside it. Search and taxonomy are the
- * *server's* filters (`routers/tasks.py` `q` / `domain`), never a client-side
- * pass — a filter that disagreed with `total` would make the count a lie.
- * `dataset_id` scopes both the task list and the taxonomy tallies to this
- * benchmark alone — no other benchmark's tasks or counts ever appear here.
- * The derived corpus row (`DERIVED_CORPUS_ID`) has no real dataset id to
- * scope by; it already *is* the whole corpus, so it is left unscoped.
- *
- * Initial taxonomy arrives from the server component rather than through
- * `useSearchParams`, which would drag a Suspense boundary in for two strings.
- */
+/** One benchmark with server-filtered tasks and taxonomy, plus retained runs.
+ * Initial query state arrives through the server component. */
 export function BenchmarkDetail({
   datasetId,
   initialDomain = "",
@@ -119,11 +100,7 @@ function BenchmarkDetailForDataset({
      click shows THAT task's runs, not the whole Results tab). */
   const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
 
-  /**
-   * Every filter change returns to the first page. A narrower filter can leave
-   * the current offset past the end of the result, which renders an empty page
-   * beside a non-zero total and no obvious way back.
-   */
+  /** Return to page one so a narrower filter cannot strand the offset. */
   function filter(next: { search?: string; domain?: string; category?: string }) {
     if (next.search !== undefined) setSearch(next.search);
     if (next.domain !== undefined) setDomain(next.domain);
@@ -149,19 +126,7 @@ function BenchmarkDetailForDataset({
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
-  /**
-   * The benchmark's own membership, for the Tasks view's Runs column.
-   *
-   * Not `tasks.data` above: that page is 50 rows wide and carries the user's
-   * search and taxonomy filters, so it is a view of membership rather than
-   * membership itself — scoping runs by it would hide every trial whose task
-   * sits on another page or outside the current filter.
-   *
-   * The Runs tab no longer needs this: it asks the server for
-   * `GET /runs?dataset=` and the server owns the membership join. Only the
-   * per-task counts on the task list still read the bundled snapshot, which
-   * is the corpus half the plan keeps until the live column reaches parity.
-   */
+  /** Full membership feeds per-task run counts; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
   const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped);
 
@@ -278,13 +243,7 @@ function BenchmarkDetailForDataset({
         }
       />
 
-      {/* Tasks and Runs are two views of the same benchmark, not two places.
-          The runs used to live at a top-level `/bench` beside this page,
-          which said the bench was its own thing rather than something every
-          benchmark has. The second tab was "Results" over the bundled trial
-          snapshot until ruling 6 (2026-08-27) replaced it with the live runs
-          view; a snapshot could not contain the run that started a minute
-          ago, which is the run a reader opens this tab for. */}
+      {/* Tasks and live Runs are two views of the same benchmark. */}
       <div
         role="tablist"
         aria-label="Benchmark views"
@@ -318,11 +277,7 @@ function BenchmarkDetailForDataset({
         <BenchmarkRuns datasetId={datasetId} initialGroupId={initialGroupId} />
       ) : (
       <>
-      {/* Membership is what the per-task Runs column below is scoped by, so
-          a failed or truncated walk is reported here rather than silently
-          drawing every row's run count as a dash. An empty state would read
-          as "this benchmark has never been run", which is a different claim
-          from "we could not read what it contains". */}
+      {/* Report incomplete membership instead of presenting unknown counts as empty. */}
       {membership.error ? (
         <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
           {membership.error.message}
@@ -346,8 +301,7 @@ function BenchmarkDetailForDataset({
         <div className="flex-1" />
       </div>
 
-      {/* A benchmark with no domain data shows its tasks without that layer
-          rather than a lone "all" chip that filters nothing. */}
+      {/* Omit taxonomy controls when the benchmark has no values for them. */}
       {hasDomains ? (
         <div
           className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
@@ -616,10 +570,7 @@ function BenchmarkDetailForDataset({
       </>
       )}
 
-      {/* Provenance is a fact about the publication, not about either view of
-          it, so it sits outside the tab conditional and renders under both.
-          It was briefly inside the Tasks branch, which hid the licence and
-          upstream from anyone reading the runs. */}
+      {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (
         <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
           <dt className="text-faint">licence</dt>

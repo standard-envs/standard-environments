@@ -415,6 +415,33 @@ export async function fetchRunGroupLineage(
   };
 }
 
+export async function fetchAllRunGroupLineage(
+  devUserId: string,
+  groupId: string,
+  signal?: AbortSignal,
+): Promise<readonly RunGroupAttemptExecution[]> {
+  const items: RunGroupAttemptExecution[] = [];
+  const visitedCursors = new Set<string>();
+  let cursor: string | null = null;
+
+  do {
+    const page = await fetchRunGroupLineage(
+      devUserId,
+      groupId,
+      { limit: 200, cursor },
+      signal,
+    );
+    items.push(...page.items);
+    cursor = page.nextCursor;
+    if (cursor && visitedCursors.has(cursor)) {
+      throw new Error("Run-group lineage pagination repeated a cursor");
+    }
+    if (cursor) visitedCursors.add(cursor);
+  } while (cursor);
+
+  return items;
+}
+
 export async function submitRunGroup(
   input: SubmitRunGroupInput,
   devUserId: string,
