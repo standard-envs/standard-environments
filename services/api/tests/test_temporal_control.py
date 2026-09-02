@@ -5,6 +5,8 @@ from datetime import timedelta
 from pathlib import PurePosixPath
 from uuid import uuid4
 
+import pytest
+
 from ge_api.services import temporal_control
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
@@ -88,6 +90,48 @@ async def test_first_use_refuses_a_non_temporal_listener(monkeypatch) -> None:
         assert str(error) == "Temporal at localhost:7233 failed its health check"
     else:
         raise AssertionError("a non-Temporal listener passed the health check")
+
+
+async def test_concurrent_failed_health_check_is_shared_and_retryable(
+    monkeypatch,
+) -> None:
+    health_checks = 0
+    health_started = asyncio.Event()
+    release_health = asyncio.Event()
+
+    class UnhealthyService:
+        async def check_health(self, **kwargs):
+            nonlocal health_checks
+            health_checks += 1
+            assert kwargs == {"timeout": timedelta(seconds=3)}
+            health_started.set()
+            await release_health.wait()
+            return False
+
+    class AcceptedConnection:
+        service_client = UnhealthyService()
+
+    async def connect(*_args, **kwargs):
+        assert kwargs["lazy"] is True
+        return AcceptedConnection()
+
+    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    control = TemporalDatasetWorkflowClient(TemporalSettings())
+
+    callers = [
+        asyncio.create_task(control._client()),  # noqa: SLF001
+        asyncio.create_task(control._client()),  # noqa: SLF001
+    ]
+    await asyncio.wait_for(health_started.wait(), timeout=1)
+    release_health.set()
+    errors = await asyncio.gather(*callers, return_exceptions=True)
+
+    assert health_checks == 1
+    assert all(isinstance(error, ConnectionError) for error in errors)
+
+    with pytest.raises(ConnectionError):
+        await control._client()  # noqa: SLF001
+    assert health_checks == 2
 
 
 async def test_start_serializes_the_exact_host_path_free_definition() -> None:
