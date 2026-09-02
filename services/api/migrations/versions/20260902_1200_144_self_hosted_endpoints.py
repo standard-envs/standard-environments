@@ -205,6 +205,7 @@ def upgrade() -> None:
         sa.Column("judge_certification_reason", sa.Text(), nullable=True),
         sa.Column("seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("disappeared_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("gateway_detached_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
             "length(model_id) BETWEEN 1 AND 500",
             name=op.f("ck_endpoint_models_model_id_bounded"),

@@ -564,3 +564,52 @@ async def test_concurrent_registrations_respect_the_cap(
         *(register(i) for i in range(MAX_LIVE_ENDPOINTS + 6))
     )
     assert results.count(True) == MAX_LIVE_ENDPOINTS
+
+
+async def test_a_failed_gateway_delete_is_retried_until_the_deployment_is_gone(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    two = json.loads(json.dumps(LMSTUDIO_V1))
+    two["models"].append({"type": "llm", "key": "zeta", "display_name": "Zeta"})
+    api_app.state.endpoint_transport.routes[("GET", "/api/v1/models")] = (200, two)
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    zeta = next(m for m in first.json()["models"] if m["model_id"] == "zeta")
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/delete":
+            return httpx.Response(500, json={"error": "db"})
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(failing)),
+        ),
+    )
+    api_app.state.endpoint_transport.routes[("GET", "/api/v1/models")] = (
+        200,
+        LMSTUDIO_V1,
+    )
+    second = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert second.status_code == 200, second.text
+    assert "zeta" not in {m["model_id"] for m in second.json()["models"]}
+
+    api_app.state.services = services
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200, revoked.text
+    # The gateway that failed earlier is asked again for the unlisted model.
+    assert ("/model/delete", {"id": zeta["gateway_alias"]}) in relay_services

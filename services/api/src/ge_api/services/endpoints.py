@@ -292,6 +292,17 @@ async def read_endpoint(
     return endpoint
 
 
+async def _detach(
+    proxy: LiteLlmProxyClient | None, row: EndpointModel, now: datetime
+) -> None:
+    """Drop the gateway deployment; raises when the gateway keeps it."""
+    if proxy is not None:
+        await proxy.delete_model(row.gateway_alias)
+    if row.disappeared_at is None:
+        row.disappeared_at = now
+    row.gateway_detached_at = now
+
+
 async def revoke_endpoint(
     session: AsyncSession,
     store: SecretStore,
@@ -302,19 +313,17 @@ async def revoke_endpoint(
     if endpoint.revoked_at is not None:
         return endpoint
     for model in endpoint.models:
-        if model.disappeared_at is not None:
+        if model.gateway_detached_at is not None:
             continue
-        if proxy is not None:
-            try:
-                await proxy.delete_model(model.gateway_alias)
-            except LiteLlmProxyError as exc:
-                # Deleted ones are already marked gone (the caller commits); the
-                # port stays held until a retry clears the rest.
-                await session.flush()
-                raise EndpointRefused(
-                    "the gateway kept a deployment; revocation not applied, retry"
-                ) from exc
-        model.disappeared_at = datetime.now(UTC)
+        try:
+            await _detach(proxy, model, datetime.now(UTC))
+        except LiteLlmProxyError as exc:
+            # Detached ones are already marked (the caller commits); the port
+            # stays held until a retry clears the rest.
+            await session.flush()
+            raise EndpointRefused(
+                "the gateway kept a deployment; revocation not applied, retry"
+            ) from exc
     await release_slot(session, endpoint_id=endpoint.endpoint_id)
     for ref in (endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref):
         if ref is not None:
@@ -448,6 +457,7 @@ async def refresh_endpoint(
         row.loaded = probed.loaded
         row.seen_at = now
         row.disappeared_at = None
+        row.gateway_detached_at = None
         if proxy is not None and isinstance(target, ProbeTarget):
             try:
                 await proxy.add_model(
@@ -472,12 +482,14 @@ async def refresh_endpoint(
                     f"the gateway refused {row.gateway_alias}; refresh again"
                 ) from exc
     for model_id, row in existing.items():
-        if model_id in seen or row.disappeared_at is not None:
+        if model_id in seen or row.gateway_detached_at is not None:
             continue
-        row.disappeared_at = now
-        if proxy is not None:
-            with contextlib.suppress(LiteLlmProxyError):
-                await proxy.delete_model(row.gateway_alias)
+        if row.disappeared_at is None:
+            row.disappeared_at = now
+        # A failed delete leaves the row undetached; the next refresh or the
+        # revoke retries it.
+        with contextlib.suppress(LiteLlmProxyError):
+            await _detach(proxy, row, now)
     await session.flush()
     return endpoint, result
 

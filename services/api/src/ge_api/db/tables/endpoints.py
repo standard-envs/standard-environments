@@ -149,6 +149,8 @@ class EndpointModel(Base):
     judge_certification_reason: Mapped[str | None] = mapped_column(sa.Text)
     seen_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     disappeared_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The gateway confirmed the deployment is gone; null means retry the delete.
+    gateway_detached_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     endpoint: Mapped[ModelEndpoint] = relationship(back_populates="models")
 
