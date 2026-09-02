@@ -10,7 +10,7 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-02T13:31:00Z"
+timestamp: "2026-09-02T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -23,6 +23,7 @@ verified:
 stale_after: "2027-08-29"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/architectures/self-hosted-model-relay.md"
   - "okf/schemas/agent-roster.md"
   - "okf/research/acceptance-trials.md"
 depends_on:
@@ -91,3 +92,27 @@ OpenRouter serves as the multi-model virtual gateway in General Environments. Fo
 - **`claude-code`**: Preserves its primary subscription-CLI identity while an alternative Anthropic-compatible LiteLLM route supplies `ANTHROPIC_BASE_URL` and a scoped gateway key. A retained canary proved exact model identity and reward through LiteLLM's `/v1/messages` endpoint.
 
 Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter keeps only the final slash-delimited model segment before `--model`. The registry and submission preflight expose that exact blocker while leaving Codex's native OAuth and OpenAI API-key route available.
+
+## Self-Hosted Route (ticket 144, ADR-0006)
+
+A second gateway route, proven per harness exactly like the OpenRouter one
+and never inherited from it. A user's own server (LM Studio, Ollama, vLLM,
+LiteLLM) is registered as platform-LiteLLM deployments under slash-free
+aliases `sh-<endpoint8hex>-<slug>`; the alias shape sidesteps Codex's
+model-name truncation. `ge registry smoke-gateway --harness <name> --model
+sh-…` retains a proof with `provider = "self-hosted"`, which sets
+`routing.self_hosted_smoke_proven` on the roster row; any connected alias of
+the caller is then admitted for that harness through
+`HarnessRegistryView.self_hosted_plan`.
+
+| Harness | Protocol through the gateway | Self-hosted proof |
+|---------|------------------------------|-------------------|
+| goose | OpenAI-compatible | not yet retained (needs a Docker daemon for the canary) |
+| claude-code | Anthropic-compatible (`/v1/messages`, translated by LiteLLM) | not yet retained |
+| codex | OpenAI Responses (`/v1/responses`) with the slash-free alias | not yet retained |
+| qwen-coder, aider, trae-agent, pi | OpenAI-compatible | not yet retained |
+
+Until a proof is retained the roster offers no self-hosted alias for that
+harness and the settings page says so; the launcher disables the harness
+with its reason.
+

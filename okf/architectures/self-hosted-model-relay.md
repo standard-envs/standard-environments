@@ -1,0 +1,153 @@
+---
+type: architecture
+title: "Self-Hosted Model Relay Architecture"
+description: "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it."
+resource: "services/api/src/ge_api/services/endpoints.py"
+tags:
+  - architecture
+  - self-hosted
+  - relay
+  - frp
+  - litellm
+  - model-gateway
+  - lm-studio
+timestamp: "2026-09-02T14:00:00Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/endpoints.py"
+  - "services/api/src/ge_api/services/relay_slots.py"
+  - "services/api/src/ge_api/services/relay_plugin.py"
+  - "services/api/src/ge_api/db/tables/endpoints.py"
+  - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
+  - "packages/ge-core/src/ge_core/adapters/self_hosted_judge.py"
+  - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-09-02T14:00:00Z"
+  method: "automated-schema-check; ticket-144 unit and API suites; live relay and LM Studio probe on 2026-09-02"
+  status: pass
+stale_after: "2027-09-02"
+related:
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/schemas/agent-roster.md"
+  - "okf/research/local-model-server-facts.md"
+  - "okf/research/relay-and-tunnel-options.md"
+  - "okf/runbooks/connect-self-hosted-server.md"
+  - "okf/runbooks/relay-operations.md"
+depends_on:
+  - "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+implements:
+  - "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+supersedes: []
+---
+
+# Self-Hosted Model Relay Architecture
+
+## One path for every lane
+
+```
+user's machine: LM Studio :1234 ── frpc (downloaded; rendered frpc.toml) ──TLS──▶ frps (relay host, public :7000)
+                                                                                    │ assigned port 2xxxx, bound on 127.0.0.1
+platform LiteLLM ── deployment sh-<ep8>-<slug> · api_base http://relay-internal:2xxxx/v1 ──▶ frps
+harness container (Docker lane or GCP Batch VM) ── OPENAI_BASE_URL / ANTHROPIC_BASE_URL + virtual key ──▶ LiteLLM
+verifier container (RewardKit judge) ── OPENAI_BASE_URL + the same virtual key ──▶ LiteLLM
+```
+
+The user never types a URL in relay mode. LiteLLM's upstream is always our
+relay host, so the SSRF question collapses to the operator-typed endpoint
+pattern the OpenRouter route already uses. Pasted-URL mode is the only place
+user data becomes a fetch target, and it carries the public-HTTPS-only rule.
+
+## Components
+
+| Component | Where | Role |
+|-----------|-------|------|
+| Provider row `self-hosted` | `ge_core/models/model_providers.py` | `AccessMode.USER_ENDPOINT`, live-enumerated catalog, run + judge surfaces, provider-route judge with prefix `openai`, admits `openai/sh-…` |
+| Alias shapes | `ge_core/models/model_shapes.py` | `SELF_HOSTED_ALIAS_PATTERN` (`sh-<8hex>-<slug>`), `SELF_HOSTED_JUDGE_ROUTE_PATTERN` (`openai/sh-…`) |
+| Relay settings | `ge_core/config.py` `RelaySettings` | `public_host` (unset disables relay mode), `public_port`, `internal_host`, `port_range`, `plugin_token` |
+| Connector renderer | `ge_core/relay/connector_config.py` | Renders `frpc.toml` (TLS on, `loginFailExit`, `user` = first 8 hex of the endpoint id, `metadatas.token`, `localPort`, `remotePort`) and per-OS run commands |
+| Release manifest | `ge_core/relay/release.py` + `infra/relay/frp-release.toml` | frp 0.71.0, six assets with sha256; the app renders download links from it |
+| Plugin protocol | `ge_core/relay/plugin_protocol.py` | frp HTTP plugin request/response for `Login`, `NewProxy`, `CloseProxy`, `Ping` |
+| Plugin route | `ge_api/routers/relay_plugin.py` → `services/relay_plugin.py` | `POST /relay/plugin/<token>`; constant-time token checks; decides every login and proxy |
+| Slot allocator | `ge_api/services/relay_slots.py` | `SELECT … FOR UPDATE SKIP LOCKED` on the lowest free port in the configured range; release on revoke |
+| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), certify judge, catalog projection |
+| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check |
+| Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
+| LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
+| Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from retained proofs; `self_hosted_plan(harnesses, alias)` |
+| Web | `web/src/modules/self-hosted-servers/`, `web/src/lib/harness-routing.ts` | Settings module; launcher grouping; judge picker driven by `credential_required` and `judge_route_prefix` |
+
+## Tables (migration `144a1b2c3d4e`, judge column `144b1c2d3e4f`)
+
+- `model_endpoints` — `endpoint_id`, `user_id`, `label`, `access`
+  (`relay` | `public_url`), `server_kind`, `public_url`,
+  `connector_secret_ref`, `upstream_key_secret_ref`, `anthropic_dialect`,
+  `status` (`pending` | `connected` | `disconnected` | `revoked`),
+  `last_seen_at`, `last_probe_at`, `created_at`, `revoked_at`. Checks: relay
+  rows have no URL and public rows have one; public URLs are `https://`;
+  revoked rows carry `revoked_at`. Secrets are references only.
+- `relay_slots` — `port` (primary key), `endpoint_id` (nullable, `SET NULL`),
+  `assigned_at`, `released_at`; partial unique index on live assignments.
+- `endpoint_models` — `(endpoint_id, model_id)`, `display_name`,
+  `gateway_alias` (unique, regex-checked), tri-state `supports_tools` /
+  `supports_vision` / `supports_reasoning`, `context_length`, `loaded`,
+  `judge_certified_at`, `judge_certification_reason`, `seen_at`,
+  `disappeared_at`.
+- `job_gateway_routes.judge_model` — the certified judge alias a job's
+  virtual key is also scoped to.
+- The `job_submissions` env CHECK admits `REWARDKIT_JUDGE = openai/sh-…`
+  alongside the OpenRouter shape (`ge_api/db/job_env_sql.py`).
+
+## Endpoint lifecycle
+
+1. **Create (relay)** — mint a connector token, store it behind a reference,
+   allocate the lowest free slot, return the rendered `frpc.toml`, run
+   commands, and digest-checked download list. Shown once. Status `pending`.
+   **Create (public URL)** — `validate_public_base_url`; status `pending`.
+2. **Connect** — `frps` calls the plugin: `Login` (token must match a live
+   endpoint), `NewProxy` (must be `tcp`, exactly the allocated port, proxy
+   name `<user>.models`) → `connected`; `CloseProxy` → `disconnected`; `Ping`
+   and `Login` update `last_seen_at`.
+3. **Refresh** — resolve the target (relay: `internal_host:port`; public:
+   re-resolve, all addresses public), run the probe, upsert
+   `endpoint_models`, register each model on LiteLLM
+   (`model_name` = alias, `litellm_params.model = openai/<model_id>`,
+   `api_base = <target>/v1`, `api_key` = upstream token or `"none"`,
+   `drop_params = true`, costs `0.0`, `model_info` tagged with user and
+   endpoint), delete models that disappeared.
+4. **Certify judge** — mint a key scoped to the alias, send the
+   RewardKit-shaped request (strict `{verdict, reason}` schema,
+   `reasoning_effort: "low"`), revoke the key, record pass or the reason.
+5. **Revoke** — delete every LiteLLM deployment, release the slot, delete
+   the secrets, status `revoked`; the row stays for receipts.
+
+## Run path
+
+- A target whose `provider_model_id` is a self-hosted alias resolves to the
+  platform gateway. The alias must belong to one of the caller's connected
+  endpoints (`owned_alias_facts`) and the harness must hold a self-hosted
+  proof (`registry.self_hosted_plan`). Protocol per harness comes from the
+  proof registry (Goose, Codex, qwen-coder, aider, pi, trae → OpenAI-compatible;
+  Claude Code → Anthropic-compatible, translated by LiteLLM).
+- `REWARDKIT_JUDGE = openai/<alias>` is accepted only for a certified alias
+  and only on a gateway-routed job; the worker passes it as `extra_models`
+  when minting the key, and the verifier receives `OPENAI_BASE_URL` plus the
+  key (`local_runner._credential_channels`).
+- The roster (`/agents`) publishes `routing.self_hosted_smoke_proven` and
+  `self_hosted_models` (state `gateway_proven`, choices = aliases) per
+  harness; `/judges/models` lists the `self-hosted` source with certified
+  aliases only, `credential_required: false`, `judge_route_prefix: "openai"`.
+
+## Status of the live evidence (2026-09-02)
+
+- LM Studio at `127.0.0.1:1234` answered the native model list with
+  capability facts; the probe's LM Studio row parses it.
+- frp 0.71.0 `linux_amd64` was downloaded, digest-verified against the
+  manifest, and `frps` ran locally with the plugin route.
+- Harness canaries (`ge registry smoke-gateway --harness … --model sh-…`)
+  need a Docker daemon for Harbor trials and were not run on the research
+  box, which has none; no self-hosted proof is retained yet. Until one is,
+  the roster offers no self-hosted alias for any harness and the settings
+  page says so.

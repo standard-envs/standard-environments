@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-08-31T00:45:00Z"
+timestamp: "2026-09-02T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -22,6 +22,7 @@ verified:
 stale_after: "2027-08-31"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/self-hosted-model-relay.md"
 depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 implements:
@@ -84,3 +85,44 @@ stale evidence, or a moved source proof keeps the harness unavailable.
   }
 }
 ```
+
+## Self-Hosted Fields (ticket 144)
+
+`routing` gains two facts and the item gains one optional catalog:
+
+```json
+{
+  "routing": {
+    "self_hosted_smoke_proven": true,
+    "self_hosted_smoke_model": "sh-1a2b3c4d-qwen-qwen3.8-27b"
+  },
+  "self_hosted_models": {
+    "state": "gateway_proven",
+    "choices": ["sh-1a2b3c4d-qwen-qwen3.8-27b", "sh-1a2b3c4d-gemma-4-2b"],
+    "freshness": "fresh",
+    "models": [
+      {
+        "provider_model_id": "sh-1a2b3c4d-qwen-qwen3.8-27b",
+        "harbor_model_name": "openai/sh-1a2b3c4d-qwen-qwen3.8-27b",
+        "display_name": "Qwen 3.8 27B · workstation",
+        "context_length": 262144,
+        "supported_parameters": ["tools", "reasoning"],
+        "price": null,
+        "is_free": true,
+        "available": true
+      }
+    ]
+  }
+}
+```
+
+- `self_hosted_smoke_proven` is set by a retained proof whose `provider` is
+  `self-hosted`; `self_hosted_smoke_model` is the alias of that proof and is
+  evidence, not a restriction.
+- `self_hosted_models` is present only when the harness is proven *and* the
+  caller has a connected server with models; its `choices` are the aliases
+  the run surface may submit as `provider_model_id` with `gateway: "litellm"`.
+  It is caller-private: another user's roster never lists these aliases.
+- `/judges/models` lists the `self-hosted` source with only certified
+  aliases, `credential_required: false`, and `judge_route_prefix: "openai"`.
+

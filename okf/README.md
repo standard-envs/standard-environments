@@ -55,6 +55,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
+- [Self-Hosted Model Relay Architecture](architectures/self-hosted-model-relay.md)
 - [Content-Addressed Storage Architecture](architectures/content-addressed-storage.md)
 - [OIDC and BYOK Credential Vaulting Architecture](architectures/oidc-byok-vaulting.md)
 - [Temporal Workflow Orchestration Architecture](architectures/temporal-orchestration.md)
@@ -67,6 +68,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0003: Provider-Neutral Model Gateway and Credential Isolation](adrs/adr-0003-provider-neutral-model-gateway.md)
 - [ADR-0004: Two-VM Isolated Execution Topology on GCP Batch](adrs/adr-0004-two-vm-isolated-execution.md)
 - [ADR-0005: Temporal Workflow Engine for Long-Running Operations](adrs/adr-0005-temporal-workflow-orchestration.md)
+- [ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay](adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
@@ -75,6 +77,8 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Task Execution through the Internal Worker Queue](runbooks/worker-loop.md)
 - [Runbook: Agent Execution, LLM Judging, and Independent Ticket Review](runbooks/agent-and-review.md)
 - [Runbook: Archipelago Skills and Tools Checksum Validation](runbooks/archipelago-checksum-validation.md)
+- [Runbook: Connect a Self-Hosted Model Server](runbooks/connect-self-hosted-server.md)
+- [Runbook: Relay Operations](runbooks/relay-operations.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
@@ -89,6 +93,8 @@ Empirical findings, provider evaluations, probe matrices, and audit records:
 - [Research: Task Artifacts to Composed Images Gap Matrix](research/ticket-133-task-artifact-gap-matrix.md)
 - [Research: Run and Trial Metadata Inventory and Capture Design](research/ticket-143-metadata-capture.md)
 - [Research: Local Model Endpoints and Hugging Face Probes](research/ticket-144-local-endpoint-hf-probes.md)
+- [Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)](research/local-model-server-facts.md)
+- [Research: Relay and Tunnel Options for Self-Hosted Model Servers](research/relay-and-tunnel-options.md)
 - [Research: S4 Acceptance Trials and Model-Agent Journey Verification](research/acceptance-trials.md)
 - [Research: Milestone Ticket History and Monorepo Roadmap Reconciliation](research/milestone-ticket-history.md)
 
