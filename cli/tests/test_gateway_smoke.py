@@ -355,3 +355,45 @@ async def test_submit_cancellation_waits_for_handle_then_terminates(
 
     assert runner.cancelled is True
     assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_routes_a_self_hosted_judge_through_the_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+
+    with pytest.raises(ValueError, match="self-hosted gateway alias"):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+            judge="openrouter/anything",
+        )
+    await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=tmp_path / "gateway-smokes.json",
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+        judge="sh-0123abcd-qwen",
+    )
+    assert runner.spec.extra_env == {"REWARDKIT_JUDGE": "openai/sh-0123abcd-qwen"}

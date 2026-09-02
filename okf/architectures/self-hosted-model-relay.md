@@ -168,7 +168,22 @@ and a `max_tokens` cap on the certification call failed thinking models
 that pinned RewardKit (no cap, `reasoning_effort: medium`) would grade
 with.
 
-Harness canaries (`ge registry smoke-gateway --harness … --model sh-…`)
-need a Docker daemon for Harbor trials and were not run on that box, which
-has none; no self-hosted proof is retained yet. Until one is, the roster
-offers no self-hosted alias for any harness and the settings page says so.
+Harness canary (same box, later the same day, Docker Engine 29 + Harbor
+0.21.0): `ge registry smoke-gateway --task <ace-diy>/tasks/4 --harness goose
+--model sh-695e164a-qwen-qwen3.8-27b-401f --judge sh-695e164a-qwen-qwen3.8-27b-401f`.
+The `--judge` flag (added for this run) sets `REWARDKIT_JUDGE=openai/<alias>`
+so the verifier grades through the same gateway alias.
+
+| Step | Result |
+|------|--------|
+| goose 1.48.0 in `ace-diy-env:0.1.0`, `OPENAI_BASE_URL http://<host>:4000/v1` | one chat completion through LiteLLM to the relay to LM Studio; 7,440-byte `answer.md` written |
+| verifier (`ace-diy-grader:0.1.0`, RewardKit) | five judge calls through `openai/sh-695e164a-qwen-qwen3.8-27b-401f`; `reward 0.375` (3 of 8 criteria, hurdle gate passed) |
+| trial `912ffa89-4966-4e9f-aa51-9a201fb26bd6` | `exception_info: null`; 4 min 46 s wall clock; proof retained in `registry/gateway-smokes.json` with `provider: self-hosted` |
+| `GET /agents` after the proof | `goose.routing.self_hosted_smoke_proven: true`; claude-code and codex still `false` |
+
+Two operating facts from the canary: LiteLLM must listen on an address the
+task containers can route to (the LAN address, not loopback), and the judge
+lane needs no credential because the verifier reaches the alias through
+`OPENAI_BASE_URL` under the run's key. The remaining harnesses (claude-code,
+codex, qwen-coder, aider, trae, pi) are still unproven and stay off the
+self-hosted roster until their own canary is retained.

@@ -18,6 +18,7 @@ from ge_core.harbor.harness_registry import (
     record_gateway_smoke_proof,
     refresh_harness_registry,
 )
+from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec, RunStatus
 
@@ -61,9 +62,16 @@ async def run_gateway_smoke(
     proof_path: Path,
     registry_path: Path,
     timeout_seconds: float,
+    judge: str | None = None,
 ) -> GatewaySmokeProof:
     """Run one sanitized Harbor trial and retain proof only after success."""
     task = task.resolve()
+    extra_env: dict[str, str] = {}
+    if judge is not None:
+        # A judged smoke task grades through the same gateway alias shape.
+        if not is_self_hosted_alias(judge):
+            raise ValueError("gateway smoke judge must be a self-hosted gateway alias")
+        extra_env["REWARDKIT_JUDGE"] = f"openai/{judge}"
     if not (task / "task.toml").is_file():
         raise ValueError(f"gateway smoke task has no task.toml: {task}")
     base_url = settings.meter.litellm_base_url
@@ -92,6 +100,7 @@ async def run_gateway_smoke(
             "tasks": [{"path": str(task)}],
         },
         environment=settings.runner.environment.value,
+        extra_env=extra_env,
         gateway_runtime=GatewayRuntime(
             key=key,
             base_url=base_url,

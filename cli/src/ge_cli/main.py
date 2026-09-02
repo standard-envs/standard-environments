@@ -114,6 +114,9 @@ def registry_smoke_gateway(
     timeout_seconds: float = typer.Option(
         1200.0, "--timeout-seconds", min=1, help="Whole Harbor smoke timeout."
     ),
+    judge: str | None = typer.Option(
+        None, "--judge", help="Self-hosted alias the task's verifier judges with."
+    ),
 ) -> None:
     """Run one sanitized gateway canary and retain its exact proof."""
     settings = Settings()
@@ -130,6 +133,7 @@ def registry_smoke_gateway(
                 proof_path=proof_path,
                 registry_path=registry_path,
                 timeout_seconds=timeout_seconds,
+                judge=judge,
             )
         )
     except Exception as exc:
