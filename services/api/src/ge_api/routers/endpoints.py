@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from ge_api.db.tables import EndpointModel, ModelEndpoint
 from ge_api.deps import CoreServices, CurrentUser, DbSession
 from ge_api.schemas import (
+    ConnectorDownload,
     ConnectorRead,
     EndpointCreate,
     EndpointCreated,
@@ -32,6 +33,7 @@ from ge_api.services.endpoints import (
     revoke_endpoint,
 )
 from ge_core.relay.connector_config import run_commands
+from ge_core.relay.release import pinned_frp_release
 
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
 
@@ -118,12 +120,23 @@ async def create_user_endpoint(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     connector = None
     if bundle is not None:
+        release = pinned_frp_release()
         connector = ConnectorRead(
             frpc_toml=bundle.frpc_toml,
             run_commands=dict(run_commands()),
             relay_host=bundle.relay_host,
             relay_port=bundle.relay_port,
             assigned_port=bundle.assigned_port,
+            frp_version=release.version,
+            downloads=[
+                ConnectorDownload(
+                    platform=asset.platform,
+                    url=asset.url,
+                    sha256=asset.sha256,
+                    binary=release.binary_name(asset.platform),
+                )
+                for asset in release.assets.values()
+            ],
         )
     return EndpointCreated(endpoint=_read(endpoint), connector=connector)
 

@@ -49,6 +49,9 @@ from ge_api.routers import (
     endpoints as endpoints_router,
 )
 from ge_api.routers import (
+    relay_plugin as relay_plugin_router,
+)
+from ge_api.routers import (
     settings as settings_router,
 )
 from ge_api.services.authoring import (
@@ -312,6 +315,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(settings_router.router)
     app.include_router(endpoints_router.router)
+    app.include_router(relay_plugin_router.router)
     return app
 
 

@@ -2208,12 +2208,51 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "ConnectorDownload": {
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "string"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "url",
+          "sha256",
+          "binary"
+        ],
+        "title": "ConnectorDownload",
+        "type": "object"
+      },
       "ConnectorRead": {
         "description": "Shown once, at creation: the token inside is never readable again.",
         "properties": {
           "assigned_port": {
             "title": "Assigned Port",
             "type": "integer"
+          },
+          "downloads": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorDownload"
+            },
+            "title": "Downloads",
+            "type": "array"
+          },
+          "frp_version": {
+            "title": "Frp Version",
+            "type": "string"
           },
           "frpc_toml": {
             "title": "Frpc Toml",
@@ -2240,7 +2279,9 @@
           "run_commands",
           "relay_host",
           "relay_port",
-          "assigned_port"
+          "assigned_port",
+          "frp_version",
+          "downloads"
         ],
         "title": "ConnectorRead",
         "type": "object"

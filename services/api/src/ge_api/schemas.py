@@ -1697,6 +1697,13 @@ class EndpointRead(BaseModel):
     models: list[EndpointModelRead] = Field(default_factory=list)
 
 
+class ConnectorDownload(BaseModel):
+    platform: str
+    url: str
+    sha256: str
+    binary: str
+
+
 class ConnectorRead(BaseModel):
     """Shown once, at creation: the token inside is never readable again."""
 
@@ -1705,6 +1712,8 @@ class ConnectorRead(BaseModel):
     relay_host: str
     relay_port: int
     assigned_port: int
+    frp_version: str
+    downloads: list[ConnectorDownload]
 
 
 class EndpointCreated(BaseModel):
