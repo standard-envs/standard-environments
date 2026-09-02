@@ -267,6 +267,33 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     assert all(entry["model_catalog"]["choices"] == [] for entry in roster)
 
 
+async def test_source_proven_gateway_handoff_names_the_missing_smoke(
+    client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from ge_api.deps import get_harness_registry
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            harness_registry.discover_harness_registry(generated_at=datetime.now(UTC))
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    mini_swe = by_name["mini-swe-agent"]
+    assert mini_swe["state"] == "unavailable"
+    assert mini_swe["routing"]["classification"] == "shared-routing"
+    assert mini_swe["reason"] == (
+        "Pinned Harbor 0.21.0 mini-swe-agent has a source-proven "
+        "OpenAI-compatible LiteLLM handoff; this exact harness/model route is "
+        "awaiting a retained smoke run."
+    )
+
+
 async def test_agents_expose_retained_harness_routing_facts(
     client: httpx.AsyncClient,
     api_app,
@@ -1797,6 +1824,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
+    from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,
@@ -1804,6 +1832,13 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
         ModelCatalog,
         ModelPrice,
     )
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            harness_registry.discover_harness_registry(generated_at=datetime.now(UTC))
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
 
     headers = as_user(users["contributor"])
     created = await client.post(
@@ -2061,7 +2096,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     assert by_resolution["grok-build"] is KeyResolution.HARBOR_ENV
     assert by_resolution["trae-agent"] is KeyResolution.MODEL_CONNECTION
     assert by_resolution["goose"] is KeyResolution.MODEL_CONNECTION
-    assert by_resolution["opencode"] is KeyResolution.UNDETERMINED
+    assert by_resolution["opencode"] is KeyResolution.MODEL_CONNECTION
     assert harness_key_path_is_reachable("deerflow") is True
     assert harness_key_path_is_reachable("kimi-cli") is False
     assert harness_key_path_is_reachable("not-a-harbor-agent") is False

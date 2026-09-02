@@ -358,7 +358,8 @@ def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
 
     assert by_name["goose"]["gateway_protocol"] == "openai_compatible"
     assert by_name["goose"]["gateway_smoke_proven"] is False
-    assert by_name["aider"]["gateway_protocol"] == "unproven"
+    assert by_name["aider"]["gateway_protocol"] == "openai_compatible"
+    assert by_name["aider"]["gateway_smoke_proven"] is False
 
 
 def test_discovery_names_the_exact_codex_gateway_blocker() -> None:

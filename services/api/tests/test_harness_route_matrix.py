@@ -19,6 +19,18 @@ from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMecha
 from ge_core.ports.gateway_route import GatewayProtocol
 
 _LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+_SOURCE_PROVEN_OPENAI_HANDOFFS = (
+    "aider",
+    "mini-swe-agent",
+    "swe-agent",
+    "opencode",
+    "mimo",
+    "mcode",
+    "openhands",
+    "pi",
+    "qwen-coder",
+    "trae-agent",
+)
 _ROUTING_CLASS_CASES = [
     (
         "goose",
@@ -127,3 +139,20 @@ def test_claude_code_keeps_subscription_identity_but_can_prove_gateway_route() -
     assert plan.gateway_model == _LING
     assert plan.harbor_model == _LING
     assert plan.protocol is GatewayProtocol.ANTHROPIC_COMPATIBLE
+
+
+@pytest.mark.parametrize("harness", _SOURCE_PROVEN_OPENAI_HANDOFFS)
+def test_source_proven_openai_handoffs_can_enter_the_smoke_workflow(
+    harness: str,
+) -> None:
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+
+    plan = view.gateway_smoke_plan(harness, _LING)
+
+    assert plan.gateway_model == _LING
+    assert plan.harbor_model == f"openai/{_LING}"
+    assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
+    with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
+        view.platform_litellm_plan((harness,), _LING)
