@@ -144,6 +144,13 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
     assert "\n          make test\n" in full_tests
 
 
+def test_full_python_suite_excludes_machine_local_markers() -> None:
+    repo = Path(__file__).parents[2]
+    command = subprocess.check_output(["make", "-n", "test-py"], cwd=repo, text=True)
+
+    assert '-m "not docker and not apex and not gcs and not live"' in command
+
+
 @pytest.mark.parametrize(
     ("target", "suite"),
     (
