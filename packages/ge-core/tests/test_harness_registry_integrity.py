@@ -515,6 +515,40 @@ def test_successful_trial_result_becomes_digest_bound_smoke_proof(
     assert proof.harbor_source == harness_registry._current_source()
 
 
+def test_claude_trial_result_preserves_exact_gateway_identity() -> None:
+    payload = json.dumps(
+        {
+            "id": "1424e193-46c1-4d22-9722-90176ee07ae8",
+            "finished_at": "2026-09-02T00:15:38Z",
+            "exception_info": None,
+            "agent_info": {
+                "name": "claude-code",
+                "model_info": {
+                    "provider": "anthropic",
+                    "name": "inclusionai/ling-3.0-flash-fin:free",
+                },
+            },
+            "agent_result": {"n_input_tokens": 48635, "n_output_tokens": 251},
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+                }
+            },
+        }
+    ).encode()
+
+    proof = gateway_smoke_proof_from_trial_result(
+        payload,
+        harness="claude-code",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
+    )
+
+    assert proof.harbor_model == "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    assert proof.trial_id == "1424e193-46c1-4d22-9722-90176ee07ae8"
+
+
 def test_refresh_reloads_proofs_after_acquiring_registry_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

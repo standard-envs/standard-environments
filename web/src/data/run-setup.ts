@@ -155,7 +155,7 @@ export function configuredRunRequest({
   const gatewayRouted = selectedTargets.every((target, index) => {
     const candidate = selectedAgents[index];
     return (
-      agentUsesGatewayRoute(candidate) &&
+      agentUsesGatewayRoute(candidate, target.providerModelId, target.gateway) &&
       candidate?.routing.gatewaySmokeProven &&
       candidate.routing.gatewaySmokeModel ===
         `openrouter/${target.providerModelId ?? ""}`

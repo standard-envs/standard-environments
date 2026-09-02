@@ -3084,7 +3084,7 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
         ):
             connection.execute(
                 sa.text(
-                    "UPDATE job_gateway_routes SET protocol='anthropic' WHERE job_id=:j"
+                    "UPDATE job_gateway_routes SET protocol='unproven' WHERE job_id=:j"
                 ),
                 {"j": job_id},
             )
@@ -3110,6 +3110,74 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
                 sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
             )
     finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_gateway_routes WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
+            )
+        engine.dispose()
+
+
+def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"anthropic-route-downgrade-{uuid4()}"
+    job_id = uuid4()
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id,submitted_by,status,harbor_job_config) "
+                    "VALUES (:j,:u,'pending','{}'::jsonb)"
+                ),
+                {"j": job_id, "u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_gateway_routes "
+                    "(job_id,gateway_id,key_alias,model,protocol,max_budget_usd,"
+                    "secret_ref) VALUES (:j,'litellm-primary','ge-job-' || :j,"
+                    "'anthropic/claude-sonnet-4-6','anthropic_compatible',1.0,"
+                    "'file:opaque')"
+                ),
+                {"j": job_id},
+            )
+
+        with pytest.raises(
+            sa.exc.DBAPIError,
+            match="cannot downgrade: Anthropic-compatible gateway routes exist",
+        ):
+            command.downgrade(config, "154f2a3b4c5e")
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT protocol FROM job_gateway_routes WHERE job_id = :job_id"
+                    ),
+                    {"job_id": job_id},
+                )
+                == "anthropic_compatible"
+            )
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == "152b1c2d3e4f"
+            )
+    finally:
+        command.upgrade(config, "head")
         with engine.begin() as connection:
             connection.execute(
                 sa.text("DELETE FROM job_gateway_routes WHERE job_id=:j"), {"j": job_id}

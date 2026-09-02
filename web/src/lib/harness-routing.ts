@@ -1,10 +1,12 @@
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
 export function agentOffersModel(
   agent: AgentRosterEntry,
   providerModelId: string,
+  gateway?: "litellm",
 ): boolean {
   if (agent.state !== "available") return false;
+  if (agentUsesGatewayRoute(agent, providerModelId, gateway)) return true;
   const models = agent.modelCatalog.models;
   if (models) {
     return (
@@ -54,19 +56,42 @@ export function modelDiscoveryOptions(
     } else if (agent.state === "available") {
       for (const model of agent.modelCatalog.choices) retain(model, true);
     }
+    const gatewayModel = gatewayModelId(agent);
+    if (gatewayModel) retain(gatewayModel, agent.state === "available", agent.reason);
   }
   return [...options.values()].sort((left, right) => left.id.localeCompare(right.id));
 }
 
-export function agentUsesOrderedRoute(agent?: AgentRosterEntry): boolean {
+export function agentUsesOrderedRoute(
+  agent?: AgentRosterEntry,
+  target?: RunTargetSelection,
+): boolean {
   return Boolean(
-    agentUsesGatewayRoute(agent) ||
+    agentUsesGatewayRoute(
+      agent,
+      target?.providerModelId,
+      target?.gateway,
+    ) ||
       (agent?.credentialProvider === "openrouter" && agent.modelCatalog.models),
   );
 }
 
-export function agentUsesGatewayRoute(agent?: AgentRosterEntry): boolean {
-  return agent?.modelCatalog.state === "gateway_proven";
+export function gatewayModelId(agent?: AgentRosterEntry): string | undefined {
+  if (!agent?.routing.gatewaySmokeProven) return undefined;
+  return agent.routing.gatewaySmokeModel?.replace(/^openrouter\//, "");
+}
+
+export function agentUsesGatewayRoute(
+  agent?: AgentRosterEntry,
+  providerModelId?: string,
+  gateway?: "litellm",
+): boolean {
+  const model = gatewayModelId(agent);
+  return Boolean(
+    model &&
+      (providerModelId === undefined ||
+        (gateway === "litellm" && providerModelId === model)),
+  );
 }
 
 function routingLabel(classification: AgentRosterEntry["routing"]["classification"]): string {

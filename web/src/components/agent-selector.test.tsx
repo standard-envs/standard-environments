@@ -139,6 +139,53 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
+  it("keeps native and gateway routes explicit when their model ids overlap", async () => {
+    const sharedModel = "inclusionai/ling-3.0-flash-fin:free";
+    const claude: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "claude-proof",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${sharedModel}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: [sharedModel] },
+    };
+    const nativeTarget: RunTargetSelection = {
+      harness: claude.name,
+      providerModelId: sharedModel,
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_oauth",
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([claude], [nativeTarget], onTargetsChange);
+
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
+    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+
+    await user.selectOptions(route, "litellm");
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: sharedModel,
+        gateway: "litellm",
+      },
+    ]);
+  });
+
   it("discovers every compatible harness from a model-first choice", async () => {
     const user = userEvent.setup();
     const ling = "inclusionai/ling-3.0-flash-fin:free";

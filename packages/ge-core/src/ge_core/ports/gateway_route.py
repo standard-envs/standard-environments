@@ -11,18 +11,28 @@ from uuid import UUID
 
 class GatewayProtocol(StrEnum):
     OPENAI_COMPATIBLE = "openai_compatible"
+    ANTHROPIC_COMPATIBLE = "anthropic_compatible"
     UNPROVEN = "unproven"
 
 
 @dataclass(frozen=True)
 class GatewayProtocolDefinition:
     harbor_provider: str
+    harbor_model_prefix: str | None
+    reported_model_prefix: str | None
     api_key_env: str
     base_url_env: str
     base_url_suffix: str
 
     def harbor_model(self, gateway_model: str) -> str:
-        return f"{self.harbor_provider}/{gateway_model}"
+        if self.harbor_model_prefix is None:
+            return gateway_model
+        return f"{self.harbor_model_prefix}/{gateway_model}"
+
+    def reported_model(self, gateway_model: str) -> str:
+        if self.reported_model_prefix is None:
+            return gateway_model
+        return gateway_model.removeprefix(f"{self.reported_model_prefix}/")
 
     def runtime_env(self, *, key: str, base_url: str) -> dict[str, str]:
         return {
@@ -34,10 +44,20 @@ class GatewayProtocolDefinition:
 GATEWAY_PROTOCOL_DEFINITIONS = {
     GatewayProtocol.OPENAI_COMPATIBLE: GatewayProtocolDefinition(
         harbor_provider="openai",
+        harbor_model_prefix="openai",
+        reported_model_prefix=None,
         api_key_env="OPENAI_API_KEY",
         base_url_env="OPENAI_BASE_URL",
         base_url_suffix="/v1",
-    )
+    ),
+    GatewayProtocol.ANTHROPIC_COMPATIBLE: GatewayProtocolDefinition(
+        harbor_provider="anthropic",
+        harbor_model_prefix=None,
+        reported_model_prefix="openrouter",
+        api_key_env="ANTHROPIC_API_KEY",
+        base_url_env="ANTHROPIC_BASE_URL",
+        base_url_suffix="",
+    ),
 }
 
 

@@ -228,6 +228,7 @@ export interface AgentModelCatalog {
 export interface RunTargetSelection {
   readonly harness: string;
   readonly providerModelId?: string;
+  readonly gateway?: "litellm";
   readonly credentialId?: string;
   readonly credentialSource?: CredentialSource;
 }

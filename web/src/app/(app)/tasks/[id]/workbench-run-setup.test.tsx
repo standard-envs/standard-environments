@@ -178,6 +178,48 @@ describe("execution lane", () => {
 });
 
 describe("harness routing", () => {
+  it("offers an explicit native or gateway route for the same Claude model", async () => {
+    const model = "inclusionai/ling-3.0-flash-fin:free";
+    const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+    const claude: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: credentialId,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${model}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: [model] },
+    };
+    const onPickModel = vi.fn();
+    renderEmptyRun({
+      agents: [claude],
+      target: {
+        harness: claude.name,
+        providerModelId: model,
+        credentialId,
+        credentialSource: "byo_oauth",
+      },
+      onPickAgent: vi.fn(),
+      onPickModel,
+    });
+
+    const route = screen.getByRole("combobox", { name: "route" });
+    expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
+    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+
+    await userEvent.selectOptions(route, "litellm");
+    expect(onPickModel).toHaveBeenCalledWith(model, "litellm");
+  });
+
   it("lets a contributor pick an OpenRouter model before its harness", async () => {
     const user = userEvent.setup();
     const onPickAgent = vi.fn();
@@ -355,16 +397,24 @@ function openRouterAgent(name: string, providerModelId: string): AgentRosterEntr
 function renderEmptyRun({
   agents,
   onPickAgent,
+  target = null,
+  onPickModel = vi.fn(),
 }: {
   agents: readonly AgentRosterEntry[];
-  onPickAgent: (name: string, providerModelId?: string) => void;
+  onPickAgent: (
+    name: string,
+    providerModelId?: string,
+    gateway?: "litellm",
+  ) => void;
+  target?: Parameters<typeof EmptyRun>[0]["target"];
+  onPickModel?: Parameters<typeof EmptyRun>[0]["onPickModel"];
 }) {
   return render(
     <EmptyRun
       agents={agents}
-      target={null}
+      target={target}
       onPickAgent={onPickAgent}
-      onPickModel={vi.fn()}
+      onPickModel={onPickModel}
       sandboxProvider="docker"
       onPickSandbox={vi.fn()}
       judgeCredentialId=""

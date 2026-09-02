@@ -34,7 +34,7 @@ from ge_core.gcp_batch.runner import (
 )
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
-from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import RunStatus
 
 TASK_TOML = """schema_version = "1.4"
@@ -330,16 +330,27 @@ def test_secret_payload_is_popped_from_the_environment() -> None:
     assert "lk" not in repr(payload)
 
 
-def test_gateway_runtime_round_trips_as_one_typed_secret() -> None:
+@pytest.mark.parametrize(
+    ("protocol", "key_env"),
+    [
+        (GatewayProtocol.OPENAI_COMPATIBLE, "OPENAI_API_KEY"),
+        (GatewayProtocol.ANTHROPIC_COMPATIBLE, "ANTHROPIC_API_KEY"),
+    ],
+)
+def test_gateway_runtime_round_trips_as_one_typed_secret(
+    protocol: GatewayProtocol, key_env: str
+) -> None:
     canary = "gateway-secret-canary"
     encoded = SecretPayload(
-        gateway_runtime=GatewayRuntime(key=canary, base_url="https://gateway.example")
+        gateway_runtime=GatewayRuntime(
+            key=canary, base_url="https://gateway.example", protocol=protocol
+        )
     ).model_dump_json()
 
     payload = SecretPayload.model_validate_json(encoded)
 
     assert payload.gateway_runtime is not None
-    assert payload.gateway_runtime.as_env()["OPENAI_API_KEY"] == canary
+    assert payload.gateway_runtime.as_env()[key_env] == canary
     assert canary not in repr(payload)
 
 

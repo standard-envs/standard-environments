@@ -27,6 +27,7 @@ import {
   agentOffersModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
+  gatewayModelId,
   harnessOptionLabel,
   modelDiscoveryOptions,
 } from "@/lib/harness-routing";
@@ -50,13 +51,17 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
       : undefined
     : agent.modelCatalog.choices[0];
   if (liveModels && !providerModelId) return null;
+  const gateway =
+    agent.modelCatalog.state === "gateway_proven" ? "litellm" : undefined;
+  const gatewayRouted = agentUsesGatewayRoute(agent, providerModelId, gateway);
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
-    ...(agent.satisfyingCredentialId
+    ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+    ...(!gatewayRouted && agent.satisfyingCredentialId
       ? { credentialId: agent.satisfyingCredentialId }
       : {}),
-    ...(agent.satisfyingCredentialSource
+    ...(!gatewayRouted && agent.satisfyingCredentialSource
       ? { credentialSource: agent.satisfyingCredentialSource }
       : {}),
   };
@@ -68,7 +73,18 @@ function targetIsCurrent(
 ): boolean {
   const agent = roster.find((candidate) => candidate.name === target.harness);
   if (!agent || agent.state !== "available") return false;
-  if (agent.satisfyingCredentialId !== target.credentialId) return false;
+  const gatewayRouted = agentUsesGatewayRoute(
+    agent,
+    target.providerModelId,
+    target.gateway,
+  );
+  if (
+    gatewayRouted
+      ? target.credentialId !== undefined
+      : agent.satisfyingCredentialId !== target.credentialId
+  ) {
+    return false;
+  }
   const liveModels = agent.modelCatalog.models;
   if (liveModels) {
     return (
@@ -108,6 +124,7 @@ export function selectAvailableTargets(
       (target) =>
         !agentUsesOrderedRoute(
           roster.find((agent) => agent.name === target.harness),
+          target,
         ),
     )
   ) {
@@ -151,7 +168,7 @@ export function runTargetRefusal(
     chosenTargets.some((target) => {
       const agent = roster.find((entry) => entry.name === target.harness);
       return (
-        !agentUsesOrderedRoute(agent)
+        !agentUsesOrderedRoute(agent, target)
       );
     })
   ) {
@@ -160,6 +177,8 @@ export function runTargetRefusal(
   const gatewayTargets = chosenTargets.filter((target) =>
     agentUsesGatewayRoute(
       roster.find((entry) => entry.name === target.harness),
+      target.providerModelId,
+      target.gateway,
     ),
   );
   if (gatewayTargets.length > 0 && gatewayTargets.length !== chosenTargets.length) {
@@ -175,7 +194,16 @@ export function runTargetRefusal(
     const agent = roster.find((candidate) => candidate.name === target.harness);
     if (!agent) return "The selected harness is no longer in the server roster.";
     if (agent.state !== "available") return agent.reason ?? "unavailable";
-    if (agent.satisfyingCredentialId !== target.credentialId) {
+    const gatewayRouted = agentUsesGatewayRoute(
+      agent,
+      target.providerModelId,
+      target.gateway,
+    );
+    if (
+      gatewayRouted
+        ? target.credentialId !== undefined
+        : agent.satisfyingCredentialId !== target.credentialId
+    ) {
       return "All ordered targets must use one credential.";
     }
     if (agent.modelCatalog.models) {
@@ -252,31 +280,61 @@ export function useRunSetupController(
     ],
   );
   const pickAgent = useCallback(
-    (name: string, providerModelId?: string) => {
+    (name: string, providerModelId?: string, gateway?: "litellm") => {
       const agent = roster.find((candidate) => candidate.name === name);
       if (!agent) return setChosenTargets([]);
+      const gatewayRouted = agentUsesGatewayRoute(
+        agent,
+        providerModelId,
+        gateway,
+      );
       setChosenTargets([
         {
           harness: agent.name,
           providerModelId:
-            providerModelId && agentOffersModel(agent, providerModelId)
+            providerModelId && agentOffersModel(agent, providerModelId, gateway)
               ? providerModelId
               : undefined,
-          credentialId: agent.satisfyingCredentialId ?? undefined,
-          credentialSource: agent.satisfyingCredentialSource ?? undefined,
+          ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+          ...(!gatewayRouted && agent.satisfyingCredentialId
+            ? { credentialId: agent.satisfyingCredentialId }
+            : {}),
+          ...(!gatewayRouted && agent.satisfyingCredentialSource
+            ? { credentialSource: agent.satisfyingCredentialSource }
+            : {}),
         },
       ]);
     },
     [roster],
   );
   const pickModel = useCallback(
-    (providerModelId: string) =>
+    (providerModelId: string, gateway?: "litellm") =>
       setChosenTargets((current) =>
-        (current ?? selectedTargets).map((target, index) =>
-          index === 0 ? { ...target, providerModelId } : target,
-        ),
+        (current ?? selectedTargets).map((target, index) => {
+          if (index !== 0) return target;
+          const agent = roster.find(
+            (candidate) => candidate.name === target.harness,
+          );
+          if (!agent) return target;
+          const gatewayRouted = agentUsesGatewayRoute(
+            agent,
+            providerModelId,
+            gateway,
+          );
+          return {
+            harness: target.harness,
+            providerModelId,
+            ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+            ...(!gatewayRouted && agent.satisfyingCredentialId
+              ? { credentialId: agent.satisfyingCredentialId }
+              : {}),
+            ...(!gatewayRouted && agent.satisfyingCredentialSource
+              ? { credentialSource: agent.satisfyingCredentialSource }
+              : {}),
+          };
+        }),
       ),
-    [selectedTargets],
+    [roster, selectedTargets],
   );
   const start = useCallback(() => {
     const request = startConfiguredRun({
@@ -676,8 +734,12 @@ export function EmptyRun({
 }: {
   agents: readonly AgentRosterEntry[];
   target: RunTargetSelection | null;
-  onPickAgent: (name: string, providerModelId?: string) => void;
-  onPickModel: (providerModelId: string) => void;
+  onPickAgent: (
+    name: string,
+    providerModelId?: string,
+    gateway?: "litellm",
+  ) => void;
+  onPickModel: (providerModelId: string, gateway?: "litellm") => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
   judgeCredentialId: string;
@@ -705,6 +767,7 @@ export function EmptyRun({
   const [pendingModel, setPendingModel] = useState("");
   const running = status === "pending" || status === "running";
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
+  const selectedGatewayModel = gatewayModelId(selectedAgent);
   const modelChoices = modelDiscoveryOptions(agents);
   const selectedModel = target?.providerModelId ?? pendingModel;
 
@@ -791,6 +854,28 @@ export function EmptyRun({
               })}
             </select>
           </label>
+          {selectedAgent?.satisfyingCredentialId && selectedGatewayModel ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              route
+              <select
+                className="input"
+                value={target?.gateway ?? "credential"}
+                onChange={(event) =>
+                  event.target.value === "litellm"
+                    ? onPickModel(selectedGatewayModel, "litellm")
+                    : onPickModel(
+                        target?.providerModelId &&
+                          agentOffersModel(selectedAgent, target.providerModelId)
+                          ? target.providerModelId
+                          : (selectedAgent.modelCatalog.choices[0] ?? ""),
+                      )
+                }
+              >
+                <option value="credential">Anthropic credential</option>
+                <option value="litellm">Platform LiteLLM</option>
+              </select>
+            </label>
+          ) : null}
           <JudgeControls
             judgeCredentialId={judgeCredentialId}
             onPickJudgeCredential={onPickJudgeCredential}

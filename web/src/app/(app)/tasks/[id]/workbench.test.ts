@@ -75,7 +75,9 @@ describe("platform gateway launch", () => {
 
     startConfiguredRun({
       roster: [goose],
-      selectedTargets: [{ harness: "goose", providerModelId: model }],
+      selectedTargets: [
+        { harness: "goose", providerModelId: model, gateway: "litellm" },
+      ],
       judgeSources: [],
       judgeBackend: "",
       judgeModel: "",
@@ -86,11 +88,92 @@ describe("platform gateway launch", () => {
     });
 
     expect(start).toHaveBeenCalledWith({
-      selection: [{ harness: "goose", providerModelId: model }],
+      selection: [
+        { harness: "goose", providerModelId: model, gateway: "litellm" },
+      ],
       judgeCredentialId: undefined,
       env: undefined,
       sandbox: "docker",
       gateway: "litellm",
+    });
+  });
+
+  it("keeps Claude OAuth optional when its gateway route is selected", () => {
+    const model = "inclusionai/ling-3.0-flash-fin:free";
+    const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+    const start = vi.fn().mockResolvedValue({});
+    const claude: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: credentialId,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "proof",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${model}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: [model] },
+    };
+
+    startConfiguredRun({
+      roster: [claude],
+      selectedTargets: [
+        { harness: "claude-code", providerModelId: model, gateway: "litellm" },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith({
+      selection: [
+        { harness: "claude-code", providerModelId: model, gateway: "litellm" },
+      ],
+      judgeCredentialId: undefined,
+      env: undefined,
+      sandbox: "docker",
+      gateway: "litellm",
+    });
+
+    start.mockClear();
+    startConfiguredRun({
+      roster: [claude],
+      selectedTargets: [
+        {
+          harness: "claude-code",
+          providerModelId: model,
+          credentialId,
+          credentialSource: "byo_oauth",
+        },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith({
+      selection: "claude-code",
+      model,
+      credentialId,
+      judgeCredentialId: undefined,
+      env: undefined,
+      sandbox: "docker",
     });
   });
 });

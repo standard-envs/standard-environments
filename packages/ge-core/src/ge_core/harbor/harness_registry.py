@@ -281,12 +281,11 @@ class HarnessRegistryView:
             raise ValueError("retained harness routing evidence is not fresh")
         plans: set[GatewayRoutePlan] = set()
         rows = self.by_name()
-        required = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
         for harness in harnesses:
             row = rows.get(harness)
             if row is None:
                 raise ValueError(f"{harness} has no retained Harbor routing evidence")
-            if (
+            if row.gateway_protocol is GatewayProtocol.UNPROVEN and (
                 row.classification is not HarnessRoutingClass.SHARED_ROUTING
                 or row.routing_mechanism
                 is not HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION
@@ -296,17 +295,22 @@ class HarnessRegistryView:
                     f"{row.routing_mechanism.value}; the platform LiteLLM gateway "
                     "requires shared-routing/resolved_model_connection"
                 )
-            if required.harbor_provider not in row.accepted_providers:
+            protocol = (
+                GatewayProtocol.OPENAI_COMPATIBLE
+                if row.gateway_protocol is GatewayProtocol.UNPROVEN
+                else row.gateway_protocol
+            )
+            definition = gateway_protocol_definition(protocol)
+            if definition.harbor_provider not in row.accepted_providers:
                 raise ValueError(
                     f"{harness} does not accept provider "
-                    f"{required.harbor_provider} required by the platform "
+                    f"{definition.harbor_provider} required by the platform "
                     "LiteLLM gateway"
                 )
             if row.gateway_protocol is GatewayProtocol.UNPROVEN:
                 raise ValueError(
                     f"{harness} has no source-proven OpenAI-compatible model handoff"
                 )
-            definition = gateway_protocol_definition(row.gateway_protocol)
             if row.credential_channel is not KeyResolution.MODEL_CONNECTION:
                 raise ValueError(
                     f"{harness} cannot receive the platform LiteLLM gateway credential"
@@ -460,7 +464,7 @@ def gateway_smoke_proof_from_trial_result(
         or configured.get("model_name") != expected_harbor_model
         or not isinstance(model_info, dict)
         or model_info.get("provider") != definition.harbor_provider
-        or model_info.get("name") != gateway_model
+        or model_info.get("name") != definition.reported_model(gateway_model)
     ):
         raise ValueError("gateway smoke trial model identity does not match")
     support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
