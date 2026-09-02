@@ -168,6 +168,84 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("submits the task-table selection without rendering a second picker", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2), task(3)],
+      total: 5,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      ...EMPTY_GROUP_DETAIL,
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 3,
+      totalTaskCount: 5,
+      targetCount: 1,
+      nAttempts: 4,
+      plannedTrialCount: 12,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 3,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{
+            mode: "subset",
+            taskIds: [task(1).id, task(2).id, task(3).id],
+          }}
+          selectedTaskCount={3}
+          totalTaskCount={5}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("3 of 5 tasks selected")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Task selection mode" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tasks" })).toBeNull();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      selection: {
+        mode: "subset",
+        taskIds: [task(1).id, task(2).id, task(3).id],
+      },
+      run: { nAttempts: 4 },
+    });
+  });
+
   it("keeps judge selection unresolved while its catalog is loading", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise(() => undefined));
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
