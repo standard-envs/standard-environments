@@ -11,9 +11,9 @@ export function isOwnRun(run: Run, viewerUserId: string): boolean {
  *
  * Three destinations, in the order they win:
  *
- *   1. **Own run still in flight → `/tasks/{taskId}`.** The workbench
- *      re-enters the live view through its own `/jobs/active` resolver, which
- *      is the only surface that can reattach to a stream. This beats the
+ *   1. **Own run still in flight → `/tasks/{taskId}?job={jobId}`.** The
+ *      workbench polls that exact job rather than task-level active discovery.
+ *      This beats the
  *      trial link even when a trial id already exists, because a trial page
  *      for a half-finished run shows the ingested record, not the run.
  *   2. **An ingested trial → `/trials/{id}`.** The finished record — for a
@@ -26,10 +26,12 @@ export function isOwnRun(run: Run, viewerUserId: string): boolean {
 export function runHref(run: Run, viewerUserId: string): string | null {
   const own = isOwnRun(run, viewerUserId);
   if (own && isActiveRunStatus(run.status) && run.taskId !== null) {
-    return `/tasks/${run.taskId}`;
+    return `/tasks/${run.taskId}?job=${encodeURIComponent(run.jobId)}`;
   }
   const trialId = run.trialIds[0];
   if (trialId !== undefined) return `/trials/${trialId}`;
-  if (own && run.taskId !== null) return `/tasks/${run.taskId}`;
+  if (own && run.taskId !== null) {
+    return `/tasks/${run.taskId}?job=${encodeURIComponent(run.jobId)}`;
+  }
   return null;
 }

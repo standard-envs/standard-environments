@@ -414,6 +414,80 @@ describe("usePlatformRun", () => {
     liveTrialIds: [],
   };
 
+  it("re-enters one exact grouped job without task-level active discovery", async () => {
+    const exactJob = { ...pendingJob, taskId: fixtures.TASK_ID };
+    const active = vi.spyOn(api, "fetchActiveJob");
+    const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue(exactJob);
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          pendingJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.job).toEqual(exactJob));
+    expect(fetchJob).toHaveBeenCalledWith(pendingJob.id, "dev-contributor");
+    expect(active).not.toHaveBeenCalled();
+  });
+
+  it("refuses an exact job whose task does not match the route", async () => {
+    vi.spyOn(api, "fetchActiveJob");
+    vi.spyOn(api, "fetchJob").mockResolvedValue({
+      ...pendingJob,
+      taskId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          pendingJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.unavailableReason).toBe(
+        "This run does not belong to the requested task.",
+      ),
+    );
+    expect(mounted.result.current.job).toBeUndefined();
+    expect(mounted.result.current.canStart).toBe(false);
+  });
+
+  it("surfaces an unauthorized exact job without falling back to active discovery", async () => {
+    const active = vi.spyOn(api, "fetchActiveJob");
+    vi.spyOn(api, "fetchJob").mockRejectedValue(
+      new api.ApiRequestError(`no job ${pendingJob.id}`, 404),
+    );
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          pendingJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.unavailableReason).toBe(
+        `no job ${pendingJob.id}`,
+      ),
+    );
+    expect(mounted.result.current.job).toBeUndefined();
+    expect(active).not.toHaveBeenCalled();
+  });
+
   it("launches and restores an authored run in the exact draft revision scope", async () => {
     const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
     const start = vi.spyOn(api, "startRun").mockResolvedValue(pendingJob);

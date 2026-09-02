@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import type { AuthorRunStatus, GateCheck } from "@/contracts";
+import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
@@ -32,12 +33,18 @@ export function showAuthorRunStatus(
   return status != null && status !== "not_applicable";
 }
 
-export function Workbench({ taskId }: { taskId: string }) {
+export function Workbench({
+  taskId,
+  initialJobId,
+}: {
+  taskId: string;
+  initialJobId?: string;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
   const { capabilities, identity } = useIdentity();
-  const setup = useRunSetupController(taskId, identity.userId);
+  const setup = useRunSetupController(taskId, identity.userId, initialJobId);
   const {
     run,
     roster,
@@ -178,7 +185,16 @@ export function Workbench({ taskId }: { taskId: string }) {
           </div>
         ) : null}
         {activeTrial && !configuring ? (
-          <Button variant="ghost" onClick={() => setConfiguring(true)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              if (initialJobId) {
+                router.replace(`/tasks/${taskId}`);
+                return;
+              }
+              setConfiguring(true);
+            }}
+          >
             New run
           </Button>
         ) : null}
@@ -267,7 +283,14 @@ export function Workbench({ taskId }: { taskId: string }) {
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
-          {activeTrial && !configuring ? (
+          {initialJobId && !activeTrial && !configuring ? (
+            <ExactRunPending
+              jobId={initialJobId}
+              job={run.job ?? undefined}
+              loading={run.isReentering}
+              error={run.unavailableReason}
+            />
+          ) : activeTrial && !configuring ? (
             <ModuleHost
               layout={workbenchLayout}
               slot="run"
@@ -329,7 +352,7 @@ export function Workbench({ taskId }: { taskId: string }) {
                 run.isResolvingTask ||
                 !run.canStart
               }
-              status={run.job?.status}
+              status={run.isReentering ? "pending" : run.job?.status}
               jobError={run.job?.lastError ?? null}
               unavailableReason={targetRefusal ?? run.unavailableReason}
             />
@@ -365,6 +388,54 @@ export function RunDataPending({ missing }: { missing: readonly string[] }) {
         Harbor has started this run, but this panel&apos;s retained data is not
         available yet.
       </p>
+    </div>
+  );
+}
+
+export function ExactRunPending({
+  jobId,
+  job,
+  loading,
+  error,
+}: {
+  jobId: string;
+  job?: PlatformJob;
+  loading: boolean;
+  error: string | null;
+}) {
+  const environment =
+    job?.environment === "gcpbatch"
+      ? "GCP Batch"
+      : job?.environment === "docker"
+        ? "Local Docker"
+        : job?.environment;
+
+  return (
+    <div className="flex h-full flex-col overflow-y-auto p-5">
+      <div className="rounded-[var(--radius)] border border-border bg-panel p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="section-label">Exact run</span>
+          {job ? <Chip>{job.status}</Chip> : null}
+          {environment ? <Chip>{environment}</Chip> : null}
+        </div>
+        <code className="mt-3 block break-all font-mono text-[12px] text-muted">
+          {jobId}
+        </code>
+        <p className="mt-3 text-[12.5px] leading-relaxed text-faint">
+          {loading
+            ? "Loading this job’s retained execution state…"
+            : error
+              ? error
+              : job?.cancelRequestedAt
+                ? "Cancellation was requested. Waiting for the execution lane to confirm it."
+                : "This job has not produced a retained trial yet. Execution details will appear here without changing this URL."}
+        </p>
+        {job?.lastError ? (
+          <p role="alert" className="mt-3 text-[12px] text-err">
+            {job.lastError}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
