@@ -817,6 +817,10 @@ describe("fetchTaxonomyFacets", () => {
       "agencybench/world131-ib-05",
       "agencybench/world226-ta-01",
     ]);
+    expect([...result.ids].sort()).toEqual([
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
+    ]);
     expect([...result.runCounts.entries()].sort()).toEqual([
       ["agencybench/world131-ib-05", 3],
       ["agencybench/world226-ta-01", 0],

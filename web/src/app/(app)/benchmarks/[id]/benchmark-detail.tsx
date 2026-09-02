@@ -25,6 +25,10 @@ import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
+import {
+  BenchmarkRunLauncher,
+  MAX_SUBSET_TASKS,
+} from "../../runs/benchmark-run-launcher";
 import { runHref } from "../../runs/run-link";
 
 /* Selectable page size (principal, 2026-08-26): up to 500, matching the
@@ -44,6 +48,7 @@ function qualifiedSlug(dataset: DatasetSummary): string {
 type View = "tasks" | "runs";
 
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
+const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 
 /**
  * One benchmark, its own domain/category breakdown, and every task in it.
@@ -69,6 +74,25 @@ export function BenchmarkDetail({
   initialDomain?: string;
   initialCategory?: string;
 }) {
+  return (
+    <BenchmarkDetailForDataset
+      key={datasetId}
+      datasetId={datasetId}
+      initialDomain={initialDomain}
+      initialCategory={initialCategory}
+    />
+  );
+}
+
+function BenchmarkDetailForDataset({
+  datasetId,
+  initialDomain = "",
+  initialCategory = "",
+}: {
+  datasetId: string;
+  initialDomain?: string;
+  initialCategory?: string;
+}) {
   const { identity } = useIdentity();
   const [view, setView] = useState<View>("tasks");
   const [search, setSearch] = useState("");
@@ -76,6 +100,11 @@ export function BenchmarkDetail({
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  const [selectionState, setSelectionState] = useState(() => ({
+    userId: identity.userId,
+    allTasksSelected: false,
+    selectedTaskIds: new Set<string>(),
+  }));
   /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
      click shows THAT task's runs, not the whole Results tab). */
   const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
@@ -131,6 +160,69 @@ export function BenchmarkDetail({
   const runCounts = membership.data?.runCounts ?? EMPTY_RUN_COUNTS;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+  const totalTaskCount =
+    dataset.data?.taskCount ?? domains.data?.total ?? page?.total ?? 0;
+  const activeSelection =
+    selectionState.userId === identity.userId
+      ? selectionState
+      : {
+          userId: identity.userId,
+          allTasksSelected: false,
+          selectedTaskIds: EMPTY_TASK_IDS,
+        };
+  const { allTasksSelected, selectedTaskIds } = activeSelection;
+  const selectedTaskCount = allTasksSelected
+    ? Math.max(0, totalTaskCount - selectedTaskIds.size)
+    : selectedTaskIds.size;
+  const canExcludeFromAll = Boolean(
+    membership.data &&
+      !membership.data.truncated &&
+      membership.data.ids.size === totalTaskCount &&
+      totalTaskCount <= MAX_SUBSET_TASKS,
+  );
+  const taskSelection =
+    allTasksSelected && selectedTaskIds.size === 0
+      ? ({ mode: "all" } as const)
+      : ({
+          mode: "subset",
+          taskIds: allTasksSelected
+            ? [...(membership.data?.ids ?? [])].filter(
+                (id) => !selectedTaskIds.has(id),
+              )
+            : [...selectedTaskIds],
+        } as const);
+
+  function toggleTaskSelection(taskId: string) {
+    setSelectionState((current) => {
+      const currentAllTasksSelected =
+        current.userId === identity.userId ? current.allTasksSelected : false;
+      const currentTaskIds =
+        current.userId === identity.userId
+          ? current.selectedTaskIds
+          : EMPTY_TASK_IDS;
+      const next = new Set(currentTaskIds);
+      if (currentAllTasksSelected) {
+        if (!canExcludeFromAll) return current;
+        if (next.has(taskId)) next.delete(taskId);
+        else next.add(taskId);
+      } else if (next.has(taskId)) next.delete(taskId);
+      else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
+      return {
+        userId: identity.userId,
+        allTasksSelected: currentAllTasksSelected,
+        selectedTaskIds: next,
+      };
+    });
+  }
+
+  function toggleAllTasks() {
+    setSelectionState((current) => ({
+      userId: identity.userId,
+      allTasksSelected:
+        current.userId === identity.userId ? !current.allTasksSelected : true,
+      selectedTaskIds: new Set(),
+    }));
+  }
 
   return (
     <div className="h-full overflow-y-auto">
@@ -304,6 +396,24 @@ export function BenchmarkDetail({
         </div>
       ) : null}
 
+      {selectedTaskCount > 0 && datasetId !== DERIVED_CORPUS_ID ? (
+        <BenchmarkRunLauncher
+          datasetId={datasetId}
+          devUserId={identity.userId}
+          taskSelection={taskSelection}
+          selectedTaskCount={selectedTaskCount}
+          totalTaskCount={totalTaskCount}
+        />
+      ) : null}
+
+      {!allTasksSelected &&
+      selectedTaskCount >= MAX_SUBSET_TASKS &&
+      selectedTaskCount < totalTaskCount ? (
+        <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
+          The 500-task subset limit is reached. Remove one to choose another.
+        </p>
+      ) : null}
+
       {tasks.isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : tasks.error ? (
@@ -328,7 +438,26 @@ export function BenchmarkDetail({
                       key={heading || `actions-${index}`}
                       className="section-label px-3.5 py-2 font-semibold"
                     >
-                      {heading}
+                      {index === 0 ? (
+                        <label className="flex items-center gap-2">
+                          <input
+                            ref={(input) => {
+                              if (input) {
+                                input.indeterminate =
+                                  selectedTaskCount > 0 &&
+                                  selectedTaskCount < totalTaskCount;
+                              }
+                            }}
+                            type="checkbox"
+                            aria-label="Select all benchmark tasks"
+                            checked={
+                              allTasksSelected && selectedTaskIds.size === 0
+                            }
+                            onChange={toggleAllTasks}
+                          />
+                          {heading}
+                        </label>
+                      ) : heading}
                     </th>
                   ),
                 )}
@@ -339,21 +468,43 @@ export function BenchmarkDetail({
                 <Fragment key={task.id}>
                 <tr className="border-b border-border-soft hover:bg-elev">
                   <td className="px-3.5 py-2.5">
-                    <Link href={`/tasks/${task.id}/inspect`} className="block">
-                      <span className="font-mono text-[12px] text-faint">
-                        {task.org}/
-                      </span>
-                      <span className="font-mono text-[12.5px] font-medium">
-                        {task.name}
-                      </span>
-                      <span className="ml-2 font-mono text-[10.5px] text-faint">
-                        v{task.version}
-                      </span>
-                      <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
-                        {task.title}
-                        <StateChip state={task.state} provenance={task.provenance} />
-                      </div>
-                    </Link>
+                    <div className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        aria-label={`Select ${task.title}`}
+                        checked={
+                          allTasksSelected
+                            ? !selectedTaskIds.has(task.id)
+                            : selectedTaskIds.has(task.id)
+                        }
+                        disabled={
+                          (allTasksSelected && !canExcludeFromAll) ||
+                          (!allTasksSelected &&
+                            !selectedTaskIds.has(task.id) &&
+                            selectedTaskIds.size >= MAX_SUBSET_TASKS)
+                        }
+                        onChange={() => toggleTaskSelection(task.id)}
+                      />
+                      <Link href={`/tasks/${task.id}/inspect`} className="block">
+                        <span className="font-mono text-[12px] text-faint">
+                          {task.org}/
+                        </span>
+                        <span className="font-mono text-[12.5px] font-medium">
+                          {task.name}
+                        </span>
+                        <span className="ml-2 font-mono text-[10.5px] text-faint">
+                          v{task.version}
+                        </span>
+                        <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+                          {task.title}
+                          <StateChip
+                            state={task.state}
+                            provenance={task.provenance}
+                          />
+                        </div>
+                      </Link>
+                    </div>
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
                     {task.domain ?? <span className="text-faint">—</span>}
