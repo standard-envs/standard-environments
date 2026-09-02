@@ -12,6 +12,7 @@ import pytest
 from ge_cli import _gateway_smoke
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.ports.runner import RunHandle, RunStatus
 
 
@@ -82,6 +83,13 @@ def _settings(tmp_path: Path) -> Settings:
             litellm_master_key="sk-test-gateway-secret",
         ),
     )
+
+
+def test_designated_gateway_smoke_task_uses_current_platform_verifier() -> None:
+    task = Path(__file__).parents[1] / "example" / "demo-sheet"
+
+    dockerfile = (task / "tests" / "Dockerfile").read_text()
+    assert f"FROM {DEFAULT_VERIFIER_IMAGE}\n" in dockerfile
 
 
 @pytest.mark.asyncio
