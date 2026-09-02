@@ -6,6 +6,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from click import unstyle
+from rich.console import Console
+from typer import rich_utils
 from typer.testing import CliRunner
 
 from ge_cli.main import app
@@ -130,7 +133,12 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     assert "proven goose" in result.output
 
 
-def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> None:
+def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(Console, "_environ", {})
+    monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", True)
     task = tmp_path / "task"
     task.mkdir()
     (task / "task.toml").write_text("schema_version = '1.4'\n")
@@ -148,4 +156,6 @@ def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> No
     )
 
     assert result.exit_code == 2
-    assert "No such option: --output" in result.output
+    visible_output = unstyle(result.output)
+    assert "No such option" in visible_output
+    assert "--output" in visible_output

@@ -3129,7 +3129,6 @@ async def test_submission_does_not_replace_stale_selected_credential(
     credential_id = original.json()["credential_id"]
     roster = await client.get("/agents", headers=as_user("dev-contributor"))
     codex = next(item for item in roster.json()["items"] if item["name"] == "codex")
-    model = codex["model_catalog"]["choices"][0]
     assert codex["satisfying_credential_id"] == credential_id
 
     revoked = await client.delete(
@@ -3146,7 +3145,6 @@ async def test_submission_does_not_replace_stale_selected_credential(
             "task_id": str(task.task_id),
             "agents": ["codex"],
             "credential_id": credential_id,
-            "models": [model],
         },
         headers=as_user("dev-contributor"),
     )
