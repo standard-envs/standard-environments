@@ -20,6 +20,7 @@ const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
 const EMPTY_GROUP_DETAIL = {
   totalTaskCount: 1,
+  comparisonFingerprint: null,
   attempts: {
     completeCount: 0,
     scoredCount: 0,

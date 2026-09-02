@@ -13,6 +13,7 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
     dataset_id: DATASET_ID,
     dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
     task_set_digest: `sha256:${"b".repeat(64)}`,
+    comparison_fingerprint: null,
     selected_task_count: 3,
     total_task_count: null,
     target_count: 2,
@@ -128,6 +129,97 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   await waitFor(() =>
     expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toContain("offset=50"),
   );
+});
+
+it("presents receipt-eligible cohort counts with the exact visible comparison inputs", async () => {
+  const taskSetDigest = `sha256:${"b".repeat(64)}`;
+  const fingerprintDigest = `sha256:${"c".repeat(64)}`;
+  const completed = groupWire({
+    task_set_digest: taskSetDigest,
+    comparison_fingerprint: {
+      version: "ge.comparison-fingerprint/v1",
+      digest: fingerprintDigest,
+    },
+    children: [
+      {
+        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        status: "succeeded",
+        error: null,
+      },
+    ],
+    progress: {
+      queued_count: 0,
+      running_count: 0,
+      terminal_count: 3,
+      succeeded_count: 3,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+  });
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/cohort?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            comparison_fingerprint: {
+              version: "ge.comparison-fingerprint/v1",
+              digest: fingerprintDigest,
+            },
+            contributor_count: 2,
+            run_count: 3,
+            limit: 50,
+            offset: 0,
+            members: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 0,
+            retryable_count: 0,
+            unavailable_count: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(completed));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(await screen.findByText("comparable cohort")).toBeVisible();
+  expect(
+    await screen.findByText("3 receipt-eligible runs · 2 contributors"),
+  ).toBeVisible();
+  expect(screen.getByText(taskSetDigest)).toBeVisible();
+  expect(screen.getByText("grok-build · openrouter/acme/model")).toBeVisible();
+  expect(screen.getByText("deerflow · openrouter/acme/other")).toBeVisible();
+  expect(screen.getByText("Harbor n_attempts = 4")).toBeVisible();
+  expect(screen.getByText("ge.comparison-fingerprint/v1")).toBeVisible();
+  expect(screen.getByText(fingerprintDigest)).toBeVisible();
+  expect(
+    screen.getByText(
+      "Fingerprint also covers provider route, normalized harness parameters, judge and grader configuration, verifier and task-bundle digests, and environment capabilities.",
+    ),
+  ).toBeVisible();
 });
 
 it("renders a retained originating failure for the group and failed child", async () => {

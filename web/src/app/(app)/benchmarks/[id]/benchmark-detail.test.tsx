@@ -988,6 +988,7 @@ describe("BenchmarkDetail runs tab", () => {
           datasetId: APEX_AGENTS_ID,
           datasetManifestDigest: `sha256:${"a".repeat(64)}`,
           taskSetDigest: `sha256:${"b".repeat(64)}`,
+          comparisonFingerprint: null,
           selectedTaskCount: 3,
           totalTaskCount: 5,
           targetCount: 1,

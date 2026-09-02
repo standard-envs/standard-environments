@@ -51,6 +51,9 @@ const groupWireSchema = z.object({
   dataset_id: z.string().uuid(),
   dataset_manifest_digest: z.string(),
   task_set_digest: z.string(),
+  comparison_fingerprint: z
+    .object({ version: z.string().min(1), digest: z.string().min(1) })
+    .nullable(),
   selected_task_count: z.number().int().positive(),
   total_task_count: z.number().int().positive().nullable(),
   target_count: z.number().int().positive(),
@@ -90,6 +93,24 @@ const pageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
+});
+
+const cohortWireSchema = z.object({
+  comparison_fingerprint: z.object({
+    version: z.string().min(1),
+    digest: z.string().min(1),
+  }),
+  contributor_count: z.number().int().positive(),
+  run_count: z.number().int().positive(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+  members: z.array(
+    z.object({
+      group_id: z.string().uuid(),
+      submitted_by: z.string(),
+      created_at: z.string().datetime({ offset: true }),
+    }),
+  ),
 });
 
 const laneStatusWireSchema = z.object({
@@ -167,6 +188,10 @@ export interface RunGroup {
   readonly datasetId: string;
   readonly datasetManifestDigest: string;
   readonly taskSetDigest: string;
+  readonly comparisonFingerprint: {
+    readonly version: string;
+    readonly digest: string;
+  } | null;
   readonly selectedTaskCount: number;
   readonly totalTaskCount: number | null;
   readonly targetCount: number;
@@ -205,6 +230,22 @@ export interface RunGroupPage {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+}
+
+export interface RunGroupCohort {
+  readonly fingerprint: {
+    readonly version: string;
+    readonly digest: string;
+  };
+  readonly contributorCount: number;
+  readonly runCount: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly members: readonly {
+    readonly groupId: string;
+    readonly submittedBy: string;
+    readonly createdAt: string;
+  }[];
 }
 
 export interface RunGroupLaneReadiness {
@@ -291,6 +332,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     datasetId: wire.dataset_id,
     datasetManifestDigest: wire.dataset_manifest_digest,
     taskSetDigest: wire.task_set_digest,
+    comparisonFingerprint: wire.comparison_fingerprint,
     selectedTaskCount: wire.selected_task_count,
     totalTaskCount: wire.total_task_count,
     targetCount: wire.target_count,
@@ -396,6 +438,42 @@ export async function fetchRunGroup(
     throw new Error(requestErrorDetail(payload, response.status, "Run group"));
   }
   return fromWire(groupWireSchema.parse(payload));
+}
+
+export async function fetchRunGroupCohort(
+  devUserId: string,
+  groupId: string,
+  page: { readonly limit?: number; readonly offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<RunGroupCohort> {
+  const params = new URLSearchParams({
+    limit: String(Math.min(page.limit ?? 50, 200)),
+    offset: String(page.offset ?? 0),
+  });
+  const response = await fetch(
+    `${API_BASE_URL}/run-groups/${groupId}/cohort?${params}`,
+    { headers: { "X-Dev-User": devUserId }, signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  const wire = cohortWireSchema.parse(payload);
+  return {
+    fingerprint: {
+      version: wire.comparison_fingerprint.version,
+      digest: wire.comparison_fingerprint.digest,
+    },
+    contributorCount: wire.contributor_count,
+    runCount: wire.run_count,
+    limit: wire.limit,
+    offset: wire.offset,
+    members: wire.members.map((member) => ({
+      groupId: member.group_id,
+      submittedBy: member.submitted_by,
+      createdAt: member.created_at,
+    })),
+  };
 }
 
 export async function fetchRunGroupLineage(
