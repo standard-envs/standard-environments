@@ -1004,6 +1004,59 @@ async def test_a_failing_run_reports_the_exit_code(tmp_path: Path) -> None:
     assert "exited 1" in (handle.error or "")
 
 
+async def test_a_stopped_docker_daemon_is_the_terminal_error(tmp_path: Path) -> None:
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        'print("Docker daemon is not running. Please start Docker and try again.", '
+        "file=sys.stderr)\n"
+        "raise SystemExit(1)\n"
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.FAILED
+    assert handle.error == (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+
+
+async def test_a_retry_ignores_a_prior_docker_daemon_failure(tmp_path: Path) -> None:
+    attempts = tmp_path / "attempts"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib\n"
+        "import sys\n"
+        f"attempts = pathlib.Path({str(attempts)!r})\n"
+        "attempt = int(attempts.read_text()) + 1 if attempts.exists() else 1\n"
+        "attempts.write_text(str(attempt))\n"
+        "if attempt == 1:\n"
+        '    print("Cannot connect to the Docker daemon", file=sys.stderr)\n'
+        "else:\n"
+        '    print("current unrelated failure", file=sys.stderr)\n'
+        "raise SystemExit(1)\n"
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+
+    first = await _await_terminal(runner, await runner.submit(spec))
+    second = await _await_terminal(runner, await runner.submit(spec))
+
+    assert first.error == (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+    assert second.error == "harbor exited 1; see harbor.log"
+    assert (await runner.status(second)).error == second.error
+    assert not (runner.job_dir(spec.job_id) / ".failure-log-start").exists()
+
+
 async def test_status_survives_a_restart(tmp_path: Path) -> None:
     """The point of the handle file.
 
