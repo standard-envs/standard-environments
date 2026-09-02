@@ -122,6 +122,28 @@ def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
     assert "1 passed, 1 deselected" in explicit.stdout
 
 
+def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
+    workflow = (
+        Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    full_tests = workflow.split("  full-tests:\n", maxsplit=1)[1].split(
+        "\n  lint:\n", maxsplit=1
+    )[0]
+
+    assert (
+        "image: postgres:18@sha256:"
+        "06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941" in full_tests
+    )
+    assert "POSTGRES_DB: ge_test" in full_tests
+    assert (
+        "GE_API_TEST_DATABASE_URL: "
+        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test" in full_tests
+    )
+    assert "\n      - run: uv sync --locked --all-packages\n" in full_tests
+    assert "\n      - run: cd web && pnpm install --frozen-lockfile\n" in full_tests
+    assert "\n          make test\n" in full_tests
+
+
 @pytest.mark.parametrize(
     ("target", "suite"),
     (
@@ -161,6 +183,7 @@ def _hook_make_calls_for_change(
     second_ref_path: str | None = None,
     expect_success: bool = True,
     extra_base_paths: tuple[str, ...] = (),
+    append_paths: tuple[str, ...] = (),
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -181,7 +204,11 @@ def _hook_make_calls_for_change(
     )
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
-    for changed_file in [*changed_files, *(repo / path for path in extra_base_paths)]:
+    for relative_path, changed_file in zip(paths, changed_files, strict=True):
+        changed_file.parent.mkdir(parents=True, exist_ok=True)
+        if relative_path not in append_paths:
+            changed_file.write_text("VALUE = 1\n", encoding="utf-8")
+    for changed_file in (repo / path for path in extra_base_paths):
         changed_file.parent.mkdir(parents=True, exist_ok=True)
         changed_file.write_text("VALUE = 1\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -199,6 +226,11 @@ def _hook_make_calls_for_change(
     for relative_path, changed_file in zip(paths, changed_files, strict=True):
         if relative_path in delete_paths:
             changed_file.unlink()
+        elif relative_path in append_paths:
+            changed_file.write_text(
+                changed_file.read_text(encoding="utf-8") + "\n# changed\n",
+                encoding="utf-8",
+            )
         elif relative_path not in renamed_sources:
             changed_file.write_text("VALUE = 2\n", encoding="utf-8")
     for old, new in renames:
@@ -714,6 +746,24 @@ def test_pre_push_runs_full_gate_for_makefile_change(tmp_path: Path):
 def test_pre_push_scopes_hook_change_to_cli_tests(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(tmp_path, ".githooks/pre-commit")
     assert calls == ["contracts lint-py type-py test-cli"]
+    assert "repository tooling Python test surface" in output
+
+
+def test_pre_push_scopes_ci_workflow_change_to_repository_tooling(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(tmp_path, ".github/workflows/ci.yml")
+
+    assert calls == ["contracts lint-py type-py test-cli"]
+    assert "repository tooling Python test surface" in output
+
+
+def test_pre_push_scopes_gate_classifier_change_to_repository_tooling(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "scripts/run_touched_tests.py",
+        append_paths=("scripts/run_touched_tests.py",),
+    )
+
+    assert calls == ["contracts lint-py type-py test-cli"], output
     assert "repository tooling Python test surface" in output
 
 

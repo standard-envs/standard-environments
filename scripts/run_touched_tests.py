@@ -235,6 +235,8 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
 
 def production_gate(paths: list[str]) -> tuple[str, str]:
     production = [path for path in paths if test_kind(path) is None]
+    gate_tooling = (".githooks/", ".github/workflows/")
+    gate_scripts = {"scripts/run_touched_tests.py"}
     if production and all(path.startswith("web/") for path in production):
         return "lint-web test-web", "web verification"
     allowed_core = (
@@ -245,7 +247,7 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
         "packages/ge-core/",
         "packages/ge-criteria/",
         "packages/ge-adapter-apex/",
-        ".githooks/",
+        *gate_tooling,
     )
     if any(path.startswith("packages/ge-core/") for path in production) and all(
         path.startswith(allowed_core) for path in production
@@ -253,7 +255,7 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
         return "contracts check-py", "full Python"
     allowed_focused = (*allowed_core[:4], *allowed_core[5:], "web/")
     if any(path.startswith("packages/ge-core/") for path in production) or not all(
-        path.startswith(allowed_focused) for path in production
+        path.startswith(allowed_focused) or path in gate_scripts for path in production
     ):
         return "contracts check", "full Python + web"
     targets = ["contracts", "lint-py", "type-py"]
@@ -268,11 +270,17 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
         if any(path.startswith("services/orchestrator/") for path in production):
             targets.append("test-orchestrator")
             label = "orchestrator"
-    if any(path.startswith(("cli/", ".githooks/")) for path in production):
+    if any(
+        path.startswith(("cli/", *gate_tooling)) or path in gate_scripts
+        for path in production
+    ):
         targets.append("test-cli")
         label = (
             "repository tooling"
-            if any(path.startswith(".githooks/") for path in production)
+            if any(
+                path.startswith(gate_tooling) or path in gate_scripts
+                for path in production
+            )
             else "CLI"
         )
     if any(path.startswith("packages/ge-criteria/") for path in production):
