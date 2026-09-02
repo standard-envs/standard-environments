@@ -56,6 +56,8 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_services
 from ge_core.config import get_settings
@@ -84,6 +86,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.api_settings = api_settings
     app.state.services = build_services(core_settings)
     app.state.sessionmaker = get_sessionmaker(api_settings)
+    cache = TrialStreamAuthorizationCache()
+    listener = TaskShareAuthorizationListener(api_settings.database_url, cache)
+    app.state.trial_stream_authorization_cache = cache
+    app.state.trial_stream_authorization_listener = listener
+    await listener.start()
 
     logger.info(
         "started environment=%s storage=%s identity=%s runner=%s",
@@ -95,6 +102,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await listener.close()
         await dispose_engine()
 
 

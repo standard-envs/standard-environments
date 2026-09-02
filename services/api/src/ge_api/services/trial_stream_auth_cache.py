@@ -45,9 +45,12 @@ class TrialStreamAuthorizationCache:
     def invalidate(self) -> None:
         self._entries.clear()
 
+    def invalidate_key(self, key: AuthorizationKey) -> None:
+        self._entries.pop(key, None)
+
 
 trial_stream_authorization_cache = TrialStreamAuthorizationCache()
 
 
-def invalidate_trial_stream_authorization() -> None:
-    trial_stream_authorization_cache.invalidate()
+def invalidate_trial_stream_authorization(key: AuthorizationKey) -> None:
+    trial_stream_authorization_cache.invalidate_key(key)

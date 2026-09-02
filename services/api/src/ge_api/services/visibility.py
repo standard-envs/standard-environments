@@ -38,6 +38,7 @@ table. `assert_user_settable` restates it at the edge only so the caller gets a
 from __future__ import annotations
 
 from typing import Any, cast
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import event
@@ -46,6 +47,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from ge_api.db.tables import Task, TaskShare, Trial
+from ge_api.services.task_share_invalidation import (
+    publish_task_share_invalidation,
+)
 from ge_api.services.trial_stream_auth_cache import (
     invalidate_trial_stream_authorization,
 )
@@ -70,8 +74,8 @@ _TRIAL_STREAM_INVALIDATION_PENDING = "trial_stream_invalidation_pending"
 def _invalidate_trial_stream_authorization_after_commit(session: Session) -> None:
     if session.in_nested_transaction():
         return
-    if session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, False):
-        invalidate_trial_stream_authorization()
+    for key in session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, set()):
+        invalidate_trial_stream_authorization(key)
 
 
 @event.listens_for(Session, "after_rollback")
@@ -81,9 +85,15 @@ def _discard_trial_stream_authorization_after_rollback(session: Session) -> None
     session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, None)
 
 
-def _invalidate_trial_stream_authorization_for_write(session: AsyncSession) -> None:
-    invalidate_trial_stream_authorization()
-    session.sync_session.info[_TRIAL_STREAM_INVALIDATION_PENDING] = True
+def _invalidate_trial_stream_authorization_for_write(
+    session: AsyncSession, *, task_id: UUID, user_id: str
+) -> None:
+    key = (user_id, task_id)
+    invalidate_trial_stream_authorization(key)
+    pending = session.sync_session.info.setdefault(
+        _TRIAL_STREAM_INVALIDATION_PENDING, set()
+    )
+    pending.add(key)
 
 
 def visible_to(principal: Principal) -> sa.ColumnElement[bool]:
@@ -306,7 +316,12 @@ async def grant_share(
         share.can_edit = can_edit
         share.granted_by = principal.user_id
     await session.flush()
-    _invalidate_trial_stream_authorization_for_write(session)
+    _invalidate_trial_stream_authorization_for_write(
+        session, task_id=task.task_id, user_id=user_id
+    )
+    await publish_task_share_invalidation(
+        session, task_id=task.task_id, user_id=user_id
+    )
     return share
 
 
@@ -325,5 +340,12 @@ async def revoke_share(
         )
     )
     await session.flush()
-    _invalidate_trial_stream_authorization_for_write(session)
-    return bool(cast(CursorResult[Any], result).rowcount)
+    removed = bool(cast(CursorResult[Any], result).rowcount)
+    if removed:
+        _invalidate_trial_stream_authorization_for_write(
+            session, task_id=task.task_id, user_id=user_id
+        )
+        await publish_task_share_invalidation(
+            session, task_id=task.task_id, user_id=user_id
+        )
+    return removed

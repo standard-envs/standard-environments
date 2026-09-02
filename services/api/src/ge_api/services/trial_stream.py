@@ -35,6 +35,7 @@ class ResolvedTrialStream:
     meta: LiveStreamMeta
     job_id: UUID
     draft_id: UUID | None
+    task_id: UUID | None
 
     def authoritative_trajectory(self) -> dict[str, Any] | None:
         return read_authoritative(self.trial_dir, stream_ref=self.meta.stream_ref)
@@ -45,7 +46,7 @@ async def _may_read_job_stream(
     principal: Principal,
     job: JobSubmission,
     trial: Trial | None,
-) -> tuple[bool, UUID | None]:
+) -> tuple[bool, UUID | None, UUID | None]:
     gate_revision_id = await session.scalar(
         sa.select(ValidityGateRun.draft_revision_id).where(
             ValidityGateRun.job_id == job.job_id
@@ -62,7 +63,7 @@ async def _may_read_job_stream(
         if revision_id is not None
     }
     if len(revision_ids) > 1:
-        return False, None
+        return False, None, None
     if revision_ids:
         revision_id = next(iter(revision_ids))
         draft_id = await session.scalar(
@@ -71,14 +72,14 @@ async def _may_read_job_stream(
             )
         )
         if draft_id is None:
-            return False, None
+            return False, None, None
         try:
-            await get_draft(session, principal, draft_id)
+            draft = await get_draft(session, principal, draft_id)
         except AuthoringNotFound:
-            return False, None
-        return True, draft_id
+            return False, None, None
+        return True, draft_id, draft.base_task_id
     submitted_by = trial.submitted_by if trial is not None else job.submitted_by
-    return principal.is_admin or submitted_by == principal.user_id, None
+    return principal.is_admin or submitted_by == principal.user_id, None, job.task_id
 
 
 async def may_continue_trial_stream(
@@ -118,7 +119,9 @@ async def resolve_trial_stream(
     job = await session.get(JobSubmission, job_id)
     if job is None or job.output_dir is None:
         return None
-    authorized, draft_id = await _may_read_job_stream(session, principal, job, trial)
+    authorized, draft_id, task_id = await _may_read_job_stream(
+        session, principal, job, trial
+    )
     if not authorized:
         return None
 
@@ -138,4 +141,5 @@ async def resolve_trial_stream(
         meta=meta,
         job_id=job_id,
         draft_id=draft_id,
+        task_id=task_id,
     )
