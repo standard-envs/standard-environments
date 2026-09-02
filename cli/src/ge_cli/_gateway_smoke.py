@@ -146,6 +146,7 @@ async def run_gateway_smoke(
     refresh_harness_registry(
         registry_path,
         smoke_proof_path=proof_path,
+        seed_proof_path=settings.registry.smoke_proof_seed,
         force=True,
     )
     return proof

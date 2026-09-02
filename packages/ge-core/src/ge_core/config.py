@@ -197,6 +197,30 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
     master_key: str = Field(min_length=1)
 
 
+_SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"
+
+
+def _default_smoke_proof_seed() -> Path | None:
+    """The committed gateway-smoke ledger of the enclosing checkout, if any.
+
+    Proofs bind to the Harbor pin and each adapter's source digest, so a
+    checkout at another pin simply promotes nothing from this file.
+    """
+    for root in (Path.cwd(), *Path.cwd().parents):
+        candidate = root / _SEED_PROOF_RELATIVE
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+class RegistrySettings(BaseModel):
+    """Retained-registry inputs beyond the data-dir snapshot itself."""
+
+    #: Committed, sanitized gateway-smoke ledger read beneath the data-dir
+    #: ledger. Unset means "the checkout's `okf/research/gateway-smokes.json`".
+    smoke_proof_seed: Path | None = Field(default_factory=_default_smoke_proof_seed)
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -343,6 +367,7 @@ class Settings(BaseSettings):
     queue: QueueSettings = Field(default_factory=QueueSettings)
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
+    registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     #: Operator authority only. ``None`` reads the default from the exactly

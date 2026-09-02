@@ -79,9 +79,14 @@ def registry_refresh_harnesses(
     force: bool = typer.Option(False, "--force", help="Refresh even when current."),
 ) -> None:
     """Materialize the complete harness roster from the pinned Harbor factory."""
-    destination = output or Settings().data_dir / "registry" / "harnesses.json"
+    settings = Settings()
+    destination = output or settings.data_dir / "registry" / "harnesses.json"
     try:
-        result = refresh_harness_registry(destination, force=force)
+        result = refresh_harness_registry(
+            destination,
+            seed_proof_path=settings.registry.smoke_proof_seed,
+            force=force,
+        )
     except Exception as exc:
         typer.secho(
             f"error: harness refresh failed: {exc}", fg=typer.colors.RED, err=True

@@ -147,9 +147,15 @@ async def get_harness_registry(request: Request) -> HarnessRegistryView:
         if cache.view is not None and observed < cache.refresh_after:
             return cache.view
 
-        path = get_settings().data_dir / "registry" / "harnesses.json"
+        settings = get_settings()
+        path = settings.data_dir / "registry" / "harnesses.json"
         try:
-            view = (await asyncio.to_thread(refresh_harness_registry, path)).view()
+            refresh = await asyncio.to_thread(
+                refresh_harness_registry,
+                path,
+                seed_proof_path=settings.registry.smoke_proof_seed,
+            )
+            view = refresh.view()
         except Exception as exc:
             logger.exception("harness registry unavailable")
             error = f"{type(exc).__name__}: {exc}"

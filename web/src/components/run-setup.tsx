@@ -28,6 +28,7 @@ import {
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   gatewayModelId,
+  nativeRouteLabel,
   harnessOptionLabel,
   modelDiscoveryOptions,
 } from "@/lib/harness-routing";
@@ -871,7 +872,7 @@ export function EmptyRun({
                       )
                 }
               >
-                <option value="credential">Anthropic credential</option>
+                <option value="credential">{nativeRouteLabel(selectedAgent)}</option>
                 <option value="litellm">Platform LiteLLM</option>
               </select>
             </label>

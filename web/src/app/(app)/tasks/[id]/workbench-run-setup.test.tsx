@@ -213,8 +213,55 @@ describe("harness routing", () => {
     });
 
     const route = screen.getByRole("combobox", { name: "route" });
-    expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
+    expect(
+      within(route).getByRole("option", { name: "Claude OAuth / Anthropic credential" }),
+    ).toBeVisible();
     expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+
+    await userEvent.selectOptions(route, "litellm");
+    expect(onPickModel).toHaveBeenCalledWith(model, "litellm");
+  });
+
+  it("names the Codex OAuth route beside its platform LiteLLM route", async () => {
+    const model = "inclusionai/ling-3.0-flash-fin:free";
+    const credentialId = "0f1d3a6e-6d5c-4c0e-9a3f-2f7d4d3a9b11";
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: credentialId,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${model}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["gpt-5.6-sol"] },
+    };
+    const onPickModel = vi.fn();
+    renderEmptyRun({
+      agents: [codex],
+      target: {
+        harness: codex.name,
+        providerModelId: "gpt-5.6-sol",
+        credentialId,
+        credentialSource: "byo_oauth",
+      },
+      onPickAgent: vi.fn(),
+      onPickModel,
+    });
+
+    const route = screen.getByRole("combobox", { name: "route" });
+    expect(
+      within(route).getByRole("option", { name: "Codex OAuth / OpenAI credential" }),
+    ).toBeVisible();
+    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+    expect(within(route).queryByRole("option", { name: "Anthropic credential" })).toBeNull();
 
     await userEvent.selectOptions(route, "litellm");
     expect(onPickModel).toHaveBeenCalledWith(model, "litellm");

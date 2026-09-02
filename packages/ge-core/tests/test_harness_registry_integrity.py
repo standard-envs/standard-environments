@@ -737,3 +737,42 @@ def test_gateway_smoke_refuses_trial_result_that_does_not_prove_route(
             gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
             protocol=GatewayProtocol.OPENAI_COMPATIBLE,
         )
+
+
+def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
+    tmp_path: Path,
+) -> None:
+    """A checkout-committed ledger promotes routes; the data-dir ledger wins."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    seed_path = tmp_path / "okf" / "gateway-smokes.json"
+    source_sha256 = PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    record_gateway_smoke_proof(
+        seed_path, _goose_smoke_proof(source_sha256=source_sha256)
+    )
+
+    seeded = refresh_harness_registry(path, seed_proof_path=seed_path, force=True)
+    goose = seeded.view().by_name()["goose"]
+    assert goose.gateway_smoke_proven is True
+    assert goose.gateway_smoke_model == _LING
+    assert str(seeded.snapshot["smoke_proofs_digest"]).startswith("seed:")
+
+    # Without the seed the same data dir proves nothing.
+    bare = refresh_harness_registry(path, force=True)
+    assert bare.view().by_name()["goose"].gateway_smoke_proven is False
+
+    # A newer data-dir proof for the same route key replaces the seeded one.
+    newer = replace(
+        _goose_smoke_proof(source_sha256=source_sha256),
+        trial_id="trial-from-data-dir",
+        recorded_at=_goose_smoke_proof(source_sha256=source_sha256).recorded_at
+        + timedelta(minutes=1),
+    )
+    record_gateway_smoke_proof(proof_path, newer)
+    merged = refresh_harness_registry(
+        path, smoke_proof_path=proof_path, seed_proof_path=seed_path, force=True
+    )
+    assert merged.view().by_name()["goose"].gateway_smoke_proven is True
+    assert "+seed:" in str(merged.snapshot["smoke_proofs_digest"])
+    ledger = json.loads(proof_path.read_text())
+    assert [row["trial_id"] for row in ledger["proofs"]] == ["trial-from-data-dir"]
