@@ -435,6 +435,45 @@ describe("usePlatformRun", () => {
     expect(active).not.toHaveBeenCalled();
   });
 
+  it("ignores a cached task-level job during exact re-entry and cancellation", async () => {
+    const cachedJob = {
+      ...pendingJob,
+      id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      taskId: fixtures.TASK_ID,
+    };
+    const exactJob = { ...pendingJob, taskId: fixtures.TASK_ID };
+    const active = vi.spyOn(api, "fetchActiveJob");
+    vi.spyOn(api, "fetchJob").mockResolvedValue(exactJob);
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...exactJob, cancelRequestedAt: SUBMITTED_AT });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    client.setQueryData(
+      queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      { active: cachedJob, trackedJobId: cachedJob.id, latestSeen: cachedJob },
+    );
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          exactJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    expect(mounted.result.current.job).toBeUndefined();
+    await waitFor(() => expect(mounted.result.current.job).toEqual(exactJob));
+    await act(async () => {
+      await mounted.result.current.cancel();
+    });
+
+    expect(cancel).toHaveBeenCalledWith(exactJob.id, "dev-contributor");
+    expect(cancel).not.toHaveBeenCalledWith(cachedJob.id, "dev-contributor");
+    expect(active).not.toHaveBeenCalled();
+  });
+
   it("refuses an exact job whose task does not match the route", async () => {
     vi.spyOn(api, "fetchActiveJob");
     vi.spyOn(api, "fetchJob").mockResolvedValue({

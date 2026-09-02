@@ -231,7 +231,8 @@ export function usePlatformRun(
         incoming as ActiveRunState,
       ),
   });
-  const activeJob = activeRun.data?.active;
+  const activeJob =
+    exactJobId === undefined ? activeRun.data?.active : undefined;
   const launchedJobId = exactJobId ?? activeRun.data?.trackedJobId;
   const job = useQuery({
     queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
