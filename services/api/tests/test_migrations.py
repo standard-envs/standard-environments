@@ -82,6 +82,156 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_operator_retry_limit_downgrade_grandfathers_large_authority(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    request_id = uuid4()
+    group_id = uuid4()
+    dataset_id = uuid4()
+    user_id = f"retry-limit-migration-{request_id}"
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user_id, 'contributor'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO datasets "
+                    "(dataset_id, name, org, version, content_hash, task_count, "
+                    "harbor_payload) VALUES "
+                    "(:dataset_id, :name, 'migration', '1', :content_hash, 0, '{}')"
+                ),
+                {
+                    "dataset_id": dataset_id,
+                    "name": f"migration/retry-limit-{request_id}",
+                    "content_hash": f"migration-{request_id}",
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO canonical_dataset_publications "
+                    "(dataset_id, name, version, source_revision_kind, "
+                    "source_revision_value, manifest_digest, manifest_format, "
+                    "converter_name, converter_version, converter_mapping_digest, "
+                    "harbor_version, source_upstream, license_expression, notices, "
+                    "created_by) VALUES "
+                    "(:dataset_id, :name, '1', 'opaque', 'migration', :manifest, "
+                    "'ge.harbor-dataset-manifest/v1', 'migration', '1', :mapping, "
+                    "'test', :upstream, 'UNKNOWN', '{}', :user_id)"
+                ),
+                {
+                    "dataset_id": dataset_id,
+                    "name": f"migration/retry-limit-{request_id}",
+                    "manifest": "sha256:" + "a" * 64,
+                    "mapping": "sha256:" + "b" * 64,
+                    "upstream": f"urn:migration:{request_id}",
+                    "user_id": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_groups "
+                    "(group_id, dataset_id, dataset_manifest_digest, submitted_by, "
+                    "idempotency_key, request_digest, task_set_digest, n_attempts, "
+                    "selected_task_count, total_task_count, target_count, "
+                    "retry_max_retries, retry_spend_ceiling_usd, "
+                    "planned_trial_count, environment) VALUES "
+                    "(:group_id, :dataset_id, :manifest, :user_id, :group_key, "
+                    ":request_digest, :task_set_digest, 1, 1, 1, 1, 0, 0, 1, "
+                    "'docker')"
+                ),
+                {
+                    "group_id": group_id,
+                    "dataset_id": dataset_id,
+                    "manifest": "sha256:" + "a" * 64,
+                    "user_id": user_id,
+                    "group_key": f"group-{request_id}",
+                    "request_digest": "sha256:" + "c" * 64,
+                    "task_set_digest": "sha256:" + "d" * 64,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_group_operator_retry_requests "
+                    "(request_id, group_id, submitted_by, idempotency_key, "
+                    "request_digest, max_replacements, spend_ceiling_usd, "
+                    "affected_count, created_count, skipped_count) VALUES "
+                    "(:request_id, :group_id, :user_id, :key, :request_digest, "
+                    "256, 1.00, 0, 0, 0)"
+                ),
+                {
+                    "request_id": request_id,
+                    "group_id": group_id,
+                    "user_id": user_id,
+                    "key": f"migration-{request_id}",
+                    "request_digest": "sha256:" + "c" * 64,
+                },
+            )
+
+        command.downgrade(config, "154g1a2b3c4d")
+
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    sa.text(
+                        "SELECT max_replacements "
+                        "FROM run_group_operator_retry_requests "
+                        "WHERE request_id = :request_id"
+                    ),
+                    {"request_id": request_id},
+                ).scalar_one()
+                == 256
+            )
+            with pytest.raises(sa.exc.IntegrityError):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO run_group_operator_retry_requests "
+                        "(request_id, group_id, submitted_by, idempotency_key, "
+                        "request_digest, max_replacements, spend_ceiling_usd, "
+                        "affected_count, created_count, skipped_count) VALUES "
+                        "(:request_id, :group_id, 'migration-canary', :key, "
+                        ":digest, 256, 1.00, 0, 0, 0)"
+                    ),
+                    {
+                        "request_id": uuid4(),
+                        "group_id": group_id,
+                        "key": f"migration-new-{request_id}",
+                        "digest": "sha256:" + "b" * 64,
+                    },
+                )
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM run_groups WHERE group_id = :group_id"),
+                {"group_id": group_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM canonical_dataset_publications "
+                    "WHERE dataset_id = :dataset_id"
+                ),
+                {"dataset_id": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM datasets WHERE dataset_id = :dataset_id"),
+                {"dataset_id": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+        engine.dispose()
+
+
 def test_catalog_app_slug_has_one_uniqueness_rule(migrated_database: str) -> None:
     """Catalog ownership is global by slug, not separately versioned."""
     sync_url = migrated_database.replace("+asyncpg", "+psycopg")

@@ -27,4 +27,5 @@ def downgrade() -> None:
         name,
         "run_group_operator_retry_requests",
         "max_replacements BETWEEN 1 AND 100",
+        postgresql_not_valid=True,
     )
