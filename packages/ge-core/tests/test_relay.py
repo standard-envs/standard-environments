@@ -89,3 +89,17 @@ def test_plugin_request_reads_the_fields_the_plugin_decides_on() -> None:
         "content": None,
     }
     assert reject("no").model_dump()["reject_reason"] == "no"
+
+
+def test_manifest_refuses_asset_names_outside_the_release_shape(tmp_path: Path) -> None:
+    bad = tmp_path / "frp-release.toml"
+    bad.write_text(
+        'version = "0.71.0"\n'
+        'published_at = "2026-08-14T06:36:29Z"\n'
+        'url_template = "https://github.com/fatedier/frp/releases/download/v{version}/{asset}"\n'
+        "[assets.linux_amd64]\n"
+        'asset = "frp_0.71.0_linux_amd64_evil/../x.tar.gz"\n'
+        'sha256 = "' + "a" * 64 + '"\n'
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        load_frp_release(bad)

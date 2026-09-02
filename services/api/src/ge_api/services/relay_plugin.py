@@ -1,10 +1,5 @@
-"""Decide frp logins and proxies for relay endpoints (ticket 144, ADR-0006).
-
-One token authorises one endpoint and exactly its assigned port. The connector
-names itself after the endpoint's short id, so the lookup is a prefix match on
-the endpoint id and the token is compared in constant time against the
-endpoint's own secret. Nothing here trusts a shared server token.
-"""
+"""Decide frp logins and proxies: one token authorises one endpoint and
+exactly its assigned port; no shared server token (ticket 144, ADR-0006)."""
 
 from __future__ import annotations
 
@@ -31,11 +26,11 @@ __all__ = ["decide"]
 _SHORT_ID = 8
 
 
-async def _endpoint_for(session: AsyncSession, user: str) -> ModelEndpoint | None:
+async def _endpoints_for(session: AsyncSession, user: str) -> list[ModelEndpoint]:
     if len(user) != _SHORT_ID or not all(c in "0123456789abcdef" for c in user):
-        return None
+        return []
     prefix = f"{user[:8]}-%"
-    return await session.scalar(
+    rows = await session.scalars(
         sa.select(ModelEndpoint)
         .options(selectinload(ModelEndpoint.slot))
         .where(
@@ -43,23 +38,27 @@ async def _endpoint_for(session: AsyncSession, user: str) -> ModelEndpoint | Non
             ModelEndpoint.access == EndpointAccess.RELAY,
             ModelEndpoint.revoked_at.is_(None),
         )
-        .limit(2)
+        .order_by(ModelEndpoint.endpoint_id)
     )
+    return list(rows)
 
 
 async def _authenticated(
     session: AsyncSession, store: SecretStore, request: PluginRequest
 ) -> ModelEndpoint | None:
-    endpoint = await _endpoint_for(session, request.user)
-    if endpoint is None or endpoint.connector_secret_ref is None:
+    if not request.token:
         return None
-    try:
-        expected = await store.get(endpoint.connector_secret_ref)
-    except SecretNotFound:
-        return None
-    if not request.token or not hmac.compare_digest(expected, request.token):
-        return None
-    return endpoint
+    # Two live endpoints may share the eight-hex short id; the token decides.
+    for endpoint in await _endpoints_for(session, request.user):
+        if endpoint.connector_secret_ref is None:
+            continue
+        try:
+            expected = await store.get(endpoint.connector_secret_ref)
+        except SecretNotFound:
+            continue
+        if hmac.compare_digest(expected, request.token):
+            return endpoint
+    return None
 
 
 async def decide(

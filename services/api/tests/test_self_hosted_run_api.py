@@ -5,15 +5,15 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobGatewayRoute
+from ge_api.db.tables import JobGatewayRoute, ModelEndpoint
 from ge_api.deps import get_harness_registry
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
@@ -135,6 +135,18 @@ def wired(api_app, tmp_path):
     def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
         seen.append((request.url.path, body))
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "Authentication Error, model not found",
+                        "type": "auth_error",
+                        "param": "None",
+                        "code": "400",
+                    }
+                },
+            )
         if request.url.path == "/model/delete":
             return httpx.Response(
                 400,
@@ -347,3 +359,90 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
         )
     ).scalar_one()
     assert config["agents"][0]["model_name"] == f"openai/{alias}"
+
+
+def test_replacement_routes_keep_the_judge_alias() -> None:
+    from decimal import Decimal
+
+    from ge_api.services.run_group_retries import _clone_gateway_route
+
+    source = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias="ge-job-x",
+        model="sh-1a2b3c4d-qwen",
+        judge_model="sh-1a2b3c4d-gemma",
+        protocol="openai_compatible",
+        max_budget_usd=Decimal("1.0"),
+        token_id=None,
+        secret_ref="secret://gateway/x",
+    )
+    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4(), None)
+    assert clone is not None
+    assert clone.judge_model == "sh-1a2b3c4d-gemma"
+    assert clone.model == source.model
+
+
+async def test_a_silent_connector_takes_its_models_off_the_run_surface(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    roster = await client.get("/agents", headers=headers)
+    goose = next(r for r in roster.json()["items"] if r["name"] == "goose")
+    assert alias in goose["self_hosted_models"]["choices"]
+
+    # Three missed heartbeats: still status=connected, no longer live.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint["endpoint_id"]))
+        .values(last_seen_at=datetime.now(UTC) - timedelta(minutes=10))
+    )
+    await session.commit()
+    roster = await client.get("/agents", headers=headers)
+    goose = next(r for r in roster.json()["items"] if r["name"] == "goose")
+    assert goose.get("self_hosted_models") is None
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=headers,
+    )
+    assert refused.status_code == 409 and "connected endpoints" in refused.text
+
+
+def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:
+    from types import SimpleNamespace
+
+    from ge_api.services.endpoints import endpoint_is_live
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    now = datetime.now(UTC)
+
+    def row(**kw):
+        base = dict(
+            revoked_at=None,
+            status=EndpointStatus.CONNECTED,
+            access=EndpointAccess.RELAY,
+            last_seen_at=now,
+            last_probe_at=now,
+        )
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    assert endpoint_is_live(row(), now)
+    assert not endpoint_is_live(row(last_seen_at=now - timedelta(minutes=4)), now)
+    assert endpoint_is_live(
+        row(access=EndpointAccess.PUBLIC_URL, last_seen_at=None), now
+    )
+    assert not endpoint_is_live(
+        row(
+            access=EndpointAccess.PUBLIC_URL,
+            last_probe_at=now - timedelta(minutes=31),
+        ),
+        now,
+    )
+    assert not endpoint_is_live(row(status=EndpointStatus.DISCONNECTED), now)

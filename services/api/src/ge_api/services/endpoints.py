@@ -1,10 +1,5 @@
-"""Self-hosted endpoints -- register, probe, expose, revoke (ticket 144).
-
-The endpoint record owns its two secrets by reference (connector token,
-upstream API key); the relay slot registry owns the port; the platform LiteLLM
-gateway owns the alias deployments. This module is the only writer of all
-three, so revocation releases every one of them in one place.
-"""
+"""Self-hosted endpoints: register, probe, expose, revoke -- the one writer
+of secret refs, relay slots, and gateway deployments (ticket 144)."""
 
 from __future__ import annotations
 
@@ -79,6 +74,28 @@ __all__ = [
 #: How long a probe result is considered fresh for the run surface.
 CATALOG_FRESH = timedelta(minutes=30)
 CATALOG_STALE = timedelta(hours=24)
+#: A relay connector heartbeats every 30s (frpc default); three misses is gone.
+RELAY_LIVE = timedelta(minutes=3)
+
+
+def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
+    """Runnable right now: relay heartbeating, or a public probe still fresh."""
+    if (
+        endpoint.revoked_at is not None
+        or endpoint.status is not EndpointStatus.CONNECTED
+    ):
+        return False
+    if endpoint.access is EndpointAccess.RELAY:
+        return (
+            endpoint.last_seen_at is not None
+            and now - endpoint.last_seen_at <= RELAY_LIVE
+        )
+    return (
+        endpoint.last_probe_at is not None
+        and now - endpoint.last_probe_at <= CATALOG_FRESH
+    )
+
+
 _CERTIFY_BUDGET_USD = 0.01
 
 
@@ -377,6 +394,25 @@ async def refresh_endpoint(
             )
             session.add(row)
             endpoint.models.append(row)
+        facts = (
+            probed.display_name,
+            probed.supports_tools,
+            probed.supports_vision,
+            probed.supports_reasoning,
+            probed.context_length,
+        )
+        served_before = (
+            row.display_name,
+            row.supports_tools,
+            row.supports_vision,
+            row.supports_reasoning,
+            row.context_length,
+        )
+        if row.judge_certified_at is not None and (
+            row.disappeared_at is not None or facts != served_before
+        ):
+            row.judge_certified_at = None
+            row.judge_certification_reason = "the served model changed; certify again"
         row.display_name = probed.display_name
         row.supports_tools = probed.supports_tools
         row.supports_vision = probed.supports_vision
@@ -478,6 +514,7 @@ async def owned_alias_facts(
             ModelEndpoint.status == EndpointStatus.CONNECTED,
         )
     )
+    now = datetime.now(UTC)
     return {
         model.gateway_alias: SelfHostedAliasFacts(
             alias=model.gateway_alias,
@@ -485,6 +522,7 @@ async def owned_alias_facts(
             judge_certified=model.judge_certified_at is not None,
         )
         for model, endpoint in rows.all()
+        if endpoint_is_live(endpoint, now)
     }
 
 
@@ -495,8 +533,9 @@ async def endpoint_catalog(
     endpoints = await list_endpoints(session, user_id=user_id)
     models: list[CatalogModel] = []
     latest: datetime | None = None
+    now = datetime.now(UTC)
     for endpoint in endpoints:
-        if endpoint.status is not EndpointStatus.CONNECTED:
+        if not endpoint_is_live(endpoint, now):
             continue
         if endpoint.last_probe_at is not None and (
             latest is None or endpoint.last_probe_at > latest

@@ -1,9 +1,5 @@
-"""Self-hosted endpoints over HTTP (ticket 144, ADR-0006).
-
-Same rule as the credential vault: every operation is scoped to the caller's
-own endpoints, admin included, and no route returns a secret. The connector
-configuration is returned exactly once, from the create call.
-"""
+"""Self-hosted endpoints over HTTP: caller-scoped like the vault, no route
+returns a secret, the connector config comes back once (ticket 144)."""
 
 from __future__ import annotations
 

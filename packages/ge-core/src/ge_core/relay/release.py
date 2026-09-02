@@ -51,7 +51,10 @@ def load_frp_release(path: Path = _MANIFEST) -> FrpRelease:
             raise ValueError(f"unknown frp platform {platform!r}")
         if not _SHA256.fullmatch(digest):
             raise ValueError(f"frp asset {asset} needs a sha256 digest")
-        if version not in asset or platform not in asset:
+        if asset not in (
+            f"frp_{version}_{platform}.tar.gz",
+            f"frp_{version}_{platform}.zip",
+        ):
             raise ValueError(f"frp asset {asset} does not match {version}/{platform}")
         assets[platform] = FrpAsset(
             platform=platform,

@@ -638,6 +638,7 @@ def _clone_gateway_route(
         gateway_id=source.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
         model=source.model,
+        judge_model=source.judge_model,
         protocol=source.protocol,
         max_budget_usd=slot_estimate or source.max_budget_usd,
         token_id=None,

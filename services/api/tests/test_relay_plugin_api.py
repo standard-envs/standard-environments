@@ -160,3 +160,47 @@ async def test_one_token_authorises_exactly_its_port(
         plugin, json=_op("Login", user=user, metas={"token": token})
     )
     assert after.json()["reject"] is True
+
+
+async def test_two_endpoints_sharing_a_short_id_are_told_apart_by_token(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    from uuid import UUID
+
+    from ge_api.db.tables import ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    user, token_a, _ = await _registered(client, users["contributor"])
+    first = (
+        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+    ).json()[0]
+    twin_id = UUID(first["endpoint_id"].replace("-", "")[:8] + "cafe" * 6)
+    token_b = "twin-token-" + "b" * 24
+    store = api_app.state.services.secrets
+    session.add(
+        ModelEndpoint(
+            endpoint_id=twin_id,
+            user_id=users["lab"],
+            label="twin",
+            access=EndpointAccess.RELAY,
+            status=EndpointStatus.PENDING,
+            connector_secret_ref=await store.put(token_b),
+        )
+    )
+    await session.commit()
+
+    plugin = f"/relay/plugin/{PLUGIN}"
+    as_twin = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token_b})
+    )
+    assert as_twin.json()["reject"] is False
+    as_first = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token_a})
+    )
+    assert as_first.json()["reject"] is False
+    listed = await client.get("/settings/endpoints", headers=as_user(users["lab"]))
+    assert listed.json()[0]["last_seen_at"] is not None
+    wrong = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": "neither"})
+    )
+    assert wrong.json()["reject"] is True

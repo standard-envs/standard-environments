@@ -158,9 +158,14 @@ class LiteLlmProxyClient:
         )
 
     async def add_model(self, registration: ModelRegistration) -> None:
-        """Register (or replace) one deployment; needs ``store_model_in_db``."""
-        await self.delete_model(registration.alias)
-        await self._request("POST", "/model/new", json=registration.payload())
+        """Upsert one deployment without a delete window (live 1.97.0: a second
+        /model/new on one id is a 500; /model/update on a missing id says so)."""
+        payload = registration.payload()
+        response = await self._request(
+            "POST", "/model/update", json=payload, accept_missing_model=True
+        )
+        if self._is_missing_model_response(response):
+            await self._request("POST", "/model/new", json=payload)
 
     async def delete_model(self, alias: str) -> None:
         await self._request(

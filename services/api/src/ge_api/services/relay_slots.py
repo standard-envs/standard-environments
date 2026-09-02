@@ -1,9 +1,5 @@
-"""Relay port allocation -- the registry of who holds which port (ticket 144).
-
-The range is configuration; the rows are derived from it on demand. One port
-is held by at most one live endpoint, and allocation is a single locked read
-of the lowest free row so concurrent registrations never share a port.
-"""
+"""Relay port allocation: one locked read of the lowest free row, so two
+registrations never share a port (ticket 144)."""
 
 from __future__ import annotations
 

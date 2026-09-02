@@ -1,9 +1,5 @@
-"""frp server-plugin wire types (frp 0.71.0 ``doc/server_plugin.md``).
-
-frps POSTs ``{"version", "op", "content"}`` and expects
-``{"reject", "reject_reason", "unchange", "content"}``. Only the fields the
-GE plugin decides on are modelled; everything else passes through untouched.
-"""
+"""frp server-plugin wire types (frp 0.71.0 ``doc/server_plugin.md``); only
+the fields the GE plugin decides on are modelled."""
 
 from __future__ import annotations
 

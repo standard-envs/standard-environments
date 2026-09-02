@@ -1,10 +1,5 @@
-"""Category B -- self-hosted model endpoints and relay slots (ticket 144).
-
-Three tables and the same rule as the vault: no column may hold a secret.
-`connector_secret_ref` and `upstream_key_secret_ref` resolve through
-`SecretStore`. Revocation is a timestamp so a past trial's model provenance
-survives; the material and the relay port are released, the row is not.
-"""
+"""Category B -- self-hosted endpoints, relay slots, endpoint models; no
+column holds a secret, and revocation is a timestamp (ticket 144)."""
 
 from __future__ import annotations
 

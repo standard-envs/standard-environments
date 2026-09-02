@@ -1,10 +1,5 @@
-"""Probe a self-hosted server: what it is, what it serves, which dialects.
-
-One ordered registry of server kinds (LM Studio, Ollama, vLLM, LiteLLM, then
-the generic OpenAI-compatible floor); the first that answers wins. Every
-request pins the IP that policy already checked and never follows redirects,
-so a hostname cannot re-resolve into a private address between check and use.
-"""
+"""Probe a self-hosted server through an ordered kind registry, pinned to the
+policy-checked IP with no redirects (ticket 144, ADR-0006)."""
 
 from __future__ import annotations
 

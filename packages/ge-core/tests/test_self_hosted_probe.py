@@ -11,7 +11,11 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, ModelRegistration
+from ge_core.adapters.litellm_proxy import (
+    LiteLlmProxyClient,
+    LiteLlmProxyError,
+    ModelRegistration,
+)
 from ge_core.adapters.self_hosted_judge import (
     certify_judge_model,
     rewardkit_shaped_request,
@@ -318,19 +322,69 @@ async def test_certification_requires_exact_schema_output() -> None:
 # -- LiteLLM deployment registration -----------------------------------------------
 
 
+def _registration() -> ModelRegistration:
+    return ModelRegistration(
+        alias="sh-1a2b3c4d-qwen",
+        upstream_model="openai/qwen/qwen3.8-27b",
+        api_base="http://127.0.0.1:20001/v1",
+        api_key=SecretStr("lm-token"),
+        user_id="dev-contributor",
+        endpoint_id=UUID("1a2b3c4d-1111-2222-3333-444444444444"),
+    )
+
+
+_UPDATE_MISSING = {
+    "error": {
+        "message": "Authentication Error, model not found",
+        "type": "auth_error",
+        "param": "None",
+        "code": "400",
+    }
+}
+
+
+async def test_add_model_updates_in_place_when_the_deployment_exists() -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"model_id": "sh-1a2b3c4d-qwen"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        await client.add_model(_registration())
+    # No delete, no create: the runnable deployment never disappears.
+    assert seen == ["/model/update"]
+
+
+async def test_add_model_failure_leaves_the_existing_deployment_alone() -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(400, json=_UPDATE_MISSING)
+        return httpx.Response(500, json={"error": "db"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError):
+            await client.add_model(_registration())
+    assert "/model/delete" not in seen
+
+
 async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> None:
     seen: list[tuple[str, dict[str, Any]]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         seen.append((request.url.path, body))
-        if request.url.path == "/model/delete":
-            return httpx.Response(
-                400,
-                json={
-                    "detail": {"error": f"Model with id={body['id']} not found in db"}
-                },
-            )
+        if request.url.path == "/model/update":
+            return httpx.Response(400, json=_UPDATE_MISSING)
         return httpx.Response(200, json={"model_id": body["model_info"]["id"]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -347,7 +401,7 @@ async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> Non
                 endpoint_id=UUID("1a2b3c4d-1111-2222-3333-444444444444"),
             )
         )
-    assert [path for path, _ in seen] == ["/model/delete", "/model/new"]
+    assert [path for path, _ in seen] == ["/model/update", "/model/new"]
     payload = seen[1][1]
     params = payload["litellm_params"]
     assert payload["model_name"] == "sh-1a2b3c4d-qwen"

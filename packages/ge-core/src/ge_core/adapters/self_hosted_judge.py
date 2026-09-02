@@ -1,10 +1,5 @@
-"""Judge certification for one self-hosted model (ticket 144).
-
-Pinned RewardKit's ``LLMJudge`` sends a strict JSON-schema ``response_format``
-and ``reasoning_effort`` on every call. A model is certified only when the
-exact same call, through the platform gateway alias, returns content that
-parses against the schema. A plain chat completion proves transport only.
-"""
+"""Judge certification for one self-hosted model: the exact RewardKit-shaped
+call through the gateway alias must return schema-valid content (ticket 144)."""
 
 from __future__ import annotations
 
@@ -66,9 +61,8 @@ def rewardkit_shaped_request(alias: str) -> dict[str, Any]:
             "type": "json_schema",
             "json_schema": {"name": "verdict", "strict": True, "schema": _SCHEMA},
         },
-        # Pinned RewardKit sends no max_tokens and defaults reasoning_effort to
-        # "medium" (rewardkit/runner.py); a cap here would fail thinking models
-        # RewardKit itself would grade with.
+        # Pinned RewardKit: no max_tokens, reasoning_effort defaults to "medium"
+        # (rewardkit/runner.py); a cap would fail thinking models it grades with.
         "reasoning_effort": "medium",
     }
 

@@ -1,10 +1,5 @@
-"""Render the connector configuration a user downloads (ticket 144).
-
-The connector is frp's ``frpc`` -- a pinned single binary the user fetches,
-never our codebase. Everything it needs is in one ``frpc.toml`` we render:
-where to dial, the per-endpoint token the relay plugin checks at login, and
-the exact relay port we allocated. The plugin refuses any other port.
-"""
+"""Render the ``frpc.toml`` a user runs with the pinned frpc binary: relay
+address, per-endpoint token, and the allocated port (ticket 144)."""
 
 from __future__ import annotations
 

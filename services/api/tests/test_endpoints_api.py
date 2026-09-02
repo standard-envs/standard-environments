@@ -69,6 +69,18 @@ def relay_services(api_app, tmp_path):
     def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
         seen.append((request.url.path, body))
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "Authentication Error, model not found",
+                        "type": "auth_error",
+                        "param": "None",
+                        "code": "400",
+                    }
+                },
+            )
         if request.url.path == "/model/delete":
             return httpx.Response(
                 400,
@@ -310,3 +322,72 @@ async def test_public_hostname_resolving_privately_is_refused_at_fetch(
     assert refreshed.json()["status"] == "pending"
     assert refreshed.json()["probe_reason"] == "provider_unavailable"
     assert api_app.state.endpoint_transport.calls == []
+
+
+async def test_a_changed_or_revived_model_must_be_certified_again(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    alias = model["gateway_alias"]
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True
+
+    # Same key, same facts, only the load state moved: certification holds.
+    routes = api_app.state.endpoint_transport.routes
+    same = json.loads(json.dumps(LMSTUDIO_V1))
+    same["models"][0]["loaded_instances"] = []
+    routes[("GET", "/api/v1/models")] = (200, same)
+    again = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert again.json()["models"][0]["judge_certified"] is True
+
+    # A different served model under the same key needs a new certification.
+    changed = json.loads(json.dumps(LMSTUDIO_V1))
+    changed["models"][0]["max_context_length"] = 8192
+    routes[("GET", "/api/v1/models")] = (200, changed)
+    again = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (row,) = again.json()["models"]
+    assert row["judge_certified"] is False
+    assert "certify again" in row["judge_certification_reason"]
+
+    # Certify, let it disappear, let it come back: still not certified.
+    await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    routes[("GET", "/api/v1/models")] = (200, {"models": []})
+    gone = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert gone.json()["models"] == []
+    routes[("GET", "/api/v1/models")] = (200, changed)
+    back = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (row,) = back.json()["models"]
+    assert row["judge_certified"] is False

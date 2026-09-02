@@ -1,11 +1,5 @@
-"""The frps HTTP plugin endpoint (ticket 144). Not a user route.
-
-frps sends no authentication header to plugins (frp 0.71.0
-``doc/server_plugin.md``), so the operator secret is the last path segment:
-``[[httpPlugins]] path = "/relay/plugin/<GE_RELAY__PLUGIN_TOKEN>"``. A wrong
-segment is a 404 like any unknown path, and an unconfigured token disables the
-route entirely so a relay cannot be driven by an unauthenticated peer.
-"""
+"""The frps HTTP plugin route; frps sends no auth header, so the operator
+secret is the last path segment and an unset token disables the route."""
 
 from __future__ import annotations
 

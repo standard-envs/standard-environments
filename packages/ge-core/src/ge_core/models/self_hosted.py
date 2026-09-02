@@ -1,11 +1,5 @@
-"""Self-hosted model endpoints -- the vocabulary (ticket 144, ADR-0006).
-
-A user's own model server (LM Studio, Ollama, vLLM, a LiteLLM proxy) reaches
-the platform through a platform-owned relay port or a public HTTPS URL, and
-every harness reaches it through the platform LiteLLM gateway under a
-slash-free alias. This module holds the enums and the two pure derivations
-(alias, port range) every other layer reads rather than restates.
-"""
+"""Self-hosted endpoint vocabulary: enums plus the alias and port-range
+derivations every other layer reads (ticket 144, ADR-0006)."""
 
 from __future__ import annotations
 
@@ -74,12 +68,8 @@ _SLUG_MAX = 54
 
 
 def gateway_alias(endpoint_id: UUID, model_id: str) -> str:
-    """The LiteLLM ``model_name`` for *model_id* on *endpoint_id*.
-
-    Slash-free so pinned Harbor's Codex adapter (which keeps only the last
-    slash segment) cannot corrupt it. Distinct server ids that normalise to
-    one slug get a short digest suffix so two models never share an alias.
-    """
+    """Slash-free LiteLLM ``model_name`` (Codex keeps only the last slash
+    segment); ids that normalise to one slug get a digest suffix."""
     if not model_id or not model_id.isascii():
         raise ValueError("model id must be nonempty ASCII")
     lowered = model_id.casefold()
@@ -134,11 +124,8 @@ def address_is_public(address: str) -> bool:
 
 
 def validate_public_base_url(value: str) -> str:
-    """The pasted-URL policy (ADR-0006): HTTPS origin, optional path prefix.
-
-    No userinfo, query, fragment, or traversal; a literal host must be public.
-    Hostnames are resolved and re-checked by the caller before every fetch.
-    """
+    """Pasted-URL policy (ADR-0006): HTTPS origin plus optional path, no
+    userinfo/query/fragment/traversal; a literal host must be public."""
     parsed = urlsplit(value.strip())
     path = unquote(parsed.path)
     if (
