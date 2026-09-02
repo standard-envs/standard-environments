@@ -3,6 +3,8 @@ returns a secret, the connector config comes back once (ticket 144)."""
 
 from __future__ import annotations
 
+import contextlib
+
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -82,6 +84,18 @@ async def _persist_partial(session) -> None:
     await session.commit()
 
 
+async def _commit(session) -> None:
+    """Commit here so secret material and rows change hands together."""
+    await session.commit()
+
+
+async def _discard_refs(store, *refs: str | None) -> None:
+    for ref in refs:
+        if ref is not None:
+            with contextlib.suppress(Exception):
+                await store.delete(ref)
+
+
 async def _owned(session, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
     try:
         return await read_endpoint(session, endpoint_id=endpoint_id, user_id=user_id)
@@ -139,7 +153,15 @@ async def create_user_endpoint(
                 for asset in release.assets.values()
             ],
         )
-    return EndpointCreated(endpoint=_read(endpoint), connector=connector)
+    created = EndpointCreated(endpoint=_read(endpoint), connector=connector)
+    refs = (endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref)
+    try:
+        await _commit(session)
+    except BaseException:
+        # The row is gone with the transaction; the material must go too.
+        await _discard_refs(services.secrets, *refs)
+        raise
+    return created
 
 
 @router.get("", response_model=list[EndpointRead], summary="List your endpoints")
@@ -178,7 +200,11 @@ async def revoke_user_endpoint(
     except EndpointRefused as exc:
         await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    return _read(revoked)
+    body = _read(revoked)
+    refs = (revoked.connector_secret_ref, revoked.upstream_key_secret_ref)
+    await _commit(session)
+    await _discard_refs(services.secrets, *refs)
+    return body
 
 
 @router.post(

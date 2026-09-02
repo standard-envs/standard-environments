@@ -6,15 +6,13 @@ import { isSelfHostedAlias } from "@/lib/self-hosted";
  * admission decision (a retained proof for the harness plus a connected
  * server of the caller's), so nothing here re-derives it from `routing`.
  */
-/** The caller's self-hosted catalog is usable on its own freshness, never the native one's. */
+/** The caller's self-hosted catalog is usable while the API still serves it:
+ *  a heartbeat-live relay stays runnable for the API's stale window. */
 export function selfHostedCatalogFresh(
   agent: AgentRosterEntry | undefined,
 ): boolean {
   const catalog = agent?.selfHostedModels;
-  return Boolean(
-    catalog &&
-    (catalog.freshness === undefined || catalog.freshness === "fresh"),
-  );
+  return Boolean(catalog && catalog.freshness !== "unavailable");
 }
 
 export function agentOffersSelfHostedModel(

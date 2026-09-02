@@ -644,14 +644,32 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("disables self-hosted models on their own catalog's staleness", () => {
+  it("keeps a heartbeat-live but stale relay catalog selectable", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: { ...selfHosted, freshness: "stale" },
+    };
+
+    renderSelector(
+      [agent],
+      [{ ...initialTarget, harness: "goose", providerModelId: ALIAS }],
+    );
+
+    expect(
+      screen.getByRole("option", { name: new RegExp(ALIAS) }),
+    ).not.toBeDisabled();
+  });
+
+  it("disables self-hosted models only when the API says their catalog is unavailable", () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const agent: AgentRosterEntry = {
       ...fresh,
       routing: { ...fresh.routing, selfHostedSmokeProven: true },
       selfHostedModels: {
         ...selfHosted,
-        freshness: "stale",
+        freshness: "unavailable",
         reason: "provider_unavailable",
       },
     };

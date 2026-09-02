@@ -855,3 +855,62 @@ async def test_a_public_server_that_fails_its_first_probe_is_disconnected(
     assert refreshed.status_code == 200, refreshed.text
     assert refreshed.json()["status"] == "disconnected"
     assert refreshed.json()["probe_reason"] is not None
+
+
+def _stored_secret_files(tmp_path) -> int:
+    root = tmp_path / "secrets"
+    return (
+        sum(1 for p in root.rglob("*") if p.is_file() and not p.name.startswith("."))
+        if root.exists()
+        else 0
+    )
+
+
+async def test_a_failed_create_commit_discards_the_stored_secrets(
+    client: httpx.AsyncClient, users: dict[str, str], tmp_path, monkeypatch
+) -> None:
+    from ge_api.routers import endpoints as router
+
+    async def failing(session) -> None:
+        raise RuntimeError("commit lost")
+
+    monkeypatch.setattr(router, "_commit", failing)
+    with pytest.raises(RuntimeError):
+        await client.post(
+            "/settings/endpoints",
+            json={
+                "access": "relay",
+                "local_port": 1234,
+                "upstream_api_key": "lm-token",
+            },
+            headers=as_user(users["contributor"]),
+        )
+    assert _stored_secret_files(tmp_path) == 0
+
+
+async def test_a_failed_revoke_commit_keeps_the_endpoint_whole(
+    client: httpx.AsyncClient, users: dict[str, str], tmp_path, monkeypatch
+) -> None:
+    from ge_api.routers import endpoints as router
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234, "upstream_api_key": "lm-token"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    before = _stored_secret_files(tmp_path)
+    assert before == 2
+
+    async def failing(session) -> None:
+        raise RuntimeError("commit lost")
+
+    monkeypatch.setattr(router, "_commit", failing)
+    with pytest.raises(RuntimeError):
+        await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert _stored_secret_files(tmp_path) == before
+    monkeypatch.undo()
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+    assert _stored_secret_files(tmp_path) == 0

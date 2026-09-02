@@ -334,9 +334,8 @@ async def revoke_endpoint(
                 "the gateway kept a deployment; revocation not applied, retry"
             ) from exc
     await release_slot(session, endpoint_id=endpoint.endpoint_id)
-    for ref in (endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref):
-        if ref is not None:
-            await store.delete(ref)
+    # Secret material is destroyed by the caller after the row commits, so a
+    # failed commit never leaves a live endpoint without its connector.
     endpoint.status = EndpointStatus.REVOKED
     endpoint.revoked_at = datetime.now(UTC)
     await session.flush()
