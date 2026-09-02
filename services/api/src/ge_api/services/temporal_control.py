@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import timedelta
 from uuid import UUID
 
 from temporalio.client import Client
@@ -19,18 +20,42 @@ class TemporalDatasetWorkflowClient:
     ) -> None:
         self._settings = settings
         self._connected = client
+        self._connecting: asyncio.Task[Client] | None = None
         self._connect_lock = asyncio.Lock()
+
+    async def _connect(self) -> Client:
+        candidate = await Client.connect(
+            self._settings.endpoint,
+            namespace=self._settings.namespace,
+            lazy=True,
+        )
+        healthy = await candidate.service_client.check_health(
+            timeout=timedelta(seconds=3)
+        )
+        if not healthy:
+            raise ConnectionError(
+                f"Temporal at {self._settings.endpoint} failed its health check"
+            )
+        self._connected = candidate
+        return candidate
+
+    def _connection_finished(self, task: asyncio.Task[Client]) -> None:
+        if self._connecting is task:
+            self._connecting = None
+        if not task.cancelled():
+            task.exception()
 
     async def _client(self) -> Client:
         if self._connected is not None:
             return self._connected
         async with self._connect_lock:
-            if self._connected is None:
-                self._connected = await Client.connect(
-                    self._settings.endpoint,
-                    namespace=self._settings.namespace,
-                )
-        return self._connected
+            if self._connected is not None:
+                return self._connected
+            if self._connecting is None:
+                self._connecting = asyncio.create_task(self._connect())
+                self._connecting.add_done_callback(self._connection_finished)
+            connecting = self._connecting
+        return await asyncio.shield(connecting)
 
     async def start(
         self,
@@ -56,7 +81,7 @@ class TemporalDatasetWorkflowClient:
     async def start_images(self, dataset: str, *, force: bool = False) -> str:
         """Mode is a path segment, so no dataset name can alias the other mode."""
         workflow_id = f"dataset-images/{'force' if force else 'plain'}/{dataset}"
-        client = await asyncio.wait_for(self._client(), timeout=10)
+        client = await self._client()
         with contextlib.suppress(WorkflowAlreadyStartedError):
             await client.start_workflow(
                 "DatasetImagesWorkflow",

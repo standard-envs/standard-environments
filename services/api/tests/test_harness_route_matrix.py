@@ -27,7 +27,6 @@ _SOURCE_PROVEN_OPENAI_HANDOFFS = (
     "mimo",
     "mcode",
     "openhands",
-    "pi",
     "qwen-coder",
     "trae-agent",
 )
@@ -44,14 +43,14 @@ _ROUTING_CLASS_CASES = [
         HarnessRoutingClass.ADAPTER_ROUTING,
         HarnessRoutingMechanism.AGENT_ENV,
         True,
-        "adapter-routing/agent_env",
+        None,
     ),
     (
         "codex",
         HarnessRoutingClass.SUBSCRIPTION_CLI,
         HarnessRoutingMechanism.EXTERNAL_CLI,
         False,
-        "final slash-delimited model segment before --model",
+        None,
     ),
     (
         "nop",
@@ -65,7 +64,7 @@ _ROUTING_CLASS_CASES = [
         HarnessRoutingClass.UNPROVEN,
         HarnessRoutingMechanism.AGENT_ENV,
         False,
-        "unproven/agent_env",
+        "process environment, which the platform credential channel never",
     ),
 ]
 
@@ -110,7 +109,7 @@ def test_each_routing_class_keeps_direct_and_platform_routes_distinct(
 @pytest.mark.parametrize(
     ("harness", "native_provider", "gateway_protocol"),
     [
-        ("codex", "openai", GatewayProtocol.UNPROVEN),
+        ("codex", "openai", GatewayProtocol.OPENAI_COMPATIBLE),
         ("claude-code", "anthropic", GatewayProtocol.ANTHROPIC_COMPATIBLE),
     ],
 )
@@ -152,7 +151,23 @@ def test_source_proven_openai_handoffs_can_enter_the_smoke_workflow(
     plan = view.gateway_smoke_plan(harness, _LING)
 
     assert plan.gateway_model == _LING
-    assert plan.harbor_model == f"openai/{_LING}"
+    # Aider strips Harbor's provider segment before its LiteLLM client sees the
+    # model, so its channel carries the openai/ prefix twice.
+    expected_prefix = "openai/openai" if harness == "aider" else "openai"
+    assert plan.harbor_model == f"{expected_prefix}/{_LING}"
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
         view.platform_litellm_plan((harness,), _LING)
+
+
+def test_pi_custom_endpoint_route_carries_its_model_api_kwarg() -> None:
+    """Harbor v0.22 Pi refuses a custom endpoint without model_api; the
+    channel supplies the one Harbor's own tests pair with OPENAI_BASE_URL."""
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+
+    plan = view.gateway_smoke_plan("pi", _LING)
+
+    assert plan.harbor_model == f"openai/{_LING}"
+    assert plan.delivery().agent_kwargs == {"model_api": "openai-completions"}

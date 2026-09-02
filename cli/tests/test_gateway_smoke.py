@@ -75,12 +75,17 @@ class _Runner:
         )
 
 
-def _settings(tmp_path: Path) -> Settings:
+def _settings(
+    tmp_path: Path,
+    runtime_base_url: str | None = None,
+    base_url: str = "http://127.0.0.1:4000",
+) -> Settings:
     return Settings(
         data_dir=tmp_path / "data",
         meter=MeterSettings(
-            litellm_base_url="http://127.0.0.1:4000",
+            litellm_base_url=base_url,
             litellm_master_key="sk-test-gateway-secret",
+            litellm_runtime_base_url=runtime_base_url,
         ),
     )
 
@@ -437,3 +442,75 @@ async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
     assert (recorded / "trial" / "result.json").exists()
     provenance = (recorded / "PROVENANCE.md").read_text()
     assert proof.trial_id in provenance and "goose" in provenance
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_normalizes_the_container_facing_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trailing slash on the runtime address must not become `//v1`."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+
+    proof = await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path, "http://host.docker.internal:4000/"),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=tmp_path / "gateway-smokes.json",
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+    )
+
+    assert proof.harness == "goose"
+    runtime = runner.spec.gateway_runtime
+    assert runtime is not None
+    assert runtime.base_url == "http://host.docker.internal:4000"
+    assert runtime.as_env()["OPENAI_BASE_URL"] == "http://host.docker.internal:4000/v1"
+    assert runtime.protocol.value == "openai_compatible"
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_keeps_a_prefixed_control_plane_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a runtime override, a `/proxy` control-plane prefix is kept."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+
+    await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path, base_url="http://127.0.0.1:4000/proxy/"),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=tmp_path / "gateway-smokes.json",
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+    )
+
+    runtime = runner.spec.gateway_runtime
+    assert runtime is not None
+    assert runtime.base_url == "http://127.0.0.1:4000/proxy"
+    assert runtime.as_env()["OPENAI_BASE_URL"] == "http://127.0.0.1:4000/proxy/v1"

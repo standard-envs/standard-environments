@@ -198,6 +198,29 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
     master_key: str = Field(min_length=1)
 
 
+_SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"
+
+
+def _default_smoke_proof_seed() -> Path | None:
+    """The committed gateway-smoke ledger of the enclosing checkout, if any.
+    Proofs bind to pin and source digest, so another pin promotes nothing."""
+    package_root = Path(__file__).resolve().parents[4]
+    for start in (Path.cwd(), package_root):
+        for root in (start, *start.parents):
+            candidate = root / _SEED_PROOF_RELATIVE
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+class RegistrySettings(BaseModel):
+    """Retained-registry inputs beyond the data-dir snapshot itself."""
+
+    #: Committed, sanitized gateway-smoke ledger read beneath the data-dir
+    #: ledger. Unset means "the checkout's `okf/research/gateway-smokes.json`".
+    smoke_proof_seed: Path | None = Field(default_factory=_default_smoke_proof_seed)
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -208,6 +231,9 @@ class MeterSettings(BaseModel):
     default_balance_usd: float | None = None
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
+    #: The gateway address agent containers dial when it differs from the
+    #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
+    litellm_runtime_base_url: str | None = None
     #: Trusted prior control planes kept only until their retained routes close.
     litellm_retired_gateways: list[RetiredLiteLlmGatewaySettings] = Field(
         default_factory=list
@@ -397,6 +423,7 @@ class Settings(BaseSettings):
     queue: QueueSettings = Field(default_factory=QueueSettings)
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
+    registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)

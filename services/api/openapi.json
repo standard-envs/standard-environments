@@ -6332,6 +6332,7 @@
           "model_connection",
           "harbor_env",
           "os_environ",
+          "scoped_env",
           "undetermined"
         ],
         "title": "KeyResolution",

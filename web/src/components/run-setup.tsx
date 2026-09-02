@@ -30,6 +30,7 @@ import {
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   gatewayModelId,
+  nativeRouteLabel,
   harnessOptionLabel,
   modelDiscoveryOptions,
 } from "@/lib/harness-routing";
@@ -239,6 +240,7 @@ export function runTargetRefusal(
 export function useRunSetupController(
   subject: PlatformRunSubject,
   devUserId: string,
+  initialJobId?: string,
 ) {
   const [chosenTargets, setChosenTargets] = useState<
     readonly RunTargetSelection[] | null
@@ -254,7 +256,7 @@ export function useRunSetupController(
     judgeCredentialId,
     judgeCatalogRefusal,
   } = judge;
-  const run = usePlatformRun(subject, devUserId);
+  const run = usePlatformRun(subject, devUserId, initialJobId);
   const agents = useAgentRoster(devUserId);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
   const selectedTargets = useMemo(
@@ -901,7 +903,7 @@ export function EmptyRun({
                       )
                 }
               >
-                <option value="credential">Anthropic credential</option>
+                <option value="credential">{nativeRouteLabel(selectedAgent)}</option>
                 <option value="litellm">Platform LiteLLM</option>
               </select>
             </label>

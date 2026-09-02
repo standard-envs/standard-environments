@@ -422,7 +422,7 @@ async def test_explicit_litellm_gateway_enforces_selection_attempt_limit(
     assert response.json()["detail"] == "selection attempts must be between 1 and 8"
 
 
-async def test_explicit_litellm_gateway_refuses_external_cli_harness(
+async def test_explicit_litellm_gateway_refuses_source_blocked_harness(
     client, api_app, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
@@ -436,7 +436,7 @@ async def test_explicit_litellm_gateway_refuses_external_cli_harness(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "targets": [{"harness": "hermes", "provider_model_id": "openai/gpt-4.1"}],
             "gateway": "litellm",
         },
         headers=as_user("dev-contributor"),
@@ -444,9 +444,8 @@ async def test_explicit_litellm_gateway_refuses_external_cli_harness(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "Pinned Harbor Codex keeps only the final slash-delimited model segment "
-        "before --model, so an openrouter/<provider>/<model> identity cannot "
-        "reach Codex intact."
+        "hermes reads OPENROUTER_API_KEY and OPENAI_BASE_URL from the process "
+        "environment, which the platform credential channel never populates."
     )
 
 
@@ -474,8 +473,9 @@ async def test_explicit_litellm_gateway_refuses_incompatible_wire_provider(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "gemini-cli does not accept provider openai required by the platform "
-        "LiteLLM gateway"
+        "gemini-cli speaks Gemini generateContent through GOOGLE_GEMINI_BASE_URL "
+        "and keeps only the final model segment; the platform gateway exposes "
+        "OpenAI and Anthropic surfaces only."
     )
 
 
@@ -3129,7 +3129,6 @@ async def test_submission_does_not_replace_stale_selected_credential(
     credential_id = original.json()["credential_id"]
     roster = await client.get("/agents", headers=as_user("dev-contributor"))
     codex = next(item for item in roster.json()["items"] if item["name"] == "codex")
-    model = codex["model_catalog"]["choices"][0]
     assert codex["satisfying_credential_id"] == credential_id
 
     revoked = await client.delete(
@@ -3146,7 +3145,6 @@ async def test_submission_does_not_replace_stale_selected_credential(
             "task_id": str(task.task_id),
             "agents": ["codex"],
             "credential_id": credential_id,
-            "models": [model],
         },
         headers=as_user("dev-contributor"),
     )

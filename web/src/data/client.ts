@@ -49,6 +49,7 @@ export type PlatformJobStatus =
 
 export interface PlatformJob {
   readonly id: string;
+  readonly taskId?: string;
   readonly draftRevisionId?: string;
   readonly submittedAt: string;
   readonly kind: string;
@@ -109,6 +110,7 @@ export class ApiRequestError extends Error {
 
 const jobWireSchema = z.object({
   job_id: z.string().uuid(),
+  task_id: z.string().uuid().nullable().default(null),
   submitted_at: z.string().datetime({ offset: true }),
   kind: z.string().min(1),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
@@ -446,6 +448,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
   const wire = jobWireSchema.parse(payload);
   return {
     id: wire.job_id,
+    ...(wire.task_id ? { taskId: wire.task_id } : {}),
     ...(wire.draft_revision_id
       ? { draftRevisionId: wire.draft_revision_id }
       : {}),

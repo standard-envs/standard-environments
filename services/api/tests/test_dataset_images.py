@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
 
 import pytest
 import sqlalchemy as sa
@@ -346,17 +347,35 @@ async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
     assert finished.is_set()
 
 
-async def test_cancelled_run_argv_kills_its_subprocess() -> None:
+async def test_cancelled_run_argv_kills_its_subprocess(tmp_path: Path) -> None:
+    process_group = tmp_path / "process-group"
+    child = tmp_path / "child"
     runner = asyncio.ensure_future(
-        di._run_argv(["sh", "-c", "echo $$ > /dev/null; sleep 30"], timeout=60)
+        di._run_argv(
+            [
+                "sh",
+                "-c",
+                'echo $$ > "$1"; sleep 30 & echo $! > "$2"; wait',
+                "sh",
+                str(process_group),
+                str(child),
+            ],
+            timeout=60,
+        )
     )
-    await asyncio.sleep(0.2)
+    async with asyncio.timeout(5):
+        while not (process_group.exists() and child.exists()):
+            await asyncio.sleep(0.01)
+    group_id = int(process_group.read_text())
+    child_id = int(child.read_text())
+
     runner.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await runner
-    # A killed child is reaped: no `sleep 30` from this test outlives the cancel.
-    probe = await di._run_argv(["sh", "-c", "pgrep -f 'sleep 30' | wc -l"], timeout=5)
-    assert probe.stdout.strip() == "0"
+        await asyncio.wait_for(runner, timeout=5)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(group_id, 0)
+    with pytest.raises(ProcessLookupError):
+        os.kill(child_id, 0)
 
 
 async def test_force_pushes_even_when_mapped_and_already_in_the_registry() -> None:

@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_cli._harbor import resolve_trial_dirs
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (
@@ -117,13 +118,24 @@ async def run_gateway_smoke(
         extra_env["REWARDKIT_JUDGE"] = f"openai/{judge}"
     if not (task / "task.toml").is_file():
         raise ValueError(f"gateway smoke task has no task.toml: {task}")
-    base_url = settings.meter.litellm_base_url
+    control_plane = settings.meter.litellm_base_url
     key = settings.meter.litellm_master_key
-    if not base_url or not key:
+    if not control_plane or not key:
         raise ValueError(
             "gateway smoke requires GE_METER__LITELLM_BASE_URL and "
             "GE_METER__LITELLM_MASTER_KEY"
         )
+    # The proxy client owns both URL contracts: a prefixed control-plane URL
+    # and the optional bare container-facing override.
+    base_url = (
+        LiteLlmProxyClient(
+            base_url=control_plane,
+            master_key=key,
+            runtime_base_url=settings.meter.litellm_runtime_base_url,
+        )
+        .runtime(key)
+        .base_url
+    )
     snapshot = discover_harness_registry()
     plan = HarnessRegistryView.from_snapshot(snapshot).gateway_smoke_plan(
         harness, gateway_model
@@ -209,6 +221,7 @@ async def run_gateway_smoke(
     refresh_harness_registry(
         registry_path,
         smoke_proof_path=proof_path,
+        seed_proof_path=settings.registry.smoke_proof_seed,
         force=True,
     )
     return proof

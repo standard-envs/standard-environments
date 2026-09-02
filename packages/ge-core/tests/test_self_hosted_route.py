@@ -109,7 +109,10 @@ def test_route_request_carries_extra_models_for_the_judge() -> None:
 def _spec(**overrides: object) -> JobSpec:
     base: dict[str, object] = {
         "job_id": uuid4(),
-        "harbor_job_config": {"agents": [], "tasks": []},
+        "harbor_job_config": {
+            "agents": [{"name": "claude-code", "model_name": ALIAS}],
+            "tasks": [],
+        },
         "gateway_runtime": GatewayRuntime(
             key="sk-virtual",
             base_url="http://localhost:4000",
@@ -146,3 +149,22 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
         "ANTHROPIC_API_KEY": "sk-virtual",
         "ANTHROPIC_BASE_URL": "http://localhost:4000",
     }
+
+
+def test_a_self_hosted_alias_fits_the_agents_gateway_channel(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{ALIAS}"}],
+            "tasks": [],
+        },
+        gateway_runtime=GatewayRuntime(
+            key="sk-virtual",
+            base_url="http://localhost:4000",
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        ),
+    )
+    channel, gateway_model = runner._gateway_delivery(spec)
+    assert channel is not None and gateway_model == ALIAS
+    agent_env, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    assert agent_env.env["OPENAI_BASE_URL"] == "http://localhost:4000/v1"

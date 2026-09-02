@@ -24,19 +24,22 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.harbor.provider_support import (
+    GATEWAY_REACHABLE_KEY_RESOLUTIONS,
     PINNED_HARNESS_PROVIDER_SUPPORT,
     KeyResolution,
+    gateway_channel_for,
     rederive_harness_provider_support,
 )
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.gateway_route import (
+    GatewayChannel,
     GatewayProtocol,
     GatewayRoutePlan,
     gateway_protocol_definition,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SMOKE_PROOF_SCHEMA_VERSION = 1
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
@@ -98,10 +101,14 @@ class GatewaySmokeProof:
             self.gateway_model
         ):
             raise ValueError("gateway smoke model must be a self-hosted alias")
-        expected = gateway_protocol_definition(self.protocol).harbor_model(
-            self.gateway_model
-        )
-        if self.harbor_model != expected:
+        gateway_protocol_definition(self.protocol)
+        try:
+            channel = gateway_channel_for(self.harness)
+        except ValueError as exc:
+            raise ValueError(
+                "gateway smoke harness has no source-proven route"
+            ) from exc
+        if self.harbor_model != channel.harbor_model(self.gateway_model):
             raise ValueError("gateway smoke model mapping is incoherent")
         if len(self.harness_source_sha256) != 64:
             raise ValueError("gateway smoke harness source digest is invalid")
@@ -163,10 +170,13 @@ class HarnessRegistryRow:
     #: A retained real run against a self-hosted alias (ticket 144).
     self_hosted_smoke_proven: bool = False
     self_hosted_smoke_model: str | None = None
+    external_cli: bool = False
+    gateway_channel: GatewayChannel | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
         accepted = value.get("accepted_providers")
+        channel = value.get("gateway_channel")
         return cls(
             name=str(value["name"]),
             classification=HarnessRoutingClass(str(value["classification"])),
@@ -207,6 +217,22 @@ class HarnessRegistryRow:
                 if isinstance(value.get("self_hosted_smoke_model"), str)
                 else None
             ),
+            external_cli=value.get("external_cli") is True,
+            gateway_channel=(
+                GatewayChannel.from_mapping(channel)
+                if isinstance(channel, Mapping)
+                else None
+            ),
+        )
+
+    def delivery(self) -> GatewayChannel:
+        """The channel this harness's proven gateway route is delivered on."""
+        if self.gateway_blocker is not None:
+            raise ValueError(self.gateway_blocker)
+        if self.gateway_protocol is GatewayProtocol.UNPROVEN:
+            raise ValueError(f"{self.name} has no source-proven gateway route")
+        return self.gateway_channel or gateway_protocol_definition(
+            self.gateway_protocol
         )
 
 
@@ -274,6 +300,8 @@ class HarnessRegistryView:
             gateway_blocker=None,
             gateway_smoke_proven=False,
             gateway_smoke_model=None,
+            external_cli=False,
+            gateway_channel=None,
         )
 
     def platform_litellm_plan(
@@ -347,23 +375,23 @@ class HarnessRegistryView:
                     f"{row.routing_mechanism.value}; the platform LiteLLM gateway "
                     "requires shared-routing/resolved_model_connection"
                 )
-            protocol = (
-                GatewayProtocol.OPENAI_COMPATIBLE
-                if row.gateway_protocol is GatewayProtocol.UNPROVEN
-                else row.gateway_protocol
-            )
-            definition = gateway_protocol_definition(protocol)
-            if definition.harbor_provider not in row.accepted_providers:
-                raise ValueError(
-                    f"{harness} does not accept provider "
-                    f"{definition.harbor_provider} required by the platform "
-                    "LiteLLM gateway"
-                )
             if row.gateway_protocol is GatewayProtocol.UNPROVEN:
+                if "openai" not in row.accepted_providers:
+                    raise ValueError(
+                        f"{harness} does not accept provider openai required by "
+                        "the platform LiteLLM gateway"
+                    )
                 raise ValueError(
                     f"{harness} has no source-proven OpenAI-compatible model handoff"
                 )
-            if row.credential_channel is not KeyResolution.MODEL_CONNECTION:
+            channel = row.delivery()
+            if channel.harbor_provider not in row.accepted_providers:
+                raise ValueError(
+                    f"{harness} does not accept provider "
+                    f"{channel.harbor_provider} required by the platform "
+                    "LiteLLM gateway"
+                )
+            if row.credential_channel not in GATEWAY_REACHABLE_KEY_RESOLUTIONS:
                 raise ValueError(
                     f"{harness} cannot receive the platform LiteLLM gateway credential"
                 )
@@ -377,12 +405,16 @@ class HarnessRegistryView:
             plans.add(
                 GatewayRoutePlan(
                     gateway_model=gateway_model,
-                    harbor_model=definition.harbor_model(gateway_model),
+                    harbor_model=channel.harbor_model(gateway_model),
                     protocol=row.gateway_protocol,
+                    channel=channel,
                 )
             )
         if len(plans) != 1:
-            raise ValueError("one platform gateway job must use one route plan")
+            raise ValueError(
+                "one platform gateway job must use one route plan and one "
+                "delivery channel"
+            )
         return next(iter(plans))
 
 
@@ -457,6 +489,38 @@ def _read_gateway_smoke_proofs(
     return proofs, str(ledger["digest"])
 
 
+def _proof_identity(proof: GatewaySmokeProof) -> tuple[object, ...]:
+    return (
+        proof.harness,
+        proof.provider,
+        proof.gateway_model,
+        proof.protocol,
+        proof.harness_source_sha256,
+        tuple(sorted(proof.harbor_source.items())),
+    )
+
+
+def _load_gateway_smoke_proofs(
+    path: Path, seed_path: Path | None
+) -> tuple[tuple[GatewaySmokeProof, ...], str | None]:
+    """Union of seed and data-dir proofs; admissibility is decided at apply time.
+    The combined digest changes whenever either ledger does."""
+    proofs, digest = _read_gateway_smoke_proofs(path)
+    seed_proofs: tuple[GatewaySmokeProof, ...] = ()
+    seed_digest: str | None = None
+    if seed_path is not None and seed_path != path:
+        seed_proofs, seed_digest = _read_gateway_smoke_proofs(seed_path)
+    if seed_digest is None:
+        return proofs, digest
+    if digest is None:
+        return seed_proofs, f"seed:{seed_digest}"
+    identities = {_proof_identity(proof) for proof in proofs}
+    merged = (
+        tuple(p for p in seed_proofs if _proof_identity(p) not in identities) + proofs
+    )
+    return merged, f"{digest}+seed:{seed_digest}"
+
+
 def record_gateway_smoke_proof(path: Path, proof: GatewaySmokeProof) -> None:
     """Atomically retain one smoke, replacing its exact route key."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -507,21 +571,21 @@ def gateway_smoke_proof_from_trial_result(
     configured = config.get("agent") if isinstance(config, dict) else None
     if not isinstance(agent_info, dict) or agent_info.get("name") != harness:
         raise ValueError("gateway smoke trial harness identity does not match")
-    definition = gateway_protocol_definition(protocol)
-    expected_harbor_model = definition.harbor_model(gateway_model)
+    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if support is None or support.gateway_protocol is not protocol:
+        raise ValueError("gateway smoke harness has no matching source protocol")
+    channel = gateway_channel_for(harness)
+    expected_harbor_model = channel.harbor_model(gateway_model)
     model_info = agent_info.get("model_info")
     if (
         not isinstance(configured, dict)
         or configured.get("name") != harness
         or configured.get("model_name") != expected_harbor_model
         or not isinstance(model_info, dict)
-        or model_info.get("provider") != definition.harbor_provider
-        or model_info.get("name") != definition.reported_model(gateway_model)
+        or model_info.get("provider") != channel.harbor_provider
+        or model_info.get("name") != channel.reported_model(gateway_model)
     ):
         raise ValueError("gateway smoke trial model identity does not match")
-    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
-    if support is None or support.gateway_protocol is not protocol:
-        raise ValueError("gateway smoke harness has no matching source protocol")
     trial_id = trial.get("id")
     if not isinstance(trial_id, str) or not trial_id:
         raise ValueError("gateway smoke trial identity is missing")
@@ -586,20 +650,27 @@ def discover_harness_registry(
                 "pinned harness provider support drifted from installed Harbor"
             )
         from harbor.agents.factory import AgentFactory
+        from harbor.agents.installed.base import BaseInstalledAgent
 
         for name in AgentFactory._AGENT_MAP:
             harness = name.value
             load_error: str | None = None
             default_provider: str | None = None
+            external_cli = False
             try:
                 agent_class = AgentFactory.get_agent_class(name)
                 connection = getattr(agent_class, "MODEL_CONNECTION", None)
                 provider = getattr(connection, "default_provider", None)
                 default_provider = str(provider) if provider is not None else None
+                external_cli = issubclass(agent_class, BaseInstalledAgent)
             except Exception as exc:
                 load_error = f"{type(exc).__name__}: {exc}"
             support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
             classification, routing_mechanism = _routing_profile(harness)
+            channel: GatewayChannel | None = None
+            if support is not None and support.gateway_blocker is None:
+                with suppress(ValueError):
+                    channel = gateway_channel_for(harness)
             rows.append(
                 {
                     "name": harness,
@@ -623,8 +694,10 @@ def discover_harness_registry(
                         else GatewayProtocol.UNPROVEN.value
                     ),
                     "gateway_blocker": support.gateway_blocker if support else None,
+                    "gateway_channel": channel.as_mapping() if channel else None,
                     "gateway_smoke_proven": False,
                     "self_hosted_smoke_proven": False,
+                    "external_cli": external_cli,
                 }
             )
     source = _current_source()
@@ -715,13 +788,14 @@ def refresh_harness_registry(
     path: Path,
     *,
     smoke_proof_path: Path | None = None,
+    seed_proof_path: Path | None = None,
     force: bool = False,
     now: datetime | None = None,
 ) -> HarnessRegistryRefresh:
     """Reuse a current snapshot or atomically refresh it from Harbor."""
     observed = (now or datetime.now(UTC)).astimezone(UTC)
     proof_path = smoke_proof_path or path.with_name("gateway-smokes.json")
-    proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
+    proofs, proof_digest = _load_gateway_smoke_proofs(proof_path, seed_proof_path)
     if not force and (
         snapshot := _read_current_snapshot(
             path, now=observed, smoke_proofs_digest=proof_digest
@@ -731,7 +805,7 @@ def refresh_harness_registry(
     before_lock = _read_valid_snapshot(path)
     with _registry_refresh_lock(path):
         locked_observed = (now or datetime.now(UTC)).astimezone(UTC)
-        proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
+        proofs, proof_digest = _load_gateway_smoke_proofs(proof_path, seed_proof_path)
         if not force and (
             snapshot := _read_current_snapshot(
                 path,
@@ -743,12 +817,16 @@ def refresh_harness_registry(
         retained = _read_valid_snapshot(path)
         try:
             snapshot = discover_harness_registry(generated_at=locked_observed)
-            proofs, proof_digest = _read_gateway_smoke_proofs(proof_path)
+            proofs, proof_digest = _load_gateway_smoke_proofs(
+                proof_path, seed_proof_path
+            )
             _apply_gateway_smoke_proofs(snapshot, proofs)
             snapshot["smoke_proofs_digest"] = proof_digest
             snapshot["digest"] = _snapshot_digest(snapshot)
         except Exception as exc:
-            _, current_proof_digest = _read_gateway_smoke_proofs(proof_path)
+            _, current_proof_digest = _load_gateway_smoke_proofs(
+                proof_path, seed_proof_path
+            )
             latest = _read_current_snapshot(
                 path,
                 now=locked_observed,
