@@ -3479,8 +3479,7 @@ def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     tmp_path: Path,
 ) -> None:
     """The batch grader carries gateway_runtime but no agents: the verifier
-    keeps the judge route and the agent channel stays empty, so the agent-less
-    config is not refused at launch."""
+    keeps the judge route and the agent channel stays empty."""
     from ge_core.harbor_process import _inject_channels
     from ge_core.ports.gateway_route import GatewayRuntime
 

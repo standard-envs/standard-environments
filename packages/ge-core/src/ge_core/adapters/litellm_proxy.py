@@ -45,6 +45,22 @@ class VirtualKeyGrant(BaseModel):
     max_budget_usd: float = Field(gt=0, allow_inf_nan=False)
 
 
+def validated_runtime_base_url(base_url: str) -> str:
+    """The container-facing gateway address: a bare http(s) origin, no path."""
+    parsed = urlsplit(base_url.strip())
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.path.strip("/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise LiteLlmProxyContractError(
+            "LiteLLM runtime base URL must be a bare http(s) origin"
+        )
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 class LiteLlmProxyClient:
     def __init__(
         self,
@@ -140,19 +156,7 @@ class LiteLlmProxyClient:
 
     @staticmethod
     def _validated_runtime_base_url(base_url: str) -> str:
-        """The container-facing address: a bare http(s) origin, no path or query."""
-        parsed = urlsplit(base_url.strip())
-        if (
-            parsed.scheme not in {"http", "https"}
-            or not parsed.hostname
-            or parsed.path.strip("/")
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise LiteLlmProxyContractError(
-                "LiteLLM runtime base URL must be a bare http(s) origin"
-            )
-        return f"{parsed.scheme}://{parsed.netloc}"
+        return validated_runtime_base_url(base_url)
 
     @property
     def base_url(self) -> str:

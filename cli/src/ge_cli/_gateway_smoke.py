@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_cli._harbor import resolve_trial_dirs
+from ge_core.adapters.litellm_proxy import validated_runtime_base_url
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (
@@ -66,15 +67,16 @@ async def run_gateway_smoke(
     task = task.resolve()
     if not (task / "task.toml").is_file():
         raise ValueError(f"gateway smoke task has no task.toml: {task}")
-    base_url = (
+    configured = (
         settings.meter.litellm_runtime_base_url or settings.meter.litellm_base_url
     )
     key = settings.meter.litellm_master_key
-    if not base_url or not key:
+    if not configured or not key:
         raise ValueError(
             "gateway smoke requires GE_METER__LITELLM_BASE_URL and "
             "GE_METER__LITELLM_MASTER_KEY"
         )
+    base_url = validated_runtime_base_url(configured)
     snapshot = discover_harness_registry()
     plan = HarnessRegistryView.from_snapshot(snapshot).gateway_smoke_plan(
         harness, gateway_model
