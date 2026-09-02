@@ -9,15 +9,13 @@ import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
   retryRunGroupFailures,
-  type OperatorRunGroupRetryReason,
   type RunGroup,
-  type RunGroupAttemptExecution,
   type RetryRunGroupFailuresInput,
 } from "@/data/run-groups-client";
 import {
-  useAllRunGroupLineage,
   useRunGroup,
   useRunGroupLineage,
+  useRunGroupRetryState,
   useRunGroups,
 } from "@/data/run-groups-hooks";
 import { isActiveRunStatus } from "@/data/runs-client";
@@ -170,7 +168,7 @@ function GroupRow({
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded,
   );
-  const retryLineage = useAllRunGroupLineage(
+  const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
     expanded,
@@ -189,33 +187,16 @@ function GroupRow({
       ]);
     },
   });
-  const currentFailures =
-    retryLineage.data?.filter(
-      (execution) => execution.isCurrent && execution.status === "failed",
-    ) ?? [];
-  const retryableFailures = currentFailures.filter(
-    (execution): execution is typeof execution & {
-      operatorRetryReason: OperatorRunGroupRetryReason;
-    } =>
-      execution.operatorRetryReason !== null &&
-      (execution.automaticRetryDecision === "retry_count_exhausted" ||
-        execution.automaticRetryDecision === "spend_ceiling_exceeded"),
-  );
-  const nonRetryableFailures = currentFailures.filter(
-    (execution) =>
-      !retryableFailures.some(
-        (retryable) => retryable.slotId === execution.slotId,
-      ),
-  );
+  const retryableCount = retryState.data?.retryableCount ?? 0;
   const retry = useMutation({
     mutationFn: () => {
-      if (retryableFailures.length === 0) {
+      if (retryableCount === 0) {
         throw new Error("No retryable failed runs remain.");
       }
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
-        maxReplacements: Math.min(retryableFailures.length, 256),
+        maxReplacements: 256,
         spendCeilingUsd: retrySpend,
       });
       return retryRunGroupFailures(group.groupId, devUserId, intent);
@@ -234,7 +215,7 @@ function GroupRow({
           queryKey: ["run-group-lineage", devUserId, group.groupId],
         }),
         queryClient.invalidateQueries({
-          queryKey: ["run-group-retry-lineage", devUserId, group.groupId],
+          queryKey: ["run-group-retry-state", devUserId, group.groupId],
         }),
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);
@@ -349,12 +330,22 @@ function GroupRow({
                 {cancellation.error.message}
               </span>
             ) : null}
-            {nonRetryableFailures.map((execution) => (
-              <span key={execution.slotId}>
-                {retryUnavailableReason(execution)}
+            {retryState.data && retryState.data.pendingCount > 0 ? (
+              <span>
+                {retryState.data.pendingCount} failed runs await automatic retry exhaustion
               </span>
-            ))}
-            {retryableFailures.length > 0 ? (
+            ) : null}
+            {retryState.data && retryState.data.unavailableCount > 0 ? (
+              <span>
+                {retryState.data.unavailableCount} failed runs are not retryable
+              </span>
+            ) : null}
+            {retryState.error ? (
+              <span role="alert" className="text-err">
+                {retryState.error.message}
+              </span>
+            ) : null}
+            {retryableCount > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1">
                   Additional retry spend
@@ -585,18 +576,6 @@ function GroupRow({
       </td>
     </tr>
   );
-}
-
-function retryUnavailableReason(
-  execution: RunGroupAttemptExecution,
-): string {
-  const reason = (
-    execution.failureReason ?? "failure reason unavailable"
-  ).replaceAll("_", " ");
-  if (execution.automaticRetryState === "pending") {
-    return `${reason} awaits automatic retry exhaustion`;
-  }
-  return `${reason} is not retryable`;
 }
 
 function isValidRetrySpend(value: string): boolean {

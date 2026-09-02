@@ -364,6 +364,19 @@ it("retries only current typed failures and reports affected, created, and skipp
   let successfulRetries = 0;
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 0,
+            retryable_count: successfulRetries > 0 ? 3 : 2,
+            unavailable_count: 1,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
     if (url.includes("/lineage?") && url.includes("cursor=retry-page-two")) {
       return Promise.resolve(
         new Response(
@@ -522,7 +535,12 @@ it("retries only current typed failures and reports affected, created, and skipp
   const queryClient = renderTable(undefined, GROUP_ID);
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
-  expect(await screen.findByText("configuration failure is not retryable")).toBeVisible();
+  expect(await screen.findByText("1 failed runs are not retryable")).toBeVisible();
+  expect(
+    fetchMock.mock.calls.some(([input]) =>
+      String(input).includes("cursor=retry-page-two"),
+    ),
+  ).toBe(false);
   const spendInput = screen.getByRole("spinbutton", { name: "Additional retry spend" });
   fireEvent.change(spendInput, { target: { value: "1000000000000" } });
   expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
@@ -555,7 +573,7 @@ it("retries only current typed failures and reports affected, created, and skipp
   expect(retryCalls).toHaveLength(3);
   expect(retryCalls[0]?.[1]?.body).toBe(retryCalls[1]?.[1]?.body);
   expect(JSON.parse(String(retryCalls[2]?.[1]?.body))).toMatchObject({
-    max_replacements: 3,
+    max_replacements: 256,
     spend_ceiling_usd: "2.50",
   });
   expect(JSON.parse(String(retryCalls[2]?.[1]?.body)).idempotency_key).not.toBe(
@@ -568,7 +586,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "sandbox_startup_loss",
       "worker_lease_loss",
     ],
-    max_replacements: 2,
+    max_replacements: 256,
     spend_ceiling_usd: "2.50",
   });
 });
@@ -577,6 +595,19 @@ it("removes retry controls after the eligible failed set is exhausted", async ()
   let retried = false;
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 0,
+            retryable_count: retried ? 0 : 1,
+            unavailable_count: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
     if (url.includes("/lineage?")) {
       return Promise.resolve(
         new Response(

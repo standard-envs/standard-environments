@@ -137,6 +137,13 @@ const operatorRetryWireSchema = z.object({
   replacement_job_ids: z.array(z.string().uuid()),
 });
 
+const operatorRetryStateWireSchema = z.object({
+  active_count: z.number().int().nonnegative(),
+  pending_count: z.number().int().nonnegative(),
+  retryable_count: z.number().int().nonnegative(),
+  unavailable_count: z.number().int().nonnegative(),
+});
+
 export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
@@ -236,6 +243,13 @@ export interface RunGroupOperatorRetryResult {
   readonly skippedCount: number;
   readonly replayed: boolean;
   readonly replacementJobIds: readonly string[];
+}
+
+export interface RunGroupOperatorRetryState {
+  readonly activeCount: number;
+  readonly pendingCount: number;
+  readonly retryableCount: number;
+  readonly unavailableCount: number;
 }
 
 export interface RetryRunGroupFailuresInput {
@@ -424,31 +438,26 @@ export async function fetchRunGroupLineage(
   };
 }
 
-export async function fetchAllRunGroupLineage(
+export async function fetchRunGroupRetryState(
   devUserId: string,
   groupId: string,
   signal?: AbortSignal,
-): Promise<readonly RunGroupAttemptExecution[]> {
-  const items: RunGroupAttemptExecution[] = [];
-  const visitedCursors = new Set<string>();
-  let cursor: string | null = null;
-
-  do {
-    const page = await fetchRunGroupLineage(
-      devUserId,
-      groupId,
-      { limit: 200, cursor },
-      signal,
-    );
-    items.push(...page.items);
-    cursor = page.nextCursor;
-    if (cursor && visitedCursors.has(cursor)) {
-      throw new Error("Run-group lineage pagination repeated a cursor");
-    }
-    if (cursor) visitedCursors.add(cursor);
-  } while (cursor);
-
-  return items;
+): Promise<RunGroupOperatorRetryState> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry-state`, {
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(`Run-group retry state request failed with HTTP ${response.status}`);
+  }
+  const wire = operatorRetryStateWireSchema.parse(payload);
+  return {
+    activeCount: wire.active_count,
+    pendingCount: wire.pending_count,
+    retryableCount: wire.retryable_count,
+    unavailableCount: wire.unavailable_count,
+  };
 }
 
 export async function submitRunGroup(

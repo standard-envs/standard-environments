@@ -96,6 +96,14 @@ class GroupAttemptExecutionRead:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupOperatorRetryStateRead:
+    active_count: int
+    pending_count: int
+    retryable_count: int
+    unavailable_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class AttemptReplacementResult:
     execution: AttemptExecutionRead
     replayed: bool
@@ -369,6 +377,75 @@ def _operator_retry_reason(
     except (RunGroupRetryPending, RunGroupRefused):
         return None
     return reason if isinstance(reason, SystemErrorKind) else None
+
+
+async def read_run_group_operator_retry_state(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+) -> GroupOperatorRetryStateRead:
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id)
+    )
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+
+    current_join = sa.and_(
+        RunGroupAttemptExecution.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        RunGroupAttemptExecution.attempt_number
+        == RunGroupAttemptCurrentExecution.attempt_number,
+        RunGroupAttemptExecution.job_id == RunGroupAttemptCurrentExecution.job_id,
+    )
+    active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
+    failed = JobSubmission.status == RunStatus.FAILED
+    retained_retryable = sa.and_(
+        failed,
+        JobSubmission.cancel_requested_at.is_(None),
+        JobSubmission.failure_stage == "agent",
+        JobSubmission.failure_retryable.is_(True),
+        JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+    )
+    pending = sa.and_(
+        retained_retryable,
+        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+    )
+    retryable = sa.and_(
+        retained_retryable,
+        RunGroupAttemptExecution.automatic_retry_decision.in_(
+            (
+                RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
+                RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
+            )
+        ),
+    )
+    row = (
+        await session.execute(
+            sa.select(
+                sa.func.count().filter(active),
+                sa.func.count().filter(pending),
+                sa.func.count().filter(retryable),
+                sa.func.count().filter(failed),
+            )
+            .select_from(RunGroupAttemptCurrentExecution)
+            .join(RunGroupAttemptExecution, current_join)
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .where(RunGroupAttemptExecution.group_id == group_id)
+        )
+    ).one()
+    active_count, pending_count, retryable_count, failed_count = (
+        int(value) for value in row
+    )
+    return GroupOperatorRetryStateRead(
+        active_count=active_count,
+        pending_count=pending_count,
+        retryable_count=retryable_count,
+        unavailable_count=failed_count - pending_count - retryable_count,
+    )
 
 
 def _retry_request_digest(

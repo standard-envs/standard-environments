@@ -875,6 +875,13 @@ class RunGroupOperatorRetryRead(BaseModel):
     replacement_job_ids: list[UUID]
 
 
+class RunGroupOperatorRetryStateRead(BaseModel):
+    active_count: int = Field(ge=0)
+    pending_count: int = Field(ge=0)
+    retryable_count: int = Field(ge=0)
+    unavailable_count: int = Field(ge=0)
+
+
 class RunGroupAttemptExecutionRead(BaseModel):
     slot_id: UUID
     task_id: UUID

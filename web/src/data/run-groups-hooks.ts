@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 
 import {
-  fetchAllRunGroupLineage,
   fetchRunGroup,
   fetchRunGroupLineage,
+  fetchRunGroupRetryState,
   fetchRunGroups,
 } from "./run-groups-client";
 import { isActiveRunStatus, type RunStatus } from "./runs-client";
@@ -47,23 +47,14 @@ export function runGroupLineagePollingInterval(
     : IDLE_POLL_INTERVAL_MS;
 }
 
-export function runGroupRetryLineagePollingInterval(
-  items:
-    | readonly {
-        readonly status: RunStatus;
-        readonly isCurrent: boolean;
-        readonly automaticRetryState: "pending" | "evaluated" | "not_applicable";
-      }[]
+export function runGroupRetryStatePollingInterval(
+  state:
+    | { readonly activeCount: number; readonly pendingCount: number }
     | undefined,
   enabled: boolean,
 ) {
   if (!enabled) return false;
-  return items?.some(
-    (execution) =>
-      execution.isCurrent &&
-      (isActiveRunStatus(execution.status) ||
-        execution.automaticRetryState === "pending"),
-  )
+  return state && (state.activeCount > 0 || state.pendingCount > 0)
     ? ACTIVE_POLL_INTERVAL_MS
     : false;
 }
@@ -114,16 +105,16 @@ export function useRunGroupLineage(
   });
 }
 
-export function useAllRunGroupLineage(
+export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: ["run-group-retry-lineage", devUserId, groupId],
-    queryFn: ({ signal }) => fetchAllRunGroupLineage(devUserId, groupId, signal),
+    queryKey: ["run-group-retry-state", devUserId, groupId],
+    queryFn: ({ signal }) => fetchRunGroupRetryState(devUserId, groupId, signal),
     enabled,
     refetchInterval: (query) =>
-      runGroupRetryLineagePollingInterval(query.state.data, enabled),
+      runGroupRetryStatePollingInterval(query.state.data, enabled),
   });
 }

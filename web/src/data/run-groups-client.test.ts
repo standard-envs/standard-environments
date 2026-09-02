@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
-  fetchAllRunGroupLineage,
   fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
+  fetchRunGroupRetryState,
   fetchRunGroups,
   retryRunGroupFailures,
   submitRunGroup,
@@ -29,56 +29,6 @@ it("exposes the complete retained retry reason registry", () => {
     "schema_failure",
     "task_contract_failure",
   ]);
-});
-
-it("reads every retained lineage page for operator retry decisions", async () => {
-  const slotIds = [
-    "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-    "8390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-  ];
-  const fetchMock = vi.fn((input: RequestInfo | URL) => {
-    const cursor = new URL(String(input)).searchParams.get("cursor");
-    const index = cursor === null ? 0 : 1;
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          items: [
-            {
-              slot_id: slotIds[index],
-              task_id: TASK_ID,
-              task_ordinal: 0,
-              target_ordinal: 0,
-              sample_ordinal: index,
-              attempt_number: 1,
-              job_id: JOB_ID,
-              predecessor_job_id: null,
-              status: "failed",
-              reason_code: "rate_limit",
-              failure_reason: "gateway_transport",
-              operator_retry_reason: "transient_provider_5xx",
-              next_attempt_at: null,
-              automatic_retry_decision: "retry_count_exhausted",
-              automatic_retry_state: "evaluated",
-              automatic_retry_error: null,
-              automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
-              is_current: true,
-            },
-          ],
-          total: 2,
-          limit: 1,
-          next_cursor: index === 0 ? "page-two" : null,
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
-  });
-  vi.stubGlobal("fetch", fetchMock);
-
-  const lineage = await fetchAllRunGroupLineage("dev-contributor", GROUP_ID);
-
-  expect(lineage.map((execution) => execution.slotId)).toEqual(slotIds);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  expect(String(fetchMock.mock.calls[1]?.[0])).toContain("cursor=page-two");
 });
 
 it("reads one retained run-group lineage page", async () => {
@@ -144,6 +94,36 @@ it("reads one retained run-group lineage page", async () => {
     isCurrent: true,
   });
   expect(page.nextCursor).toBe("lineage-cursor");
+});
+
+it("reads the compact server-owned retry state without walking lineage", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        active_count: 0,
+        pending_count: 2,
+        retryable_count: 3,
+        unavailable_count: 4,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(
+    fetchRunGroupRetryState("dev-contributor", GROUP_ID),
+  ).resolves.toEqual({
+    activeCount: 0,
+    pendingCount: 2,
+    retryableCount: 3,
+    unavailableCount: 4,
+  });
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/retry-state`,
+    expect.objectContaining({
+      headers: { "X-Dev-User": "dev-contributor" },
+    }),
+  );
 });
 
 it("reads one benchmark run-group page through the principal boundary", async () => {
