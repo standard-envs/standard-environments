@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    EnvironmentImage,
     Job,
     JobCredential,
     JobGatewayRoute,
@@ -61,6 +62,7 @@ from ge_api.services.run_groups import (
     read_run_group_attempt_slots,
 )
 from ge_api.testing import as_user
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -397,6 +399,83 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
     assert paged.json()["limit"] == 1
     assert paged.json()["offset"] == 1
     assert paged.json()["members"] == expected_members[1:]
+
+
+async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_groups(
+    client, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+
+    async def task_scoped_sandbox(_selection, *, task, **_kwargs):
+        suffix = task.name[-1]
+        return "gcpbatch", {
+            "images": {
+                f"task-{suffix}:latest": (
+                    f"registry.example/task-{suffix}@sha256:{suffix * 64}"
+                )
+            }
+        }
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_sandbox", task_scoped_sandbox
+    )
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="task-scoped-images"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["comparison_fingerprint"]["digest"].startswith("sha256:")
+
+
+async def test_catalog_image_digest_changes_separate_docker_fingerprints(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    session.add(
+        EnvironmentImage(
+            reference="mutable:latest",
+            repository="mutable",
+            tag="latest",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+            imported_from_dataset_id=dataset_id,
+        )
+    )
+    await session.flush()
+    first = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="local-image-a"),
+        headers=as_user(USER),
+    )
+    assert first.status_code == 202, first.text
+    session.add(
+        EnvironmentImage(
+            reference="mutable:latest",
+            repository="mutable",
+            tag="latest",
+            resolved_digest="sha256:" + "b" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+            imported_from_dataset_id=dataset_id,
+        )
+    )
+    await session.flush()
+
+    second = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="local-image-b"),
+        headers=as_user(USER),
+    )
+
+    assert second.status_code == 202, second.text
+    assert (
+        first.json()["comparison_fingerprint"]
+        != second.json()["comparison_fingerprint"]
+    )
 
 
 async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(

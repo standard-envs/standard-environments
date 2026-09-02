@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    EnvironmentImage,
     Job,
     JobSubmission,
     RunGroup,
@@ -56,6 +57,7 @@ from ge_api.services.visibility import visible_to
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
     BenchmarkIdentity,
+    CanonicalValue,
     ComparisonFingerprint,
     ComparisonInputs,
     HarnessIdentity,
@@ -113,7 +115,6 @@ class ExecutionSnapshot:
     sandbox_region: str | None
     sandbox_machine_type: str | None
     sandbox_provisioning_model: str | None
-    sandbox_images: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,15 +154,6 @@ class AttemptSlotRead:
     initial_job_id: UUID
 
 
-@dataclass(frozen=True, slots=True)
-class CohortJobProjection:
-    group_id: UUID
-    job_id: UUID
-    status: RunStatus
-    terminal_status: RunStatus | None
-    slot_count: int
-
-
 def canonical_run_group_digest(value: object) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
@@ -181,6 +173,8 @@ def _group_comparison_fingerprint(
     snapshot: ExecutionSnapshot,
     task_set_digest: str,
     credential_providers: Mapping[CredentialRole, str],
+    task_images: Sequence[CanonicalValue],
+    dataset_images: Sequence[CanonicalValue],
 ) -> ComparisonFingerprint:
     if prepared.publication is None:
         raise RunGroupRefused("comparison fingerprint requires a frozen publication")
@@ -195,13 +189,14 @@ def _group_comparison_fingerprint(
         )
         for _, model in snapshot.targets
     ]
-    environment = {
+    environment: dict[str, CanonicalValue] = {
         "provider": snapshot.environment,
         "project_id": snapshot.sandbox_project_id,
         "region": snapshot.sandbox_region,
         "machine_type": snapshot.sandbox_machine_type,
         "provisioning_model": snapshot.sandbox_provisioning_model,
-        "images": dict(snapshot.sandbox_images),
+        "task_images": task_images,
+        "dataset_images": dataset_images,
     }
     task_digests = [
         {"task_digest": row.task.digest, "archive_digest": row.task.archive_digest}
@@ -296,11 +291,6 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         sandbox_region=job.sandbox_region,
         sandbox_machine_type=job.sandbox_machine_type,
         sandbox_provisioning_model=job.sandbox_provisioning_model,
-        sandbox_images=tuple(
-            sorted(
-                (row.reference, row.registry_reference) for row in job.sandbox_images
-            )
-        ),
     )
 
 
@@ -427,8 +417,47 @@ async def finalize_run_group(
         role: providers_by_id[credential_id].value
         for role, credential_id in bindings.items()
     }
+    task_images: list[CanonicalValue] = [
+        {
+            "task_id": str(job.task_id),
+            "images": {
+                row.reference: row.registry_reference
+                for row in sorted(job.sandbox_images, key=lambda image: image.reference)
+            },
+        }
+        for job in jobs
+    ]
+    image_rows = tuple(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(EnvironmentImage.imported_from_dataset_id == body.dataset_id)
+            .order_by(
+                EnvironmentImage.reference,
+                EnvironmentImage.resolved_digest,
+                EnvironmentImage.image_id,
+            )
+        )
+    )
+    if any(row.resolved_digest is None for row in image_rows):
+        raise RunGroupRefused(
+            "comparison fingerprint requires resolved dataset image identity"
+        )
+    dataset_images: list[CanonicalValue] = [
+        {
+            "reference": row.reference,
+            "digest": row.resolved_digest,
+            "source": row.digest_source.value,
+        }
+        for row in image_rows
+        if row.resolved_digest is not None
+    ]
     fingerprint = _group_comparison_fingerprint(
-        prepared, snapshot, task_set_digest, credential_providers
+        prepared,
+        snapshot,
+        task_set_digest,
+        credential_providers,
+        task_images,
+        dataset_images,
     )
     group = RunGroup(
         group_id=prepared.group_id,
@@ -640,26 +669,17 @@ async def read_run_group_cohort(
     ):
         raise RunGroupCohortIneligible("run group has no frozen comparison fingerprint")
 
-    groups = tuple(
-        await session.scalars(
-            sa.select(RunGroup)
-            .where(
-                RunGroup.comparison_fingerprint_version
-                == anchor.comparison_fingerprint_version,
-                RunGroup.comparison_fingerprint_digest
-                == anchor.comparison_fingerprint_digest,
-            )
-            .order_by(RunGroup.created_at, RunGroup.group_id)
-        )
-    )
-    candidate_ids = tuple(group.group_id for group in groups)
-    current_jobs = await session.execute(
+    current_jobs = (
         sa.select(
             RunGroupAttemptSlot.group_id,
             RunGroupAttemptCurrentExecution.job_id,
-            JobSubmission.status,
-            JobSubmission.terminal_status,
             sa.func.count(RunGroupAttemptSlot.slot_id).label("slot_count"),
+            sa.func.bool_and(
+                sa.or_(
+                    JobSubmission.status.in_(_TERMINAL),
+                    JobSubmission.terminal_status.in_(_TERMINAL),
+                )
+            ).label("terminal"),
         )
         .join(
             RunGroupAttemptCurrentExecution,
@@ -669,72 +689,88 @@ async def read_run_group_cohort(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
-        .where(RunGroupAttemptSlot.group_id.in_(candidate_ids))
         .group_by(
             RunGroupAttemptSlot.group_id,
             RunGroupAttemptCurrentExecution.job_id,
-            JobSubmission.status,
-            JobSubmission.terminal_status,
+        )
+        .subquery()
+    )
+    receipts = (
+        sa.select(
+            Trial.job_id,
+            sa.func.count(Trial.trial_id).label("receipt_count"),
+            sa.func.bool_and(
+                Trial.harbor_payload["_ge_evidence_authority"].astext.in_(
+                    ("host_attested", "batch_attested")
+                )
+            ).label("receipt_eligible"),
+        )
+        .where(Trial.job_id.is_not(None))
+        .group_by(Trial.job_id)
+        .subquery()
+    )
+    eligible = (
+        sa.select(current_jobs.c.group_id.label("group_id"))
+        .join(receipts, receipts.c.job_id == current_jobs.c.job_id)
+        .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
+        .where(
+            RunGroup.comparison_fingerprint_version
+            == anchor.comparison_fingerprint_version,
+            RunGroup.comparison_fingerprint_digest
+            == anchor.comparison_fingerprint_digest,
+        )
+        .group_by(current_jobs.c.group_id, RunGroup.planned_trial_count)
+        .having(
+            sa.func.sum(current_jobs.c.slot_count) == RunGroup.planned_trial_count,
+            sa.func.bool_and(current_jobs.c.terminal),
+            sa.func.bool_and(receipts.c.receipt_count == current_jobs.c.slot_count),
+            sa.func.bool_and(receipts.c.receipt_eligible),
+        )
+        .subquery()
+    )
+    anchor_eligible = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists(
+                sa.select(eligible.c.group_id).where(eligible.c.group_id == group_id)
+            )
         )
     )
-    job_rows = [CohortJobProjection(*row) for row in current_jobs.tuples()]
-    job_ids = {row.job_id for row in job_rows}
-    trials = await session.execute(
-        sa.select(Trial.job_id, Trial.harbor_payload).where(Trial.job_id.in_(job_ids))
-    )
-    trial_authorities: dict[UUID, list[object]] = {}
-    for job_id_, payload in trials:
-        if job_id_ is not None:
-            trial_authorities.setdefault(job_id_, []).append(
-                payload.get("_ge_evidence_authority")
-            )
-    rows_by_group: dict[UUID, list[CohortJobProjection]] = {
-        candidate_id: [] for candidate_id in candidate_ids
-    }
-    for row in job_rows:
-        rows_by_group[row.group_id].append(row)
-
-    eligible: list[RunGroup] = []
-    for group in groups:
-        rows = rows_by_group[group.group_id]
-        if not rows or sum(row.slot_count for row in rows) != group.planned_trial_count:
-            continue
-        if any(
-            row.status not in _TERMINAL and row.terminal_status not in _TERMINAL
-            for row in rows
-        ):
-            continue
-        if any(
-            len(trial_authorities.get(row.job_id, [])) != row.slot_count
-            or any(
-                authority not in {"host_attested", "batch_attested"}
-                for authority in trial_authorities.get(row.job_id, [])
-            )
-            for row in rows
-        ):
-            continue
-        eligible.append(group)
-
-    if anchor.group_id not in {group.group_id for group in eligible}:
+    if anchor_eligible is not True:
         raise RunGroupCohortIneligible(
             "run group is not terminal with complete receipt-attested trials"
         )
-    all_members = [
+    run_count, contributor_count = (
+        await session.execute(
+            sa.select(
+                sa.func.count(RunGroup.group_id),
+                sa.func.count(sa.distinct(RunGroup.submitted_by)),
+            ).join(eligible, eligible.c.group_id == RunGroup.group_id)
+        )
+    ).one()
+    member_groups = tuple(
+        await session.scalars(
+            sa.select(RunGroup)
+            .join(eligible, eligible.c.group_id == RunGroup.group_id)
+            .order_by(RunGroup.created_at, RunGroup.group_id)
+            .limit(limit)
+            .offset(offset)
+        )
+    )
+    members = [
         RunGroupCohortMemberRead(
             group_id=group.group_id,
             submitted_by=group.submitted_by,
             created_at=group.created_at,
         )
-        for group in eligible
+        for group in member_groups
     ]
-    members = all_members[offset : offset + limit]
     return RunGroupCohortRead(
         comparison_fingerprint=RunGroupComparisonFingerprintRead(
             version=anchor.comparison_fingerprint_version,
             digest=anchor.comparison_fingerprint_digest,
         ),
-        contributor_count=len({member.submitted_by for member in all_members}),
-        run_count=len(all_members),
+        contributor_count=contributor_count,
+        run_count=run_count,
         limit=limit,
         offset=offset,
         members=members,
