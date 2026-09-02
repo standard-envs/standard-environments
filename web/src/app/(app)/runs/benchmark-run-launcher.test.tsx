@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -206,6 +206,133 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    const launcher = screen.getByRole("region", { name: "Launch benchmark" });
+    const harness = await within(launcher).findByRole("combobox", {
+      name: "Harness",
+    });
+    await within(harness).findByRole("option", { name: /aider/ });
+    expect(within(launcher).getAllByRole("combobox")[0]).toBe(harness);
+
+    await user.selectOptions(harness, "aider");
+
+    expect(within(launcher).getAllByText(/vendor\/model/)).toHaveLength(1);
+    const model = within(launcher).getByRole("combobox", { name: "aider model" });
+    const credential = within(launcher).getByTitle(`Credential ${CREDENTIAL_ID}`);
+    const judge = within(launcher).getByRole("combobox", { name: "judge" });
+    const rounds = within(launcher).getByRole("combobox", { name: "Rounds" });
+    const runOn = within(launcher).getByRole("group", { name: "Run on" });
+    const launch = within(launcher).getByRole("button", { name: "Launch run group" });
+    const launchSteps = within(launcher).getByRole("group", {
+      name: "Benchmark launch steps",
+    });
+    const precedes = (left: Element, right: Element) =>
+      Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    expect(precedes(harness, model)).toBe(true);
+    expect(precedes(model, credential)).toBe(true);
+    expect(precedes(credential, judge)).toBe(true);
+    expect(precedes(judge, rounds)).toBe(true);
+    expect(precedes(rounds, runOn)).toBe(true);
+    expect(precedes(runOn, launch)).toBe(true);
+    expect(launchSteps).toHaveClass("grid");
+    expect(launchSteps).not.toHaveClass("flex");
+    expect(harness.closest('[data-launch-step="harness"]')).not.toBeNull();
+    expect(model.closest('[data-launch-step="model"]')).not.toBeNull();
+    expect(credential.closest('[data-launch-step="credential"]')).not.toBeNull();
+    expect(judge.closest('[data-launch-step="judge"]')).not.toBeNull();
+    expect(rounds.closest('[data-launch-step="rounds"]')).not.toBeNull();
+    expect(runOn.closest('[data-launch-step="run-on"]')).not.toBeNull();
+    expect(launch.closest('[data-launch-step="launch"]')).not.toBeNull();
+    expect(
+      new Set(
+        [harness, model, credential, judge, rounds, runOn, launch].map(
+          (element) => element.closest("[data-launch-step]"),
+        ),
+      ).size,
+    ).toBe(7);
+    harness.focus();
+    await user.tab();
+    expect(model).toHaveFocus();
+  });
+
+  it("keeps multi-target harness and model rows paired, removable, and compact", async () => {
+    const second = rosterEntry();
+    const secondModel = second.modelCatalog.models?.[0];
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        rosterEntry(),
+        {
+          ...second,
+          name: "goose",
+          modelCatalog: {
+            ...second.modelCatalog,
+            choices: ["other/model"],
+            models: secondModel
+              ? [
+                  {
+                    ...secondModel,
+                    providerModelId: "other/model",
+                    harborModelName: "openrouter/other/model",
+                    displayName: "Other model",
+                  },
+                ]
+              : [],
+          },
+        },
+      ],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    const harness = await screen.findByRole("combobox", { name: "Harness" });
+    await within(harness).findByRole("option", { name: /goose/ });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "goose");
+
+    const rows = within(
+      screen.getByRole("list", { name: "Selected run targets" }),
+    ).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByRole("combobox", { name: "aider model" })).toBeVisible();
+    expect(within(rows[0]).getByRole("button", { name: "Remove aider target" })).toBeVisible();
+    expect(within(rows[1]).getByRole("combobox", { name: "goose model" })).toBeVisible();
+    expect(within(rows[1]).getByRole("button", { name: "Remove goose target" })).toBeVisible();
+
+    expect(screen.getAllByText("Model capabilities")).toHaveLength(2);
+    for (const detail of screen.getAllByText(/32,000 context/)) {
+      expect(detail).not.toBeVisible();
+    }
+
+    await user.click(within(rows[0]).getByRole("button", { name: "Remove aider target" }));
+    expect(screen.queryByRole("combobox", { name: "aider model" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
+  });
+
   it("requires an explicit ready lane and retains the selected GCP provider", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -227,7 +354,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
@@ -340,7 +467,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(fetchTasks).not.toHaveBeenCalled();
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
@@ -402,7 +529,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
@@ -437,7 +564,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
 
@@ -472,7 +599,7 @@ describe("BenchmarkRunLauncher", () => {
     ).toBeVisible();
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
@@ -545,7 +672,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -604,7 +731,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -675,7 +802,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -732,7 +859,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -794,7 +921,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -875,7 +1002,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
@@ -985,7 +1112,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -1049,7 +1176,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -1129,7 +1256,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
@@ -1137,6 +1264,20 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
     );
+    expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${DATASET_ID}?view=runs&group=63e9790c-66c5-489b-90de-09fe18ed07fa`,
+    );
+    expect(screen.getByRole("link", { name: "View runs" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${DATASET_ID}?view=runs`,
+    );
+    expect(view.client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["run-groups", "dev-contributor", DATASET_ID],
+    });
+    expect(view.client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["runs"],
+    });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
   });
@@ -1183,7 +1324,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
@@ -1266,7 +1407,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Retry harnesses" }));
 
     await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole("combobox", { name: "Add harness" })).toBeEnabled();
+    expect(await screen.findByRole("combobox", { name: "Harness" })).toBeEnabled();
   });
 
   it("starts a clean launch intent when its dataset and principal change", async () => {
@@ -1332,7 +1473,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Next tasks" }));
     await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
@@ -1370,7 +1511,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("checkbox", { name: /Task 901.*apex-901/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.click(screen.getByRole("radio", { name: "Local Docker" }));
@@ -1410,7 +1551,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
@@ -1432,7 +1573,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("radio", { name: "All tasks" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Subset tasks" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Add harness" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "aider model" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove aider target" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
@@ -1523,7 +1664,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Next tasks" }));
     await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
 
@@ -1622,7 +1763,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
     await user.click(screen.getByRole("checkbox", { name: /Task 3.*apex-3/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(

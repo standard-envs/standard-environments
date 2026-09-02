@@ -70,6 +70,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
+from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
@@ -146,6 +147,9 @@ logger = logging.getLogger(__name__)
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
+_DOCKER_DAEMON_FAILURE = (
+    "Docker daemon is not running. Please start Docker and try again."
+)
 
 
 def _reject_untrusted_artifact(_value: str) -> str:
@@ -1918,6 +1922,7 @@ class JobService:
 
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
+        await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
             job.job_id,
@@ -1931,6 +1936,37 @@ class JobService:
             status=current.status,
             ingested=ingested,
             error=current.error,
+        )
+
+    async def _fail_fast_group_if_lane_failure(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        error: str | None,
+    ) -> None:
+        if (
+            job.environment != "docker"
+            or error is None
+            or _DOCKER_DAEMON_FAILURE not in error
+        ):
+            return
+        diagnostic_end = error.index(_DOCKER_DAEMON_FAILURE) + len(
+            _DOCKER_DAEMON_FAILURE
+        )
+        root_reason = shape_scrub(error[:diagnostic_end])
+        result = await fail_fast_queued_run_group_siblings(
+            session, source_job=job, root_reason=root_reason
+        )
+        if result is None:
+            return
+        logger.error(
+            "run-group lane fail-fast group_id=%s child_id=%s lane=%s "
+            "root_reason=%s cancelled=%d",
+            result.group_id,
+            job.job_id,
+            job.environment,
+            root_reason,
+            len(result.cancelled_job_ids),
         )
 
     async def _reconcile_terminal_previews(

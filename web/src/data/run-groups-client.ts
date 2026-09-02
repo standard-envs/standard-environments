@@ -20,10 +20,21 @@ export const RUN_GROUP_RETRY_REASONS = [
 
 export type RunGroupRetryReason = (typeof RUN_GROUP_RETRY_REASONS)[number];
 
+export const OPERATOR_RUN_GROUP_RETRY_REASONS = [
+  "rate_limit",
+  "transient_provider_5xx",
+  "sandbox_startup_loss",
+  "worker_lease_loss",
+] as const satisfies readonly RunGroupRetryReason[];
+
+export type OperatorRunGroupRetryReason =
+  (typeof OPERATOR_RUN_GROUP_RETRY_REASONS)[number];
+
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
   job_id: z.string().uuid(),
   status: runStatusSchema,
+  error: z.string().nullable().default(null),
 });
 
 const progressWireSchema = z.object({
@@ -48,6 +59,7 @@ const groupWireSchema = z.object({
   submitted_by: z.string(),
   created_at: z.string().datetime({ offset: true }),
   environment: z.string(),
+  root_error: z.string().nullable().default(null),
   targets: z.array(
     z.object({ harness: z.string(), model_name: z.string().nullable() }),
   ),
@@ -101,8 +113,11 @@ const lineageWireSchema = z.object({
   predecessor_job_id: z.string().uuid().nullable(),
   status: runStatusSchema,
   reason_code: z.enum(RUN_GROUP_RETRY_REASONS).nullable(),
+  failure_reason: z.string().nullable(),
+  operator_retry_reason: z.enum(OPERATOR_RUN_GROUP_RETRY_REASONS).nullable(),
   next_attempt_at: z.string().datetime({ offset: true }).nullable(),
   automatic_retry_decision: z.string().nullable(),
+  automatic_retry_state: z.enum(["pending", "evaluated", "not_applicable"]),
   automatic_retry_error: z.string().nullable(),
   automatic_retry_evaluated_at: z.string().datetime({ offset: true }).nullable(),
   is_current: z.boolean(),
@@ -115,10 +130,27 @@ const lineagePageWireSchema = z.object({
   next_cursor: z.string().nullable(),
 });
 
+const operatorRetryWireSchema = z.object({
+  group_id: z.string().uuid(),
+  affected_count: z.number().int().nonnegative(),
+  created_count: z.number().int().nonnegative(),
+  skipped_count: z.number().int().nonnegative(),
+  replayed: z.boolean(),
+  replacement_job_ids: z.array(z.string().uuid()),
+});
+
+const operatorRetryStateWireSchema = z.object({
+  active_count: z.number().int().nonnegative(),
+  pending_count: z.number().int().nonnegative(),
+  retryable_count: z.number().int().nonnegative(),
+  unavailable_count: z.number().int().nonnegative(),
+});
+
 export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
   readonly status: RunStatus;
+  readonly error?: string | null;
 }
 
 export interface RunGroupProgress {
@@ -143,6 +175,7 @@ export interface RunGroup {
   readonly submittedBy: string;
   readonly createdAt: string;
   readonly environment: string;
+  readonly rootError?: string | null;
   readonly targets: readonly {
     readonly harness: string;
     readonly modelName: string | null;
@@ -190,8 +223,11 @@ export interface RunGroupAttemptExecution {
   readonly predecessorJobId: string | null;
   readonly status: RunStatus;
   readonly reasonCode: RunGroupRetryReason | null;
+  readonly failureReason: string | null;
+  readonly operatorRetryReason: OperatorRunGroupRetryReason | null;
   readonly nextAttemptAt: string | null;
   readonly automaticRetryDecision: string | null;
+  readonly automaticRetryState: "pending" | "evaluated" | "not_applicable";
   readonly automaticRetryError: string | null;
   readonly automaticRetryEvaluatedAt: string | null;
   readonly isCurrent: boolean;
@@ -202,6 +238,29 @@ export interface RunGroupLineagePage {
   readonly total: number;
   readonly limit: number;
   readonly nextCursor: string | null;
+}
+
+export interface RunGroupOperatorRetryResult {
+  readonly groupId: string;
+  readonly affectedCount: number;
+  readonly createdCount: number;
+  readonly skippedCount: number;
+  readonly replayed: boolean;
+  readonly replacementJobIds: readonly string[];
+}
+
+export interface RunGroupOperatorRetryState {
+  readonly activeCount: number;
+  readonly pendingCount: number;
+  readonly retryableCount: number;
+  readonly unavailableCount: number;
+}
+
+export interface RetryRunGroupFailuresInput {
+  readonly idempotencyKey: string;
+  readonly reasonCodes: readonly OperatorRunGroupRetryReason[];
+  readonly maxReplacements: number;
+  readonly spendCeilingUsd: string;
 }
 
 export interface SubmitRunGroupInput {
@@ -240,6 +299,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     submittedBy: wire.submitted_by,
     createdAt: wire.created_at,
     environment: wire.environment,
+    rootError: wire.root_error,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
       modelName: target.model_name,
@@ -248,6 +308,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       taskId: child.task_id,
       jobId: child.job_id,
       status: child.status,
+      error: child.error,
     })),
     progress: {
       queuedCount: wire.progress.queued_count,
@@ -321,6 +382,22 @@ export async function fetchRunGroupLaneReadiness(
   return laneReadinessWireSchema.parse(payload);
 }
 
+export async function fetchRunGroup(
+  devUserId: string,
+  groupId: string,
+  signal?: AbortSignal,
+): Promise<RunGroup> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}`, {
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  return fromWire(groupWireSchema.parse(payload));
+}
+
 export async function fetchRunGroupLineage(
   devUserId: string,
   groupId: string,
@@ -352,8 +429,11 @@ export async function fetchRunGroupLineage(
       predecessorJobId: item.predecessor_job_id,
       status: item.status,
       reasonCode: item.reason_code,
+      failureReason: item.failure_reason,
+      operatorRetryReason: item.operator_retry_reason,
       nextAttemptAt: item.next_attempt_at,
       automaticRetryDecision: item.automatic_retry_decision,
+      automaticRetryState: item.automatic_retry_state,
       automaticRetryError: item.automatic_retry_error,
       automaticRetryEvaluatedAt: item.automatic_retry_evaluated_at,
       isCurrent: item.is_current,
@@ -361,6 +441,28 @@ export async function fetchRunGroupLineage(
     total: wire.total,
     limit: wire.limit,
     nextCursor: wire.next_cursor,
+  };
+}
+
+export async function fetchRunGroupRetryState(
+  devUserId: string,
+  groupId: string,
+  signal?: AbortSignal,
+): Promise<RunGroupOperatorRetryState> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry-state`, {
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(`Run-group retry state request failed with HTTP ${response.status}`);
+  }
+  const wire = operatorRetryStateWireSchema.parse(payload);
+  return {
+    activeCount: wire.active_count,
+    pendingCount: wire.pending_count,
+    retryableCount: wire.retryable_count,
+    unavailableCount: wire.unavailable_count,
   };
 }
 
@@ -425,4 +527,37 @@ export async function cancelRunGroup(
     throw new Error(requestErrorDetail(payload, response.status, "Run group"));
   }
   return fromWire(groupWireSchema.parse(payload));
+}
+
+export async function retryRunGroupFailures(
+  groupId: string,
+  devUserId: string,
+  input: RetryRunGroupFailuresInput,
+): Promise<RunGroupOperatorRetryResult> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Dev-User": devUserId,
+    },
+    body: JSON.stringify({
+      idempotency_key: input.idempotencyKey,
+      reason_codes: input.reasonCodes,
+      max_replacements: input.maxReplacements,
+      spend_ceiling_usd: input.spendCeilingUsd,
+    }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  const wire = operatorRetryWireSchema.parse(payload);
+  return {
+    groupId: wire.group_id,
+    affectedCount: wire.affected_count,
+    createdCount: wire.created_count,
+    skippedCount: wire.skipped_count,
+    replayed: wire.replayed,
+    replacementJobIds: wire.replacement_job_ids,
+  };
 }

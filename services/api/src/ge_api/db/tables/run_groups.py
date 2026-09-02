@@ -395,7 +395,7 @@ class RunGroupOperatorRetryRequest(Base):
         sa.UniqueConstraint("submitted_by", "idempotency_key"),
         sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
         sa.CheckConstraint(
-            "max_replacements BETWEEN 1 AND 100", name="max_replacements_bounded"
+            "max_replacements BETWEEN 1 AND 256", name="max_replacements_bounded"
         ),
         sa.CheckConstraint("spend_ceiling_usd >= 0", name="spend_nonnegative"),
         sa.CheckConstraint("affected_count >= 0", name="affected_nonnegative"),

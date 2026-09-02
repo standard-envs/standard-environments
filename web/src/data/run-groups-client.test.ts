@@ -5,7 +5,9 @@ import {
   cancelRunGroup,
   fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
+  fetchRunGroupRetryState,
   fetchRunGroups,
+  retryRunGroupFailures,
   submitRunGroup,
 } from "./run-groups-client";
 
@@ -46,8 +48,11 @@ it("reads one retained run-group lineage page", async () => {
             predecessor_job_id: JOB_ID,
             status: "pending",
             reason_code: "rate_limit",
+            failure_reason: null,
+            operator_retry_reason: null,
             next_attempt_at: "2026-09-01T15:01:00Z",
             automatic_retry_decision: "scheduled",
+            automatic_retry_state: "evaluated",
             automatic_retry_error: null,
             automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
             is_current: true,
@@ -83,9 +88,42 @@ it("reads one retained run-group lineage page", async () => {
     predecessorJobId: JOB_ID,
     status: "pending",
     reasonCode: "rate_limit",
+    failureReason: null,
+    operatorRetryReason: null,
+    automaticRetryState: "evaluated",
     isCurrent: true,
   });
   expect(page.nextCursor).toBe("lineage-cursor");
+});
+
+it("reads the compact server-owned retry state without walking lineage", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        active_count: 0,
+        pending_count: 2,
+        retryable_count: 3,
+        unavailable_count: 4,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(
+    fetchRunGroupRetryState("dev-contributor", GROUP_ID),
+  ).resolves.toEqual({
+    activeCount: 0,
+    pendingCount: 2,
+    retryableCount: 3,
+    unavailableCount: 4,
+  });
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/retry-state`,
+    expect.objectContaining({
+      headers: { "X-Dev-User": "dev-contributor" },
+    }),
+  );
 });
 
 it("reads one benchmark run-group page through the principal boundary", async () => {
@@ -336,4 +374,58 @@ it("requests cancellation through the owner-scoped group boundary", async () => 
     },
   );
   expect(group).toMatchObject({ groupId: GROUP_ID, totalTaskCount: null });
+});
+
+it("retries failed group slots through the operator boundary and retains response evidence", async () => {
+  const replacementJobId = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        group_id: GROUP_ID,
+        affected_count: 3,
+        created_count: 2,
+        skipped_count: 1,
+        replayed: false,
+        replacement_job_ids: [replacementJobId],
+      }),
+      { status: 202, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const result = await retryRunGroupFailures(
+    GROUP_ID,
+    "dev-contributor",
+    {
+      idempotencyKey: "stable-retry-intent",
+      reasonCodes: ["sandbox_startup_loss", "rate_limit"],
+      maxReplacements: 3,
+      spendCeilingUsd: "2.50",
+    },
+  );
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/retry`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Dev-User": "dev-contributor",
+      },
+      body: JSON.stringify({
+        idempotency_key: "stable-retry-intent",
+        reason_codes: ["sandbox_startup_loss", "rate_limit"],
+        max_replacements: 3,
+        spend_ceiling_usd: "2.50",
+      }),
+    },
+  );
+  expect(result).toEqual({
+    groupId: GROUP_ID,
+    affectedCount: 3,
+    createdCount: 2,
+    skippedCount: 1,
+    replayed: false,
+    replacementJobIds: [replacementJobId],
+  });
 });

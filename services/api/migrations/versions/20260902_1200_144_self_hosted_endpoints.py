@@ -7,7 +7,7 @@ alias. `credential_provider` gains `self_hosted` so the provider table and
 catalogs can name it; no vault row ever carries it (ticket 144, ADR-0006).
 
 Revision ID: 144a1b2c3d4e
-Revises: 154g1a2b3c4d
+Revises: 161b1a2b3c4d
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "144a1b2c3d4e"
-down_revision: str | None = "154g1a2b3c4d"
+down_revision: str | None = "161b1a2b3c4d"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

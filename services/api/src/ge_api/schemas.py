@@ -749,6 +749,7 @@ class RunGroupChildRead(BaseModel):
     task_id: UUID
     job_id: UUID
     status: RunStatus
+    error: str | None = None
 
 
 class RunGroupProgressRead(BaseModel):
@@ -818,6 +819,7 @@ class RunGroupRead(BaseModel):
     submitted_by: str
     created_at: datetime
     environment: str
+    root_error: str | None = None
     targets: list[RunGroupTargetRead]
     children: list[RunGroupChildRead]
     progress: RunGroupProgressRead
@@ -841,7 +843,7 @@ class RunGroupOperatorRetryRequest(BaseModel):
 
     idempotency_key: str = Field(min_length=1, max_length=200)
     reason_codes: list[OperatorRetryReason] = Field(min_length=1, max_length=4)
-    max_replacements: int = Field(ge=1, le=100)
+    max_replacements: int = Field(ge=1, le=256)
     spend_ceiling_usd: RetrySpendCeiling
 
     @field_validator("idempotency_key")
@@ -877,6 +879,13 @@ class RunGroupOperatorRetryRead(BaseModel):
     replacement_job_ids: list[UUID]
 
 
+class RunGroupOperatorRetryStateRead(BaseModel):
+    active_count: int = Field(ge=0)
+    pending_count: int = Field(ge=0)
+    retryable_count: int = Field(ge=0)
+    unavailable_count: int = Field(ge=0)
+
+
 class RunGroupAttemptExecutionRead(BaseModel):
     slot_id: UUID
     task_id: UUID
@@ -888,10 +897,13 @@ class RunGroupAttemptExecutionRead(BaseModel):
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
+    failure_reason: str | None
+    operator_retry_reason: OperatorRetryReason | None
     next_attempt_at: datetime | None
     automatic_retry_decision: str | None
     automatic_retry_error: str | None
     automatic_retry_evaluated_at: datetime | None
+    automatic_retry_state: Literal["pending", "evaluated", "not_applicable"]
     is_current: bool
 
 

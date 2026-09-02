@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -242,10 +243,12 @@ function BenchmarkRunLauncherIntent({
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);
-      void queryClient
-        .invalidateQueries({
+      void Promise.all([
+        queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],
-        })
+        }),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      ])
         .catch(() => undefined);
     } catch (cause) {
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
@@ -375,102 +378,132 @@ function BenchmarkRunLauncherIntent({
         </div>
       ) : null}
 
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div
+        role="group"
+        aria-label="Benchmark launch steps"
+        className="mb-3 grid max-w-3xl gap-3"
+      >
         <AgentSelector
           agents={roster}
           targets={targets}
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || agents.isError || isSubmitting}
         />
-        <JudgeControls
-          judgeCredentialId={judge.judgeCredentialId}
-          onPickJudgeCredential={(id) =>
-            changeIntent(() => judge.setJudgeCredentialId(id))
-          }
-          judgeBackend={judge.judgeBackend}
-          onPickJudgeBackend={(backend) =>
-            changeIntent(() => judge.pickJudgeBackend(backend))
-          }
-          judgeModel={judge.judgeModel}
-          onPickJudgeModel={(model) =>
-            changeIntent(() => judge.pickJudgeModel(model))
-          }
-          judgeEffort={judge.judgeEffort}
-          onPickJudgeEffort={(effort) =>
-            changeIntent(() => judge.setJudgeEffort(effort))
-          }
-          judgeChoices={judge.judgeChoices}
-          judgeSources={judge.judgeSources}
-          judgeCatalogLoading={judge.judgeCatalogLoading}
-          judgeCatalogError={judge.judgeCatalogError}
-          onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
-          judgeCredentialsLoading={judge.judgeCredentialsLoading}
-          judgeCredentialsError={judge.judgeCredentialsError}
-          onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
-          disabled={isSubmitting}
-        />
-        <label className="grid gap-1 font-mono text-[11px] text-faint">
-          Rounds
-          <select
-            aria-label="Rounds"
-            className="input w-20"
+        <div data-launch-step="judge" className="grid gap-1">
+          <JudgeControls
+            judgeCredentialId={judge.judgeCredentialId}
+            onPickJudgeCredential={(id) =>
+              changeIntent(() => judge.setJudgeCredentialId(id))
+            }
+            judgeBackend={judge.judgeBackend}
+            onPickJudgeBackend={(backend) =>
+              changeIntent(() => judge.pickJudgeBackend(backend))
+            }
+            judgeModel={judge.judgeModel}
+            onPickJudgeModel={(model) =>
+              changeIntent(() => judge.pickJudgeModel(model))
+            }
+            judgeEffort={judge.judgeEffort}
+            onPickJudgeEffort={(effort) =>
+              changeIntent(() => judge.setJudgeEffort(effort))
+            }
+            judgeChoices={judge.judgeChoices}
+            judgeSources={judge.judgeSources}
+            judgeCatalogLoading={judge.judgeCatalogLoading}
+            judgeCatalogError={judge.judgeCatalogError}
+            onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
+            judgeCredentialsLoading={judge.judgeCredentialsLoading}
+            judgeCredentialsError={judge.judgeCredentialsError}
+            onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
             disabled={isSubmitting}
-            value={rounds}
-            onChange={(event) =>
-              changeIntent(() => setRounds(Number(event.target.value)))
+          />
+        </div>
+        <div data-launch-step="rounds" className="grid justify-items-start gap-1">
+          <label className="grid gap-1 font-mono text-[11px] text-faint">
+            Rounds
+            <select
+              aria-label="Rounds"
+              className="input w-20"
+              disabled={isSubmitting}
+              value={rounds}
+              onChange={(event) =>
+                changeIntent(() => setRounds(Number(event.target.value)))
+              }
+            >
+              {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
+                (round) => (
+                  <option key={round} value={round}>
+                    {round}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          <span className="font-mono text-[11px] text-muted">
+            {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
+          </span>
+          <span className="font-mono text-[11px] text-muted">
+            {plannedTrials} planned trials
+          </span>
+        </div>
+        <div data-launch-step="run-on">
+          <fieldset
+            className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
+            aria-label="Run on"
+            disabled={isSubmitting}
+          >
+            <legend className="text-faint">Run on</legend>
+            {(
+              [
+                ["docker", "Local Docker"],
+                ["gcpbatch", "GCP Batch"],
+              ] as const
+            ).map(([provider, label]) => {
+              const status = laneReadiness.data?.[provider];
+              return (
+                <label key={provider} className="flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="benchmark-run-lane"
+                    checked={runLane === provider}
+                    onChange={() => changeIntent(() => setRunLane(provider))}
+                  />
+                  {label}
+                  <span
+                    aria-hidden="true"
+                    className={status?.ready ? "text-ok" : "text-warn"}
+                  >
+                    {laneReadiness.isPending
+                      ? "checking…"
+                      : status?.ready
+                        ? "ready"
+                        : "unavailable"}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        </div>
+        <div data-launch-step="launch" className="justify-self-start">
+          <Button
+            type="button"
+            onClick={() => void launch()}
+            disabled={
+              isSubmitting ||
+              Boolean(refusal) ||
+              Boolean(laneRefusal) ||
+              selectedCount === 0
             }
           >
-            {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
-              (round) => (
-                <option key={round} value={round}>
-                  {round}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <span className="font-mono text-[11px] text-muted">
-          {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
-        </span>
-        <span className="font-mono text-[11px] text-muted">
-          {plannedTrials} planned trials
-        </span>
-        <fieldset
-          className="flex items-center gap-3 font-mono text-[11px] text-muted"
-          aria-label="Run on"
-          disabled={isSubmitting}
-        >
-          <legend className="text-faint">Run on</legend>
-          {(
-            [
-              ["docker", "Local Docker"],
-              ["gcpbatch", "GCP Batch"],
-            ] as const
-          ).map(([provider, label]) => {
-            const status = laneReadiness.data?.[provider];
-            return (
-              <label key={provider} className="flex items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="benchmark-run-lane"
-                  checked={runLane === provider}
-                  onChange={() => changeIntent(() => setRunLane(provider))}
-                />
-                {label}
-                <span
-                  aria-hidden="true"
-                  className={status?.ready ? "text-ok" : "text-warn"}
-                >
-                  {laneReadiness.isPending
-                    ? "checking…"
-                    : status?.ready
-                      ? "ready"
-                      : "unavailable"}
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
+            {isSubmitting
+              ? "Launching…"
+              : error
+                ? "Retry launch"
+                : "Launch run group"}
+          </Button>
+        </div>
+      </div>
+      <div className="mb-3">
         <Button
           type="button"
           variant="ghost"
@@ -506,19 +539,19 @@ function BenchmarkRunLauncherIntent({
         </p>
       ) : null}
       {launched ? (
-        <p role="status" className="mb-2 font-mono text-[11px] text-ok">
-          Run group {launched} launched.
-        </p>
+        <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
+          <span>Run group {launched} launched.</span>
+          <Link
+            href={`/benchmarks/${datasetId}?view=runs&group=${launched}`}
+            className="underline"
+          >
+            Open run group
+          </Link>
+          <Link href={`/benchmarks/${datasetId}?view=runs`} className="underline">
+            View runs
+          </Link>
+        </div>
       ) : null}
-      <Button
-        type="button"
-        onClick={() => void launch()}
-        disabled={
-          isSubmitting || Boolean(refusal) || Boolean(laneRefusal) || selectedCount === 0
-        }
-      >
-        {isSubmitting ? "Launching…" : error ? "Retry launch" : "Launch run group"}
-      </Button>
     </section>
   );
 }

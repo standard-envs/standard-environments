@@ -29,6 +29,7 @@ from ge_api.schemas import (
     RunGroupLineagePage,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
+    RunGroupOperatorRetryStateRead,
     RunGroupRead,
     RunGroupSubmitRequest,
 )
@@ -42,6 +43,7 @@ from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import require_local_docker
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
+    read_run_group_operator_retry_state,
     retry_run_group_failures,
 )
 from ge_api.services.run_groups import (
@@ -364,6 +366,27 @@ async def list_run_group_lineage(
             total=total,
             limit=limit,
             next_cursor=_encode_lineage_cursor(next_cursor),
+        )
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/{group_id}/retry-state",
+    response_model=RunGroupOperatorRetryStateRead,
+    summary="Read compact operator retry eligibility for one run group",
+)
+async def read_run_group_retry_state_route(
+    principal: CurrentUser,
+    session: DbSession,
+    group_id: UUID,
+) -> RunGroupOperatorRetryStateRead:
+    try:
+        state = await read_run_group_operator_retry_state(session, group_id, principal)
+        return RunGroupOperatorRetryStateRead.model_validate(
+            state, from_attributes=True
         )
     except RunGroupNotFound as exc:
         raise HTTPException(

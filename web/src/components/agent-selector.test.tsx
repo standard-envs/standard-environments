@@ -103,7 +103,7 @@ function runtimeDefaultAgent(name: string): AgentRosterEntry {
 }
 
 function enabledHarnessOptions(): string[] {
-  return within(screen.getByRole("combobox", { name: "Add harness" }))
+  return within(screen.getByRole("combobox", { name: "Harness" }))
     .getAllByRole("option")
     .filter(
       (option): option is HTMLOptionElement =>
@@ -169,9 +169,14 @@ describe("AgentSelector", () => {
     };
     const onTargetsChange = vi.fn();
     const user = userEvent.setup();
-    renderSelector([claude], [nativeTarget], onTargetsChange);
+    const view = renderSelector([claude], [nativeTarget], onTargetsChange);
 
     const route = screen.getByRole("combobox", { name: "claude-code route" });
+    const model = screen.getByRole("combobox", { name: "claude-code model" });
+    expect(
+      model.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
     expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
 
@@ -184,11 +189,31 @@ describe("AgentSelector", () => {
         gateway: "litellm",
       },
     ]);
+    view.rerender(
+      <AgentSelector
+        agents={[claude]}
+        targets={[
+          {
+            harness: "claude-code",
+            providerModelId: sharedModel,
+            gateway: "litellm",
+          },
+        ]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    expect(screen.getByText("Credential / route")).toBeVisible();
+    expect(
+      screen
+        .getByRole("combobox", { name: "claude-code route" })
+        .closest('[data-launch-step="credential"]'),
+    ).not.toBeNull();
   });
 
-  it("discovers every compatible harness from a model-first choice", async () => {
+  it("derives the first model from the harness-first choice", async () => {
     const user = userEvent.setup();
     const ling = "inclusionai/ling-3.0-flash-fin:free";
+    const onTargetsChange = vi.fn();
     renderSelector(
       [
         openRouterAgent("goose", [model(ling, { free: true })]),
@@ -196,18 +221,20 @@ describe("AgentSelector", () => {
         openRouterAgent("aider", [model("vendor/other")]),
       ],
       [],
+      onTargetsChange,
     );
 
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Find harnesses by model" }),
-      ling,
-    );
+    expect(screen.queryByRole("combobox", { name: /model/i })).not.toBeInTheDocument();
+    expect(enabledHarnessOptions()).toEqual(["goose", "deerflow", "aider"]);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
 
-    expect(enabledHarnessOptions()).toEqual(["goose", "deerflow"]);
-    expect(screen.getByRole("option", { name: /aider.*does not offer/ })).toBeDisabled();
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      expect.objectContaining({ harness: "goose", providerModelId: ling }),
+    ]);
   });
 
-  it("labels free and paid choices only from server price metadata", () => {
+  it("labels free and paid choices only from server price metadata", async () => {
+    const user = userEvent.setup();
     renderSelector([openRouterAgent("aider")]);
 
     const choices = within(
@@ -219,7 +246,10 @@ describe("AgentSelector", () => {
     expect(choices[1]).toHaveTextContent(
       "$0.00000125 input · $0.00001 output / token",
     );
-    expect(screen.getByText(/131,072 context · text → text · tools/)).toBeVisible();
+    const capabilities = screen.getByText(/131,072 context · text → text · tools/);
+    expect(capabilities).not.toBeVisible();
+    await user.click(screen.getByText("Model capabilities"));
+    expect(capabilities).toBeVisible();
   });
 
   it("keeps stale and unavailable models visible, disabled, with the exact server reason", () => {
@@ -273,7 +303,7 @@ describe("AgentSelector", () => {
     );
 
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "goose",
     );
 
@@ -331,14 +361,17 @@ describe("AgentSelector", () => {
     expect(unavailable).toHaveAttribute("title", reason);
   });
 
-  it("labels harnesses with server-owned provider and routing facts", () => {
+  it("keeps server-owned harness routing facts in keyboard-accessible help", async () => {
+    const user = userEvent.setup();
     renderSelector([openRouterAgent("aider")], []);
 
-    expect(
-      screen.getByRole("option", {
-        name: "aider — source accepts openrouter; smoke unproven · shared routing",
-      }),
-    ).toBeVisible();
+    expect(screen.getByRole("option", { name: "aider" })).not.toHaveAttribute("title");
+    const facts = screen.getByText(
+      "aider — source accepts openrouter; smoke unproven · shared routing",
+    );
+    expect(facts).not.toBeVisible();
+    await user.click(screen.getByText("Harness compatibility"));
+    expect(facts).toBeVisible();
   });
 
   it("names the Codex gateway blocker without disabling its native route", () => {
@@ -368,12 +401,13 @@ describe("AgentSelector", () => {
 
     renderSelector([codex], []);
 
+    const option = screen.getByRole("option", { name: "codex" });
     expect(
-      screen.getByRole("option", {
-        name: /codex.*gateway blocked: Pinned Harbor Codex keeps only the final model segment/,
-      }),
-    ).toBeVisible();
-    expect(screen.getByRole("option", { name: /codex.*gateway blocked/ })).toBeEnabled();
+      screen.getByText(
+        /codex.*gateway blocked: Pinned Harbor Codex keeps only the final model segment/,
+      ),
+    ).toBeInTheDocument();
+    expect(option).toBeEnabled();
   });
 
   it("labels a retained gateway proof with its exact canary model", () => {
@@ -394,10 +428,10 @@ describe("AgentSelector", () => {
     );
 
     expect(
-      screen.getByRole("option", {
-        name: "goose — source accepts openrouter; gateway proven via openrouter/inclusionai/ling-3.0-flash-fin:free · shared routing",
-      }),
-    ).toBeVisible();
+      screen.getByText(
+      "goose — source accepts openrouter; gateway proven via openrouter/inclusionai/ling-3.0-flash-fin:free · shared routing",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps routing classification and mechanism visible as separate facts", () => {
@@ -417,10 +451,10 @@ describe("AgentSelector", () => {
     );
 
     expect(
-      screen.getByRole("option", {
-        name: "terminus-2 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
-      }),
-    ).toBeVisible();
+      screen.getByText(
+      "terminus-2 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("labels stale retained routing evidence", () => {
@@ -440,10 +474,10 @@ describe("AgentSelector", () => {
     );
 
     expect(
-      screen.getByRole("option", {
-        name: "aider — source accepts openrouter; smoke unproven · shared routing · stale evidence: RuntimeError: Harbor unavailable",
-      }),
-    ).toBeVisible();
+      screen.getByText(
+      "aider — source accepts openrouter; smoke unproven · shared routing · stale evidence: RuntimeError: Harbor unavailable",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("renders the exact initial registry failure", () => {
@@ -463,10 +497,10 @@ describe("AgentSelector", () => {
     );
 
     expect(
-      screen.getByRole("option", {
-        name: /evidence unavailable: RuntimeError: pinned Harbor package is unavailable/,
-      }),
-    ).toBeVisible();
+      screen.getByText(
+        /evidence unavailable: RuntimeError: pinned Harbor package is unavailable/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("leaves a harness addable behind the target the roster derives for itself", () => {
@@ -523,7 +557,7 @@ describe("AgentSelector", () => {
       onTargetsChange,
     );
     await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: /add harness/i }),
+      screen.getByRole("combobox", { name: /harness/i }),
       "antigravity-cli",
     );
     expect(onTargetsChange).toHaveBeenCalledWith([
