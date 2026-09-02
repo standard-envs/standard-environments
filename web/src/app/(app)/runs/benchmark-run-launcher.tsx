@@ -474,6 +474,20 @@ function BenchmarkRunLauncherIntent({
         </fieldset>
         <Button
           type="button"
+          onClick={() => void launch()}
+          disabled={
+            isSubmitting ||
+            Boolean(refusal) ||
+            Boolean(laneRefusal) ||
+            selectedCount === 0
+          }
+        >
+          {isSubmitting ? "Launching…" : error ? "Retry launch" : "Launch run group"}
+        </Button>
+      </div>
+      <div className="mb-3">
+        <Button
+          type="button"
           variant="ghost"
           size="sm"
           disabled={laneReadiness.isFetching || isSubmitting}
@@ -520,15 +534,6 @@ function BenchmarkRunLauncherIntent({
           </Link>
         </div>
       ) : null}
-      <Button
-        type="button"
-        onClick={() => void launch()}
-        disabled={
-          isSubmitting || Boolean(refusal) || Boolean(laneRefusal) || selectedCount === 0
-        }
-      >
-        {isSubmitting ? "Launching…" : error ? "Retry launch" : "Launch run group"}
-      </Button>
     </section>
   );
 }

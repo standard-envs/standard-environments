@@ -11,7 +11,6 @@ import {
   agentOffersModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
-  discoverableModels,
   gatewayModelId,
   harnessOptionLabel,
 } from "@/lib/harness-routing";
@@ -178,19 +177,13 @@ export function AgentSelector({
   isLoading?: boolean;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
-  const [modelFilter, setModelFilter] = useState("");
-  const modelChoices = useMemo(() => discoverableModels(agents), [agents]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
         agent,
-        reason:
-          harnessReason(agent, targets, agents) ??
-          (modelFilter && !agentOffersModel(agent, modelFilter)
-            ? `${agent.name} does not offer ${modelFilter}.`
-            : undefined),
+        reason: harnessReason(agent, targets, agents),
       })),
-    [agents, modelFilter, targets],
+    [agents, targets],
   );
 
   function addHarness(name: string) {
@@ -199,7 +192,7 @@ export function AgentSelector({
       setPendingHarness("");
       return;
     }
-    const target = targetFor(agent, modelFilter || undefined);
+    const target = targetFor(agent);
     if (!target) return;
     const routed = agentUsesOrderedRoute;
     const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
@@ -213,12 +206,41 @@ export function AgentSelector({
 
   return (
     <fieldset
-      className="flex min-w-0 items-center gap-1.5"
+      className="flex min-w-0 flex-wrap items-center gap-1.5"
       aria-label="Ordered run targets"
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      <ol aria-label="Selected run targets" className="flex items-center gap-1.5">
+      <label htmlFor="add-harness" className="sr-only">
+        Harness
+      </label>
+      <select
+        id="add-harness"
+        aria-label="Harness"
+        className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+        value={pendingHarness}
+        onChange={(event) => {
+          if (event.target.value) addHarness(event.target.value);
+        }}
+        disabled={isLoading || agents.length === 0}
+      >
+        <option value="">{isLoading ? "loading harnesses…" : "add harness…"}</option>
+        {addable.map(({ agent, reason }) => (
+          <option
+            key={agent.name}
+            value={agent.name}
+            disabled={Boolean(reason)}
+            title={reason}
+          >
+            {agent.name}
+            {reason ? ` — ${reason}` : ""}
+          </option>
+        ))}
+      </select>
+      <ol
+        aria-label="Selected run targets"
+        className="flex min-w-0 flex-wrap items-center gap-1.5"
+      >
         {targets.map((target, index) => {
           const agent = agents.find((candidate) => candidate.name === target.harness);
           if (!agent) return null;
@@ -239,9 +261,96 @@ export function AgentSelector({
                 ? agent.modelCatalog.reason
                 : undefined;
           return (
-            <li key={`${target.harness}-${index}`} className="flex items-center gap-1.5">
+            <li
+              key={`${target.harness}-${index}`}
+              className="flex min-w-0 flex-wrap items-center gap-1.5"
+            >
               <span className="sr-only">Target {index + 1}</span>
               <span className="font-mono text-[11px] text-muted">{target.harness}</span>
+              {models ? (
+                <>
+                  <label htmlFor={`target-${index}-model`} className="sr-only">
+                    {target.harness} model
+                  </label>
+                  <select
+                    id={`target-${index}-model`}
+                    aria-label={`${target.harness} model`}
+                    className="h-7 max-w-[430px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+                    value={target.providerModelId ?? ""}
+                    disabled={agent.modelCatalog.freshness !== "fresh"}
+                    onChange={(event) =>
+                      onTargetsChange(
+                        targets.map((item, itemIndex) =>
+                          itemIndex === index
+                            ? targetForModel(agent, item, event.target.value)
+                            : item,
+                        ),
+                      )
+                    }
+                  >
+                    {models.map((model) => (
+                      <option
+                        key={model.providerModelId}
+                        value={model.providerModelId}
+                        disabled={!model.available}
+                        title={model.availabilityReason}
+                      >
+                        {modelLabel(model)}
+                      </option>
+                    ))}
+                    {gatewayModel && !gatewayModelIsNative ? (
+                      <option value={gatewayModel}>
+                        {gatewayModel} — Platform LiteLLM
+                      </option>
+                    ) : null}
+                  </select>
+                  {selectedModel ? (
+                    <details className="font-mono text-[10px] text-faint">
+                      <summary className="cursor-pointer">Model capabilities</summary>
+                      <span>
+                        {(selectedModel.contextLength ?? 0).toLocaleString()} context ·{" "}
+                        {selectedModel.inputModalities.join(", ")} →{" "}
+                        {selectedModel.outputModalities.join(", ")}
+                        {selectedModel.supportedParameters.length
+                          ? ` · ${selectedModel.supportedParameters.join(", ")}`
+                          : ""}
+                      </span>
+                    </details>
+                  ) : null}
+                </>
+              ) : agent.modelCatalog.choices.length > 0 || gatewayModel ? (
+                <>
+                  <label htmlFor={`target-${index}-model`} className="sr-only">
+                    {target.harness} model
+                  </label>
+                  <select
+                    id={`target-${index}-model`}
+                    aria-label={`${target.harness} model`}
+                    className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+                    value={target.providerModelId ?? ""}
+                    onChange={(event) =>
+                      onTargetsChange(
+                        targets.map((item, itemIndex) =>
+                          itemIndex === index
+                            ? targetForModel(agent, item, event.target.value)
+                            : item,
+                        ),
+                      )
+                    }
+                  >
+                    {agent.modelCatalog.choices.map((choice) => (
+                      <option key={choice} value={choice}>
+                        {choice}
+                      </option>
+                    ))}
+                    {gatewayModel && !gatewayModelIsNative ? (
+                      <option value={gatewayModel}>
+                        {gatewayModel} — Platform LiteLLM
+                      </option>
+                    ) : null}
+                  </select>
+                </>
+              ) : null}
               {gatewayModel && offersNativeRoute ? (
                 <>
                   <label htmlFor={`target-${index}-route`} className="sr-only">
@@ -284,88 +393,6 @@ export function AgentSelector({
                   </select>
                 </>
               ) : null}
-              {models ? (
-                <>
-                  <label htmlFor={`target-${index}-model`} className="sr-only">
-                    {target.harness} model
-                  </label>
-                  <select
-                    id={`target-${index}-model`}
-                    aria-label={`${target.harness} model`}
-                    className="h-7 max-w-[430px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-                    value={target.providerModelId ?? ""}
-                    disabled={agent.modelCatalog.freshness !== "fresh"}
-                    onChange={(event) =>
-                      onTargetsChange(
-                        targets.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? targetForModel(agent, item, event.target.value)
-                            : item,
-                        ),
-                      )
-                    }
-                  >
-                    {models.map((model) => (
-                      <option
-                        key={model.providerModelId}
-                        value={model.providerModelId}
-                        disabled={!model.available}
-                        title={model.availabilityReason}
-                      >
-                        {modelLabel(model)}
-                      </option>
-                    ))}
-                    {gatewayModel && !gatewayModelIsNative ? (
-                      <option value={gatewayModel}>
-                        {gatewayModel} — Platform LiteLLM
-                      </option>
-                    ) : null}
-                  </select>
-                  {selectedModel ? (
-                    <span className="hidden text-[10px] text-faint xl:inline">
-                      {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
-                      context ·{" "}
-                      {selectedModel.inputModalities.join(", ")} →{" "}
-                      {selectedModel.outputModalities.join(", ")}
-                      {selectedModel.supportedParameters.length
-                        ? ` · ${selectedModel.supportedParameters.join(", ")}`
-                        : ""}
-                    </span>
-                  ) : null}
-                </>
-              ) : agent.modelCatalog.choices.length > 0 || gatewayModel ? (
-                <>
-                  <label htmlFor={`target-${index}-model`} className="sr-only">
-                    {target.harness} model
-                  </label>
-                  <select
-                    id={`target-${index}-model`}
-                    aria-label={`${target.harness} model`}
-                    className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
-                    value={target.providerModelId ?? ""}
-                    onChange={(event) =>
-                      onTargetsChange(
-                        targets.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? targetForModel(agent, item, event.target.value)
-                            : item,
-                        ),
-                      )
-                    }
-                  >
-                    {agent.modelCatalog.choices.map((choice) => (
-                      <option key={choice} value={choice}>
-                        {choice}
-                      </option>
-                    ))}
-                    {gatewayModel && !gatewayModelIsNative ? (
-                      <option value={gatewayModel}>
-                        {gatewayModel} — Platform LiteLLM
-                      </option>
-                    ) : null}
-                  </select>
-                </>
-              ) : null}
               {/*
                 Every target is removable, the last one included. A target the
                 host derived rather than the contributor picked is otherwise
@@ -394,56 +421,6 @@ export function AgentSelector({
         })}
       </ol>
 
-      {modelChoices.length > 0 ? (
-        <>
-          <label htmlFor="harness-model-filter" className="sr-only">
-            Find harnesses by model
-          </label>
-          <select
-            id="harness-model-filter"
-            aria-label="Find harnesses by model"
-            className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-            value={modelFilter}
-            onChange={(event) => setModelFilter(event.target.value)}
-            disabled={isLoading}
-          >
-            <option value="">all models…</option>
-            {modelChoices.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
-        </>
-      ) : null}
-
-      <label htmlFor="add-harness" className="sr-only">
-        Add harness
-      </label>
-      <select
-        id="add-harness"
-        aria-label="Add harness"
-        className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-        value={pendingHarness}
-        onChange={(event) => {
-          // Selecting IS adding — a second "Add" button after a choice was
-          // one click of pure ceremony (principal, 2026-08-26).
-          if (event.target.value) addHarness(event.target.value);
-        }}
-        disabled={isLoading || agents.length === 0}
-      >
-        <option value="">{isLoading ? "loading harnesses…" : "add harness…"}</option>
-        {addable.map(({ agent, reason }) => (
-          <option
-            key={agent.name}
-            value={agent.name}
-            disabled={Boolean(reason)}
-            title={reason}
-          >
-            {harnessOptionLabel(agent, reason)}
-          </option>
-        ))}
-      </select>
       {targets[0]?.credentialId ? (
         <span
           className="font-mono text-[9px] text-faint"
@@ -451,6 +428,16 @@ export function AgentSelector({
         >
           {targets[0].credentialSource} credential
         </span>
+      ) : null}
+      {addable.length > 0 ? (
+        <details className="max-w-full font-mono text-[10px] text-faint">
+          <summary className="cursor-pointer">Harness compatibility</summary>
+          <ul className="mt-1 grid gap-1">
+            {addable.map(({ agent, reason }) => (
+              <li key={agent.name}>{harnessOptionLabel(agent, reason)}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </fieldset>
   );
