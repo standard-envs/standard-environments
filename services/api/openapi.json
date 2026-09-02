@@ -6871,6 +6871,26 @@
             ],
             "title": "Automatic Retry Evaluated At"
           },
+          "automatic_retry_state": {
+            "enum": [
+              "pending",
+              "evaluated",
+              "not_applicable"
+            ],
+            "title": "Automatic Retry State",
+            "type": "string"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
           "is_current": {
             "title": "Is Current",
             "type": "boolean"
@@ -6891,6 +6911,16 @@
               }
             ],
             "title": "Next Attempt At"
+          },
+          "operator_retry_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperatorRetryReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "predecessor_job_id": {
             "anyOf": [
@@ -6954,10 +6984,13 @@
           "predecessor_job_id",
           "status",
           "reason_code",
+          "failure_reason",
+          "operator_retry_reason",
           "next_attempt_at",
           "automatic_retry_decision",
           "automatic_retry_error",
           "automatic_retry_evaluated_at",
+          "automatic_retry_state",
           "is_current"
         ],
         "title": "RunGroupAttemptExecutionRead",
@@ -7455,7 +7488,7 @@
             "type": "string"
           },
           "max_replacements": {
-            "maximum": 100.0,
+            "maximum": 256.0,
             "minimum": 1.0,
             "title": "Max Replacements",
             "type": "integer"
@@ -7490,6 +7523,38 @@
           "spend_ceiling_usd"
         ],
         "title": "RunGroupOperatorRetryRequest",
+        "type": "object"
+      },
+      "RunGroupOperatorRetryStateRead": {
+        "properties": {
+          "active_count": {
+            "minimum": 0.0,
+            "title": "Active Count",
+            "type": "integer"
+          },
+          "pending_count": {
+            "minimum": 0.0,
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "retryable_count": {
+            "minimum": 0.0,
+            "title": "Retryable Count",
+            "type": "integer"
+          },
+          "unavailable_count": {
+            "minimum": 0.0,
+            "title": "Unavailable Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active_count",
+          "pending_count",
+          "retryable_count",
+          "unavailable_count"
+        ],
+        "title": "RunGroupOperatorRetryStateRead",
         "type": "object"
       },
       "RunGroupProgressRead": {
@@ -16075,6 +16140,65 @@
           }
         },
         "summary": "Retry selected failed slots under operator authority",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/retry-state": {
+      "get": {
+        "operationId": "readRunGroupRetryStateRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupOperatorRetryStateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read compact operator retry eligibility for one run group",
         "tags": [
           "run-groups"
         ]

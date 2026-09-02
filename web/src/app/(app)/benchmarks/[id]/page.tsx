@@ -5,7 +5,13 @@ export default async function BenchmarkDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ domain?: string; category?: string; sector?: string }>;
+  searchParams: Promise<{
+    domain?: string;
+    category?: string;
+    sector?: string;
+    view?: string;
+    group?: string;
+  }>;
 }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
   return (
@@ -13,6 +19,8 @@ export default async function BenchmarkDetailPage({
       datasetId={id}
       initialDomain={search.domain ?? search.sector ?? ""}
       initialCategory={search.category ?? ""}
+      initialView={search.view === "runs" ? "runs" : "tasks"}
+      initialGroupId={search.group}
     />
   );
 }

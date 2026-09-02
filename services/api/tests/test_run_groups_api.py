@@ -1090,6 +1090,54 @@ async def test_operator_retry_can_replace_an_eligible_slot_after_automatic_exhau
     )
 
 
+async def test_operator_retry_accepts_one_maximum_atomic_source_slice(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="operator-retry-maximum-source")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["agents"] = ["nop"] * 32
+    run["n_attempts"] = 8
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-maximum-source-1",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 256,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 256
+    assert response.json()["created_count"] == 256
+    assert response.json()["skipped_count"] == 0
+
+
 async def test_operator_retry_waits_for_automatic_authority_to_exhaust(
     client, session, users
 ) -> None:
@@ -2708,6 +2756,154 @@ async def test_group_lineage_route_pages_in_logical_coordinate_order(
     assert combined[2]["predecessor_job_id"] == str(source.job_id)
     assert combined[2]["reason_code"] == "sandbox_startup_loss"
     assert combined[2]["is_current"] is True
+
+
+async def test_group_lineage_projects_server_owned_automatic_retry_state(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-lineage-retry-state"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    pending = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    assert pending.status_code == 200, pending.text
+    assert {item["automatic_retry_state"] for item in pending.json()["items"]} == {
+        "pending"
+    }
+
+    source.failure_retryable = False
+    await session.flush()
+    not_applicable = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert not_applicable.status_code == 200, not_applicable.text
+    assert {
+        item["automatic_retry_state"] for item in not_applicable.json()["items"]
+    } == {"not_applicable"}
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    evaluated = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert evaluated.status_code == 200, evaluated.text
+    assert {item["automatic_retry_state"] for item in evaluated.json()["items"]} == {
+        "evaluated"
+    }
+
+    source.failure_retryable = True
+    await session.flush()
+    eligible = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert eligible.status_code == 200, eligible.text
+    assert {item["failure_reason"] for item in eligible.json()["items"]} == {
+        "runner_transport"
+    }
+    assert {item["operator_retry_reason"] for item in eligible.json()["items"]} == {
+        "sandbox_startup_loss"
+    }
+
+
+async def test_group_retry_state_projects_bounded_current_slot_counts(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-retry-state-summary"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+
+    active = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert active.status_code == 200, active.text
+    assert active.json() == {
+        "active_count": 4,
+        "pending_count": 0,
+        "retryable_count": 0,
+        "unavailable_count": 0,
+    }
+
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+    pending = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert pending.json() == {
+        "active_count": 0,
+        "pending_count": 4,
+        "retryable_count": 0,
+        "unavailable_count": 0,
+    }
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    retryable = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert retryable.json() == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 4,
+        "unavailable_count": 0,
+    }
+
+    source.failure_retryable = False
+    await session.flush()
+    unavailable = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert unavailable.json() == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 0,
+        "unavailable_count": 4,
+    }
+    hidden = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")
+    )
+    assert hidden.status_code == 404
 
 
 async def test_group_lineage_cursor_ignores_an_earlier_intervening_retry(

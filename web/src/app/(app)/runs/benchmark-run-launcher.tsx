@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -240,10 +241,12 @@ function BenchmarkRunLauncherIntent({
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);
-      void queryClient
-        .invalidateQueries({
+      void Promise.all([
+        queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],
-        })
+        }),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      ])
         .catch(() => undefined);
     } catch (cause) {
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
@@ -504,9 +507,18 @@ function BenchmarkRunLauncherIntent({
         </p>
       ) : null}
       {launched ? (
-        <p role="status" className="mb-2 font-mono text-[11px] text-ok">
-          Run group {launched} launched.
-        </p>
+        <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
+          <span>Run group {launched} launched.</span>
+          <Link
+            href={`/benchmarks/${datasetId}?view=runs&group=${launched}`}
+            className="underline"
+          >
+            Open run group
+          </Link>
+          <Link href={`/benchmarks/${datasetId}?view=runs`} className="underline">
+            View runs
+          </Link>
+        </div>
       ) : null}
       <Button
         type="button"
