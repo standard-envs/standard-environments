@@ -148,4 +148,5 @@ def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> No
     )
 
     assert result.exit_code == 2
-    assert "No such option: --output" in result.output
+    assert "No such option" in result.output
+    assert "--output" in result.output

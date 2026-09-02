@@ -13,6 +13,7 @@ import tempfile
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import BinaryIO
 
 import psycopg
 from p1_109_playwright import (
@@ -138,8 +139,13 @@ def _port_is_closed(port: int) -> bool:
 
 
 def _database_exists(database: str) -> bool:
+    base_url = os.environ.get(
+        "GE_API_TEST_DATABASE_URL",
+        f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_PREFIX}",
+    )
+    admin_url = make_url(base_url).set(drivername="postgresql", database="postgres")
     with psycopg.connect(
-        "postgresql://ge:ge@127.0.0.1:5432/postgres", autocommit=True
+        admin_url.render_as_string(hide_password=False), autocommit=True
     ) as connection:
         return (
             connection.execute(
@@ -248,20 +254,18 @@ def test_emergency_launcher_cleanup_removes_the_isolated_next_build(
 
 
 def test_terminating_launcher_cleans_the_live_harness(tmp_path: Path) -> None:
-    blocking_pnpm = tmp_path / "blocking-pnpm"
-    blocking_pnpm.write_text(
-        "#!/bin/sh\ntrap 'exit 0' TERM INT HUP\nwhile :; do sleep 1; done\n"
-    )
-    blocking_pnpm.chmod(0o700)
     processes: list[subprocess.Popen[bytes]] = []
     receipt_roots: list[Path] = []
+    log_paths: list[Path] = []
+    logs: list[BinaryIO] = []
     for index in range(2):
         receipt_root = tmp_path / f"receipts-{index}"
         receipt_root.mkdir()
+        log_path = tmp_path / f"launcher-{index}.log"
+        log = log_path.open("wb")
         environment = os.environ.copy()
         environment.update(
             {
-                "GE_P1_109_PNPM": str(blocking_pnpm),
                 "GE_P1_109_RECEIPT_ROOT": str(receipt_root),
             }
         )
@@ -273,11 +277,13 @@ def test_terminating_launcher_cleans_the_live_harness(tmp_path: Path) -> None:
                 ),
                 env=environment,
                 start_new_session=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
             )
         )
         receipt_roots.append(receipt_root)
+        log_paths.append(log_path)
+        logs.append(log)
     receipts: list[Path | None] = [None] * len(processes)
     running: list[dict] = [{} for _process in processes]
     deadline = time.monotonic() + 90
@@ -296,16 +302,24 @@ def test_terminating_launcher_cleans_the_live_harness(tmp_path: Path) -> None:
                         f"launcher {index} exited before cancellation: "
                         f"{process.returncode}"
                     )
-            if all(payload.get("state") == "running" for payload in running):
+            if all(
+                payload.get("startup_phase") == "build"
+                and len(payload.get("recorded_process_groups", [])) >= 2
+                for payload in running
+            ):
                 break
             time.sleep(0.05)
         else:
-            raise AssertionError(f"launcher never became ready: {running!r}")
+            raise AssertionError(f"launchers never entered live builds: {running!r}")
 
         for process in processes:
             process.send_signal(signal.SIGTERM)
-        for process, receipt in zip(processes, receipts, strict=True):
-            assert process.wait(timeout=40) == 128 + signal.SIGTERM
+        for index, (process, receipt) in enumerate(
+            zip(processes, receipts, strict=True)
+        ):
+            returncode = process.wait(timeout=40)
+            logs[index].flush()
+            assert returncode == 128 + signal.SIGTERM, log_paths[index].read_text()
             assert receipt is not None
             cleaned = json.loads(receipt.read_text())
             storage_root = Path(cleaned["storage_root"])
@@ -328,3 +342,5 @@ def test_terminating_launcher_cleans_the_live_harness(tmp_path: Path) -> None:
     finally:
         for process, receipt in zip(processes, receipts, strict=True):
             _emergency_stop_launcher(process, receipt)
+        for log in logs:
+            log.close()

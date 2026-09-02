@@ -52,7 +52,15 @@ HIDDEN_TASK_ID = "10900000-0000-4000-8000-000000000003"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 API_ROOT = REPO_ROOT / "services" / "api"
 WEB_ROOT = REPO_ROOT / "web"
-DEFAULT_DSN = "postgresql+asyncpg://ge:ge@127.0.0.1:5432/" + DATABASE_NAME
+_TEST_DATABASE_URL = make_url(
+    os.environ.get(
+        "GE_API_TEST_DATABASE_URL",
+        f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_NAME}",
+    )
+)
+DEFAULT_DSN = _TEST_DATABASE_URL.set(database=DATABASE_NAME).render_as_string(
+    hide_password=False
+)
 DEFAULT_RECEIPT = (
     Path(tempfile.gettempdir()) / f"ge-p1-109-b1a-harness{_WORKER_SUFFIX}.json"
 )

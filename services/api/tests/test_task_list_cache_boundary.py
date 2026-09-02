@@ -27,6 +27,11 @@ def _ids(page: dict) -> list[str]:
     return sorted(item["task_id"] for item in page["items"])
 
 
+def _isolated_get(url: str, principal: str) -> httpx.Response:
+    with httpx.Client(timeout=10) as client:
+        return client.get(url, headers={"X-Dev-User": principal})
+
+
 def _audit_private_headers(
     label: str,
     headers: dict,
@@ -210,31 +215,19 @@ def test_private_task_boundary_survives_handled_and_unhandled_failures() -> None
         unhandled_responses = (
             (
                 "direct contributor unhandled failure",
-                client.get(
-                    harness.api_url + exact_path,
-                    headers={"X-Dev-User": CONTRIBUTOR},
-                ),
+                _isolated_get(harness.api_url + exact_path, CONTRIBUTOR),
             ),
             (
                 "direct read-only unhandled failure",
-                client.get(
-                    harness.api_url + exact_path,
-                    headers={"X-Dev-User": READ_ONLY},
-                ),
+                _isolated_get(harness.api_url + exact_path, READ_ONLY),
             ),
             (
                 "proxied contributor unhandled failure",
-                client.get(
-                    harness.proxy_url + exact_path,
-                    headers={"X-Dev-User": CONTRIBUTOR},
-                ),
+                _isolated_get(harness.proxy_url + exact_path, CONTRIBUTOR),
             ),
             (
                 "proxied read-only unhandled failure",
-                client.get(
-                    harness.proxy_url + exact_path,
-                    headers={"X-Dev-User": READ_ONLY},
-                ),
+                _isolated_get(harness.proxy_url + exact_path, READ_ONLY),
             ),
         )
         unhandled_violations: list[str] = []
