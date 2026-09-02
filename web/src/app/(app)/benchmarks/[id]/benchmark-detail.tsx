@@ -73,9 +73,11 @@ export function BenchmarkDetail({
   initialDomain?: string;
   initialCategory?: string;
 }) {
+  const { identity } = useIdentity();
+
   return (
     <BenchmarkDetailForDataset
-      key={datasetId}
+      key={`${datasetId}:${identity.userId}`}
       datasetId={datasetId}
       initialDomain={initialDomain}
       initialCategory={initialCategory}

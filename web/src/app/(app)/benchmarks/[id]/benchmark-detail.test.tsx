@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -275,6 +275,30 @@ describe("BenchmarkDetail", () => {
 
     expect(
       await screen.findByRole("checkbox", { name: "Select Task 9" }),
+    ).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+  });
+
+  it("does not carry task selection into a different user", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 480,
+      limit: 50,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    );
+    expect(screen.getByText("1 of 480 tasks selected")).toBeVisible();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
     ).not.toBeChecked();
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
   });
