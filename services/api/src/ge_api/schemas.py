@@ -699,7 +699,7 @@ class RunGroupLaunchRequest(BaseModel):
     credential_id: UUID | None = None
     judge_credential_id: UUID | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
-    sandbox: SandboxSelection | None = None
+    sandbox: SandboxSelection
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
@@ -731,6 +731,16 @@ class RunGroupSubmitRequest(BaseModel):
         if not value.strip():
             raise ValueError("idempotency_key must not be blank")
         return value
+
+
+class RunGroupLaneStatusRead(BaseModel):
+    ready: bool
+    reason: str | None = None
+
+
+class RunGroupLaneReadinessRead(BaseModel):
+    docker: RunGroupLaneStatusRead
+    gcpbatch: RunGroupLaneStatusRead
 
 
 class RunGroupChildRead(BaseModel):

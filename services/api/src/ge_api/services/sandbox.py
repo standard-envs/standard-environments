@@ -125,8 +125,10 @@ async def resolve_sandbox(
     image_publisher: ImagePublishStarter | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
-    if selection is None or selection.provider == "docker":
+    if selection is None:
         return settings.runner.environment.value, {}
+    if selection.provider == "docker":
+        return RunnerEnvironment.DOCKER.value, {}
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     # The UI names only the provider; the estate comes from configuration.

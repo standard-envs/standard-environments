@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
+  fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
   fetchRunGroups,
   submitRunGroup,
@@ -229,6 +230,30 @@ it("submits the launch selection and rounds through the run-groups contract", as
     },
   });
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
+});
+
+it("reads server-owned readiness for both execution lanes", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        docker: { ready: false, reason: "Docker daemon is not running" },
+        gcpbatch: { ready: true, reason: null },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const readiness = await fetchRunGroupLaneReadiness("dev-contributor");
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    "http://localhost:8000/run-groups/readiness",
+    { headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
+  );
+  expect(readiness).toEqual({
+    docker: { ready: false, reason: "Docker daemon is not running" },
+    gcpbatch: { ready: true, reason: null },
+  });
 });
 
 it("reports FastAPI validation details for a rejected launch", async () => {

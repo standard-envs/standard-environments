@@ -80,6 +80,16 @@ const pageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+const laneStatusWireSchema = z.object({
+  ready: z.boolean(),
+  reason: z.string().nullable(),
+});
+
+const laneReadinessWireSchema = z.object({
+  docker: laneStatusWireSchema,
+  gcpbatch: laneStatusWireSchema,
+});
+
 const lineageWireSchema = z.object({
   slot_id: z.string().uuid(),
   task_id: z.string().uuid(),
@@ -162,6 +172,11 @@ export interface RunGroupPage {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+}
+
+export interface RunGroupLaneReadiness {
+  readonly docker: { readonly ready: boolean; readonly reason: string | null };
+  readonly gcpbatch: { readonly ready: boolean; readonly reason: string | null };
 }
 
 export interface RunGroupAttemptExecution {
@@ -287,6 +302,23 @@ export async function fetchRunGroups(
     limit: wire.limit,
     offset: wire.offset,
   };
+}
+
+export async function fetchRunGroupLaneReadiness(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<RunGroupLaneReadiness> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/readiness`, {
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      requestErrorDetail(payload, response.status, "Run group"),
+    );
+  }
+  return laneReadinessWireSchema.parse(payload);
 }
 
 export async function fetchRunGroupLineage(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
 import { useAgentRoster, useCorpusTasks } from "@/data/hooks";
 import {
+  fetchRunGroupLaneReadiness,
   submitRunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
@@ -26,6 +27,7 @@ const TASK_PAGE_SIZE = 500;
 export const MAX_SUBSET_TASKS = 500;
 
 type TaskSelectionMode = "all" | "subset";
+type RunLane = "docker" | "gcpbatch";
 
 export function BenchmarkRunLauncher({
   datasetId,
@@ -85,10 +87,15 @@ function BenchmarkRunLauncherIntent({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
   const [rounds, setRounds] = useState(1);
+  const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
+  const laneReadiness = useQuery({
+    queryKey: ["run-group-lane-readiness", devUserId],
+    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(devUserId, signal),
+  });
   const controlledSelectionKey = taskSelection
     ? JSON.stringify(
         taskSelection.mode === "all"
@@ -119,6 +126,17 @@ function BenchmarkRunLauncherIntent({
       judge.judgeEffort,
       judge.judgeCredentialId,
     );
+  const selectedLaneStatus = runLane ? laneReadiness.data?.[runLane] : null;
+  const laneRefusal =
+    runLane === null
+      ? "Choose Local Docker or GCP Batch."
+      : laneReadiness.isPending
+        ? "Checking execution lane readiness…"
+        : laneReadiness.error
+          ? laneReadiness.error.message
+          : selectedLaneStatus?.ready
+            ? null
+            : (selectedLaneStatus?.reason ?? "Selected execution lane is unavailable.");
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
   const pageEnd = page ? page.offset + page.items.length : 0;
   const hasPreviousTasks = Boolean(page && page.offset > 0);
@@ -165,6 +183,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   async function launch() {
+    if (!runLane || laneRefusal) return;
     const configured = configuredRunRequest({
       roster,
       selectedTargets: targets,
@@ -174,7 +193,7 @@ function BenchmarkRunLauncherIntent({
       judgeEffort: judge.judgeEffort,
       judgeCredentialId: judge.judgeCredentialId,
       judgeCatalogRefusal: judge.judgeCatalogRefusal,
-      sandboxProvider: "docker",
+      sandboxProvider: runLane,
     });
     if (!configured || selectedCount === 0 || refusal) return;
     const submissionSelectionKey = controlledSelectionKey;
@@ -200,7 +219,7 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
-      sandbox: configured.sandbox ?? "docker",
+      sandbox: runLane,
     };
     setIsSubmitting(true);
     setError(null);
@@ -414,11 +433,69 @@ function BenchmarkRunLauncherIntent({
         <span className="font-mono text-[11px] text-muted">
           {plannedTrials} planned trials
         </span>
+        <fieldset
+          className="flex items-center gap-3 font-mono text-[11px] text-muted"
+          aria-label="Run on"
+          disabled={isSubmitting}
+        >
+          <legend className="text-faint">Run on</legend>
+          {(
+            [
+              ["docker", "Local Docker"],
+              ["gcpbatch", "GCP Batch"],
+            ] as const
+          ).map(([provider, label]) => {
+            const status = laneReadiness.data?.[provider];
+            return (
+              <label key={provider} className="flex items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="benchmark-run-lane"
+                  checked={runLane === provider}
+                  onChange={() => changeIntent(() => setRunLane(provider))}
+                />
+                {label}
+                <span
+                  aria-hidden="true"
+                  className={status?.ready ? "text-ok" : "text-warn"}
+                >
+                  {laneReadiness.isPending
+                    ? "checking…"
+                    : status?.ready
+                      ? "ready"
+                      : "unavailable"}
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={laneReadiness.isFetching || isSubmitting}
+          onClick={() => void laneReadiness.refetch()}
+        >
+          Recheck readiness
+        </Button>
       </div>
 
-      {refusal || selectedCount === 0 ? (
+      {laneReadiness.data
+        ? (["docker", "gcpbatch"] as const).map((provider) => {
+            const status = laneReadiness.data[provider];
+            return status.reason ? (
+              <p key={provider} className="mb-2 font-mono text-[11px] text-warn">
+                {status.reason}
+              </p>
+            ) : null;
+          })
+        : null}
+
+      {refusal || laneRefusal || selectedCount === 0 ? (
         <p className="mb-2 font-mono text-[11px] text-warn">
-          {selectedCount === 0 ? "Select at least one task." : refusal}
+          {selectedCount === 0
+            ? "Select at least one task."
+            : (refusal ?? laneRefusal)}
         </p>
       ) : null}
       {error ? (
@@ -434,7 +511,9 @@ function BenchmarkRunLauncherIntent({
       <Button
         type="button"
         onClick={() => void launch()}
-        disabled={isSubmitting || Boolean(refusal) || selectedCount === 0}
+        disabled={
+          isSubmitting || Boolean(refusal) || Boolean(laneRefusal) || selectedCount === 0
+        }
       >
         {isSubmitting ? "Launching…" : error ? "Retry launch" : "Launch run group"}
       </Button>
