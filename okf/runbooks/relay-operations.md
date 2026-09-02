@@ -136,3 +136,29 @@ The whole chain runs on one machine without TLS certificates: frps with
 certificate; point `GE_RELAY__PUBLIC_HOST` at `127.0.0.1` and the plugin
 `addr` at the local API port. LM Studio on `127.0.0.1:1234` with `frpc`
 against that frps is the reference setup used on 2026-09-02.
+
+## Prove an agent on a self-hosted model (canary)
+
+Run one real Harbor task through the gateway alias and keep the job in the
+benchmark's dated jobs folder. The runner's evidence GC removes the smoke
+run directory after cleanup, so `--record-dir` is the durable record.
+
+```bash
+ge registry smoke-gateway \
+  --task /path/to/harbor-datasets/<benchmark>/tasks/<id> \
+  --harness goose \
+  --model sh-<8hex>-<slug> \
+  --judge sh-<8hex>-<slug> \
+  --record-dir /path/to/jobs/<benchmark> \
+  --record-tag real-goose-lmstudio-qwen-relay
+```
+
+`--judge` sets `REWARDKIT_JUDGE=openai/<alias>` so a judged task grades
+through the same alias; the verifier reaches it via `OPENAI_BASE_URL`
+under the run's key. LiteLLM must listen on an address the task containers
+can route to (the host's LAN address, not loopback), and
+`GE_METER__LITELLM_BASE_URL` must carry that address for the canary.
+The job lands at `<record-dir>/<YYYY-MM-DD>__<tag>/<YYYY-MM-DD__HH-MM-SS>`
+with a `PROVENANCE.md` naming the proof trial id and result digest; the
+proof itself goes to `<data_dir>/registry/gateway-smokes.json` and the
+roster flips `self_hosted_smoke_proven` for that agent.
