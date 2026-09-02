@@ -11247,6 +11247,13 @@
             ],
             "title": "Job Id"
           },
+          "live_trial_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Live Trial Ids",
+            "type": "array"
+          },
           "region": {
             "anyOf": [
               {
