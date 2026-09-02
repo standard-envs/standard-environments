@@ -266,6 +266,15 @@ function GroupRow({
               <Chip tone="warn">{group.attempts.voidCount} void</Chip>
               <Chip>{group.attempts.unscoredCount} unscored</Chip>
             </div>
+            {group.rootError == null ? null : (
+              <p
+                role="alert"
+                aria-label="Run group failure"
+                className="rounded border border-err/40 px-2 py-1 text-err"
+              >
+                {group.rootError}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {group.elapsedSeconds === null ? null : (
                 <span>{formatElapsed(group.elapsedSeconds)} elapsed</span>
@@ -397,6 +406,15 @@ function GroupRow({
                   job {child.jobId.slice(0, 8)}
                 </Link>
                 <span>{child.status}</span>
+                {child.error == null ? null : (
+                  <p
+                    role="alert"
+                    aria-label="Child run failure"
+                    className="text-err"
+                  >
+                    {child.error}
+                  </p>
+                )}
               </li>
             ))}
           </ul>

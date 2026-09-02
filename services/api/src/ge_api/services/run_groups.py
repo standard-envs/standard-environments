@@ -148,6 +148,12 @@ class AttemptOutcomeCounts:
 
 
 @dataclass(frozen=True, slots=True)
+class RunGroupFailFastResult:
+    group_id: UUID
+    cancelled_job_ids: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AttemptSlotRead:
     slot_id: UUID
     task_id: UUID
@@ -910,6 +916,57 @@ async def cancel_run_group(
     return await read_run_group(session, group_id, principal)
 
 
+async def fail_fast_queued_run_group_siblings(
+    session: AsyncSession,
+    *,
+    source_job: JobSubmission,
+    root_reason: str,
+) -> RunGroupFailFastResult | None:
+    """Terminally cancel unstarted siblings after a proven lane failure."""
+    group_id = await session.scalar(
+        sa.select(RunGroupAttemptExecution.group_id)
+        .where(RunGroupAttemptExecution.job_id == source_job.job_id)
+        .distinct()
+    )
+    if group_id is None:
+        return None
+    siblings = tuple(
+        (
+            await session.scalars(
+                sa.select(JobSubmission)
+                .join(
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+                )
+                .join(
+                    RunGroupAttemptSlot,
+                    RunGroupAttemptSlot.slot_id
+                    == RunGroupAttemptCurrentExecution.slot_id,
+                )
+                .where(
+                    RunGroupAttemptSlot.group_id == group_id,
+                    JobSubmission.job_id != source_job.job_id,
+                    JobSubmission.status == RunStatus.PENDING,
+                    JobSubmission.terminal_status.is_(None),
+                    JobSubmission.cancel_requested_at.is_(None),
+                )
+                .order_by(JobSubmission.job_id)
+                .with_for_update()
+            )
+        ).unique()
+    )
+    finished_at = datetime.now(UTC)
+    for sibling in siblings:
+        sibling.status = RunStatus.CANCELLED
+        sibling.last_error = root_reason
+        sibling.finished_at = finished_at
+    await session.flush()
+    return RunGroupFailFastResult(
+        group_id=group_id,
+        cancelled_job_ids=tuple(sibling.job_id for sibling in siblings),
+    )
+
+
 async def list_run_groups(
     session: AsyncSession,
     principal: Principal,
@@ -1025,6 +1082,7 @@ async def _run_group_reads(
             current_jobs.c.job_id.label("current_job_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
+            JobSubmission.last_error,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
@@ -1130,7 +1188,8 @@ async def _run_group_reads(
         group.group_id: AttemptOutcomeCounts() for group in groups
     }
     child_states: dict[
-        tuple[UUID, UUID], tuple[UUID, list[tuple[RunStatus, RunStatus | None]]]
+        tuple[UUID, UUID],
+        tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
     ] = {}
     for (
         group_id,
@@ -1139,22 +1198,32 @@ async def _run_group_reads(
         _,
         status,
         terminal_status,
+        last_error,
     ) in children:
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
         )
-        statuses.append((status, terminal_status))
+        statuses.append((status, terminal_status, last_error))
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
+        child_status = _task_child_status([status for status, _, _ in statuses])
         by_group[group_id].append(
             ChildStateProjection(
                 read=RunGroupChildRead(
                     task_id=task_id,
                     job_id=representative_job_id,
-                    status=_task_child_status([status for status, _ in statuses]),
+                    status=child_status,
+                    error=(
+                        next(
+                            (error for _, _, error in statuses if error is not None),
+                            None,
+                        )
+                        if child_status in _TERMINAL
+                        else None
+                    ),
                 ),
                 durably_terminal=all(
                     status in _TERMINAL or terminal_status in _TERMINAL
-                    for status, terminal_status in statuses
+                    for status, terminal_status, _ in statuses
                 ),
             )
         )
@@ -1204,6 +1273,15 @@ async def _run_group_reads(
             submitted_by=group.submitted_by,
             created_at=group.created_at,
             environment=group.environment,
+            root_error=next(
+                (
+                    child.read.error
+                    for child in by_group[group.group_id]
+                    if child.read.status is RunStatus.FAILED
+                    and child.read.error is not None
+                ),
+                None,
+            ),
             targets=targets_by_group[group.group_id],
             children=[child.read for child in by_group[group.group_id]],
             progress=_progress([child.read for child in by_group[group.group_id]]),
