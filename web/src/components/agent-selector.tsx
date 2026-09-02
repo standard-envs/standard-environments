@@ -206,40 +206,44 @@ export function AgentSelector({
 
   return (
     <fieldset
-      className="flex min-w-0 flex-wrap items-center gap-1.5"
+      className="grid min-w-0 justify-items-start gap-2"
       aria-label="Ordered run targets"
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      <label htmlFor="add-harness" className="sr-only">
-        Harness
-      </label>
-      <select
-        id="add-harness"
-        aria-label="Harness"
-        className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-        value={pendingHarness}
-        onChange={(event) => {
-          if (event.target.value) addHarness(event.target.value);
-        }}
-        disabled={isLoading || agents.length === 0}
-      >
-        <option value="">{isLoading ? "loading harnesses…" : "add harness…"}</option>
-        {addable.map(({ agent, reason }) => (
-          <option
-            key={agent.name}
-            value={agent.name}
-            disabled={Boolean(reason)}
-            title={reason}
-          >
-            {agent.name}
-            {reason ? ` — ${reason}` : ""}
+      <div data-launch-step="harness" className="grid gap-1">
+        <label htmlFor="add-harness" className="font-mono text-[10.5px] text-faint">
+          Harness
+        </label>
+        <select
+          id="add-harness"
+          aria-label="Harness"
+          className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+          value={pendingHarness}
+          onChange={(event) => {
+            if (event.target.value) addHarness(event.target.value);
+          }}
+          disabled={isLoading || agents.length === 0}
+        >
+          <option value="">
+            {isLoading ? "loading harnesses…" : "add harness…"}
           </option>
-        ))}
-      </select>
+          {addable.map(({ agent, reason }) => (
+            <option
+              key={agent.name}
+              value={agent.name}
+              disabled={Boolean(reason)}
+              title={reason}
+            >
+              {agent.name}
+              {reason ? ` — ${reason}` : ""}
+            </option>
+          ))}
+        </select>
+      </div>
       <ol
         aria-label="Selected run targets"
-        className="flex min-w-0 flex-wrap items-center gap-1.5"
+        className="grid min-w-0 gap-2"
       >
         {targets.map((target, index) => {
           const agent = agents.find((candidate) => candidate.name === target.harness);
@@ -263,11 +267,13 @@ export function AgentSelector({
           return (
             <li
               key={`${target.harness}-${index}`}
-              className="flex min-w-0 flex-wrap items-center gap-1.5"
+              className="grid min-w-0 justify-items-start gap-1.5 rounded-sm border border-border-soft p-2"
             >
               <span className="sr-only">Target {index + 1}</span>
               <span className="font-mono text-[11px] text-muted">{target.harness}</span>
-              {models ? (
+              <div data-launch-step="model" className="grid min-w-0 gap-1">
+                <span className="font-mono text-[10.5px] text-faint">Model</span>
+                {models ? (
                 <>
                   <label htmlFor={`target-${index}-model`} className="sr-only">
                     {target.harness} model
@@ -350,7 +356,8 @@ export function AgentSelector({
                     ) : null}
                   </select>
                 </>
-              ) : null}
+                ) : null}
+              </div>
               {gatewayModel && offersNativeRoute ? (
                 <>
                   <label htmlFor={`target-${index}-route`} className="sr-only">
@@ -422,12 +429,15 @@ export function AgentSelector({
       </ol>
 
       {targets[0]?.credentialId ? (
-        <span
-          className="font-mono text-[9px] text-faint"
-          title={`Credential ${targets[0].credentialId}`}
-        >
-          {targets[0].credentialSource} credential
-        </span>
+        <div data-launch-step="credential" className="grid gap-1">
+          <span className="font-mono text-[10.5px] text-faint">Credential / route</span>
+          <span
+            className="font-mono text-[9px] text-faint"
+            title={`Credential ${targets[0].credentialId}`}
+          >
+            {targets[0].credentialSource} credential
+          </span>
+        </div>
       ) : null}
       {addable.length > 0 ? (
         <details className="max-w-full font-mono text-[10px] text-faint">
