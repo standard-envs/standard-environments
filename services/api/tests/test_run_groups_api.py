@@ -573,6 +573,74 @@ async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
     assert pending_anchor.status_code == 409
 
 
+async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="partial-retry-cohort",
+            max_retries=1,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group = created.json()
+    await _finish_with_receipt_evidence(session, group, tasks)
+    source = await session.get(JobSubmission, UUID(group["children"][0]["job_id"]))
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group["group_id"]))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and slot is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement_result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="partial-retry-cohort-slot",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, replacement_result.execution.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=replacement.job_id,
+            trial_name=f"receipt-{replacement.job_id}-0",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "host_attested"},
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["run_count"] == 1
+
+
 async def test_submission_freezes_explicit_automatic_retry_authority(
     client, session, users
 ) -> None:

@@ -712,6 +712,18 @@ async def read_run_group_cohort(
         )
         .subquery()
     )
+    lineage_jobs = (
+        sa.select(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.job_id,
+            sa.func.count(RunGroupAttemptExecution.slot_id).label("slot_count"),
+        )
+        .group_by(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.job_id,
+        )
+        .subquery()
+    )
     receipts = (
         sa.select(
             Trial.job_id,
@@ -729,6 +741,13 @@ async def read_run_group_cohort(
     eligible = (
         sa.select(current_jobs.c.group_id.label("group_id"))
         .join(receipts, receipts.c.job_id == current_jobs.c.job_id)
+        .join(
+            lineage_jobs,
+            sa.and_(
+                lineage_jobs.c.group_id == current_jobs.c.group_id,
+                lineage_jobs.c.job_id == current_jobs.c.job_id,
+            ),
+        )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
             RunGroup.comparison_fingerprint_version
@@ -740,7 +759,7 @@ async def read_run_group_cohort(
         .having(
             sa.func.sum(current_jobs.c.slot_count) == RunGroup.planned_trial_count,
             sa.func.bool_and(current_jobs.c.terminal),
-            sa.func.bool_and(receipts.c.receipt_count == current_jobs.c.slot_count),
+            sa.func.bool_and(receipts.c.receipt_count == lineage_jobs.c.slot_count),
             sa.func.bool_and(receipts.c.receipt_eligible),
         )
         .subquery()
