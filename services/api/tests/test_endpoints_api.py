@@ -342,7 +342,8 @@ async def test_public_hostname_resolving_privately_is_refused_at_fetch(
         f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
     )
     assert refreshed.status_code == 200
-    assert refreshed.json()["status"] == "pending"
+    # A public server that could not be reached is disconnected, not waiting.
+    assert refreshed.json()["status"] == "disconnected"
     assert refreshed.json()["probe_reason"] == "provider_unavailable"
     assert api_app.state.endpoint_transport.calls == []
 
@@ -807,3 +808,50 @@ async def test_the_catalog_is_dated_by_its_oldest_contributing_probe(
     assert catalog.observed_at is not None
     assert abs(catalog.observed_at - old_probe) < timedelta(seconds=5)
     assert catalog.freshness is CatalogFreshness.STALE
+
+
+async def test_revocation_waits_for_a_configured_gateway_to_remove_deployments(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    assert (
+        await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
+    ).status_code == 200
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=None)
+    try:
+        refused = await client.delete(
+            f"/settings/endpoints/{endpoint_id}", headers=headers
+        )
+        assert refused.status_code == 409 and "not configured" in refused.text
+        still = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+        assert still.json()["status"] == "connected"
+    finally:
+        api_app.state.services = services
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+
+
+async def test_a_public_server_that_fails_its_first_probe_is_disconnected(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer({})
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["status"] == "disconnected"
+    assert refreshed.json()["probe_reason"] is not None

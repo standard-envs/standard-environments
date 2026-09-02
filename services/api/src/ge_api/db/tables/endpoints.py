@@ -103,7 +103,9 @@ class RelaySlot(Base):
 
     port: Mapped[int] = mapped_column(sa.Integer, primary_key=True, autoincrement=False)
     endpoint_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("model_endpoints.endpoint_id", ondelete="SET NULL")
+        # A deleted endpoint takes its slot row; ensure_slots re-rows the port.
+        sa.Uuid,
+        sa.ForeignKey("model_endpoints.endpoint_id", ondelete="CASCADE"),
     )
     assigned_at: Mapped[datetime | None] = mapped_column(Timestamp)
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)

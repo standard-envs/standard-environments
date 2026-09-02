@@ -178,7 +178,7 @@ def upgrade() -> None:
             ["endpoint_id"],
             ["model_endpoints.endpoint_id"],
             name=op.f("fk_relay_slots_endpoint_id"),
-            ondelete="SET NULL",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("port", name=op.f("pk_relay_slots")),
     )

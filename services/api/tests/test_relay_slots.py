@@ -162,3 +162,34 @@ async def test_concurrent_allocations_never_share_a_port(
 
     ports = await asyncio.gather(*(race(endpoint_id) for endpoint_id in ids))
     assert sorted(ports) == list(wide.ports())
+
+
+async def test_deleting_a_relay_owner_frees_the_port(
+    isolated_engine: AsyncEngine,
+) -> None:
+    """The slot row goes with the endpoint; the port is re-rowed free."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        from ge_api.db.tables import User
+        from ge_core.ports.identity import Role
+
+        setup.add(User(user_id="leaver", role=Role.CONTRIBUTOR, display_name="L"))
+        await setup.flush()
+        endpoint = _endpoint("leaver")
+        setup.add(endpoint)
+        await setup.flush()
+        port = await allocate_slot(
+            setup, endpoint_id=endpoint.endpoint_id, port_range=RANGE
+        )
+        await setup.commit()
+    async with factory() as session:
+        await session.execute(sa.delete(User).where(User.user_id == "leaver"))
+        await session.commit()
+    async with factory() as session:
+        assert await session.get(ModelEndpoint, endpoint.endpoint_id) is None
+        assert await session.get(RelaySlot, port) is None
+        assert await ensure_slots(session, RANGE) == 1
+        slot = await session.get(RelaySlot, port)
+        assert (
+            slot is not None and slot.endpoint_id is None and slot.assigned_at is None
+        )

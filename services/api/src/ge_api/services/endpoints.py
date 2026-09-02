@@ -298,6 +298,11 @@ async def _detach(
     """Drop the gateway deployment; raises when the gateway keeps it."""
     if proxy is not None:
         await proxy.delete_model(row.gateway_alias)
+    elif row.gateway_detached_at is None:
+        raise EndpointRefused(
+            "the platform gateway is not configured; its deployments cannot be "
+            "removed yet"
+        )
     if row.disappeared_at is None:
         row.disappeared_at = now
     row.gateway_detached_at = now
@@ -318,6 +323,9 @@ async def revoke_endpoint(
             continue
         try:
             await _detach(proxy, model, datetime.now(UTC))
+        except EndpointRefused:
+            await session.flush()
+            raise
         except LiteLlmProxyError as exc:
             # Detached ones are already marked (the caller commits); the port
             # stays held until a retry clears the rest.
@@ -425,7 +433,10 @@ async def refresh_endpoint(
         await session.refresh(endpoint, ["status", "last_seen_at"])
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
     if not result.ok:
-        if not settled and endpoint.status is not EndpointStatus.PENDING:
+        if not settled and (
+            endpoint.access is EndpointAccess.PUBLIC_URL
+            or endpoint.status is not EndpointStatus.PENDING
+        ):
             endpoint.status = EndpointStatus.DISCONNECTED
         await session.flush()
         return endpoint, result
@@ -478,7 +489,8 @@ async def refresh_endpoint(
         row.loaded = probed.loaded
         row.seen_at = now
         row.disappeared_at = None
-        row.gateway_detached_at = None
+        # Without a gateway there is no deployment to detach later.
+        row.gateway_detached_at = None if proxy is not None else now
         if proxy is not None and isinstance(target, ProbeTarget):
             try:
                 await proxy.add_model(
@@ -509,7 +521,7 @@ async def refresh_endpoint(
             row.disappeared_at = now
         # A failed delete leaves the row undetached; the next refresh or the
         # revoke retries it.
-        with contextlib.suppress(LiteLlmProxyError):
+        with contextlib.suppress(LiteLlmProxyError, EndpointRefused):
             await _detach(proxy, row, now)
     await session.flush()
     return endpoint, result
