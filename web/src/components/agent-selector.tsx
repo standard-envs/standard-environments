@@ -230,7 +230,7 @@ export function AgentSelector({
             key={agent.name}
             value={agent.name}
             disabled={Boolean(reason)}
-            title={reason ?? harnessOptionLabel(agent)}
+            title={reason}
           >
             {agent.name}
             {reason ? ` — ${reason}` : ""}
@@ -428,6 +428,16 @@ export function AgentSelector({
         >
           {targets[0].credentialSource} credential
         </span>
+      ) : null}
+      {addable.length > 0 ? (
+        <details className="max-w-full font-mono text-[10px] text-faint">
+          <summary className="cursor-pointer">Harness compatibility</summary>
+          <ul className="mt-1 grid gap-1">
+            {addable.map(({ agent, reason }) => (
+              <li key={agent.name}>{harnessOptionLabel(agent, reason)}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </fieldset>
   );

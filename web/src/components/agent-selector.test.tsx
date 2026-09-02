@@ -341,13 +341,17 @@ describe("AgentSelector", () => {
     expect(unavailable).toHaveAttribute("title", reason);
   });
 
-  it("labels harnesses with server-owned provider and routing facts", () => {
+  it("keeps server-owned harness routing facts in keyboard-accessible help", async () => {
+    const user = userEvent.setup();
     renderSelector([openRouterAgent("aider")], []);
 
-    expect(screen.getByRole("option", { name: "aider" })).toHaveAttribute(
-      "title",
+    expect(screen.getByRole("option", { name: "aider" })).not.toHaveAttribute("title");
+    const facts = screen.getByText(
       "aider — source accepts openrouter; smoke unproven · shared routing",
     );
+    expect(facts).not.toBeVisible();
+    await user.click(screen.getByText("Harness compatibility"));
+    expect(facts).toBeVisible();
   });
 
   it("names the Codex gateway blocker without disabling its native route", () => {
@@ -378,12 +382,11 @@ describe("AgentSelector", () => {
     renderSelector([codex], []);
 
     const option = screen.getByRole("option", { name: "codex" });
-    expect(option).toHaveAttribute(
-      "title",
-      expect.stringMatching(
-        /gateway blocked: Pinned Harbor Codex keeps only the final model segment/,
+    expect(
+      screen.getByText(
+        /codex.*gateway blocked: Pinned Harbor Codex keeps only the final model segment/,
       ),
-    );
+    ).toBeInTheDocument();
     expect(option).toBeEnabled();
   });
 
@@ -404,10 +407,11 @@ describe("AgentSelector", () => {
       [],
     );
 
-    expect(screen.getByRole("option", { name: "goose" })).toHaveAttribute(
-      "title",
+    expect(
+      screen.getByText(
       "goose — source accepts openrouter; gateway proven via openrouter/inclusionai/ling-3.0-flash-fin:free · shared routing",
-    );
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps routing classification and mechanism visible as separate facts", () => {
@@ -426,10 +430,11 @@ describe("AgentSelector", () => {
       [],
     );
 
-    expect(screen.getByRole("option", { name: "terminus-2" })).toHaveAttribute(
-      "title",
+    expect(
+      screen.getByText(
       "terminus-2 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
-    );
+      ),
+    ).toBeInTheDocument();
   });
 
   it("labels stale retained routing evidence", () => {
@@ -448,10 +453,11 @@ describe("AgentSelector", () => {
       [],
     );
 
-    expect(screen.getByRole("option", { name: "aider" })).toHaveAttribute(
-      "title",
+    expect(
+      screen.getByText(
       "aider — source accepts openrouter; smoke unproven · shared routing · stale evidence: RuntimeError: Harbor unavailable",
-    );
+      ),
+    ).toBeInTheDocument();
   });
 
   it("renders the exact initial registry failure", () => {
@@ -470,12 +476,11 @@ describe("AgentSelector", () => {
       [],
     );
 
-    expect(screen.getByRole("option", { name: "aider" })).toHaveAttribute(
-      "title",
-      expect.stringMatching(
+    expect(
+      screen.getByText(
         /evidence unavailable: RuntimeError: pinned Harbor package is unavailable/,
       ),
-    );
+    ).toBeInTheDocument();
   });
 
   it("leaves a harness addable behind the target the roster derives for itself", () => {
