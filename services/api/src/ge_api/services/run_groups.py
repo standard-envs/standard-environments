@@ -35,12 +35,16 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialReward,
+    UserCredential,
 )
 from ge_api.schemas import (
     RunGroupAttemptsRead,
     RunGroupAutomaticRetryPolicy,
     RunGroupAutomaticRetryPolicyRead,
     RunGroupChildRead,
+    RunGroupCohortMemberRead,
+    RunGroupCohortRead,
+    RunGroupComparisonFingerprintRead,
     RunGroupHarborAggregateRead,
     RunGroupProgressRead,
     RunGroupRead,
@@ -49,6 +53,16 @@ from ge_api.schemas import (
     RunGroupTargetRead,
 )
 from ge_api.services.visibility import visible_to
+from ge_core.comparison_fingerprint import (
+    AttemptPolicy,
+    BenchmarkIdentity,
+    ComparisonFingerprint,
+    ComparisonInputs,
+    HarnessIdentity,
+    JudgeIdentity,
+    ModelIdentity,
+    build_comparison_fingerprint,
+)
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
@@ -63,6 +77,10 @@ class RunGroupRefused(RuntimeError):
 
 class RunGroupNotFound(RuntimeError):
     """A run group or publication the caller cannot see."""
+
+
+class RunGroupCohortIneligible(RuntimeError):
+    """A group lacks terminal receipt evidence required for cohort membership."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +113,7 @@ class ExecutionSnapshot:
     sandbox_region: str | None
     sandbox_machine_type: str | None
     sandbox_provisioning_model: str | None
+    sandbox_images: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +153,15 @@ class AttemptSlotRead:
     initial_job_id: UUID
 
 
+@dataclass(frozen=True, slots=True)
+class CohortJobProjection:
+    group_id: UUID
+    job_id: UUID
+    status: RunStatus
+    terminal_status: RunStatus | None
+    slot_count: int
+
+
 def canonical_run_group_digest(value: object) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
@@ -146,6 +174,78 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
     return canonical_run_group_digest(intent)
+
+
+def _group_comparison_fingerprint(
+    prepared: PreparedRunGroup,
+    snapshot: ExecutionSnapshot,
+    task_set_digest: str,
+    credential_providers: Mapping[CredentialRole, str],
+) -> ComparisonFingerprint:
+    if prepared.publication is None:
+        raise RunGroupRefused("comparison fingerprint requires a frozen publication")
+    targets = [
+        {"ordinal": ordinal, "harness": harness, "model": model}
+        for ordinal, (harness, model) in enumerate(snapshot.targets)
+    ]
+    providers = [
+        credential_providers.get(
+            CredentialRole.AGENT,
+            "none" if model is None else model.partition("/")[0],
+        )
+        for _, model in snapshot.targets
+    ]
+    environment = {
+        "provider": snapshot.environment,
+        "project_id": snapshot.sandbox_project_id,
+        "region": snapshot.sandbox_region,
+        "machine_type": snapshot.sandbox_machine_type,
+        "provisioning_model": snapshot.sandbox_provisioning_model,
+        "images": dict(snapshot.sandbox_images),
+    }
+    task_digests = [
+        {"task_digest": row.task.digest, "archive_digest": row.task.archive_digest}
+        for row in prepared.tasks
+    ]
+    return build_comparison_fingerprint(
+        ComparisonInputs(
+            benchmark=BenchmarkIdentity(
+                dataset_digest=prepared.publication.manifest_digest,
+                task_set_digest=task_set_digest,
+            ),
+            model=ModelIdentity(
+                provider_id="ge.target-provider-matrix/v1:"
+                + canonical_run_group_digest(providers),
+                resolved_model_id="ge.target-model-matrix/v1:"
+                + canonical_run_group_digest(targets),
+            ),
+            harness=HarnessIdentity(
+                harness_id="ge.harness-matrix/v1:"
+                + canonical_run_group_digest(
+                    [harness for harness, _ in snapshot.targets]
+                ),
+                normalized_params={
+                    "targets": targets,
+                    "environment": environment,
+                    "env": dict(snapshot.env),
+                },
+            ),
+            judge=JudgeIdentity(
+                provider_id=credential_providers.get(
+                    CredentialRole.JUDGE, "ge.task-bundle/v1"
+                ),
+                resolved_model_id=task_set_digest,
+                normalized_config={"tasks": task_digests},
+            ),
+            grader_verifier_digest=canonical_run_group_digest(task_digests),
+            environment_capability_tier="ge.environment/v1:"
+            + canonical_run_group_digest(environment),
+            attempt_policy=AttemptPolicy(
+                policy_id="harbor.n_attempts/v1",
+                n_attempts=snapshot.n_attempts,
+            ),
+        )
+    )
 
 
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
@@ -196,6 +296,11 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         sandbox_region=job.sandbox_region,
         sandbox_machine_type=job.sandbox_machine_type,
         sandbox_provisioning_model=job.sandbox_provisioning_model,
+        sandbox_images=tuple(
+            sorted(
+                (row.reference, row.registry_reference) for row in job.sandbox_images
+            )
+        ),
     )
 
 
@@ -312,6 +417,19 @@ async def finalize_run_group(
         ]
     )
     bindings = dict(snapshot.credentials)
+    provider_rows = await session.execute(
+        sa.select(UserCredential.credential_id, UserCredential.provider).where(
+            UserCredential.credential_id.in_(bindings.values())
+        )
+    )
+    providers_by_id = dict(provider_rows.tuples().all())
+    credential_providers = {
+        role: providers_by_id[credential_id].value
+        for role, credential_id in bindings.items()
+    }
+    fingerprint = _group_comparison_fingerprint(
+        prepared, snapshot, task_set_digest, credential_providers
+    )
     group = RunGroup(
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
@@ -320,6 +438,8 @@ async def finalize_run_group(
         idempotency_key=body.idempotency_key,
         request_digest=prepared.request_digest,
         task_set_digest=task_set_digest,
+        comparison_fingerprint_version=fingerprint.version,
+        comparison_fingerprint_digest=fingerprint.digest,
         n_attempts=snapshot.n_attempts,
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
@@ -499,6 +619,126 @@ async def read_run_group(
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
+
+
+async def read_run_group_cohort(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    limit: int,
+    offset: int,
+) -> RunGroupCohortRead:
+    anchor = await session.get(RunGroup, group_id)
+    if anchor is None or not (
+        principal.is_admin or anchor.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    if (
+        anchor.comparison_fingerprint_version is None
+        or anchor.comparison_fingerprint_digest is None
+    ):
+        raise RunGroupCohortIneligible("run group has no frozen comparison fingerprint")
+
+    groups = tuple(
+        await session.scalars(
+            sa.select(RunGroup)
+            .where(
+                RunGroup.comparison_fingerprint_version
+                == anchor.comparison_fingerprint_version,
+                RunGroup.comparison_fingerprint_digest
+                == anchor.comparison_fingerprint_digest,
+            )
+            .order_by(RunGroup.created_at, RunGroup.group_id)
+        )
+    )
+    candidate_ids = tuple(group.group_id for group in groups)
+    current_jobs = await session.execute(
+        sa.select(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptCurrentExecution.job_id,
+            JobSubmission.status,
+            JobSubmission.terminal_status,
+            sa.func.count(RunGroupAttemptSlot.slot_id).label("slot_count"),
+        )
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(candidate_ids))
+        .group_by(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptCurrentExecution.job_id,
+            JobSubmission.status,
+            JobSubmission.terminal_status,
+        )
+    )
+    job_rows = [CohortJobProjection(*row) for row in current_jobs.tuples()]
+    job_ids = {row.job_id for row in job_rows}
+    trials = await session.execute(
+        sa.select(Trial.job_id, Trial.harbor_payload).where(Trial.job_id.in_(job_ids))
+    )
+    trial_authorities: dict[UUID, list[object]] = {}
+    for job_id_, payload in trials:
+        if job_id_ is not None:
+            trial_authorities.setdefault(job_id_, []).append(
+                payload.get("_ge_evidence_authority")
+            )
+    rows_by_group: dict[UUID, list[CohortJobProjection]] = {
+        candidate_id: [] for candidate_id in candidate_ids
+    }
+    for row in job_rows:
+        rows_by_group[row.group_id].append(row)
+
+    eligible: list[RunGroup] = []
+    for group in groups:
+        rows = rows_by_group[group.group_id]
+        if not rows or sum(row.slot_count for row in rows) != group.planned_trial_count:
+            continue
+        if any(
+            row.status not in _TERMINAL and row.terminal_status not in _TERMINAL
+            for row in rows
+        ):
+            continue
+        if any(
+            len(trial_authorities.get(row.job_id, [])) != row.slot_count
+            or any(
+                authority not in {"host_attested", "batch_attested"}
+                for authority in trial_authorities.get(row.job_id, [])
+            )
+            for row in rows
+        ):
+            continue
+        eligible.append(group)
+
+    if anchor.group_id not in {group.group_id for group in eligible}:
+        raise RunGroupCohortIneligible(
+            "run group is not terminal with complete receipt-attested trials"
+        )
+    all_members = [
+        RunGroupCohortMemberRead(
+            group_id=group.group_id,
+            submitted_by=group.submitted_by,
+            created_at=group.created_at,
+        )
+        for group in eligible
+    ]
+    members = all_members[offset : offset + limit]
+    return RunGroupCohortRead(
+        comparison_fingerprint=RunGroupComparisonFingerprintRead(
+            version=anchor.comparison_fingerprint_version,
+            digest=anchor.comparison_fingerprint_digest,
+        ),
+        contributor_count=len({member.submitted_by for member in all_members}),
+        run_count=len(all_members),
+        limit=limit,
+        offset=offset,
+        members=members,
+    )
 
 
 async def cancel_run_group(
@@ -811,6 +1051,15 @@ async def _run_group_reads(
             dataset_id=group.dataset_id,
             dataset_manifest_digest=group.dataset_manifest_digest,
             task_set_digest=group.task_set_digest,
+            comparison_fingerprint=(
+                RunGroupComparisonFingerprintRead(
+                    version=group.comparison_fingerprint_version,
+                    digest=group.comparison_fingerprint_digest,
+                )
+                if group.comparison_fingerprint_version is not None
+                and group.comparison_fingerprint_digest is not None
+                else None
+            ),
             selected_task_count=group.selected_task_count,
             total_task_count=group.total_task_count,
             target_count=group.target_count,

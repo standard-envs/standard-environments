@@ -771,11 +771,32 @@ class RunGroupHarborAggregateRead(BaseModel):
     pass_at_k: dict[str, float]
 
 
+class RunGroupComparisonFingerprintRead(BaseModel):
+    version: str
+    digest: str
+
+
+class RunGroupCohortMemberRead(BaseModel):
+    group_id: UUID
+    submitted_by: str
+    created_at: datetime
+
+
+class RunGroupCohortRead(BaseModel):
+    comparison_fingerprint: RunGroupComparisonFingerprintRead
+    contributor_count: int = Field(ge=1)
+    run_count: int = Field(ge=1)
+    limit: int = Field(ge=1)
+    offset: int = Field(ge=0)
+    members: list[RunGroupCohortMemberRead]
+
+
 class RunGroupRead(BaseModel):
     group_id: UUID
     dataset_id: UUID
     dataset_manifest_digest: str
     task_set_digest: str
+    comparison_fingerprint: RunGroupComparisonFingerprintRead | None
     selected_task_count: int
     total_task_count: int | None
     target_count: int
