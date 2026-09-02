@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import timedelta
 from uuid import UUID
 
 from temporalio.client import Client
@@ -26,10 +27,19 @@ class TemporalDatasetWorkflowClient:
             return self._connected
         async with self._connect_lock:
             if self._connected is None:
-                self._connected = await Client.connect(
+                candidate = await Client.connect(
                     self._settings.endpoint,
                     namespace=self._settings.namespace,
+                    lazy=True,
                 )
+                healthy = await candidate.service_client.check_health(
+                    timeout=timedelta(seconds=3)
+                )
+                if not healthy:
+                    raise ConnectionError(
+                        f"Temporal at {self._settings.endpoint} failed its health check"
+                    )
+                self._connected = candidate
         return self._connected
 
     async def start(
@@ -56,7 +66,7 @@ class TemporalDatasetWorkflowClient:
     async def start_images(self, dataset: str, *, force: bool = False) -> str:
         """Mode is a path segment, so no dataset name can alias the other mode."""
         workflow_id = f"dataset-images/{'force' if force else 'plain'}/{dataset}"
-        client = await asyncio.wait_for(self._client(), timeout=10)
+        client = await self._client()
         with contextlib.suppress(WorkflowAlreadyStartedError):
             await client.start_workflow(
                 "DatasetImagesWorkflow",

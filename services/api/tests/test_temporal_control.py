@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from pathlib import PurePosixPath
 from uuid import uuid4
 
@@ -37,11 +38,20 @@ async def test_concurrent_first_use_shares_one_temporal_connection(
     calls = 0
     release = asyncio.Event()
 
-    async def connect(*_args, **_kwargs):
+    class HealthyService:
+        async def check_health(self, **kwargs):
+            assert kwargs == {"timeout": timedelta(seconds=3)}
+            return True
+
+    class Connected:
+        service_client = HealthyService()
+
+    async def connect(*_args, **kwargs):
         nonlocal calls
         calls += 1
+        assert kwargs["lazy"] is True
         await release.wait()
-        return object()
+        return Connected()
 
     monkeypatch.setattr(temporal_control.Client, "connect", connect)
     control = TemporalDatasetWorkflowClient(TemporalSettings())
@@ -54,6 +64,30 @@ async def test_concurrent_first_use_shares_one_temporal_connection(
 
     assert calls == 1
     assert first_client is second_client
+
+
+async def test_first_use_refuses_a_non_temporal_listener(monkeypatch) -> None:
+    class WrongService:
+        async def check_health(self, **kwargs):
+            assert kwargs == {"timeout": timedelta(seconds=3)}
+            return False
+
+    class AcceptedConnection:
+        service_client = WrongService()
+
+    async def connect(*_args, **kwargs):
+        assert kwargs["lazy"] is True
+        return AcceptedConnection()
+
+    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    control = TemporalDatasetWorkflowClient(TemporalSettings())
+
+    try:
+        await control._client()  # noqa: SLF001
+    except ConnectionError as error:
+        assert str(error) == "Temporal at localhost:7233 failed its health check"
+    else:
+        raise AssertionError("a non-Temporal listener passed the health check")
 
 
 async def test_start_serializes_the_exact_host_path_free_definition() -> None:
