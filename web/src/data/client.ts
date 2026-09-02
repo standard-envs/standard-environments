@@ -70,9 +70,7 @@ export type RunSubject =
       readonly expectedRevisionId: string;
     };
 
-export type ActiveRunSubject =
-  | string
-  | { readonly draftRevisionId: string };
+export type ActiveRunSubject = string | { readonly draftRevisionId: string };
 
 export type StartRunInput = RunSubject & {
   /** Legacy single-agent path. */
@@ -329,28 +327,37 @@ const agentRosterPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
-const credentialWireSchema = z.object({
-  credential_id: z.string().uuid(),
-  provider: credentialProviderWireSchema,
-  kind: credentialKindWireSchema,
-  label: z.string().min(1),
-  fingerprint: z.string().min(1),
-  hint: z.string().min(1),
-  credential_source: credentialSourceWireSchema,
-  // `.catch` rather than a bare enum for the same reason as the provider: a
-  // health value we do not know degrades to "unknown", which is both the
-  // honest reading and a state the UI already renders.
-  health: z
-    .enum(["valid", "expiring_soon", "expired", "revoked", "unsupported", "unknown"])
-    .catch("unknown"),
-  usable: z.boolean(),
-  is_default: z.boolean(),
-  unusable_reason: z.string().min(1).nullable(),
-  created_at: z.string().datetime({ offset: true }),
-  last_used_at: z.string().datetime({ offset: true }).nullable(),
-  expires_at: z.string().datetime({ offset: true }).nullable(),
-  revoked_at: z.string().datetime({ offset: true }).nullable(),
-}).strict();
+const credentialWireSchema = z
+  .object({
+    credential_id: z.string().uuid(),
+    provider: credentialProviderWireSchema,
+    kind: credentialKindWireSchema,
+    label: z.string().min(1),
+    fingerprint: z.string().min(1),
+    hint: z.string().min(1),
+    credential_source: credentialSourceWireSchema,
+    // `.catch` rather than a bare enum for the same reason as the provider: a
+    // health value we do not know degrades to "unknown", which is both the
+    // honest reading and a state the UI already renders.
+    health: z
+      .enum([
+        "valid",
+        "expiring_soon",
+        "expired",
+        "revoked",
+        "unsupported",
+        "unknown",
+      ])
+      .catch("unknown"),
+    usable: z.boolean(),
+    is_default: z.boolean(),
+    unusable_reason: z.string().min(1).nullable(),
+    created_at: z.string().datetime({ offset: true }),
+    last_used_at: z.string().datetime({ offset: true }).nullable(),
+    expires_at: z.string().datetime({ offset: true }).nullable(),
+    revoked_at: z.string().datetime({ offset: true }).nullable(),
+  })
+  .strict();
 
 const digestWireSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
@@ -464,7 +471,10 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
   };
 }
 
-async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob> {
+async function jobRequest(
+  path: string,
+  init: RequestInit,
+): Promise<PlatformJob> {
   return parsedJobResponse(await fetch(`${API_BASE_URL}${path}`, init));
 }
 
@@ -475,7 +485,13 @@ function jobErrorDetail(payload: unknown, status: number): string {
 export function requestErrorDetail(
   payload: unknown,
   status: number,
-  subject: "Job" | "Task" | "Credential" | "Endpoint" | "Gate run" | "Run group",
+  subject:
+    | "Job"
+    | "Task"
+    | "Credential"
+    | "Endpoint"
+    | "Gate run"
+    | "Run group",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
@@ -543,7 +559,10 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
 }
 
 /** Read durable state; TanStack Query owns how often this is called. */
-export function fetchJob(jobId: string, devUserId: string): Promise<PlatformJob> {
+export function fetchJob(
+  jobId: string,
+  devUserId: string,
+): Promise<PlatformJob> {
   return jobRequest(`/jobs/${jobId}`, {
     method: "GET",
     headers: { "X-Dev-User": devUserId },
@@ -560,14 +579,11 @@ export async function fetchActiveJob(
     typeof subject === "string"
       ? `task_id=${encodeURIComponent(subject)}`
       : `draft_revision_id=${encodeURIComponent(subject.draftRevisionId)}`;
-  const response = await fetch(
-    `${API_BASE_URL}/jobs/active?${query}`,
-    {
-      method: "GET",
-      headers: { "X-Dev-User": devUserId },
-      signal,
-    },
-  );
+  const response = await fetch(`${API_BASE_URL}/jobs/active?${query}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
   if (response.status === 404) return null;
   return parsedJobResponse(response);
 }
@@ -592,7 +608,10 @@ export async function startGateRun(
   }
 }
 
-export function cancelRun(jobId: string, devUserId: string): Promise<PlatformJob> {
+export function cancelRun(
+  jobId: string,
+  devUserId: string,
+): Promise<PlatformJob> {
   return jobRequest(`/jobs/${jobId}/cancel`, {
     method: "POST",
     headers: { "X-Dev-User": devUserId },
@@ -620,7 +639,10 @@ const store = {
     ...fixtures.criteria,
     criteria: [...fixtures.criteria.criteria],
   } as CriteriaSet,
-  grade: { ...fixtures.grade, entries: [...fixtures.grade.entries] } as GradeReport,
+  grade: {
+    ...fixtures.grade,
+    entries: [...fixtures.grade.entries],
+  } as GradeReport,
 };
 
 export interface TaskListFilters {
@@ -640,16 +662,14 @@ export async function fetchTaskList(
     offset: String(offset),
     limit: String(limit),
   });
-  if (filters?.contributorId) params.set("contributor_id", filters.contributorId);
+  if (filters?.contributorId)
+    params.set("contributor_id", filters.contributorId);
   if (filters?.provenance) params.set("provenance", filters.provenance);
-  const response = await fetch(
-    `${API_BASE_URL}/tasks?${params.toString()}`,
-    {
-      method: "GET",
-      headers: { "X-Dev-User": devUserId },
-      signal,
-    },
-  );
+  const response = await fetch(`${API_BASE_URL}/tasks?${params.toString()}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(requestErrorDetail(payload, response.status, "Task"));
@@ -701,7 +721,9 @@ export async function fetchCriteria(_taskId: string): Promise<CriteriaSet> {
   return delay(store.criteria);
 }
 
-export async function fetchTrials(_taskId: string): Promise<readonly TrialSummary[]> {
+export async function fetchTrials(
+  _taskId: string,
+): Promise<readonly TrialSummary[]> {
   void _taskId;
   return delay(fixtures.trials);
 }
@@ -780,7 +802,9 @@ export async function fetchJudgeCatalog(
     ...(source.judge_route_prefix
       ? { judgeRoutePrefix: source.judge_route_prefix }
       : {}),
-    ...(source.disabled_reason ? { disabledReason: source.disabled_reason } : {}),
+    ...(source.disabled_reason
+      ? { disabledReason: source.disabled_reason }
+      : {}),
   }));
 }
 
@@ -790,9 +814,7 @@ function modelCatalogFromWire(
   return {
     state: wire.state,
     choices: wire.choices,
-    ...(wire.freshness
-      ? { freshness: wire.freshness }
-      : {}),
+    ...(wire.freshness ? { freshness: wire.freshness } : {}),
     ...(wire.reason ? { reason: wire.reason } : {}),
     ...(wire.models
       ? {
@@ -835,21 +857,13 @@ function modelCatalogFromWire(
           })),
         }
       : {}),
-    ...(wire.observed_at
-      ? { observedAt: wire.observed_at }
-      : {}),
-    ...(wire.fresh_until
-      ? { freshUntil: wire.fresh_until }
-      : {}),
-    ...(wire.stale_until
-      ? { staleUntil: wire.stale_until }
-      : {}),
+    ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),
+    ...(wire.fresh_until ? { freshUntil: wire.fresh_until } : {}),
+    ...(wire.stale_until ? { staleUntil: wire.stale_until } : {}),
     ...(wire.provider_total !== undefined
       ? { providerTotal: wire.provider_total }
       : {}),
-    ...(wire.truncated !== undefined
-      ? { truncated: wire.truncated }
-      : {}),
+    ...(wire.truncated !== undefined ? { truncated: wire.truncated } : {}),
   };
 }
 
@@ -918,7 +932,9 @@ export async function fetchAgentRoster(
 
 async function fetchApiTrial(trialId: string, devUserId?: string) {
   if (!devUserId) {
-    throw new Error(`Trial ${trialId} is an API trial but no viewer identity is available.`);
+    throw new Error(
+      `Trial ${trialId} is an API trial but no viewer identity is available.`,
+    );
   }
   return trialWireSchema.parse(await apiJson(`/trials/${trialId}`, devUserId));
 }
@@ -971,14 +987,19 @@ export async function fetchGrade(
 ): Promise<GradeReport> {
   if (!isApiTrialId(trialId)) return delay({ ...store.grade, trialId });
   const trial = await fetchApiTrial(trialId, devUserId);
-  const reportedReward = trial.rewards.find(
-    (reward) => reward.dimension === "reward" && reward.status === "scored",
-  )?.value ?? null;
-  const meanScore = trial.rewards.find(
-    (reward) => reward.dimension === "mean_score" && reward.status === "scored",
-  )?.value ?? null;
+  const reportedReward =
+    trial.rewards.find(
+      (reward) => reward.dimension === "reward" && reward.status === "scored",
+    )?.value ?? null;
+  const meanScore =
+    trial.rewards.find(
+      (reward) =>
+        reward.dimension === "mean_score" && reward.status === "scored",
+    )?.value ?? null;
   if (reportedReward === null && meanScore === null) {
-    throw new Error(`Authoritative grade for trial ${trialId} is not available yet.`);
+    throw new Error(
+      `Authoritative grade for trial ${trialId} is not available yet.`,
+    );
   }
   return {
     trialId: trial.trial_id,
@@ -989,7 +1010,9 @@ export async function fetchGrade(
     entries: trial.criterion_results.map((result) => ({
       dimension: result.dimension,
       criterionId: result.criterion_id,
-      ...(result.criterion_name ? { criterionName: result.criterion_name } : {}),
+      ...(result.criterion_name
+        ? { criterionName: result.criterion_name }
+        : {}),
       score: result.score,
       weight: result.weight ?? 1,
       status: result.status,
@@ -1018,11 +1041,18 @@ export async function setTaskInstruction(
   instruction: string,
 ): Promise<void> {
   void taskId;
-  store.task = { ...store.task, instruction, updatedAt: new Date().toISOString() };
+  store.task = {
+    ...store.task,
+    instruction,
+    updatedAt: new Date().toISOString(),
+  };
   await delay(undefined);
 }
 
-export async function setTaskTitle(taskId: string, title: string): Promise<void> {
+export async function setTaskTitle(
+  taskId: string,
+  title: string,
+): Promise<void> {
   void taskId;
   store.task = { ...store.task, title };
   await delay(undefined);
@@ -1084,7 +1114,6 @@ export async function setGroundTruth(
   };
   await delay(undefined);
 }
-
 
 /* ── credentials (SPEC §5.3c, §8.4j) ──────────────────────────────────── */
 
@@ -1265,7 +1294,9 @@ const endpointCreatedWireSchema = z.object({
   connector: connectorWireSchema.nullable(),
 });
 
-function endpointFromWire(wire: z.infer<typeof endpointWireSchema>): ModelEndpoint {
+function endpointFromWire(
+  wire: z.infer<typeof endpointWireSchema>,
+): ModelEndpoint {
   return {
     id: wire.endpoint_id,
     label: wire.label,
@@ -1320,11 +1351,15 @@ export async function fetchEndpoints(
   devUserId: string,
   signal?: AbortSignal,
 ): Promise<readonly ModelEndpoint[]> {
-  const response = await fetch(`${API_BASE_URL}/settings/endpoints`, {
-    method: "GET",
-    headers: { "X-Dev-User": devUserId },
-    signal,
-  });
+  // Revoked rows stay in the list; the module decides whether to show them.
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints?include_revoked=true`,
+    {
+      method: "GET",
+      headers: { "X-Dev-User": devUserId },
+      signal,
+    },
+  );
   return z
     .array(endpointWireSchema)
     .parse(await endpointResponse(response))
@@ -1343,10 +1378,14 @@ export async function createEndpoint(
       ...(draft.label ? { label: draft.label } : {}),
       ...(draft.localPort ? { local_port: draft.localPort } : {}),
       ...(draft.publicUrl ? { public_url: draft.publicUrl } : {}),
-      ...(draft.upstreamApiKey ? { upstream_api_key: draft.upstreamApiKey } : {}),
+      ...(draft.upstreamApiKey
+        ? { upstream_api_key: draft.upstreamApiKey }
+        : {}),
     }),
   });
-  const wire = endpointCreatedWireSchema.parse(await endpointResponse(response));
+  const wire = endpointCreatedWireSchema.parse(
+    await endpointResponse(response),
+  );
   return {
     endpoint: endpointFromWire(wire.endpoint),
     ...(wire.connector
@@ -1369,11 +1408,16 @@ export async function revokeEndpoint(
   endpointId: string,
   devUserId: string,
 ): Promise<ModelEndpoint> {
-  const response = await fetch(`${API_BASE_URL}/settings/endpoints/${endpointId}`, {
-    method: "DELETE",
-    headers: { "X-Dev-User": devUserId },
-  });
-  return endpointFromWire(endpointWireSchema.parse(await endpointResponse(response)));
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}`,
+    {
+      method: "DELETE",
+      headers: { "X-Dev-User": devUserId },
+    },
+  );
+  return endpointFromWire(
+    endpointWireSchema.parse(await endpointResponse(response)),
+  );
 }
 
 /** Probe the server, refresh its model list, and register the models on the
@@ -1386,7 +1430,9 @@ export async function refreshEndpoint(
     `${API_BASE_URL}/settings/endpoints/${endpointId}/refresh`,
     { method: "POST", headers: { "X-Dev-User": devUserId } },
   );
-  return endpointFromWire(endpointWireSchema.parse(await endpointResponse(response)));
+  return endpointFromWire(
+    endpointWireSchema.parse(await endpointResponse(response)),
+  );
 }
 
 export async function certifyEndpointJudge(
