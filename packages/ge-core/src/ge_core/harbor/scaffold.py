@@ -4,7 +4,7 @@ The CLI and API both consume this byte model.  Keeping one renderer matters:
 the first API revision must be the same bundle a contributor gets from
 ``ge task init``, including modes, canary, task identity, and RewardKit layout.
 
-This is a deliberately small supported subset of Harbor 0.21.0's single-step
+This is a deliberately small supported subset of Harbor 0.22.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
 as their sole verifier entry point; shipping both makes the authoring contract
 ambiguous.  A Harbor pin change fails closed until this snapshot is reviewed.
@@ -22,8 +22,8 @@ from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
 
 #: The Harbor *version* a scaffolded task targets. A real version string,
 #: because it is also what `harbor_dataset_curate` records as
-#: `HarborRecord(version=...)`; the fork builds 0.21.0 like upstream does.
-SUPPORTED_HARBOR_VERSION = "0.21.0"
+#: `HarborRecord(version=...)`; the fork builds 0.22.0 like upstream does.
+SUPPORTED_HARBOR_VERSION = "0.22.0"
 
 #: The exact *pin* this scaffold snapshot was reviewed against.
 #:
@@ -32,12 +32,9 @@ SUPPORTED_HARBOR_VERSION = "0.21.0"
 #: gate below unnoticed. Move this line in the same commit that moves the pin,
 #: having actually re-read the scaffold -- that is the whole point of the gate.
 #:
-#: Moved to `501431bc` for ticket 145. Reviewed, not waved through: the delta
-#: from ticket 138.D's `5197e85b` is two files, both under
-#: `packages/rewardkit` (the Codex effort flag and its unit tests).
-#: Nothing this scaffold renders -- `task.toml`, the canary, the verifier
-#: Dockerfile, `test.sh` -- reads anything that changed.
-SUPPORTED_HARBOR_PIN = "git+501431bc5abc"
+#: Moved to `7ab7e4e4` for ticket 163 after the exact upstream v0.22.0 commit
+#: and retained GE patch stack passed Aikido review and focused validation.
+SUPPORTED_HARBOR_PIN = "git+7ab7e4e42c7f"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"

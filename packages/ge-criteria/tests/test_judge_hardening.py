@@ -34,6 +34,27 @@ def _judge_reward(
     )
 
 
+def test_local_flat_aggregation_replaces_removed_rewardkit_helpers() -> None:
+    def passed() -> bool:
+        return True
+
+    first = Reward(criteria=[passed], name="rubric", reward_weight=1.0)
+    first.scores = [Score(name="correct", value=0.2, raw="partial")]
+    second = Reward(criteria=[passed], name="rubric", reward_weight=3.0)
+    second.scores = [Score(name="correct", value=1.0, raw="yes")]
+    guard = Reward(criteria=[passed], name="guard", reward_weight=2.0)
+    guard.scores = [Score(name="correct", value=0.4, raw="partial")]
+
+    by_name, flat = verifier._group_scores([first, second, guard])
+    result = verifier._apply_specs(
+        flat,
+        by_name,
+        [{"name": "reward", "aggregation": "weighted_mean"}],
+    )
+
+    assert result == {"rubric": 0.8, "guard": 0.4, "reward": 0.6667}
+
+
 @pytest.mark.asyncio
 async def test_transient_judge_error_is_retried_then_succeeds(tmp_path: Path) -> None:
     evidence = tmp_path / "answer.txt"

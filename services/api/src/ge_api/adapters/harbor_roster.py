@@ -18,7 +18,7 @@ from ge_core.harbor.provider_support import (
     harness_key_path_is_reachable,
 )
 from ge_core.models.agent_roster import (
-    HARBOR_0_21_NATIVE_AGENT_NAMES,
+    HARBOR_0_22_NATIVE_AGENT_NAMES,
     ModelCatalogState,
     NativeAgentDefinition,
 )
@@ -104,7 +104,7 @@ class _DegradedDiscovery(Exception):
 
 def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
     definitions: list[NativeAgentDefinition] = []
-    for name in HARBOR_0_21_NATIVE_AGENT_NAMES:
+    for name in HARBOR_0_22_NATIVE_AGENT_NAMES:
         provider = _PINNED_PROVIDERS.get(name)
         kinds = _credential_kinds(name, provider)
         definitions.append(

@@ -3,7 +3,7 @@
 > Working name. An open market for verifiable agent tasks.
 > Vision: `../studio/.notes/NEXT-GEN/VISION_RFC.md` · Spec: `../studio/.notes/NEXT-GEN/SPEC.md`
 
-**Harbor is the first-class citizen of this project** (SPEC D11). Harbor v0.21.0 owns
+**Harbor is the first-class citizen of this project** (SPEC D11). Harbor v0.22.0 owns
 execution, grading (rewardkit), adapters, metrics, pass@k, and container providers.
 We own the marketplace, the calibration loop, the app catalog, and the authoring UX.
 

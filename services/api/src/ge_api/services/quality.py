@@ -8,7 +8,7 @@ from textwrap import dedent
 
 from ge_core.harbor.pin import pinned_harbor_version
 
-HARBOR_VERSION = "0.21.0"
+HARBOR_VERSION = "0.22.0"
 QUALITY_AGENT = "claude-code"
 QUALITY_MODEL = "claude-sonnet-4-6"
 

@@ -30,7 +30,7 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     )
 
     assert result.exit_code == 0, result.output
-    assert "refreshed 40 Harbor harnesses" in result.output
+    assert "refreshed 41 Harbor harnesses" in result.output
     snapshot = json.loads(output.read_text(encoding="utf-8"))
     assert snapshot["schema_version"] == 4
     assert snapshot["source"] == {
@@ -41,7 +41,7 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     }
     assert snapshot["generated_at"].endswith("Z")
     assert snapshot["digest"].startswith("sha256:")
-    assert len(snapshot["harnesses"]) == 40
+    assert len(snapshot["harnesses"]) == 41
     assert [row["name"] for row in snapshot["harnesses"]][:2] == ["oracle", "nop"]
     assert all("load_error" in row for row in snapshot["harnesses"])
     assert all("classification" in row for row in snapshot["harnesses"])
@@ -62,7 +62,7 @@ def test_refresh_harnesses_reuses_current_snapshot(tmp_path: Path) -> None:
 
     assert first.exit_code == 0, first.output
     assert second.exit_code == 0, second.output
-    assert "current 40 Harbor harnesses" in second.output
+    assert "current 41 Harbor harnesses" in second.output
     assert output.read_bytes() == original
 
 
@@ -84,7 +84,7 @@ def test_refresh_failure_retains_and_labels_last_good_snapshot(
     )
 
     assert result.exit_code == 1
-    assert "stale 40 Harbor harnesses retained" in result.output
+    assert "stale 41 Harbor harnesses retained" in result.output
     retained = json.loads(output.read_text(encoding="utf-8"))
     assert retained["freshness"] == "stale"
     assert retained["refresh_error"] == "RuntimeError: factory unavailable"

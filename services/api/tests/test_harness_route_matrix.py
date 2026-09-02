@@ -27,7 +27,6 @@ _SOURCE_PROVEN_OPENAI_HANDOFFS = (
     "mimo",
     "mcode",
     "openhands",
-    "pi",
     "qwen-coder",
     "trae-agent",
 )
@@ -156,3 +155,12 @@ def test_source_proven_openai_handoffs_can_enter_the_smoke_workflow(
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
         view.platform_litellm_plan((harness,), _LING)
+
+
+def test_pi_refactor_fails_closed_without_a_proven_model_api() -> None:
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+
+    with pytest.raises(ValueError, match="pi uses unproven/undetermined"):
+        view.gateway_smoke_plan("pi", _LING)

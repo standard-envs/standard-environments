@@ -303,7 +303,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     assert (
         Path(control.capture["interpreter"]).resolve() == Path(sys.executable).resolve()
     )
-    assert control.capture["harbor_version"] == "0.21.0"
+    assert control.capture["harbor_version"] == "0.22.0"
     assert (
         control.capture["source_sha256"]
         == "bbc017a26a810a91f26832d8a6040cd53b1d308dd3d75c79b8b18f0f9e59a43f"
