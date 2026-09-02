@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from contextlib import suppress
 from uuid import UUID
 
 import asyncpg
@@ -15,6 +17,7 @@ from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCach
 
 TASK_SHARE_INVALIDATION_CHANNEL = "ge_task_share_invalidation"
 TASK_SHARE_INVALIDATION_APPLICATION = "ge-task-share-invalidation"
+TASK_SHARE_RECONNECT_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
 
 logger = logging.getLogger(__name__)
 
@@ -40,29 +43,89 @@ class TaskShareAuthorizationListener:
         self._dsn = url.render_as_string(hide_password=False)
         self._cache = cache
         self._connection: asyncpg.Connection | None = None
+        self._connection_lock = asyncio.Lock()
+        self._connection_terminated_event = asyncio.Event()
+        self._supervisor_task: asyncio.Task[None] | None = None
         self.closed = False
 
     async def start(self) -> None:
-        connection: asyncpg.Connection | None = None
-        try:
-            connection = await asyncpg.connect(
-                self._dsn,
-                server_settings={
-                    "application_name": TASK_SHARE_INVALIDATION_APPLICATION
-                },
-            )
-            await connection.add_listener(
-                TASK_SHARE_INVALIDATION_CHANNEL, self._receive
-            )
-        except Exception:
-            if connection is not None:
-                await connection.close()
-            logger.warning(
-                "task-share invalidation listener unavailable; retaining TTL fallback",
-                exc_info=True,
-            )
+        if self._supervisor_task is not None and not self._supervisor_task.done():
             return
-        self._connection = connection
+        await self._connect()
+        if not self.closed and (
+            self._supervisor_task is None or self._supervisor_task.done()
+        ):
+            self._supervisor_task = asyncio.create_task(self._supervise())
+
+    async def _connect(self) -> bool:
+        async with self._connection_lock:
+            if self.closed:
+                return False
+            if self._connection is not None and not self._connection.is_closed():
+                return True
+
+            self._connection = None
+            connection: asyncpg.Connection | None = None
+            try:
+                connection = await asyncpg.connect(
+                    self._dsn,
+                    server_settings={
+                        "application_name": TASK_SHARE_INVALIDATION_APPLICATION
+                    },
+                )
+                await connection.add_listener(
+                    TASK_SHARE_INVALIDATION_CHANNEL, self._receive
+                )
+                self._connection = connection
+                connection.add_termination_listener(self._connection_terminated)
+                if connection.is_closed():
+                    self._connection = None
+                    self._connection_terminated_event.set()
+                    return False
+            except asyncio.CancelledError:
+                if self._connection is connection:
+                    self._connection = None
+                if connection is not None:
+                    await connection.close()
+                raise
+            except Exception:
+                if self._connection is connection:
+                    self._connection = None
+                if connection is not None:
+                    await connection.close()
+                logger.warning(
+                    "task-share invalidation listener unavailable; "
+                    "retaining TTL fallback",
+                    exc_info=True,
+                )
+                return False
+            return True
+
+    def _connection_terminated(self, connection: asyncpg.Connection) -> None:
+        if connection is not self._connection:
+            return
+        self._connection = None
+        self._connection_terminated_event.set()
+
+    async def _supervise(self) -> None:
+        attempt = 0
+        while not self.closed:
+            connection = self._connection
+            if connection is not None and not connection.is_closed():
+                await self._connection_terminated_event.wait()
+                self._connection_terminated_event.clear()
+                attempt = 0
+                continue
+
+            delay = TASK_SHARE_RECONNECT_DELAYS[
+                min(attempt, len(TASK_SHARE_RECONNECT_DELAYS) - 1)
+            ]
+            await asyncio.sleep(delay)
+            if not self.closed:
+                if await self._connect():
+                    attempt = 0
+                else:
+                    attempt += 1
 
     def _receive(
         self,
@@ -80,13 +143,21 @@ class TaskShareAuthorizationListener:
         self._cache.invalidate_key(key)
 
     async def close(self) -> None:
-        connection = self._connection
-        self._connection = None
-        try:
-            if connection is not None and not connection.is_closed():
-                await connection.remove_listener(
-                    TASK_SHARE_INVALIDATION_CHANNEL, self._receive
-                )
-                await connection.close()
-        finally:
-            self.closed = True
+        self.closed = True
+        supervisor_task = self._supervisor_task
+        self._supervisor_task = None
+        if supervisor_task is not None:
+            supervisor_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await supervisor_task
+
+        async with self._connection_lock:
+            connection = self._connection
+            self._connection = None
+            if connection is None or connection.is_closed():
+                return
+            connection.remove_termination_listener(self._connection_terminated)
+            await connection.remove_listener(
+                TASK_SHARE_INVALIDATION_CHANNEL, self._receive
+            )
+            await connection.close()
