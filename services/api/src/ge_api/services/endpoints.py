@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import secrets as _secrets
 import socket
 from collections.abc import Iterable
@@ -55,6 +56,8 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.relay.connector_config import ConnectorTarget, render_frpc_toml
 from ge_core.scrubber import require_credential_shape
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ConnectorBundle",
@@ -143,6 +146,7 @@ async def create_endpoint(
     upstream_api_key: str | None = None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
     """Register one endpoint. Relay mode allocates a port and mints a token."""
+    await sweep_pending_secret_deletions(session, store, user_id=user_id)
     upstream_ref: str | None = None
     if upstream_api_key:
         try:
@@ -306,6 +310,42 @@ async def _detach(
     if row.disappeared_at is None:
         row.disappeared_at = now
     row.gateway_detached_at = now
+
+
+async def destroy_endpoint_secrets(store: SecretStore, endpoint: ModelEndpoint) -> None:
+    """Delete both secrets and clear the refs; raises if the store refuses."""
+    for attr in ("connector_secret_ref", "upstream_key_secret_ref"):
+        ref = getattr(endpoint, attr)
+        if ref is not None:
+            await store.delete(ref)
+            setattr(endpoint, attr, None)
+
+
+async def sweep_pending_secret_deletions(
+    session: AsyncSession, store: SecretStore, *, user_id: str
+) -> int:
+    """Retry cleanup for the user's revoked endpoints that still hold refs."""
+    pending = await session.scalars(
+        _scoped(user_id).where(
+            ModelEndpoint.revoked_at.is_not(None),
+            sa.or_(
+                ModelEndpoint.connector_secret_ref.is_not(None),
+                ModelEndpoint.upstream_key_secret_ref.is_not(None),
+            ),
+        )
+    )
+    swept = 0
+    for endpoint in pending:
+        try:
+            await destroy_endpoint_secrets(store, endpoint)
+        except Exception:
+            logger.exception(
+                "secret cleanup for %s still pending", endpoint.endpoint_id
+            )
+            continue
+        swept += 1
+    await session.flush()
+    return swept
 
 
 async def revoke_endpoint(

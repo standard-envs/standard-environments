@@ -20,8 +20,8 @@ class ModelEndpoint(Base):
     __table_args__ = (
         sa.CheckConstraint("length(label) > 0", name="label_not_empty"),
         sa.CheckConstraint(
-            "(access = 'relay' AND connector_secret_ref IS NOT NULL "
-            "AND public_url IS NULL) OR "
+            "(access = 'relay' AND public_url IS NULL "
+            "AND (connector_secret_ref IS NOT NULL OR revoked_at IS NOT NULL)) OR "
             "(access = 'public_url' AND public_url IS NOT NULL "
             "AND connector_secret_ref IS NULL)",
             name="access_shape",

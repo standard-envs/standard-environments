@@ -3,8 +3,7 @@ returns a secret, the connector config comes back once (ticket 144)."""
 
 from __future__ import annotations
 
-import contextlib
-
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -25,6 +24,7 @@ from ge_api.services.endpoints import (
     EndpointRefused,
     certify_endpoint_judge,
     create_endpoint,
+    destroy_endpoint_secrets,
     list_endpoints,
     read_endpoint,
     refresh_endpoint,
@@ -33,6 +33,7 @@ from ge_api.services.endpoints import (
 from ge_core.relay.connector_config import run_commands
 from ge_core.relay.release import pinned_frp_release
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
 
 
@@ -89,11 +90,18 @@ async def _commit(session) -> None:
     await session.commit()
 
 
-async def _discard_refs(store, *refs: str | None) -> None:
-    for ref in refs:
-        if ref is not None:
-            with contextlib.suppress(Exception):
-                await store.delete(ref)
+async def _destroy_material(session, store, endpoint: ModelEndpoint) -> None:
+    """After the revoked row committed, destroy its secrets and clear the refs.
+    A failed delete keeps the ref on the row as the pending-cleanup marker."""
+    try:
+        await destroy_endpoint_secrets(store, endpoint)
+    except Exception:
+        logger.exception(
+            "endpoint %s revoked; secret cleanup pending (refs kept for the sweep)",
+            endpoint.endpoint_id,
+        )
+        return
+    await _commit(session)
 
 
 async def _owned(session, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
@@ -154,12 +162,16 @@ async def create_user_endpoint(
             ],
         )
     created = EndpointCreated(endpoint=_read(endpoint), connector=connector)
-    refs = (endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref)
     try:
         await _commit(session)
     except BaseException:
-        # The row is gone with the transaction; the material must go too.
-        await _discard_refs(services.secrets, *refs)
+        # The commit outcome is unknown here (the server may have committed),
+        # so the material is kept; an orphan is swept, a live row is not broken.
+        logger.exception(
+            "endpoint %s create commit failed; secret refs %s kept for the sweep",
+            endpoint.endpoint_id,
+            [endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref],
+        )
         raise
     return created
 
@@ -201,9 +213,8 @@ async def revoke_user_endpoint(
         await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     body = _read(revoked)
-    refs = (revoked.connector_secret_ref, revoked.upstream_key_secret_ref)
     await _commit(session)
-    await _discard_refs(services.secrets, *refs)
+    await _destroy_material(session, services.secrets, revoked)
     return body
 
 

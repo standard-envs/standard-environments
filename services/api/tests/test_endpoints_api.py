@@ -6,6 +6,7 @@ import dataclasses
 import json
 from collections.abc import Mapping
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -866,13 +867,13 @@ def _stored_secret_files(tmp_path) -> int:
     )
 
 
-async def test_a_failed_create_commit_discards_the_stored_secrets(
+async def test_an_ambiguous_create_commit_keeps_the_stored_secrets(
     client: httpx.AsyncClient, users: dict[str, str], tmp_path, monkeypatch
 ) -> None:
     from ge_api.routers import endpoints as router
 
     async def failing(session) -> None:
-        raise RuntimeError("commit lost")
+        raise RuntimeError("connection lost mid-commit")
 
     monkeypatch.setattr(router, "_commit", failing)
     with pytest.raises(RuntimeError):
@@ -885,13 +886,14 @@ async def test_a_failed_create_commit_discards_the_stored_secrets(
             },
             headers=as_user(users["contributor"]),
         )
-    assert _stored_secret_files(tmp_path) == 0
+    # The server may have committed; material is kept for the sweep, never destroyed.
+    assert _stored_secret_files(tmp_path) == 2
 
 
-async def test_a_failed_revoke_commit_keeps_the_endpoint_whole(
-    client: httpx.AsyncClient, users: dict[str, str], tmp_path, monkeypatch
+async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, tmp_path
 ) -> None:
-    from ge_api.routers import endpoints as router
+    from ge_api.db.tables import ModelEndpoint
 
     headers = as_user(users["contributor"])
     created = await client.post(
@@ -900,17 +902,38 @@ async def test_a_failed_revoke_commit_keeps_the_endpoint_whole(
         headers=headers,
     )
     endpoint_id = created.json()["endpoint"]["endpoint_id"]
-    before = _stored_secret_files(tmp_path)
-    assert before == 2
+    store = api_app.state.services.secrets
 
-    async def failing(session) -> None:
-        raise RuntimeError("commit lost")
+    class Refusing:
+        def __getattr__(self, name):
+            return getattr(store, name)
 
-    monkeypatch.setattr(router, "_commit", failing)
-    with pytest.raises(RuntimeError):
-        await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
-    assert _stored_secret_files(tmp_path) == before
-    monkeypatch.undo()
-    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
-    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
-    assert _stored_secret_files(tmp_path) == 0
+        async def delete(self, ref: str) -> None:
+            raise OSError("store offline")
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, secrets=Refusing()
+    )
+    try:
+        revoked = await client.delete(
+            f"/settings/endpoints/{endpoint_id}", headers=headers
+        )
+        assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+    finally:
+        api_app.state.services = dataclasses.replace(
+            api_app.state.services, secrets=store
+        )
+    row = await session.get(ModelEndpoint, UUID(endpoint_id))
+    assert row is not None and row.connector_secret_ref is not None
+    assert _stored_secret_files(tmp_path) == 2
+
+    # The user's next mutation sweeps the pending cleanup.
+    again = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1235},
+        headers=headers,
+    )
+    assert again.status_code == 201, again.text
+    await session.refresh(row)
+    assert row.connector_secret_ref is None and row.upstream_key_secret_ref is None
+    assert _stored_secret_files(tmp_path) == 1

@@ -189,3 +189,16 @@ lane needs no credential because the verifier reaches the alias through
 `OPENAI_BASE_URL` under the run's key. The remaining harnesses (claude-code,
 codex, qwen-coder, aider, trae, pi) are still unproven and stay off the
 self-hosted roster until their own canary is retained.
+
+## Known shortcomings and follow-ups (2026-09-02)
+
+Recorded with the principal's direction to document now and fix later.
+
+| Shortcoming | Why it stands | Follow-up |
+|---|---|---|
+| The platform LiteLLM re-resolves a pasted public hostname on every call, after our checks (Devin, PR 201). | The gateway owns the model calls; it has no per-deployment pinned-IP transport. | The gateway host's egress policy is the control (R34 amended, `relay-operations.md`). Longer term: a gateway-less direct route for self-hosted servers, so the platform never fetches a user URL; or a patch to our self-hosted, open-source LiteLLM adding pinned egress per deployment. |
+| Anthropic-dialect agents reach the server through the gateway's translation to OpenAI chat, even when the server answers `/v1/messages` natively (LM Studio, Ollama). | One deployment per model; LiteLLM picks deployments by name, not dialect. | A second deployment per model registered as an Anthropic provider, selected for Anthropic-dialect agents; or the direct route above. |
+| An ambiguous create commit (server committed, client saw an error) keeps the secret material rather than destroying it; a failed post-revoke delete keeps the refs on the revoked row. | Destroying material on an unknown outcome could break a committed endpoint. | Pending deletions are retried on the user's next endpoint mutation (`sweep_pending_secret_deletions`); orphans from an ambiguous create need an operator sweep of refs without rows. |
+| Only goose is proven on a self-hosted model. | Each agent needs its own retained canary. | claude-code, codex, qwen-coder, aider, trae, pi, in that order, with `--record-dir`. |
+| The Anthropic-dialect chip is inferred from a 400/422 on an empty `POST /v1/messages`, verified for LM Studio only. | Ollama and vLLM statuses unverified. | Verify per server and replace the inference with per-kind facts. |
+| Self-hosted spend provenance is derived from the alias prefix. | No provenance column yet. | A `CostRecord` provenance column (ticket 142 invariant). |
