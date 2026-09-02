@@ -540,6 +540,19 @@ async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
         gateway_route_lifecycle=object(),
     )
 
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "claude subscription",
+            "secret": "oauth-claude-subscription-token",
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
     assert response.status_code == 200, response.text
@@ -549,11 +562,12 @@ async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
     assert claude["state"] == "available"
     assert claude["credential_provider"] == "anthropic"
     assert claude["credential_kinds"] == ["oauth_subscription", "api_key"]
-    assert claude["satisfying_credential_id"] is None
-    assert claude["model_catalog"] == {
-        "state": "gateway_proven",
-        "choices": ["inclusionai/ling-3.0-flash-fin:free"],
-    }
+    assert claude["satisfying_credential_id"] == credential_id
+    assert claude["satisfying_credential_source"] == "byo_oauth"
+    assert claude["model_catalog"]["state"] == "credential_derived"
+    assert "anthropic/claude-sonnet-4-6" in claude["model_catalog"]["choices"]
+    assert model.removeprefix("openrouter/") not in claude["model_catalog"]["choices"]
+    assert claude["routing"]["gateway_smoke_model"] == model
 
 
 async def test_roster_never_returns_credential_material(

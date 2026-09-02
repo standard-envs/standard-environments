@@ -230,7 +230,13 @@ async def list_agent_roster(
             if definition.discovery_fallback
             else harness_registry.retained_platform_litellm_model(definition.name)
         )
-        retained_gateway_proof = gateway_model is not None
+        native_credential_path = provider is not None and bool(
+            definition.credential_kinds
+        )
+        retained_gateway_proof = (
+            not native_credential_path and gateway_model is not None
+        )
+        alternate_gateway_proof = native_credential_path and gateway_model is not None
         gateway_proven = platform_gateway_available and retained_gateway_proof
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
@@ -332,6 +338,14 @@ async def list_agent_roster(
             reason = (
                 f"Add a usable {provider.value} {kinds} credential to run this agent."
             )
+
+        if (
+            definition.error is None
+            and alternate_gateway_proof
+            and platform_gateway_available
+        ):
+            state = AgentAvailability.AVAILABLE
+            reason = None
 
         rows.append(
             AgentRosterRead(
