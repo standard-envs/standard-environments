@@ -7207,6 +7207,46 @@
         "title": "RunGroupHarborAggregateRead",
         "type": "object"
       },
+      "RunGroupLaneReadinessRead": {
+        "properties": {
+          "docker": {
+            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          },
+          "gcpbatch": {
+            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          }
+        },
+        "required": [
+          "docker",
+          "gcpbatch"
+        ],
+        "title": "RunGroupLaneReadinessRead",
+        "type": "object"
+      },
+      "RunGroupLaneStatusRead": {
+        "properties": {
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "title": "RunGroupLaneStatusRead",
+        "type": "object"
+      },
       "RunGroupLaunchRequest": {
         "additionalProperties": false,
         "description": "One exact run intent applied to every selected task.",
@@ -7294,14 +7334,7 @@
             "type": "integer"
           },
           "sandbox": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SandboxSelection"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/SandboxSelection"
           },
           "targets": {
             "anyOf": [
@@ -7319,6 +7352,9 @@
             "title": "Targets"
           }
         },
+        "required": [
+          "sandbox"
+        ],
         "title": "RunGroupLaunchRequest",
         "type": "object"
       },
@@ -15635,6 +15671,55 @@
           }
         },
         "summary": "Submit one immutable benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/readiness": {
+      "get": {
+        "operationId": "readRunGroupLaneReadiness",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupLaneReadinessRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read benchmark execution-lane readiness",
         "tags": [
           "run-groups"
         ]

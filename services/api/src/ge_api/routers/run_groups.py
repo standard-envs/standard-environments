@@ -24,6 +24,8 @@ from ge_api.schemas import (
     Page,
     RunGroupAttemptExecutionRead,
     RunGroupCohortRead,
+    RunGroupLaneReadinessRead,
+    RunGroupLaneStatusRead,
     RunGroupLineagePage,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
@@ -37,6 +39,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.run_group_lanes import require_local_docker
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     retry_run_group_failures,
@@ -53,6 +56,9 @@ from ge_api.services.run_groups import (
     read_run_group_cohort,
 )
 from ge_api.services.sandbox import resolve_sandbox
+from ge_core.adapters.gcp_batch_runner import preflight_reasons
+from ge_core.config import StorageBackend
+from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
@@ -98,6 +104,51 @@ async def list_run_groups_route(
     return Page(items=groups, total=total, limit=limit, offset=offset)
 
 
+@router.get(
+    "/readiness",
+    response_model=RunGroupLaneReadinessRead,
+    summary="Read benchmark execution-lane readiness",
+)
+async def read_run_group_lane_readiness(
+    principal: CurrentUser, services: CoreServices
+) -> RunGroupLaneReadinessRead:
+    del principal
+    docker_reason: str | None = None
+    try:
+        await require_local_docker()
+    except JobSubmissionRefused as exc:
+        docker_reason = str(exc)
+
+    settings = services.settings
+    task_cas = (
+        CasLocation(
+            bucket=settings.storage.bucket,
+            project=settings.storage.project,
+        )
+        if settings.storage.backend is StorageBackend.GCS
+        and settings.storage.bucket
+        and settings.storage.project
+        else None
+    )
+    gcp_reasons = preflight_reasons(
+        settings.gcpbatch,
+        task_cas=task_cas,
+        environment_kwargs={
+            "project_id": settings.gcpbatch.project,
+            "region": settings.gcpbatch.region,
+        },
+    )
+    return RunGroupLaneReadinessRead(
+        docker=RunGroupLaneStatusRead(
+            ready=docker_reason is None, reason=docker_reason
+        ),
+        gcpbatch=RunGroupLaneStatusRead(
+            ready=not gcp_reasons,
+            reason="; ".join(gcp_reasons) if gcp_reasons else None,
+        ),
+    )
+
+
 @router.post(
     "",
     response_model=RunGroupRead,
@@ -121,17 +172,41 @@ async def create_run_group(
             return await read_run_group(session, prepared.group_id, principal)
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
-        jobs = []
+        if body.run.sandbox.provider == "docker":
+            await require_local_docker()
+        resolved_sandboxes = []
         for selected in prepared.tasks:
-            child_environment, child_kwargs = await resolve_sandbox(
-                body.run.sandbox,
-                settings=services.settings,
-                storage=services.storage,
-                task=selected.task,
-                bundle_root=services.settings.bundle_root,
-                session=session,
-                image_publisher=image_publisher if principal.is_admin else None,
+            resolved_sandboxes.append(
+                await resolve_sandbox(
+                    body.run.sandbox,
+                    settings=services.settings,
+                    storage=services.storage,
+                    task=selected.task,
+                    bundle_root=services.settings.bundle_root,
+                    session=session,
+                    image_publisher=image_publisher if principal.is_admin else None,
+                )
             )
+        shared_sandbox_plans = {
+            (
+                environment,
+                tuple(
+                    sorted(
+                        (key, repr(value))
+                        for key, value in kwargs.items()
+                        if key != "images"
+                    )
+                ),
+            )
+            for environment, kwargs in resolved_sandboxes
+        }
+        if len(shared_sandbox_plans) != 1:
+            raise RunGroupRefused("child jobs resolved to different execution plans")
+
+        jobs = []
+        for selected, (child_environment, child_kwargs) in zip(
+            prepared.tasks, resolved_sandboxes, strict=True
+        ):
             job = await submit_task_job(
                 session,
                 selected.task,

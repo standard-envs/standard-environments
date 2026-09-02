@@ -47,6 +47,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.schemas import RunGroupSubmitRequest
+from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
     AutomaticRetryBatchResult,
@@ -78,6 +79,14 @@ from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
 USER = "dev-contributor"
+
+
+@pytest.fixture(autouse=True)
+def _ready_local_docker(monkeypatch) -> None:
+    async def ready() -> None:
+        return None
+
+    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", ready)
 
 
 class _RetryGatewayLifecycle:
@@ -333,6 +342,73 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     assert read.json() == group
 
 
+async def test_run_group_requires_an_explicit_execution_lane(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="missing-lane")
+    del request["run"]["sandbox"]
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422
+    assert "sandbox" in response.text
+
+
+async def test_stopped_docker_refuses_before_a_group_is_visible(
+    client, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def stopped() -> None:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: Docker daemon is not running; start Docker"
+        )
+
+    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", stopped)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="docker-stopped"),
+        headers=as_user(USER),
+    )
+    groups = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 409
+    assert "Docker daemon is not running" in response.json()["detail"]
+    assert groups.status_code == 200
+    assert groups.json()["items"] == []
+
+
+async def test_lane_readiness_names_both_server_owned_boundaries(
+    client, monkeypatch
+) -> None:
+    async def stopped() -> None:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: Docker daemon is not running; start Docker"
+        )
+
+    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", stopped)
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.preflight_reasons",
+        lambda *_args, **_kwargs: ["GE_GCPBATCH__PROJECT is unset"],
+    )
+    response = await client.get("/run-groups/readiness", headers=as_user(USER))
+
+    assert response.status_code == 200
+    assert response.json()["docker"] == {
+        "ready": False,
+        "reason": (
+            "Local Docker is unavailable: Docker daemon is not running; start Docker"
+        ),
+    }
+    assert response.json()["gcpbatch"]["ready"] is False
+    assert "GE_GCPBATCH__PROJECT" in response.json()["gcpbatch"]["reason"]
+
+
 async def test_receipt_eligible_groups_pool_across_attributed_users(
     client, session, users
 ) -> None:
@@ -420,14 +496,21 @@ async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_g
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_sandbox", task_scoped_sandbox
     )
+    request = _request(dataset_id, tasks, key="task-scoped-images")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
 
     response = await client.post(
         "/run-groups",
-        json=_request(dataset_id, tasks, key="task-scoped-images"),
+        json=request,
         headers=as_user(USER),
     )
 
     assert response.status_code == 202, response.text
+    assert response.json()["environment"] == "gcpbatch"
+    for child in response.json()["children"]:
+        retained = await client.get(f"/jobs/{child['job_id']}", headers=as_user(USER))
+        assert retained.status_code == 200, retained.text
+        assert retained.json()["environment"] == "gcpbatch"
     assert response.json()["comparison_fingerprint"]["digest"].startswith("sha256:")
 
 
@@ -4207,6 +4290,11 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
         json=_request(dataset_id, tasks[:2], key="stable-key"),
         headers=as_user(USER),
     )
+    changed_lane_request = _request(dataset_id, tasks[:3], key="stable-key")
+    changed_lane_request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    changed_lane = await client.post(
+        "/run-groups", json=changed_lane_request, headers=as_user(USER)
+    )
 
     assert first.status_code == 202, first.text
     assert replay.status_code == 202, replay.text
@@ -4222,6 +4310,10 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
     assert replayed_slot_ids == initial_slot_ids
     assert changed.status_code == 409
     assert changed.json()["detail"] == "idempotency key belongs to another run intent"
+    assert changed_lane.status_code == 409
+    assert changed_lane.json()["detail"] == (
+        "idempotency key belongs to another run intent"
+    )
 
     intentional = await client.post(
         "/run-groups",
@@ -4332,7 +4424,7 @@ async def test_all_selection_is_atomic_when_one_task_is_not_visible(
         "dataset_id": str(dataset_id),
         "selection": {"mode": "all"},
         "idempotency_key": "all-tasks",
-        "run": {"agents": ["nop"]},
+        "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
     }
 
     refused = await client.post("/run-groups", json=request, headers=as_user(USER))
@@ -4461,7 +4553,10 @@ async def test_model_driven_group_without_model_is_rejected_and_rolled_back(
                         "task_ids": [str(tasks[0].task_id)],
                     },
                     "idempotency_key": "missing-model",
-                    "run": {"agents": ["codex"]},
+                    "run": {
+                        "agents": ["codex"],
+                        "sandbox": {"provider": "docker"},
+                    },
                 },
                 headers=as_user(USER),
             )
@@ -4504,7 +4599,10 @@ async def test_credentialless_group_targets_allow_missing_models(
                 "task_ids": [str(tasks[0].task_id)],
             },
             "idempotency_key": "credentialless-targets",
-            "run": {"agents": ["nop", "oracle"]},
+            "run": {
+                "agents": ["nop", "oracle"],
+                "sandbox": {"provider": "docker"},
+            },
         },
         headers=as_user(USER),
     )

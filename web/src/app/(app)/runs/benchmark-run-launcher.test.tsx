@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -168,6 +168,7 @@ function rosterEntry(): AgentRosterEntry {
 function renderLauncher(
   datasetId = DATASET_ID,
   devUserId = "dev-contributor",
+  selectLocalDocker = true,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -182,10 +183,17 @@ function renderLauncher(
     />,
     { wrapper: Wrapper },
   );
+  if (selectLocalDocker) {
+    fireEvent.click(view.getByRole("radio", { name: "Local Docker" }));
+  }
   return { ...view, client };
 }
 
 beforeEach(() => {
+  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
+    docker: { ready: true, reason: null },
+    gcpbatch: { ready: true, reason: null },
+  });
   vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([
     judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
@@ -196,6 +204,41 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("requires an explicit ready lane and retains the selected GCP provider", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(
+      runGroup({ environment: "gcpbatch" }),
+    );
+    const user = userEvent.setup();
+    renderLauncher(DATASET_ID, "dev-contributor", false);
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "aider",
+    );
+    expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
+    expect(screen.getAllByText("ready")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
+  });
+
   it("submits the task-table selection without rendering a second picker", async () => {
     const fetchTasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2), task(3)],
@@ -252,6 +295,7 @@ describe("BenchmarkRunLauncher", () => {
         />
       </QueryClientProvider>,
     );
+    fireEvent.click(screen.getByRole("radio", { name: "Local Docker" }));
 
     expect(await screen.findByText("3 of 5 tasks selected")).toBeVisible();
     expect(screen.queryByRole("group", { name: "Task selection mode" })).toBeNull();
@@ -317,6 +361,7 @@ describe("BenchmarkRunLauncher", () => {
       </QueryClientProvider>
     );
     const view = render(controlled(1));
+    fireEvent.click(screen.getByRole("radio", { name: "Local Docker" }));
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1280,6 +1325,8 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
     expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("");
+    expect(screen.getByRole("radio", { name: "Local Docker" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "GCP Batch" })).not.toBeChecked();
     expect(screen.queryByRole("combobox", { name: /^judge model/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove aider target" })).not.toBeInTheDocument();
 
@@ -1289,6 +1336,7 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "Add harness" }),
       "aider",
     );
+    await user.click(screen.getByRole("radio", { name: "Local Docker" }));
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(submit.mock.calls[1]?.[0]).toMatchObject({
