@@ -47,6 +47,24 @@ export function runGroupLineagePollingInterval(
     : IDLE_POLL_INTERVAL_MS;
 }
 
+export function runGroupRetryLineagePollingInterval(
+  items:
+    | readonly {
+        readonly status: RunStatus;
+        readonly isCurrent: boolean;
+      }[]
+    | undefined,
+  enabled: boolean,
+) {
+  if (!enabled) return false;
+  return items?.some(
+    (execution) =>
+      execution.isCurrent && isActiveRunStatus(execution.status),
+  )
+    ? ACTIVE_POLL_INTERVAL_MS
+    : false;
+}
+
 export function useRunGroups(
   devUserId: string,
   datasetId: string,
@@ -103,6 +121,6 @@ export function useAllRunGroupLineage(
     queryFn: ({ signal }) => fetchAllRunGroupLineage(devUserId, groupId, signal),
     enabled,
     refetchInterval: (query) =>
-      runGroupLineagePollingInterval(query.state.data, enabled),
+      runGroupRetryLineagePollingInterval(query.state.data, enabled),
   });
 }

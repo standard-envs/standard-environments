@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   runGroupLineagePollingInterval,
+  runGroupRetryLineagePollingInterval,
   runGroupsPollingInterval,
 } from "./run-groups-hooks";
 
@@ -13,6 +14,16 @@ describe("run group polling cadence", () => {
     ["terminal", [{ progress: { queuedCount: 0, runningCount: 0 } }], 30_000],
   ] as const)("polls a %s page at the bounded cadence", (_name, items, interval) => {
     expect(runGroupsPollingInterval(items)).toBe(interval);
+  });
+});
+
+describe("operator retry lineage polling cadence", () => {
+  it.each([
+    ["active", true, [{ status: "running", isCurrent: true }], 5_000],
+    ["terminal", true, [{ status: "failed", isCurrent: true }], false],
+    ["disabled", false, [{ status: "running", isCurrent: true }], false],
+  ] as const)("%s full lineage uses the expected cadence", (_name, enabled, items, interval) => {
+    expect(runGroupRetryLineagePollingInterval(items, enabled)).toBe(interval);
   });
 });
 

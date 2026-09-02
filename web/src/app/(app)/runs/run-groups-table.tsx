@@ -171,7 +171,7 @@ function GroupRow({
   const retryLineage = useAllRunGroupLineage(
     devUserId,
     group.groupId,
-    expanded && group.progress.failedCount > 0,
+    expanded,
   );
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId, devUserId),
@@ -219,7 +219,12 @@ function GroupRow({
       return retryRunGroupFailures(group.groupId, devUserId, intent);
     },
     onSuccess: async () => {
+      retryIntent.current = null;
       await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["run-group", devUserId, group.groupId],
+          exact: true,
+        }),
         queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],
         }),
@@ -354,7 +359,8 @@ function GroupRow({
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    max="999999999999.99999999"
+                    step="0.00000001"
                     value={retrySpend}
                     onChange={(event) => {
                       setRetrySpend(event.target.value);
@@ -365,7 +371,7 @@ function GroupRow({
                 </label>
                 <button
                   type="button"
-                  disabled={retry.isPending || retrySpend === "" || Number(retrySpend) < 0}
+                  disabled={retry.isPending || !isValidRetrySpend(retrySpend)}
                   onClick={() => retry.mutate()}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
@@ -595,6 +601,14 @@ function retryUnavailableReason(
     return `${reason} awaits automatic retry exhaustion`;
   }
   return `${reason} is not retryable`;
+}
+
+function isValidRetrySpend(value: string): boolean {
+  const match = /^(\d+)(?:\.(\d*))?$/.exec(value);
+  if (!match) return false;
+  const wholeDigits = (match[1] ?? "").replace(/^0+/, "").length;
+  const fractionalDigits = (match[2] ?? "").length;
+  return wholeDigits <= 12 && fractionalDigits <= 8;
 }
 
 function formatElapsed(seconds: number): string {

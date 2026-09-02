@@ -325,10 +325,8 @@ it("does not expose a pinned run group owned by another benchmark", async () => 
 });
 
 it("retries only current typed failures and reports affected, created, and skipped counts", async () => {
-  const retryResponses = [
-    { replayed: false },
-    { replayed: true },
-  ];
+  let retryAttempts = 0;
+  let successfulRetries = 0;
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("/lineage?") && url.includes("cursor=retry-page-two")) {
@@ -353,8 +351,29 @@ it("retries only current typed failures and reports affected, created, and skipp
                 automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
                 is_current: true,
               },
+              ...(successfulRetries > 0
+                ? [
+                    {
+                      slot_id: "a390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+                      task_ordinal: 0,
+                      target_ordinal: 0,
+                      sample_ordinal: 2,
+                      attempt_number: 5,
+                      job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                      predecessor_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+                      status: "failed",
+                      reason_code: "worker_lease_loss",
+                      next_attempt_at: null,
+                      automatic_retry_decision: "retry_count_exhausted",
+                      automatic_retry_error: null,
+                      automatic_retry_evaluated_at: "2026-09-01T15:05:00Z",
+                      is_current: true,
+                    },
+                  ]
+                : []),
             ],
-            total: 3,
+            total: successfulRetries > 0 ? 4 : 3,
             limit: 2,
             next_cursor: null,
           }),
@@ -411,7 +430,11 @@ it("retries only current typed failures and reports affected, created, and skipp
       );
     }
     if (init?.method === "POST" && url.endsWith("/retry")) {
-      const replay = retryResponses.shift() ?? { replayed: true };
+      retryAttempts += 1;
+      if (retryAttempts === 1) {
+        return Promise.reject(new Error("network response lost"));
+      }
+      successfulRetries += 1;
       return Promise.resolve(
         new Response(
           JSON.stringify({
@@ -420,7 +443,7 @@ it("retries only current typed failures and reports affected, created, and skipp
             created_count: 1,
             skipped_count: 1,
             replacement_job_ids: ["5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10"],
-            ...replay,
+            replayed: false,
           }),
           { status: 202, headers: { "content-type": "application/json" } },
         ),
@@ -433,20 +456,15 @@ it("retries only current typed failures and reports affected, created, and skipp
             {
               task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
               job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-              status: "failed",
-            },
-            {
-              task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-              job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-              status: "failed",
+              status: "running",
             },
           ],
           progress: {
             queued_count: 0,
-            running_count: 0,
-            terminal_count: 2,
+            running_count: 1,
+            terminal_count: 0,
             succeeded_count: 0,
-            failed_count: 1,
+            failed_count: 0,
             cancelled_count: 0,
           },
         }),
@@ -454,22 +472,48 @@ it("retries only current typed failures and reports affected, created, and skipp
     );
   });
   vi.stubGlobal("fetch", fetchMock);
-  renderTable(undefined, GROUP_ID);
+  const queryClient = renderTable(undefined, GROUP_ID);
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
   expect(await screen.findByText("configuration failure is not retryable")).toBeVisible();
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Additional retry spend" }), {
+  const spendInput = screen.getByRole("spinbutton", { name: "Additional retry spend" });
+  fireEvent.change(spendInput, { target: { value: "1000000000000" } });
+  expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
+  fireEvent.change(spendInput, { target: { value: "0.123456789" } });
+  expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
+  fireEvent.change(spendInput, {
     target: { value: "2.50" },
   });
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("network response lost");
+
   fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
   expect(await screen.findByRole("status")).toHaveTextContent(
     "2 affected · 1 created · 1 skipped",
   );
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-group", "dev-contributor", GROUP_ID],
+      exact: true,
+    }),
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("idempotent replay");
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/retry")),
+    ).toHaveLength(3),
+  );
   const retryCalls = fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/retry"));
-  expect(retryCalls).toHaveLength(2);
+  expect(retryCalls).toHaveLength(3);
   expect(retryCalls[0]?.[1]?.body).toBe(retryCalls[1]?.[1]?.body);
+  expect(JSON.parse(String(retryCalls[2]?.[1]?.body))).toMatchObject({
+    max_replacements: 3,
+    spend_ceiling_usd: "2.50",
+  });
+  expect(JSON.parse(String(retryCalls[2]?.[1]?.body)).idempotency_key).not.toBe(
+    JSON.parse(String(retryCalls[1]?.[1]?.body)).idempotency_key,
+  );
   expect(JSON.parse(String(retryCalls[0]?.[1]?.body))).toMatchObject({
     reason_codes: [
       "rate_limit",
