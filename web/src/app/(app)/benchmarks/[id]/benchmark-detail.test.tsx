@@ -21,9 +21,10 @@ import { BenchmarkDetail } from "./benchmark-detail";
 
 /* The Runs tab's table routes a clicked row, so the App Router has to exist. */
 const routerPush = vi.hoisted(() => vi.fn());
+const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: routerPush }),
+  useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }));
 
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
@@ -911,6 +912,37 @@ describe("BenchmarkDetail runs tab", () => {
       "true",
     );
     expect(await screen.findByText("No run groups recorded yet.")).toBeVisible();
+  });
+
+  it("keeps the durable URL synchronized when switching benchmark views", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+    window.history.replaceState(
+      {},
+      "",
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs&group=receipt-group`,
+    );
+
+    renderDetail(APEX_AGENTS_ID, "finance", "runs");
+    await userEvent.click(await screen.findByRole("tab", { name: "Tasks" }));
+
+    expect(routerReplace).toHaveBeenLastCalledWith(
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance`,
+      { scroll: false },
+    );
+
+    window.history.replaceState(
+      {},
+      "",
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance`,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
+    expect(routerReplace).toHaveBeenLastCalledWith(
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs`,
+      { scroll: false },
+    );
   });
 
   it("keeps Runs as history without prospective launch controls", async () => {

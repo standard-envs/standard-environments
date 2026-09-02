@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
@@ -85,9 +86,22 @@ function BenchmarkDetailForDataset({
   initialGroupId?: string;
 }) {
   const { identity } = useIdentity();
+  const router = useRouter();
   const [view, setView] = useState<View>(initialView);
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialDomain);
+
+  function selectView(nextView: View) {
+    setView(nextView);
+    const url = new URL(document.URL);
+    if (nextView === "runs") {
+      url.searchParams.set("view", "runs");
+    } else {
+      url.searchParams.delete("view");
+      url.searchParams.delete("group");
+    }
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  }
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
@@ -260,7 +274,7 @@ function BenchmarkDetailForDataset({
             type="button"
             role="tab"
             aria-selected={view === id}
-            onClick={() => setView(id)}
+            onClick={() => selectView(id)}
             className={cn(
               "rounded px-2 py-1 font-mono text-[11.5px]",
               view === id

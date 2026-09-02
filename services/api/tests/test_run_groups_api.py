@@ -2632,6 +2632,62 @@ async def test_group_lineage_route_pages_in_logical_coordinate_order(
     assert combined[2]["is_current"] is True
 
 
+async def test_group_lineage_projects_server_owned_automatic_retry_state(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-lineage-retry-state"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    pending = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    assert pending.status_code == 200, pending.text
+    assert {item["automatic_retry_state"] for item in pending.json()["items"]} == {
+        "pending"
+    }
+
+    source.failure_retryable = False
+    await session.flush()
+    not_applicable = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert not_applicable.status_code == 200, not_applicable.text
+    assert {
+        item["automatic_retry_state"] for item in not_applicable.json()["items"]
+    } == {"not_applicable"}
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    evaluated = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert evaluated.status_code == 200, evaluated.text
+    assert {item["automatic_retry_state"] for item in evaluated.json()["items"]} == {
+        "evaluated"
+    }
+
+
 async def test_group_lineage_cursor_ignores_an_earlier_intervening_retry(
     client, session, users
 ) -> None:

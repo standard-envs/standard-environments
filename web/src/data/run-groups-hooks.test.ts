@@ -22,31 +22,37 @@ describe("operator retry lineage polling cadence", () => {
     [
       "active",
       true,
-      [{ status: "running", isCurrent: true, automaticRetryDecision: null }],
+      [{ status: "running", isCurrent: true, automaticRetryState: "not_applicable" }],
       5_000,
     ],
     [
-      "unclassified failure",
+      "pending failure evaluation",
       true,
-      [{ status: "failed", isCurrent: true, automaticRetryDecision: null }],
+      [{ status: "failed", isCurrent: true, automaticRetryState: "pending" }],
       5_000,
     ],
     [
-      "classified failure",
+      "evaluated failure",
       true,
       [
         {
           status: "failed",
           isCurrent: true,
-          automaticRetryDecision: "retry_count_exhausted",
+          automaticRetryState: "evaluated",
         },
       ],
       false,
     ],
     [
+      "non-applicable failure",
+      true,
+      [{ status: "failed", isCurrent: true, automaticRetryState: "not_applicable" }],
+      false,
+    ],
+    [
       "disabled",
       false,
-      [{ status: "running", isCurrent: true, automaticRetryDecision: null }],
+      [{ status: "running", isCurrent: true, automaticRetryState: "pending" }],
       false,
     ],
   ] as const)("%s full lineage uses the expected cadence", (_name, enabled, items, interval) => {

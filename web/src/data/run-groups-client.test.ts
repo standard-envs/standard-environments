@@ -56,6 +56,7 @@ it("reads every retained lineage page for operator retry decisions", async () =>
               reason_code: "rate_limit",
               next_attempt_at: null,
               automatic_retry_decision: "retry_count_exhausted",
+              automatic_retry_state: "evaluated",
               automatic_retry_error: null,
               automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
               is_current: true,
@@ -97,6 +98,7 @@ it("reads one retained run-group lineage page", async () => {
             reason_code: "rate_limit",
             next_attempt_at: "2026-09-01T15:01:00Z",
             automatic_retry_decision: "scheduled",
+            automatic_retry_state: "evaluated",
             automatic_retry_error: null,
             automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
             is_current: true,
@@ -132,6 +134,7 @@ it("reads one retained run-group lineage page", async () => {
     predecessorJobId: JOB_ID,
     status: "pending",
     reasonCode: "rate_limit",
+    automaticRetryState: "evaluated",
     isCurrent: true,
   });
   expect(page.nextCursor).toBe("lineage-cursor");

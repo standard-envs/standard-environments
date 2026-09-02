@@ -52,7 +52,7 @@ export function runGroupRetryLineagePollingInterval(
     | readonly {
         readonly status: RunStatus;
         readonly isCurrent: boolean;
-        readonly automaticRetryDecision: string | null;
+        readonly automaticRetryState: "pending" | "evaluated" | "not_applicable";
       }[]
     | undefined,
   enabled: boolean,
@@ -62,8 +62,7 @@ export function runGroupRetryLineagePollingInterval(
     (execution) =>
       execution.isCurrent &&
       (isActiveRunStatus(execution.status) ||
-        (execution.status === "failed" &&
-          execution.automaticRetryDecision === null)),
+        execution.automaticRetryState === "pending"),
   )
     ? ACTIVE_POLL_INTERVAL_MS
     : false;

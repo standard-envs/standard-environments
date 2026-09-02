@@ -8,6 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -88,6 +89,7 @@ class GroupAttemptExecutionRead:
     automatic_retry_decision: str | None
     automatic_retry_error: str | None
     automatic_retry_evaluated_at: datetime | None
+    automatic_retry_state: Literal["pending", "evaluated", "not_applicable"]
     is_current: bool
 
 
@@ -237,7 +239,7 @@ async def list_run_group_attempt_execution_history(
             RunGroupAttemptSlot.target_ordinal,
             RunGroupAttemptSlot.sample_ordinal,
             RunGroupTask.ordinal,
-            JobSubmission.status,
+            JobSubmission,
             RunGroupAttemptCurrentExecution.attempt_number,
             RunGroupAttemptCurrentExecution.job_id,
         )
@@ -280,12 +282,20 @@ async def list_run_group_attempt_execution_history(
                 attempt_number=execution.attempt_number,
                 job_id=execution.job_id,
                 predecessor_job_id=execution.predecessor_job_id,
-                status=job_status,
+                status=source.status,
                 reason_code=execution.reason_code,
                 next_attempt_at=execution.next_attempt_at,
                 automatic_retry_decision=execution.automatic_retry_decision,
                 automatic_retry_error=execution.automatic_retry_error,
                 automatic_retry_evaluated_at=execution.automatic_retry_evaluated_at,
+                automatic_retry_state=_automatic_retry_state(
+                    execution,
+                    source,
+                    is_current=(
+                        execution.attempt_number == current_attempt_number
+                        and execution.job_id == current_job_id
+                    ),
+                ),
                 is_current=(
                     execution.attempt_number == current_attempt_number
                     and execution.job_id == current_job_id
@@ -296,7 +306,7 @@ async def list_run_group_attempt_execution_history(
                 target_ordinal,
                 sample_ordinal,
                 task_ordinal,
-                job_status,
+                source,
                 current_attempt_number,
                 current_job_id,
             ) in page_rows
@@ -304,6 +314,26 @@ async def list_run_group_attempt_execution_history(
         total,
         next_cursor,
     )
+
+
+def _automatic_retry_state(
+    execution: RunGroupAttemptExecution,
+    source: JobSubmission,
+    *,
+    is_current: bool,
+) -> Literal["pending", "evaluated", "not_applicable"]:
+    if execution.automatic_retry_decision is not None:
+        return "evaluated"
+    if (
+        is_current
+        and source.status == RunStatus.FAILED
+        and source.cancel_requested_at is None
+        and source.failure_stage == "agent"
+        and source.failure_retryable is True
+        and source.failure_reason in _RETAINED_SYSTEM_FAILURES
+    ):
+        return "pending"
+    return "not_applicable"
 
 
 def _retry_request_digest(

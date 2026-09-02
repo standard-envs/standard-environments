@@ -890,6 +890,7 @@ class RunGroupAttemptExecutionRead(BaseModel):
     automatic_retry_decision: str | None
     automatic_retry_error: str | None
     automatic_retry_evaluated_at: datetime | None
+    automatic_retry_state: Literal["pending", "evaluated", "not_applicable"]
     is_current: bool
 
 

@@ -36,7 +36,6 @@ export function RunGroupsTable({
   const groups = useRunGroups(devUserId, datasetId, page);
   const pageItems = groups.data?.items ?? [];
   const pinnedGroupId =
-    groups.data &&
     initialGroupId &&
     !pageItems.some((group) => group.groupId === initialGroupId)
       ? initialGroupId
@@ -71,12 +70,15 @@ export function RunGroupsTable({
         <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
           {groups.error.message}
         </p>
-      ) : groups.data === undefined ? (
+      ) : null}
+      {groups.data === undefined && pinnedGroup.data === undefined && !groups.error ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : visibleItems.length === 0 ? (
-        <p className="p-4 font-mono text-[11.5px] text-faint">
-          No run groups recorded yet.
-        </p>
+        groups.data ? (
+          <p className="p-4 font-mono text-[11.5px] text-faint">
+            No run groups recorded yet.
+          </p>
+        ) : null
       ) : (
         <>
           <table className="w-full border-collapse text-[12.5px]">
@@ -113,7 +115,7 @@ export function RunGroupsTable({
             ))}
           </tbody>
           </table>
-          {groups.data.total > groups.data.limit ? (
+          {groups.data && groups.data.total > groups.data.limit ? (
             <div className="flex items-center justify-end gap-2 px-3.5 py-2 font-mono text-[11px] text-faint">
               <span>
                 {groups.data.offset + 1}–
@@ -210,6 +212,9 @@ function GroupRow({
   );
   const retry = useMutation({
     mutationFn: () => {
+      if (retryableFailures.length === 0) {
+        throw new Error("No retryable failed runs remain.");
+      }
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
@@ -352,7 +357,7 @@ function GroupRow({
                 {retryUnavailableReason(execution)}
               </span>
             ))}
-            {retryableFailures.length > 0 || retry.data ? (
+            {retryableFailures.length > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1">
                   Additional retry spend

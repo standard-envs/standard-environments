@@ -6871,6 +6871,15 @@
             ],
             "title": "Automatic Retry Evaluated At"
           },
+          "automatic_retry_state": {
+            "enum": [
+              "pending",
+              "evaluated",
+              "not_applicable"
+            ],
+            "title": "Automatic Retry State",
+            "type": "string"
+          },
           "is_current": {
             "title": "Is Current",
             "type": "boolean"
@@ -6958,6 +6967,7 @@
           "automatic_retry_decision",
           "automatic_retry_error",
           "automatic_retry_evaluated_at",
+          "automatic_retry_state",
           "is_current"
         ],
         "title": "RunGroupAttemptExecutionRead",
