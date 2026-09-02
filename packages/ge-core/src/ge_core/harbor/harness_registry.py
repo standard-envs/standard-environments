@@ -35,7 +35,7 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SMOKE_PROOF_SCHEMA_VERSION = 1
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
