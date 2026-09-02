@@ -651,3 +651,36 @@ async def test_endpoint_and_judge_catalogs_are_private_reads(
     judges = await client.get("/judges/models", headers=headers)
     assert listed.headers["cache-control"] == "private, no-store"
     assert judges.headers["cache-control"] == "private, no-store"
+
+
+async def test_gateway_work_never_blocks_a_relay_heartbeat(isolated_engine) -> None:
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import _lock
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="beat", role=Role.CONTRIBUTOR, display_name="Beat"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="beat",
+            label="beat",
+            access=EndpointAccess.RELAY,
+            connector_secret_ref="file:beat",
+            status=EndpointStatus.PENDING,
+        )
+        setup.add(endpoint)
+    async with factory() as working, working.begin():
+        held = await working.get(ModelEndpoint, endpoint.endpoint_id)
+        await _lock(working, held)
+        # A heartbeat from the plugin commits while the gateway work is held.
+        async with factory() as beat, beat.begin():
+            row = await beat.get(ModelEndpoint, endpoint.endpoint_id)
+            row.last_seen_at = datetime.now(UTC)
+            await asyncio.wait_for(beat.flush(), timeout=5)

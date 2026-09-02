@@ -386,13 +386,15 @@ async def _probe_target(
 
 
 async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
-    """Serialize gateway work per endpoint; re-read the row under the lock."""
+    """Serialize gateway work per endpoint without locking the row, so relay
+    heartbeats keep committing; re-read the state under the lock."""
     await session.execute(
-        sa.select(ModelEndpoint.endpoint_id)
-        .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
-        .with_for_update()
+        sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"endpoint:{endpoint.endpoint_id}"},
     )
-    await session.refresh(endpoint, ["status", "revoked_at", "models"])
+    await session.refresh(
+        endpoint, ["status", "revoked_at", "last_seen_at", "slot", "models"]
+    )
 
 
 async def refresh_endpoint(
