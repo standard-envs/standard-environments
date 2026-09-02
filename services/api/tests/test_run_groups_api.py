@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
+    TaskEnvironmentImage,
     Trial,
     TrialReward,
     User,
@@ -476,6 +477,39 @@ async def test_catalog_image_digest_changes_separate_docker_fingerprints(
         first.json()["comparison_fingerprint"]
         != second.json()["comparison_fingerprint"]
     )
+
+
+async def test_unselected_task_unresolved_image_does_not_block_a_subset(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    unresolved = EnvironmentImage(
+        reference="unselected:latest",
+        repository="unselected",
+        tag="latest",
+        resolved_digest=None,
+        digest_source=ImageDigestSource.UNRESOLVED,
+        image_origin=ImageOrigin.IMPORTED,
+        imported_from_dataset_id=dataset_id,
+    )
+    session.add(unresolved)
+    await session.flush()
+    session.add(
+        TaskEnvironmentImage(
+            task_id=tasks[1].task_id,
+            image_id=unresolved.image_id,
+            role="agent",
+        )
+    )
+    await session.flush()
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:1], key="selected-runnable-task"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
 
 
 async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(

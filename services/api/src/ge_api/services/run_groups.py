@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import ValidationError
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -34,6 +35,7 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
+    TaskEnvironmentImage,
     Trial,
     TrialReward,
     UserCredential,
@@ -427,10 +429,25 @@ async def finalize_run_group(
         }
         for job in jobs
     ]
+    selected_task_ids = [row.task.task_id for row in prepared.tasks]
+    linked_to_any_task = sa.exists(
+        sa.select(TaskEnvironmentImage.task_id).where(
+            TaskEnvironmentImage.image_id == EnvironmentImage.image_id
+        )
+    )
+    image_ids = sa.union(
+        sa.select(TaskEnvironmentImage.image_id).where(
+            TaskEnvironmentImage.task_id.in_(selected_task_ids)
+        ),
+        sa.select(EnvironmentImage.image_id).where(
+            EnvironmentImage.imported_from_dataset_id == body.dataset_id,
+            ~linked_to_any_task,
+        ),
+    )
     image_rows = tuple(
         await session.scalars(
             sa.select(EnvironmentImage)
-            .where(EnvironmentImage.imported_from_dataset_id == body.dataset_id)
+            .where(EnvironmentImage.image_id.in_(image_ids))
             .order_by(
                 EnvironmentImage.reference,
                 EnvironmentImage.resolved_digest,
@@ -728,41 +745,101 @@ async def read_run_group_cohort(
         )
         .subquery()
     )
-    anchor_eligible = await session.scalar(
-        sa.select(sa.literal(True)).where(
-            sa.exists(
-                sa.select(eligible.c.group_id).where(eligible.c.group_id == group_id)
+    eligible_groups = (
+        sa.select(
+            RunGroup.group_id,
+            RunGroup.submitted_by,
+            RunGroup.created_at,
+        )
+        .join(eligible, eligible.c.group_id == RunGroup.group_id)
+        .cte("eligible_cohort_groups")
+    )
+    page = (
+        sa.select(eligible_groups)
+        .order_by(eligible_groups.c.created_at, eligible_groups.c.group_id)
+        .limit(limit)
+        .offset(offset)
+        .cte("cohort_member_page")
+    )
+    snapshot_row = (
+        await session.execute(
+            sa.select(
+                sa.exists(
+                    sa.select(eligible_groups.c.group_id).where(
+                        eligible_groups.c.group_id == group_id
+                    )
+                ).label("anchor_eligible"),
+                sa.select(sa.func.count())
+                .select_from(eligible_groups)
+                .scalar_subquery()
+                .label("run_count"),
+                sa.select(sa.func.count(sa.distinct(eligible_groups.c.submitted_by)))
+                .select_from(eligible_groups)
+                .scalar_subquery()
+                .label("contributor_count"),
+                sa.select(
+                    sa.func.array_agg(
+                        aggregate_order_by(
+                            page.c.group_id,
+                            page.c.created_at,
+                            page.c.group_id,
+                        )
+                    )
+                )
+                .select_from(page)
+                .scalar_subquery()
+                .label("member_group_ids"),
+                sa.select(
+                    sa.func.array_agg(
+                        aggregate_order_by(
+                            page.c.submitted_by,
+                            page.c.created_at,
+                            page.c.group_id,
+                        )
+                    )
+                )
+                .select_from(page)
+                .scalar_subquery()
+                .label("member_submitters"),
+                sa.select(
+                    sa.func.array_agg(
+                        aggregate_order_by(
+                            page.c.created_at,
+                            page.c.created_at,
+                            page.c.group_id,
+                        )
+                    )
+                )
+                .select_from(page)
+                .scalar_subquery()
+                .label("member_created_ats"),
             )
         )
-    )
+    ).one()
+    (
+        anchor_eligible,
+        run_count,
+        contributor_count,
+        member_group_ids,
+        member_submitters,
+        member_created_ats,
+    ) = snapshot_row
     if anchor_eligible is not True:
         raise RunGroupCohortIneligible(
             "run group is not terminal with complete receipt-attested trials"
         )
-    run_count, contributor_count = (
-        await session.execute(
-            sa.select(
-                sa.func.count(RunGroup.group_id),
-                sa.func.count(sa.distinct(RunGroup.submitted_by)),
-            ).join(eligible, eligible.c.group_id == RunGroup.group_id)
-        )
-    ).one()
-    member_groups = tuple(
-        await session.scalars(
-            sa.select(RunGroup)
-            .join(eligible, eligible.c.group_id == RunGroup.group_id)
-            .order_by(RunGroup.created_at, RunGroup.group_id)
-            .limit(limit)
-            .offset(offset)
-        )
-    )
     members = [
         RunGroupCohortMemberRead(
-            group_id=group.group_id,
-            submitted_by=group.submitted_by,
-            created_at=group.created_at,
+            group_id=member_group_id,
+            submitted_by=member_submitter,
+            created_at=member_created_at,
         )
-        for group in member_groups
+        for member_group_id, member_submitter, member_created_at in zip(
+            member_group_ids or (),
+            member_submitters or (),
+            member_created_ats or (),
+            strict=True,
+        )
     ]
     return RunGroupCohortRead(
         comparison_fingerprint=RunGroupComparisonFingerprintRead(
