@@ -21,6 +21,7 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
     submitted_by: "dev-contributor",
     created_at: "2026-08-31T15:00:00Z",
     environment: "gcpbatch",
+    root_error: null,
     targets: [
       { harness: "grok-build", model_name: "openrouter/acme/model" },
       { harness: "deerflow", model_name: "openrouter/acme/other" },
@@ -30,16 +31,19 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
         task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "pending",
+        error: null,
       },
       {
         task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "running",
+        error: null,
       },
       {
         task_id: "338920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "succeeded",
+        error: null,
       },
     ],
     progress: {
@@ -123,6 +127,48 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() =>
     expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toContain("offset=50"),
+  );
+});
+
+it("renders a retained originating failure for the group and failed child", async () => {
+  const rootError =
+    "harbor exited 1: Docker daemon is not running. Please start Docker and try again.";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          environment: "docker",
+          root_error: rootError,
+          children: [
+            {
+              task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+              status: "failed",
+              error: rootError,
+            },
+          ],
+          progress: {
+            queued_count: 0,
+            running_count: 0,
+            terminal_count: 1,
+            succeeded_count: 0,
+            failed_count: 1,
+            cancelled_count: 0,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByRole("alert", { name: "Run group failure" })).toHaveTextContent(
+    rootError,
+  );
+  expect(screen.getByRole("alert", { name: "Child run failure" })).toHaveTextContent(
+    rootError,
   );
 });
 

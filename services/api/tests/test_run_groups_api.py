@@ -48,6 +48,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.schemas import RunGroupSubmitRequest
+from ge_api.services import run_groups as run_groups_service
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
@@ -2415,6 +2416,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
         "status": "pending",
+        "error": None,
     }
     assert pending.json()["progress"]["terminal_count"] == 1
 
@@ -2434,6 +2436,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
         "status": "failed",
+        "error": None,
     }
     assert terminal.json()["progress"]["terminal_count"] == 2
 
@@ -3736,6 +3739,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "task_id": str(tasks[0].task_id),
             "job_id": str(source_id),
             "status": "succeeded",
+            "error": None,
         }
     ]
     assert detail.json()["progress"] == {
@@ -4012,6 +4016,86 @@ async def test_run_group_reports_exact_child_and_job_progress(
         "failed_count": 0,
         "cancelled_count": 0,
     }
+
+
+async def test_run_group_retains_originating_failure_on_child_and_group(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retained-root-error"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    failed = await session.get(JobSubmission, child_ids[0])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.last_error = (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["root_error"] == failed.last_error
+    assert detail["children"][0]["error"] == failed.last_error
+    assert detail["children"][1]["error"] is None
+
+
+async def test_lane_fail_fast_cancels_only_queued_current_group_siblings(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="lane-fail-fast"),
+        headers=as_user(USER),
+    )
+    independent = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:1], key="independent-model-failure"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    assert independent.status_code == 202, independent.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    source = await session.get(JobSubmission, child_ids[0])
+    running = await session.get(JobSubmission, child_ids[1])
+    assert source is not None and running is not None
+    source.status = RunStatus.FAILED
+    running.status = RunStatus.RUNNING
+    root_reason = (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+    source.last_error = root_reason
+    await session.flush()
+
+    outcome = await run_groups_service.fail_fast_queued_run_group_siblings(
+        session, source_job=source, root_reason=root_reason
+    )
+    await session.commit()
+
+    assert outcome is not None
+    assert outcome.group_id == UUID(created.json()["group_id"])
+    assert outcome.cancelled_job_ids == (child_ids[2],)
+    await session.refresh(running)
+    queued = await session.get(JobSubmission, child_ids[2])
+    independent_job_id = UUID(independent.json()["children"][0]["job_id"])
+    independent_job = await session.get(JobSubmission, independent_job_id)
+    assert queued is not None and independent_job is not None
+    assert running.status is RunStatus.RUNNING
+    assert queued.status is RunStatus.CANCELLED
+    assert queued.last_error == root_reason
+    assert queued.finished_at is not None
+    assert independent_job.status is RunStatus.PENDING
 
 
 async def test_run_group_detail_reports_retained_evidence_without_deriving_scores(

@@ -747,6 +747,7 @@ class RunGroupChildRead(BaseModel):
     task_id: UUID
     job_id: UUID
     status: RunStatus
+    error: str | None = None
 
 
 class RunGroupProgressRead(BaseModel):
@@ -816,6 +817,7 @@ class RunGroupRead(BaseModel):
     submitted_by: str
     created_at: datetime
     environment: str
+    root_error: str | None = None
     targets: list[RunGroupTargetRead]
     children: list[RunGroupChildRead]
     progress: RunGroupProgressRead

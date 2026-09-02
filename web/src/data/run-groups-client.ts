@@ -34,6 +34,7 @@ const childWireSchema = z.object({
   task_id: z.string().uuid(),
   job_id: z.string().uuid(),
   status: runStatusSchema,
+  error: z.string().nullable().default(null),
 });
 
 const progressWireSchema = z.object({
@@ -58,6 +59,7 @@ const groupWireSchema = z.object({
   submitted_by: z.string(),
   created_at: z.string().datetime({ offset: true }),
   environment: z.string(),
+  root_error: z.string().nullable().default(null),
   targets: z.array(
     z.object({ harness: z.string(), model_name: z.string().nullable() }),
   ),
@@ -148,6 +150,7 @@ export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
   readonly status: RunStatus;
+  readonly error?: string | null;
 }
 
 export interface RunGroupProgress {
@@ -172,6 +175,7 @@ export interface RunGroup {
   readonly submittedBy: string;
   readonly createdAt: string;
   readonly environment: string;
+  readonly rootError?: string | null;
   readonly targets: readonly {
     readonly harness: string;
     readonly modelName: string | null;
@@ -295,6 +299,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     submittedBy: wire.submitted_by,
     createdAt: wire.created_at,
     environment: wire.environment,
+    rootError: wire.root_error,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
       modelName: target.model_name,
@@ -303,6 +308,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       taskId: child.task_id,
       jobId: child.job_id,
       status: child.status,
+      error: child.error,
     })),
     progress: {
       queuedCount: wire.progress.queued_count,

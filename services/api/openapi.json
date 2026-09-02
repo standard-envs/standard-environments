@@ -7086,6 +7086,17 @@
       },
       "RunGroupChildRead": {
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
@@ -7688,6 +7699,17 @@
           },
           "progress": {
             "$ref": "#/components/schemas/RunGroupProgressRead"
+          },
+          "root_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Error"
           },
           "selected_task_count": {
             "title": "Selected Task Count",
