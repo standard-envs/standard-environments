@@ -62,6 +62,32 @@ Feature claims for bore, sish, chisel, cloudflared, and ngrok are from their
 documentation as read on 2026-09-02 and were not exercised; frp's were
 exercised (download, digest check, `frps --version`, local run).
 
+## What Cloudflare Tunnel is, and where GCP fits
+
+Cloudflare Tunnel is Cloudflare's outbound-only connector: a `cloudflared`
+process on the user's machine dials Cloudflare's edge, and Cloudflare
+publishes the service under a hostname it terminates. No inbound port is
+opened. Two shapes exist: *quick tunnels* (`cloudflared tunnel --url
+http://localhost:1234`) need no account and hand out a random
+`trycloudflare.com` URL with no access control; *named tunnels* need a
+Cloudflare account and a domain on Cloudflare, are created with a
+per-tunnel token, and can sit behind Cloudflare Access policies. Pricing
+as understood on 2026-09-02, not re-verified against the current price
+list: Cloudflare Tunnel itself is on the free plan, and Cloudflare Access
+(Zero Trust) is free up to a small seat count. What it costs the platform
+is the dependency: every user's ingress belongs to a Cloudflare account,
+either the user's or ours, and port allocation, revocation, and policy
+live in Cloudflare's control plane rather than in `relay_slots`.
+
+GCP has no equivalent product for reaching *into* a user's home network;
+Identity-Aware Proxy TCP forwarding and Private Service Connect reach GCP
+resources, not a laptop. What GCP does provide is the relay host itself:
+`frps` on one small Compute Engine VM with a static address, TLS from a
+managed certificate or Let's Encrypt, port `7000` open on the firewall and
+the allocated range bound to loopback. That keeps the whole path inside
+infrastructure the platform already runs, with no per-user third-party
+account.
+
 ## Why frp
 
 - **The plugin is exactly the hook for "we assign the port."** `frps` calls
