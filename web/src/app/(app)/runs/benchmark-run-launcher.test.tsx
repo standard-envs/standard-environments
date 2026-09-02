@@ -204,7 +204,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
-  it("starts the compact launcher with Harness and renders its chosen model once", async () => {
+  it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -236,6 +236,9 @@ describe("BenchmarkRunLauncher", () => {
     const rounds = within(launcher).getByRole("combobox", { name: "Rounds" });
     const runOn = within(launcher).getByRole("group", { name: "Run on" });
     const launch = within(launcher).getByRole("button", { name: "Launch run group" });
+    const launchSteps = within(launcher).getByRole("group", {
+      name: "Benchmark launch steps",
+    });
     const precedes = (left: Element, right: Element) =>
       Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
 
@@ -245,7 +248,22 @@ describe("BenchmarkRunLauncher", () => {
     expect(precedes(judge, rounds)).toBe(true);
     expect(precedes(rounds, runOn)).toBe(true);
     expect(precedes(runOn, launch)).toBe(true);
-    expect(launch.parentElement).toBe(runOn.parentElement);
+    expect(launchSteps).toHaveClass("grid");
+    expect(launchSteps).not.toHaveClass("flex");
+    expect(harness.closest('[data-launch-step="harness"]')).not.toBeNull();
+    expect(model.closest('[data-launch-step="model"]')).not.toBeNull();
+    expect(credential.closest('[data-launch-step="credential"]')).not.toBeNull();
+    expect(judge.closest('[data-launch-step="judge"]')).not.toBeNull();
+    expect(rounds.closest('[data-launch-step="rounds"]')).not.toBeNull();
+    expect(runOn.closest('[data-launch-step="run-on"]')).not.toBeNull();
+    expect(launch.closest('[data-launch-step="launch"]')).not.toBeNull();
+    expect(
+      new Set(
+        [harness, model, credential, judge, rounds, runOn, launch].map(
+          (element) => element.closest("[data-launch-step]"),
+        ),
+      ).size,
+    ).toBe(7);
     harness.focus();
     await user.tab();
     expect(model).toHaveFocus();

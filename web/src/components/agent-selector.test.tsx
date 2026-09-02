@@ -169,13 +169,14 @@ describe("AgentSelector", () => {
     };
     const onTargetsChange = vi.fn();
     const user = userEvent.setup();
-    renderSelector([claude], [nativeTarget], onTargetsChange);
+    const view = renderSelector([claude], [nativeTarget], onTargetsChange);
 
     const route = screen.getByRole("combobox", { name: "claude-code route" });
     const model = screen.getByRole("combobox", { name: "claude-code model" });
     expect(
       model.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
     expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
 
@@ -188,6 +189,25 @@ describe("AgentSelector", () => {
         gateway: "litellm",
       },
     ]);
+    view.rerender(
+      <AgentSelector
+        agents={[claude]}
+        targets={[
+          {
+            harness: "claude-code",
+            providerModelId: sharedModel,
+            gateway: "litellm",
+          },
+        ]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    expect(screen.getByText("Credential / route")).toBeVisible();
+    expect(
+      screen
+        .getByRole("combobox", { name: "claude-code route" })
+        .closest('[data-launch-step="credential"]'),
+    ).not.toBeNull();
   });
 
   it("derives the first model from the harness-first choice", async () => {
