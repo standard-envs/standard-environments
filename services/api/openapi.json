@@ -7075,6 +7075,93 @@
         "title": "RunGroupChildRead",
         "type": "object"
       },
+      "RunGroupCohortMemberRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "submitted_by": {
+            "title": "Submitted By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "submitted_by",
+          "created_at"
+        ],
+        "title": "RunGroupCohortMemberRead",
+        "type": "object"
+      },
+      "RunGroupCohortRead": {
+        "properties": {
+          "comparison_fingerprint": {
+            "$ref": "#/components/schemas/RunGroupComparisonFingerprintRead"
+          },
+          "contributor_count": {
+            "minimum": 1.0,
+            "title": "Contributor Count",
+            "type": "integer"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupCohortMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "run_count": {
+            "minimum": 1.0,
+            "title": "Run Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "comparison_fingerprint",
+          "contributor_count",
+          "run_count",
+          "limit",
+          "offset",
+          "members"
+        ],
+        "title": "RunGroupCohortRead",
+        "type": "object"
+      },
+      "RunGroupComparisonFingerprintRead": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "digest"
+        ],
+        "title": "RunGroupComparisonFingerprintRead",
+        "type": "object"
+      },
       "RunGroupHarborAggregateRead": {
         "description": "One child eval aggregate retained verbatim from Harbor JobStats.",
         "properties": {
@@ -7428,6 +7515,16 @@
             "title": "Children",
             "type": "array"
           },
+          "comparison_fingerprint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupComparisonFingerprintRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -7531,6 +7628,7 @@
           "dataset_id",
           "dataset_manifest_digest",
           "task_set_digest",
+          "comparison_fingerprint",
           "selected_task_count",
           "total_task_count",
           "target_count",
@@ -15655,6 +15753,87 @@
           }
         },
         "summary": "Cancel every nonterminal child in a benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/cohort": {
+      "get": {
+        "operationId": "getRunGroupCohort",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupCohortRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read receipt-eligible comparable run-group membership",
         "tags": [
           "run-groups"
         ]

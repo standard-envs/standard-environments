@@ -23,6 +23,7 @@ from ge_api.deps import (
 from ge_api.schemas import (
     Page,
     RunGroupAttemptExecutionRead,
+    RunGroupCohortRead,
     RunGroupLineagePage,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
@@ -41,6 +42,7 @@ from ge_api.services.run_group_retries import (
     retry_run_group_failures,
 )
 from ge_api.services.run_groups import (
+    RunGroupCohortIneligible,
     RunGroupNotFound,
     RunGroupRefused,
     cancel_run_group,
@@ -48,6 +50,7 @@ from ge_api.services.run_groups import (
     list_run_groups,
     prepare_run_group,
     read_run_group,
+    read_run_group_cohort,
 )
 from ge_api.services.sandbox import resolve_sandbox
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
@@ -216,6 +219,34 @@ async def get_run_group(
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/{group_id}/cohort",
+    response_model=RunGroupCohortRead,
+    summary="Read receipt-eligible comparable run-group membership",
+)
+async def get_run_group_cohort(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    group_id: UUID,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> RunGroupCohortRead:
+    limit = min(limit, settings.max_page_size)
+    try:
+        return await read_run_group_cohort(
+            session, group_id, principal, limit=limit, offset=offset
+        )
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except RunGroupCohortIneligible as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
 
 

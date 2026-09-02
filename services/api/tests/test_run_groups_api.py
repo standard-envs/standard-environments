@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    EnvironmentImage,
     Job,
     JobCredential,
     JobGatewayRoute,
@@ -38,6 +39,7 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
+    TaskEnvironmentImage,
     Trial,
     TrialReward,
     User,
@@ -61,6 +63,7 @@ from ge_api.services.run_groups import (
     read_run_group_attempt_slots,
 )
 from ge_api.testing import as_user
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -233,6 +236,41 @@ def _model_route(credential_id: UUID, *, model: str) -> JobModelRoute:
     )
 
 
+async def _finish_with_receipt_evidence(
+    session: AsyncSession,
+    group: dict[str, object],
+    tasks: list[Task],
+) -> None:
+    task_by_id = {str(task.task_id): task for task in tasks}
+    children = group["children"]
+    assert isinstance(children, list) and children
+    slots_per_child = int(group["planned_trial_count"]) // len(children)
+    for child in children:
+        assert isinstance(child, dict)
+        job_id = UUID(child["job_id"])
+        task = task_by_id[child["task_id"]]
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        submission.status = RunStatus.SUCCEEDED
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        for ordinal in range(slots_per_child):
+            session.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=job_id,
+                    trial_name=f"receipt-{job_id}-{ordinal}",
+                    task_id=task.task_id,
+                    task_name=task.name,
+                    task_digest=task.digest,
+                    agent_name="nop",
+                    submitted_by=group["submitted_by"],
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={"_ge_evidence_authority": "host_attested"},
+                )
+            )
+    await session.commit()
+
+
 async def test_subset_submission_creates_one_group_with_planned_trials(
     client, session, users
 ) -> None:
@@ -261,6 +299,13 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     assert stored is not None
     assert stored.dataset_manifest_digest == _digest("manifest")
     assert stored.environment == "docker"
+    assert group["comparison_fingerprint"] == {
+        "version": "ge.comparison-fingerprint/v1",
+        "digest": stored.comparison_fingerprint_digest,
+    }
+    assert stored.comparison_fingerprint_version == "ge.comparison-fingerprint/v1"
+    assert stored.comparison_fingerprint_digest is not None
+    assert stored.comparison_fingerprint_digest.startswith("sha256:")
     persisted_tasks = tuple(
         await session.scalars(
             sa.select(RunGroupTask)
@@ -286,6 +331,314 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     read = await client.get(f"/run-groups/{group['group_id']}", headers=as_user(USER))
     assert read.status_code == 200
     assert read.json() == group
+
+
+async def test_receipt_eligible_groups_pool_across_attributed_users(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    first = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="first-owner"),
+        headers=as_user(USER),
+    )
+    second = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="second-owner"),
+        headers=as_user("dev-reviewer"),
+    )
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert (
+        first.json()["comparison_fingerprint"]
+        == second.json()["comparison_fingerprint"]
+    )
+    await _finish_with_receipt_evidence(session, first.json(), tasks)
+    await _finish_with_receipt_evidence(session, second.json(), tasks)
+
+    response = await client.get(
+        f"/run-groups/{first.json()['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    expected_members = sorted(
+        [
+            {
+                "group_id": first.json()["group_id"],
+                "submitted_by": USER,
+                "created_at": first.json()["created_at"],
+            },
+            {
+                "group_id": second.json()["group_id"],
+                "submitted_by": "dev-reviewer",
+                "created_at": second.json()["created_at"],
+            },
+        ],
+        key=lambda member: (member["created_at"], member["group_id"]),
+    )
+    assert response.json() == {
+        "comparison_fingerprint": first.json()["comparison_fingerprint"],
+        "contributor_count": 2,
+        "run_count": 2,
+        "limit": 50,
+        "offset": 0,
+        "members": expected_members,
+    }
+    hidden = await client.get(
+        f"/run-groups/{first.json()['group_id']}/cohort",
+        headers=as_user("dev-reviewer"),
+    )
+    assert hidden.status_code == 404
+    paged = await client.get(
+        f"/run-groups/{first.json()['group_id']}/cohort",
+        params={"limit": 1, "offset": 1},
+        headers=as_user(USER),
+    )
+    assert paged.status_code == 200, paged.text
+    assert paged.json()["run_count"] == 2
+    assert paged.json()["contributor_count"] == 2
+    assert paged.json()["limit"] == 1
+    assert paged.json()["offset"] == 1
+    assert paged.json()["members"] == expected_members[1:]
+
+
+async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_groups(
+    client, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+
+    async def task_scoped_sandbox(_selection, *, task, **_kwargs):
+        suffix = task.name[-1]
+        return "gcpbatch", {
+            "images": {
+                f"task-{suffix}:latest": (
+                    f"registry.example/task-{suffix}@sha256:{suffix * 64}"
+                )
+            }
+        }
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_sandbox", task_scoped_sandbox
+    )
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="task-scoped-images"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["comparison_fingerprint"]["digest"].startswith("sha256:")
+
+
+async def test_catalog_image_digest_changes_separate_docker_fingerprints(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    session.add(
+        EnvironmentImage(
+            reference="mutable:latest",
+            repository="mutable",
+            tag="latest",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+            imported_from_dataset_id=dataset_id,
+        )
+    )
+    await session.flush()
+    first = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="local-image-a"),
+        headers=as_user(USER),
+    )
+    assert first.status_code == 202, first.text
+    session.add(
+        EnvironmentImage(
+            reference="mutable:latest",
+            repository="mutable",
+            tag="latest",
+            resolved_digest="sha256:" + "b" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+            imported_from_dataset_id=dataset_id,
+        )
+    )
+    await session.flush()
+
+    second = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="local-image-b"),
+        headers=as_user(USER),
+    )
+
+    assert second.status_code == 202, second.text
+    assert (
+        first.json()["comparison_fingerprint"]
+        != second.json()["comparison_fingerprint"]
+    )
+
+
+async def test_unselected_task_unresolved_image_does_not_block_a_subset(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    unresolved = EnvironmentImage(
+        reference="unselected:latest",
+        repository="unselected",
+        tag="latest",
+        resolved_digest=None,
+        digest_source=ImageDigestSource.UNRESOLVED,
+        image_origin=ImageOrigin.IMPORTED,
+        imported_from_dataset_id=dataset_id,
+    )
+    session.add(unresolved)
+    await session.flush()
+    session.add(
+        TaskEnvironmentImage(
+            task_id=tasks[1].task_id,
+            image_id=unresolved.image_id,
+            role="agent",
+        )
+    )
+    await session.flush()
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:1], key="selected-runnable-task"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+
+
+async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    base_request = _request(dataset_id, tasks, key="base")
+    near_request = _request(dataset_id, tasks, key="near-attempt-policy")
+    near_run = near_request["run"]
+    assert isinstance(near_run, dict)
+    near_run["n_attempts"] = 3
+    harness_request = _request(dataset_id, tasks, key="near-harness")
+    harness_run = harness_request["run"]
+    assert isinstance(harness_run, dict)
+    harness_run["agents"] = ["oracle"]
+    pending_request = _request(dataset_id, tasks, key="pending-same-fingerprint")
+    base = await client.post("/run-groups", json=base_request, headers=as_user(USER))
+    near = await client.post(
+        "/run-groups", json=near_request, headers=as_user("dev-reviewer")
+    )
+    harness = await client.post(
+        "/run-groups", json=harness_request, headers=as_user("dev-reviewer")
+    )
+    pending = await client.post(
+        "/run-groups", json=pending_request, headers=as_user("dev-reviewer")
+    )
+    assert (
+        base.status_code
+        == near.status_code
+        == harness.status_code
+        == pending.status_code
+        == 202
+    )
+    assert (
+        base.json()["comparison_fingerprint"]
+        == pending.json()["comparison_fingerprint"]
+    )
+    assert (
+        base.json()["comparison_fingerprint"] != near.json()["comparison_fingerprint"]
+    )
+    assert (
+        base.json()["comparison_fingerprint"]
+        != harness.json()["comparison_fingerprint"]
+    )
+    await _finish_with_receipt_evidence(session, base.json(), tasks)
+    await _finish_with_receipt_evidence(session, near.json(), tasks)
+    await _finish_with_receipt_evidence(session, harness.json(), tasks)
+
+    response = await client.get(
+        f"/run-groups/{base.json()['group_id']}/cohort", headers=as_user(USER)
+    )
+    pending_anchor = await client.get(
+        f"/run-groups/{pending.json()['group_id']}/cohort",
+        headers=as_user("dev-reviewer"),
+    )
+
+    assert response.status_code == 200, response.text
+    assert [member["group_id"] for member in response.json()["members"]] == [
+        base.json()["group_id"]
+    ]
+    assert pending_anchor.status_code == 409
+
+
+async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="partial-retry-cohort",
+            max_retries=1,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group = created.json()
+    await _finish_with_receipt_evidence(session, group, tasks)
+    source = await session.get(JobSubmission, UUID(group["children"][0]["job_id"]))
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group["group_id"]))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and slot is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement_result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="partial-retry-cohort-slot",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, replacement_result.execution.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=replacement.job_id,
+            trial_name=f"receipt-{replacement.job_id}-0",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "host_attested"},
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["run_count"] == 1
 
 
 async def test_submission_freezes_explicit_automatic_retry_authority(

@@ -3174,7 +3174,7 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
             )
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "152b1c2d3e4f"
+                == "154g1a2b3c4d"
             )
     finally:
         command.upgrade(config, "head")
