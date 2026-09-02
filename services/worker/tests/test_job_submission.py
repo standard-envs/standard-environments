@@ -89,6 +89,7 @@ def _smoke_proven_gateway_registry() -> HarnessRegistryView:
             credential_channel=support.key_resolution,
             source_sha256=support.source_sha256,
             gateway_protocol=support.gateway_protocol,
+            gateway_blocker=support.gateway_blocker,
             gateway_smoke_proven=support.harness == "goose",
             gateway_smoke_model=(
                 "openrouter/openai/gpt-4.1" if support.harness == "goose" else None

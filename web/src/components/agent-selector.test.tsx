@@ -341,6 +341,41 @@ describe("AgentSelector", () => {
     ).toBeVisible();
   });
 
+  it("names the Codex gateway blocker without disabling its native route", () => {
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "codex-proof",
+        gatewayBlocker:
+          "Pinned Harbor Codex keeps only the final model segment before --model.",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["openai/gpt-5.4"],
+      },
+    };
+
+    renderSelector([codex], []);
+
+    expect(
+      screen.getByRole("option", {
+        name: /codex.*gateway blocked: Pinned Harbor Codex keeps only the final model segment/,
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("option", { name: /codex.*gateway blocked/ })).toBeEnabled();
+  });
+
   it("labels a retained gateway proof with its exact canary model", () => {
     const agent = openRouterAgent("goose");
     renderSelector(

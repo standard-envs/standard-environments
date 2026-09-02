@@ -162,6 +162,7 @@ class HarnessProviderSupport:
     routing_mechanism: HarnessRoutingMechanism = HarnessRoutingMechanism.UNDETERMINED
     gateway_protocol: GatewayProtocol = GatewayProtocol.UNPROVEN
     gateway_evidence: tuple[str, ...] = ()
+    gateway_blocker: str | None = None
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
@@ -494,6 +495,7 @@ def _row(
     routing_mechanism: HarnessRoutingMechanism = HarnessRoutingMechanism.UNDETERMINED,
     gateway_protocol: GatewayProtocol = GatewayProtocol.UNPROVEN,
     gateway_evidence: tuple[str, ...] = (),
+    gateway_blocker: str | None = None,
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
         harness=harness,
@@ -512,6 +514,7 @@ def _row(
         routing_mechanism=routing_mechanism,
         gateway_protocol=gateway_protocol,
         gateway_evidence=gateway_evidence,
+        gateway_blocker=gateway_blocker,
     )
 
 
@@ -641,11 +644,19 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
             ),
-            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            evidence=(
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                'model = self.model_name.split("/")[-1]',
+            ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
+            gateway_blocker=(
+                "Pinned Harbor Codex keeps only the final slash-delimited model "
+                "segment before --model, so an openrouter/<provider>/<model> "
+                "identity cannot reach Codex intact."
+            ),
         ),
         _row(
             "cortex-code",

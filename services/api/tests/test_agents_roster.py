@@ -298,6 +298,21 @@ async def test_agents_expose_retained_harness_routing_facts(
                         "source_sha256": "claude-proof",
                     },
                     {
+                        "name": "codex",
+                        "classification": "subscription-cli",
+                        "routing_mechanism": "external_cli",
+                        "accepted_providers": ["openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "codex-proof",
+                        "gateway_blocker": (
+                            "Pinned Harbor Codex keeps only the final slash-delimited "
+                            "model segment before --model, so an "
+                            "openrouter/<provider>/<model> identity cannot reach "
+                            "Codex intact."
+                        ),
+                    },
+                    {
                         "name": "grok-build",
                         "classification": "shared-routing",
                         "routing_mechanism": "resolved_model_connection",
@@ -331,6 +346,7 @@ async def test_agents_expose_retained_harness_routing_facts(
         "model_name_separator": "/",
         "credential_channel": "undetermined",
         "source_sha256": None,
+        "gateway_blocker": None,
         "gateway_smoke_proven": False,
         "gateway_smoke_model": None,
         "evidence_freshness": "fresh",
@@ -338,6 +354,9 @@ async def test_agents_expose_retained_harness_routing_facts(
     }
     assert by_name["claude-code"]["routing"]["classification"] == ("subscription-cli")
     assert by_name["claude-code"]["routing"]["routing_mechanism"] == "external_cli"
+    assert by_name["codex"]["routing"]["gateway_blocker"].endswith(
+        "identity cannot reach Codex intact."
+    )
     assert by_name["grok-build"]["routing"] == {
         "classification": "shared-routing",
         "routing_mechanism": "resolved_model_connection",
@@ -345,6 +364,7 @@ async def test_agents_expose_retained_harness_routing_facts(
         "model_name_separator": "/",
         "credential_channel": "harbor_env",
         "source_sha256": "grok-proof",
+        "gateway_blocker": None,
         "gateway_smoke_proven": False,
         "gateway_smoke_model": None,
         "evidence_freshness": "fresh",
