@@ -636,9 +636,9 @@ async def endpoint_catalog(
                     ),
                 )
             )
-        if len(models) > before and endpoint.last_probe_at is not None:
-            if oldest is None or endpoint.last_probe_at < oldest:
-                oldest = endpoint.last_probe_at
+        probed = endpoint.last_probe_at
+        if len(models) > before and probed is not None:
+            oldest = probed if oldest is None or probed < oldest else oldest
     if not models:
         return ModelCatalog(
             provider=CredentialProvider.SELF_HOSTED,

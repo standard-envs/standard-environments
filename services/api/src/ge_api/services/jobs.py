@@ -338,6 +338,34 @@ def _copy_job_env(rows: Sequence[JobEnv]) -> list[JobEnv]:
         raise JobSubmissionRefused(str(exc)) from exc
 
 
+def _retry_gateway_route(
+    source: JobGatewayRoute | None,
+    lifecycle: GatewayRouteLifecycle | None,
+    replacement_job_id: UUID,
+    *,
+    credential_override: bool,
+) -> JobGatewayRoute | None:
+    """A replacement keeps the source's gateway route under its own key."""
+    if source is None:
+        return None
+    if credential_override:
+        raise JobSubmissionRefused(
+            "a platform gateway run is retried on the gateway, not with another key"
+        )
+    if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
+        raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
+    return JobGatewayRoute(
+        gateway_id=source.gateway_id,
+        key_alias=f"ge-job-{replacement_job_id}",
+        model=source.model,
+        judge_model=source.judge_model,
+        protocol=source.protocol,
+        max_budget_usd=source.max_budget_usd,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(replacement_job_id),
+    )
+
+
 async def retry_agent_job(
     session: AsyncSession,
     source_job_id: UUID,
@@ -350,6 +378,7 @@ async def retry_agent_job(
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
     source = await session.scalar(
@@ -425,7 +454,11 @@ async def retry_agent_job(
         CredentialRole.JUDGE: judge_credential_id
         or source_bindings.get(CredentialRole.JUDGE),
     }
-    if source.model_route is None:
+    if source.gateway_route is not None:
+        # A platform gateway run carries no agent credential; the route is
+        # rebuilt below under the replacement's own key.
+        selected_credentials = {}
+    elif source.model_route is None:
         try:
             selected_credentials = await select_credentials_for_job(
                 session,
@@ -576,8 +609,17 @@ async def retry_agent_job(
             meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
         )
     route_row = _model_route_row(prepared_route) if prepared_route is not None else None
+    replacement_job_id = uuid4()
+    gateway_route = _retry_gateway_route(
+        source.gateway_route,
+        gateway_route_lifecycle,
+        replacement_job_id,
+        credential_override=credential_id is not None,
+    )
 
     replacement = JobSubmission(
+        job_id=replacement_job_id,
+        gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=source.submitted_by,
         task_id=source.task_id,
@@ -641,6 +683,7 @@ async def retry_grading_job(
     storage: ObjectStorage,
     bundle_root: Path,
     judge_credential_id: UUID | None = None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence."""
     trial = await session.scalar(
@@ -759,7 +802,16 @@ async def retry_grading_job(
     config = deepcopy(source.harbor_job_config)
     config["n_attempts"] = 1
     config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
+    replacement_job_id = uuid4()
+    gateway_route = _retry_gateway_route(
+        source.gateway_route,
+        gateway_route_lifecycle,
+        replacement_job_id,
+        credential_override=False,
+    )
     replacement = JobSubmission(
+        job_id=replacement_job_id,
+        gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=submitted_by,
         task_id=task.task_id,

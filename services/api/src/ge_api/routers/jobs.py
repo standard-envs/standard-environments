@@ -421,6 +421,7 @@ async def retry_agent(
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
             credential_id=request.credential_id,
             judge_credential_id=request.judge_credential_id,
+            gateway_route_lifecycle=services.gateway_route_lifecycle,
         )
     except SpendRefused as exc:
         raise HTTPException(
