@@ -1831,7 +1831,10 @@ export function useVault(devUserId: string): Vault {
     queryKey: endpointKey,
     queryFn: ({ signal }) => api.fetchEndpoints(devUserId, signal),
     refetchInterval: (query) =>
-      query.state.data?.some((endpoint) => endpoint.status === "pending")
+      query.state.data?.some(
+        (endpoint) =>
+          endpoint.status === "pending" || endpoint.status === "disconnected",
+      )
         ? 5_000
         : false,
   });

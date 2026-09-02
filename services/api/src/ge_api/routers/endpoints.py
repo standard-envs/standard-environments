@@ -77,6 +77,11 @@ def _read(endpoint: ModelEndpoint, *, probe_reason: str | None = None) -> Endpoi
     )
 
 
+async def _persist_partial(session) -> None:
+    """Gateway calls already happened; the rows must say so despite the 409."""
+    await session.commit()
+
+
 async def _owned(session, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
     try:
         return await read_endpoint(session, endpoint_id=endpoint_id, user_id=user_id)
@@ -171,6 +176,7 @@ async def revoke_user_endpoint(
             session, services.secrets, services.litellm_proxy, endpoint
         )
     except EndpointRefused as exc:
+        await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return _read(revoked)
 
@@ -199,6 +205,7 @@ async def refresh_user_endpoint(
             resolver=getattr(request.app.state, "endpoint_resolver", None),
         )
     except EndpointRefused as exc:
+        await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return _read(refreshed, probe_reason=result.reason.value if result.reason else None)
 

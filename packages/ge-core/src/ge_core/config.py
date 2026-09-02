@@ -22,6 +22,7 @@ Nested settings use a double underscore:
 from __future__ import annotations
 
 import ipaddress
+import re
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -295,6 +296,11 @@ class GcpBatchSettings(BaseModel):
         return value
 
 
+_HOSTNAME = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+
+
 class RelaySettings(BaseModel):
     """The platform relay users' connectors dial (ticket 144, ADR-0006).
 
@@ -316,9 +322,10 @@ class RelaySettings(BaseModel):
     def public_host_is_bare(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if "://" in value or "/" in value or ":" in value or not value.strip():
-            raise ValueError("relay public_host must be a bare hostname")
-        return value.strip().casefold()
+        host = value.strip().casefold()
+        if not _HOSTNAME.fullmatch(host):
+            raise ValueError("relay public_host must be a bare hostname or address")
+        return host
 
     @field_validator("port_range")
     @classmethod

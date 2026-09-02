@@ -103,3 +103,25 @@ def test_manifest_refuses_asset_names_outside_the_release_shape(tmp_path: Path) 
     )
     with pytest.raises(ValueError, match="does not match"):
         load_frp_release(bad)
+
+
+def test_run_commands_refuse_shell_text_in_the_config_path() -> None:
+    from ge_core.relay.connector_config import run_commands
+
+    assert run_commands("frpc.toml")["linux"] == "./frpc -c frpc.toml"
+    with pytest.raises(ValueError):
+        run_commands("frpc.toml; rm -rf ~")
+    with pytest.raises(ValueError):
+        run_commands("../frpc.toml")
+
+
+def test_relay_public_host_refuses_toml_and_shell_metacharacters() -> None:
+    from ge_core.config import RelaySettings
+
+    assert (
+        RelaySettings(public_host="Relay.Example.COM").public_host
+        == "relay.example.com"
+    )
+    for bad in ('relay"\nserverPort = 1', "relay example", "relay/x", "-relay"):
+        with pytest.raises(ValueError):
+            RelaySettings(public_host=bad)

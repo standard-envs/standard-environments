@@ -94,6 +94,7 @@ def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
         return (
             endpoint.last_seen_at is not None
             and now - endpoint.last_seen_at <= RELAY_LIVE
+            and now - endpoint.last_probe_at <= CATALOG_STALE
         )
     return now - endpoint.last_probe_at <= CATALOG_FRESH
 
@@ -197,6 +198,10 @@ async def _insert_endpoint(
     public_url: str | None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
     bundle: ConnectorBundle | None = None
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext(:owner))"),
+        {"owner": f"endpoints:{endpoint.user_id}"},
+    )
     live = await session.scalar(
         sa.select(sa.func.count())
         .select_from(ModelEndpoint)
@@ -297,17 +302,19 @@ async def revoke_endpoint(
     if endpoint.revoked_at is not None:
         return endpoint
     for model in endpoint.models:
+        if model.disappeared_at is not None:
+            continue
         if proxy is not None:
             try:
                 await proxy.delete_model(model.gateway_alias)
             except LiteLlmProxyError as exc:
-                # The port must not be reused while a deployment still points
-                # at it; keep the endpoint live and let the caller retry.
+                # Deleted ones are already marked gone (the caller commits); the
+                # port stays held until a retry clears the rest.
+                await session.flush()
                 raise EndpointRefused(
                     "the gateway kept a deployment; revocation not applied, retry"
                 ) from exc
-        if model.disappeared_at is None:
-            model.disappeared_at = datetime.now(UTC)
+        model.disappeared_at = datetime.now(UTC)
     await release_slot(session, endpoint_id=endpoint.endpoint_id)
     for ref in (endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref):
         if ref is not None:
@@ -442,16 +449,28 @@ async def refresh_endpoint(
         row.seen_at = now
         row.disappeared_at = None
         if proxy is not None and isinstance(target, ProbeTarget):
-            await proxy.add_model(
-                ModelRegistration(
-                    alias=row.gateway_alias,
-                    upstream_model=f"openai/{probed.model_id}",
-                    api_base=f"{target.base_url}/v1",
-                    api_key=SecretStr(upstream_key) if upstream_key else None,
-                    user_id=endpoint.user_id,
-                    endpoint_id=endpoint.endpoint_id,
+            try:
+                await proxy.add_model(
+                    ModelRegistration(
+                        alias=row.gateway_alias,
+                        upstream_model=f"openai/{probed.model_id}",
+                        api_base=f"{target.base_url}/v1",
+                        api_key=SecretStr(upstream_key) if upstream_key else None,
+                        user_id=endpoint.user_id,
+                        endpoint_id=endpoint.endpoint_id,
+                    )
                 )
-            )
+            except LiteLlmProxyError as exc:
+                # Registered deployments keep their rows (the caller commits);
+                # the refused one is dropped if new, hidden if it existed.
+                if probed.model_id in existing:
+                    row.disappeared_at = now
+                else:
+                    endpoint.models.remove(row)
+                await session.flush()
+                raise EndpointRefused(
+                    f"the gateway refused {row.gateway_alias}; refresh again"
+                ) from exc
     for model_id, row in existing.items():
         if model_id in seen or row.disappeared_at is not None:
             continue

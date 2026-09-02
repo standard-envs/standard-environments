@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from ipaddress import ip_address
-from json import dumps as json_dumps
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field, SecretStr
 from ge_core.ports.gateway_route import GatewayRuntime
 
 logger = logging.getLogger(__name__)
+# Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
+# update -> "Authentication Error, model not found".
+_MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -275,7 +278,9 @@ class LiteLlmProxyClient:
             payload = response.json()
         except ValueError:
             return False
-        return "not found" in json_dumps(payload)
+        error = payload.get("error") if isinstance(payload, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        return isinstance(message, str) and _MISSING_MODEL.search(message) is not None
 
     @staticmethod
     def _json_object(response: httpx.Response, *, endpoint: str) -> dict[str, Any]:

@@ -156,8 +156,8 @@ class PlatformGatewayIntent:
     judge_model: str | None = None
 
     @property
-    def identity(self) -> tuple[str, str]:
-        return (self.lifecycle.gateway_id, self.plan.gateway_model)
+    def identity(self) -> tuple[str, str, str | None]:
+        return (self.lifecycle.gateway_id, self.plan.gateway_model, self.judge_model)
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
         if not math.isfinite(max_budget_usd):
@@ -1041,7 +1041,7 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
-    gateway_route_identity: tuple[str, str] | None = None,
+    gateway_route_identity: tuple[str, str, str | None] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
@@ -1060,7 +1060,11 @@ def _incompatible_active_fields(
     if active.litellm_key != litellm_key:
         fields.append("litellm_key")
     active_gateway_identity = (
-        (active.gateway_route.gateway_id, active.gateway_route.model)
+        (
+            active.gateway_route.gateway_id,
+            active.gateway_route.model,
+            active.gateway_route.judge_model,
+        )
         if active.gateway_route is not None
         else None
     )

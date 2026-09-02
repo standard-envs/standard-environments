@@ -274,3 +274,18 @@ def test_access_log_never_carries_the_plugin_secret() -> None:
     assert RedactRelayPluginPath().filter(record)
     assert "plugin-secret-xyz" not in record.getMessage()
     assert "/relay/plugin/[redacted]" in record.getMessage()
+
+
+async def test_work_and_user_connections_need_the_endpoint_token(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, _ = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    ok = await client.post(
+        plugin, json=_proxy_op("NewWorkConn", user, token, run_id="r1")
+    )
+    assert ok.json()["reject"] is False
+    bad = await client.post(
+        plugin, json=_proxy_op("NewUserConn", user, token + "x", proxy_name="m")
+    )
+    assert bad.json()["reject"] is True

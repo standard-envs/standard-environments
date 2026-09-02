@@ -65,8 +65,13 @@ def render_frpc_toml(target: ConnectorTarget) -> str:
     )
 
 
+_CONFIG_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
 def run_commands(config_path: str = "frpc.toml") -> MappingProxyType[str, str]:
-    """One-line run command per OS, given the saved config path."""
+    """One-line run command per OS; the path is a bare name, never shell text."""
+    if not _CONFIG_NAME.fullmatch(config_path):
+        raise ValueError("connector config path must be a bare file name")
     return MappingProxyType(
         {
             "linux": f"./frpc -c {config_path}",

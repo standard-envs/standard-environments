@@ -469,3 +469,98 @@ async def test_a_user_holds_a_bounded_endpoint_inventory(
         headers=headers,
     )
     assert over.status_code == 422 and "live endpoints" in over.text
+
+
+async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    two = json.loads(json.dumps(LMSTUDIO_V1))
+    two["models"].append({"type": "llm", "key": "zeta", "display_name": "Zeta"})
+    api_app.state.endpoint_transport.routes[("GET", "/api/v1/models")] = (200, two)
+    registered: list[str] = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        if request.url.path == "/model/new":
+            if body["model_name"].endswith("-zeta"):
+                return httpx.Response(500, json={"error": "db"})
+            registered.append(body["model_name"])
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(flaky)),
+        ),
+    )
+    try:
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1234},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        refused = await client.post(
+            f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+        )
+        assert refused.status_code == 409 and "zeta" in refused.text
+        listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+        # The deployment that did register has its row; the refused one does not.
+        assert [m["gateway_alias"] for m in listed.json()["models"]] == registered
+    finally:
+        api_app.state.services = services
+
+
+async def test_concurrent_registrations_respect_the_cap(
+    api_app, isolated_engine
+) -> None:
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.endpoints import (
+        MAX_LIVE_ENDPOINTS,
+        EndpointRefused,
+        create_endpoint,
+    )
+    from ge_core.models.self_hosted import EndpointAccess
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    services = api_app.state.services
+    async with factory() as setup, setup.begin():
+        from ge_api.db.tables import User
+        from ge_core.ports.identity import Role
+
+        setup.add(User(user_id="racer", role=Role.CONTRIBUTOR, display_name="Racer"))
+
+    async def register(index: int):
+        async with factory() as session, session.begin():
+            try:
+                await create_endpoint(
+                    session,
+                    services.secrets,
+                    services.settings,
+                    user_id="racer",
+                    label=f"c{index}",
+                    access=EndpointAccess.PUBLIC_URL,
+                    local_port=None,
+                    public_url=f"https://c{index}.example.net",
+                    upstream_api_key=None,
+                )
+                return True
+            except EndpointRefused:
+                return False
+
+    results = await asyncio.gather(
+        *(register(i) for i in range(MAX_LIVE_ENDPOINTS + 6))
+    )
+    assert results.count(True) == MAX_LIVE_ENDPOINTS

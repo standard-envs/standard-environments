@@ -414,3 +414,20 @@ async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> Non
     )
     assert payload["model_info"]["id"] == "sh-1a2b3c4d-qwen"
     assert payload["model_info"]["ge_provenance"] == "self_hosted"
+
+
+def test_missing_model_matching_follows_the_two_observed_refusals() -> None:
+    check = LiteLlmProxyClient._is_missing_model_response
+    delete = httpx.Response(
+        400,
+        json={"error": {"message": "{'error': 'Model with id=sh-x not found in db'}"}},
+    )
+    update = httpx.Response(
+        400, json={"error": {"message": "Authentication Error, model not found"}}
+    )
+    other = httpx.Response(400, json={"error": {"message": "route not found for key"}})
+    assert check(delete) and check(update)
+    assert not check(other)
+    assert not check(
+        httpx.Response(500, json={"error": {"message": "model not found"}})
+    )
