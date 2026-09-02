@@ -376,7 +376,16 @@ def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
     secret = "sk-runtime-only"
     spec = JobSpec(
         job_id=JOB_ID,
-        harbor_job_config={},
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "codex",
+                    "model_name": (
+                        "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
+                    ),
+                }
+            ]
+        },
         gateway_runtime=GatewayRuntime(key=secret, base_url="https://gateway.test"),
         judge_credential=env_for(
             CredentialProvider.OPENAI,

@@ -586,7 +586,10 @@ class LocalHarborRunner:
                 )
             channel, gateway_model = self._gateway_delivery(spec)
             platform_env = spec.gateway_runtime.as_env()
-            agent_platform_env = spec.gateway_runtime.as_env(channel)
+            # An agent-less config (the batch regrade) gets no agent channel.
+            agent_platform_env = (
+                spec.gateway_runtime.as_env(channel) if channel is not None else {}
+            )
             if channel is not None and gateway_model is not None:
                 agent_kwargs = channel.agent_kwargs_for(
                     base_url=spec.gateway_runtime.base_url,

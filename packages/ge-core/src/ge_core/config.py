@@ -203,10 +203,12 @@ _SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"
 def _default_smoke_proof_seed() -> Path | None:
     """The committed gateway-smoke ledger of the enclosing checkout, if any.
     Proofs bind to pin and source digest, so another pin promotes nothing."""
-    for root in (Path.cwd(), *Path.cwd().parents):
-        candidate = root / _SEED_PROOF_RELATIVE
-        if candidate.is_file():
-            return candidate
+    package_root = Path(__file__).resolve().parents[4]
+    for start in (Path.cwd(), package_root):
+        for root in (start, *start.parents):
+            candidate = root / _SEED_PROOF_RELATIVE
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -228,6 +230,9 @@ class MeterSettings(BaseModel):
     default_balance_usd: float | None = None
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
+    #: The gateway address agent containers dial when it differs from the
+    #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
+    litellm_runtime_base_url: str | None = None
     #: Trusted prior control planes kept only until their retained routes close.
     litellm_retired_gateways: list[RetiredLiteLlmGatewaySettings] = Field(
         default_factory=list

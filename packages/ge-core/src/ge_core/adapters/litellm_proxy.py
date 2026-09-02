@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 from ipaddress import ip_address
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -52,8 +53,14 @@ class LiteLlmProxyClient:
         master_key: str,
         http: httpx.AsyncClient | None = None,
         timeout_seconds: float = 10.0,
+        runtime_base_url: str | None = None,
     ) -> None:
         self._base_url = self._validated_base_url(base_url)
+        self._runtime_base_url = (
+            self._validated_runtime_base_url(runtime_base_url)
+            if runtime_base_url
+            else self._base_url
+        )
         self._master_key = master_key
         self._http = http
         self._timeout = timeout_seconds
@@ -129,7 +136,23 @@ class LiteLlmProxyClient:
         return self.runtime(key).as_env()
 
     def runtime(self, key: str) -> GatewayRuntime:
-        return GatewayRuntime(key=key, base_url=self._base_url)
+        return GatewayRuntime(key=key, base_url=self._runtime_base_url)
+
+    @staticmethod
+    def _validated_runtime_base_url(base_url: str) -> str:
+        """The container-facing address: a bare http(s) origin, no path or query."""
+        parsed = urlsplit(base_url.strip())
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.path.strip("/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise LiteLlmProxyContractError(
+                "LiteLLM runtime base URL must be a bare http(s) origin"
+            )
+        return f"{parsed.scheme}://{parsed.netloc}"
 
     @property
     def base_url(self) -> str:

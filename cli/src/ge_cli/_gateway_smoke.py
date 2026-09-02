@@ -66,7 +66,9 @@ async def run_gateway_smoke(
     task = task.resolve()
     if not (task / "task.toml").is_file():
         raise ValueError(f"gateway smoke task has no task.toml: {task}")
-    base_url = settings.meter.litellm_base_url
+    base_url = (
+        settings.meter.litellm_runtime_base_url or settings.meter.litellm_base_url
+    )
     key = settings.meter.litellm_master_key
     if not base_url or not key:
         raise ValueError(

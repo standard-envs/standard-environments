@@ -3473,3 +3473,31 @@ def test_inject_channels_merges_gateway_kwargs_into_agent_entries() -> None:
     )
     assert restored == agent_channel
     assert "sk" not in repr(agent_channel)
+
+
+def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
+    tmp_path: Path,
+) -> None:
+    """The batch grader carries gateway_runtime but no agents: the verifier
+    keeps the judge route and the agent channel stays empty, so the agent-less
+    config is not refused at launch."""
+    from ge_core.harbor_process import _inject_channels
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        harbor_job_config={"verifier": {}},
+        gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert not agent
+    assert verifier.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+    config = dict(spec.harbor_job_config)
+    _inject_channels(config, agent, verifier)
+    assert "agents" not in config
+    assert config["verifier"]["env"]["OPENAI_BASE_URL"] == "https://gw.test/v1"
