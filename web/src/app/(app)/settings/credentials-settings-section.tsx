@@ -7,7 +7,14 @@ import { ModuleHost } from "@/modules/host";
 
 export function CredentialsSettingsSection() {
   const { identity, capabilities } = useIdentity();
-  const { resources, actions, isLoading, error } = useVault(identity.userId);
+  const {
+    resources,
+    actions,
+    isLoading,
+    error,
+    endpointsLoading,
+    endpointsError,
+  } = useVault(identity.userId);
 
   return (
     <div className="mx-auto max-w-3xl p-4">
@@ -22,7 +29,7 @@ export function CredentialsSettingsSection() {
         <p className="rounded-[var(--radius)] border border-err bg-err-dim p-3 font-mono text-[12px] text-err">
           Failed to load credentials: {error.message}
         </p>
-      ) : isLoading ? (
+      ) : isLoading || endpointsLoading ? (
         <p className="p-3 font-mono text-[11.5px] text-faint">
           loading credentials…
         </p>
@@ -34,6 +41,13 @@ export function CredentialsSettingsSection() {
             resources={resources}
             actions={actions}
             capabilities={capabilities}
+            missingResourceFallback={(missing) =>
+              missing.includes("endpoints") && endpointsError ? (
+                <p className="m-3 rounded-[var(--radius)] border border-err bg-err-dim p-3 font-mono text-[12px] text-err">
+                  Failed to load self-hosted servers: {endpointsError.message}
+                </p>
+              ) : undefined
+            }
           />
         </div>
       )}

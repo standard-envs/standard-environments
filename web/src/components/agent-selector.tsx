@@ -9,6 +9,7 @@ import type {
 } from "@/contracts";
 import {
   agentOffersModel,
+  agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   discoverableModels,
@@ -139,6 +140,21 @@ function modelLabel(model: AgentCatalogModel): string {
   return `${model.displayName} (${model.providerModelId}) — ${tier} · ${price}${reason}`;
 }
 
+/** The caller's self-hosted models this harness may run, grouped. */
+function SelfHostedOptions({ agent }: { agent: AgentRosterEntry }) {
+  const models = agent.selfHostedModels?.models ?? [];
+  if (models.length === 0) return null;
+  return (
+    <optgroup label="Self-hosted servers">
+      {models.map((model) => (
+        <option key={model.providerModelId} value={model.providerModelId}>
+          {model.displayName} ({model.providerModelId})
+        </option>
+      ))}
+    </optgroup>
+  );
+}
+
 function targetForModel(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
@@ -151,8 +167,9 @@ function targetForModel(
       )
     : agent.modelCatalog.choices.includes(providerModelId);
   const gatewayRouted =
-    gatewayModel === providerModelId &&
-    (!nativeOffers || target.gateway === "litellm");
+    agentOffersSelfHostedModel(agent, providerModelId) ||
+    (gatewayModel === providerModelId &&
+      (!nativeOffers || target.gateway === "litellm"));
   return {
     harness: agent.name,
     providerModelId,
@@ -320,6 +337,7 @@ export function AgentSelector({
                         {gatewayModel} — Platform LiteLLM
                       </option>
                     ) : null}
+                    <SelfHostedOptions agent={agent} />
                   </select>
                   {selectedModel ? (
                     <span className="hidden text-[10px] text-faint xl:inline">
@@ -333,7 +351,9 @@ export function AgentSelector({
                     </span>
                   ) : null}
                 </>
-              ) : agent.modelCatalog.choices.length > 0 || gatewayModel ? (
+              ) : agent.modelCatalog.choices.length > 0 ||
+                gatewayModel ||
+                agent.selfHostedModels ? (
                 <>
                   <label htmlFor={`target-${index}-model`} className="sr-only">
                     {target.harness} model
@@ -363,6 +383,7 @@ export function AgentSelector({
                         {gatewayModel} — Platform LiteLLM
                       </option>
                     ) : null}
+                    <SelfHostedOptions agent={agent} />
                   </select>
                 </>
               ) : null}

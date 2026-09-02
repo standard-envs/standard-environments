@@ -156,6 +156,109 @@ export interface CredentialDraft {
  */
 export const MIN_CREDENTIAL_LENGTH = 8;
 
+/* ── Self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
+
+/** How the platform reaches the server: through its own relay (the user runs
+ *  a downloaded connector) or by fetching a public HTTPS URL the user pasted. */
+export type EndpointAccess = "relay" | "public_url";
+
+/** The server kinds the probe can tell apart; the wire stays open like
+ *  `CredentialProvider` so a kind added server-side renders under its id. */
+export type KnownServerKind =
+  | "lmstudio"
+  | "ollama"
+  | "vllm"
+  | "litellm"
+  | "openai_compatible";
+export type ServerKind = KnownServerKind | (string & {});
+
+export type EndpointStatus =
+  | "pending"
+  | "connected"
+  | "disconnected"
+  | "revoked";
+
+/** One model the server reported, with the gateway alias that names it on
+ *  the run surface. Capability tri-state: `null` is "the server did not say". */
+export interface EndpointModel {
+  readonly modelId: string;
+  readonly displayName: string;
+  /** Slash-free `sh-<endpoint>-<slug>`; the run surface's provider model id. */
+  readonly gatewayAlias: string;
+  readonly harborModelName: string;
+  readonly supportsTools: boolean | null;
+  readonly supportsVision: boolean | null;
+  readonly supportsReasoning: boolean | null;
+  readonly contextLength: number | null;
+  readonly loaded: boolean | null;
+  /** Only a certified model is offered as a judge (per-model probe). */
+  readonly judgeCertified: boolean;
+  readonly judgeCertifiedAt?: string;
+  readonly judgeCertificationReason?: string;
+  readonly seenAt: string;
+}
+
+/**
+ * A registered server, as the server is willing to describe it. Like
+ * `Credential`, there is no secret field: the connector token and any
+ * upstream API key live behind references and are never readable back.
+ */
+export interface ModelEndpoint {
+  readonly id: string;
+  readonly label: string;
+  readonly access: EndpointAccess;
+  readonly serverKind?: ServerKind;
+  readonly publicUrl?: string;
+  readonly relayPort?: number;
+  readonly hasUpstreamKey: boolean;
+  /** The server answered `/v1/messages`, so Anthropic-dialect harnesses can
+   *  reach it directly through the gateway too. */
+  readonly anthropicDialect: boolean;
+  readonly status: EndpointStatus;
+  readonly createdAt: string;
+  readonly lastSeenAt?: string;
+  readonly lastProbeAt?: string;
+  readonly revokedAt?: string;
+  /** Why the last probe failed, when the response carried one. */
+  readonly probeReason?: string;
+  readonly models: readonly EndpointModel[];
+}
+
+export interface ConnectorDownload {
+  readonly platform: string;
+  readonly url: string;
+  readonly sha256: string;
+  readonly binary: string;
+}
+
+/** Returned exactly once, from the create call: the rendered connector
+ *  config carries the endpoint's token and is not readable again. */
+export interface EndpointConnector {
+  readonly frpcToml: string;
+  readonly runCommands: Readonly<Record<string, string>>;
+  readonly relayHost: string;
+  readonly relayPort: number;
+  readonly assignedPort: number;
+  readonly frpVersion: string;
+  readonly downloads: readonly ConnectorDownload[];
+}
+
+export interface EndpointCreated {
+  readonly endpoint: ModelEndpoint;
+  readonly connector?: EndpointConnector;
+}
+
+/** What the add form sends. `upstreamApiKey` exists here and in no read model. */
+export interface EndpointDraft {
+  readonly label?: string;
+  readonly access: EndpointAccess;
+  /** Relay mode: the port the server listens on at the user's machine. */
+  readonly localPort?: number;
+  /** Public mode: the HTTPS origin the platform will fetch. */
+  readonly publicUrl?: string;
+  readonly upstreamApiKey?: string;
+}
+
 /* ── Native Harbor agents (ticket 102) ────────────────────────────────── */
 
 export type CatalogFreshness = "fresh" | "stale" | "unavailable";
@@ -258,6 +361,12 @@ export interface HarnessRouting {
   readonly gatewayBlocker?: string;
   readonly gatewaySmokeProven?: boolean;
   readonly gatewaySmokeModel?: string;
+  /** A retained real run through the platform gateway against one of the
+   *  caller's self-hosted aliases (ticket 144). Any connected alias is then
+   *  admitted for this harness; the alias in the proof is evidence, not a
+   *  restriction. */
+  readonly selfHostedSmokeProven?: boolean;
+  readonly selfHostedSmokeModel?: string;
   readonly evidenceFreshness: "fresh" | "stale" | "unavailable";
   readonly evidenceError?: string;
 }
@@ -274,6 +383,10 @@ export interface AgentRosterEntry {
   readonly reason?: string;
   readonly modelCatalog: AgentModelCatalog;
   readonly routing: HarnessRouting;
+  /** The caller's connected self-hosted models this harness can run through
+   *  the platform gateway. Absent when the harness has no retained
+   *  self-hosted proof or the caller has no connected server. */
+  readonly selfHostedModels?: AgentModelCatalog;
 }
 
 export interface Page<T> {

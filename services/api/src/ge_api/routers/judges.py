@@ -41,6 +41,12 @@ class JudgeSourceRead(BaseModel):
     credential_provider: str = ""
     access_mode: AccessMode = AccessMode.SUBSCRIPTION_CLI
     judge_selector: JudgeSelector = JudgeSelector.CLI_NAME
+    #: False when the row needs no stored credential (self-hosted: the
+    #: platform gateway key is the only key), so the client asks for none.
+    credential_required: bool = True
+    #: The REWARDKIT_JUDGE prefix for provider-route judges (`openrouter/<slug>`,
+    #: `openai/<alias>`), read off the provider row rather than a client table.
+    judge_route_prefix: str | None = None
     disabled_reason: str | None = None
 
 
@@ -97,6 +103,12 @@ async def judge_model_catalogs(
                 credential_provider=provider.credential_provider.value,
                 access_mode=provider.access_mode,
                 judge_selector=provider.judge_selector,
+                credential_required=bool(provider.credential_kinds),
+                judge_route_prefix=(
+                    provider.harbor_model_prefix
+                    if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
+                    else None
+                ),
                 disabled_reason=provider.disabled_reason,
             )
         )

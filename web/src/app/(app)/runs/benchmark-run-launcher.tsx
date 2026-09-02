@@ -20,6 +20,7 @@ import {
 import {
   configuredRunRequest,
   judgeConfigurationRefusal,
+  judgeRouteRefusal,
 } from "@/data/run-setup";
 
 const MAX_ROUNDS = 8;
@@ -125,7 +126,8 @@ function BenchmarkRunLauncherIntent({
       judge.judgeModel,
       judge.judgeEffort,
       judge.judgeCredentialId,
-    );
+    ) ??
+    judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
   const selectedLaneStatus = runLane ? laneReadiness.data?.[runLane] : null;
   const laneRefusal =
     runLane === null

@@ -36,6 +36,9 @@ import type {
   Credential,
   CredentialDraft,
   CriteriaSet,
+  EndpointCreated,
+  EndpointDraft,
+  ModelEndpoint,
   ForkComparison,
   GateResult,
   GradeReport,
@@ -93,6 +96,9 @@ export interface ResourceMap {
    *  harness, so the add form's options follow the server instead of a table
    *  the web app maintains by hand. */
   agentRoster: readonly AgentRosterEntry[];
+  /** The caller's registered self-hosted model servers (ticket 144).
+   *  Metadata only, like `credentials`: no token is ever readable back. */
+  endpoints: readonly ModelEndpoint[];
   /** Explicit opt-in comparison; never supplied to the default draft editor. */
   forkComparison: ForkComparison;
 }
@@ -130,6 +136,12 @@ export interface ActionMap {
   "credentials.add": (draft: CredentialDraft) => Promise<void>;
   "credentials.revoke": (credentialId: string) => Promise<void>;
   "credentials.setDefault": (credentialId: string) => Promise<void>;
+  /** Resolves to the connector bundle (shown once); `undefined` when the
+   *  host no-oped the write. */
+  "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
+  "endpoints.revoke": (endpointId: string) => Promise<void>;
+  "endpoints.refresh": (endpointId: string) => Promise<void>;
+  "endpoints.certifyJudge": (endpointId: string, gatewayAlias: string) => Promise<void>;
   "draft.runGate": () => Promise<void>;
   "task.runGate": () => Promise<void>;
   "ui.openDraft": (draftId: string) => void;
@@ -182,6 +194,11 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.add": null,
   "credentials.revoke": null,
   "credentials.setDefault": null,
+  // Same reasoning as credentials: an endpoint has no owner but the caller.
+  "endpoints.create": null,
+  "endpoints.revoke": null,
+  "endpoints.refresh": null,
+  "endpoints.certifyJudge": null,
   "draft.runGate": "canWrite",
   "task.runGate": "canWrite",
   "ui.openDraft": null,

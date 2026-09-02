@@ -22,6 +22,7 @@ import { forkComparisonManifest } from "./fork-comparison/manifest";
 import { gradePanelManifest } from "./grade-panel/manifest";
 import { hintLadderManifest } from "./hint-ladder/manifest";
 import { instructionEditorManifest } from "./instruction-editor/manifest";
+import { selfHostedServersManifest } from "./self-hosted-servers/manifest";
 import { trajectoryViewerManifest } from "./trajectory-viewer/manifest";
 import { transcriptViewerManifest } from "./transcript-viewer/manifest";
 import { verifierPanelManifest } from "./verifier-panel/manifest";
@@ -44,6 +45,7 @@ const MODULES: readonly AnyModuleManifest[] = [
   // the same registry as the workbench, which is what stops "user settings"
   // becoming the one page with its own bespoke rendering path.
   credentialVaultManifest,
+  selfHostedServersManifest,
   forkComparisonManifest,
 ].map(erase);
 

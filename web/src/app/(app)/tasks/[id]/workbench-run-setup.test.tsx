@@ -126,6 +126,7 @@ describe("Codex judge effort", () => {
             label: "codex — Codex CLI",
             credentialProvider: "openai",
             judgeSelector: "cli_name",
+            credentialRequired: true,
           },
         ]}
         onRun={vi.fn()}

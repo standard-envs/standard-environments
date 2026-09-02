@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+
+import type { EndpointModel } from "@/contracts";
+
+import {
+  capabilityChips,
+  isSelfHostedAlias,
+  lastSeenNote,
+  serverKindLabel,
+  statusPresentation,
+} from "./self-hosted";
+
+function model(overrides: Partial<EndpointModel> = {}): EndpointModel {
+  return {
+    modelId: "qwen/qwen3.8-27b",
+    displayName: "Qwen 3.8 27B",
+    gatewayAlias: "sh-1a2b3c4d-qwen-qwen3.8-27b",
+    harborModelName: "openai/sh-1a2b3c4d-qwen-qwen3.8-27b",
+    supportsTools: null,
+    supportsVision: null,
+    supportsReasoning: null,
+    contextLength: null,
+    loaded: null,
+    judgeCertified: false,
+    seenAt: "2026-09-02T10:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("isSelfHostedAlias", () => {
+  it("matches the server's slash-free alias shape and nothing else", () => {
+    expect(isSelfHostedAlias("sh-1a2b3c4d-qwen-qwen3.8-27b")).toBe(true);
+    expect(isSelfHostedAlias("sh-1a2b3c4d-gemma-4-2b-0b1c")).toBe(true);
+    expect(isSelfHostedAlias("openrouter/openai/gpt-4.1")).toBe(false);
+    expect(isSelfHostedAlias("sh-1a2b3c4d-Qwen")).toBe(false);
+    expect(isSelfHostedAlias("sh-xyz-model")).toBe(false);
+    expect(isSelfHostedAlias("")).toBe(false);
+  });
+});
+
+describe("capabilityChips", () => {
+  it("renders nothing for a capability the server did not report", () => {
+    expect(capabilityChips(model())).toEqual([]);
+  });
+
+  it("names what the server reported, including a false loaded state", () => {
+    const chips = capabilityChips(
+      model({
+        supportsTools: true,
+        supportsVision: false,
+        supportsReasoning: true,
+        contextLength: 40553,
+        loaded: false,
+      }),
+    ).map((chip) => chip.label);
+    expect(chips).toEqual(["tools", "reasoning", "40,553 ctx", "not loaded"]);
+  });
+});
+
+describe("presentation tables", () => {
+  it("reads unknown server kinds under their own id", () => {
+    expect(serverKindLabel("lmstudio")).toBe("LM Studio");
+    expect(serverKindLabel("sglang")).toBe("sglang");
+    expect(serverKindLabel(undefined)).toBe("not probed yet");
+  });
+
+  it("keeps a pending endpoint a warning, not an error", () => {
+    expect(statusPresentation("pending").tone).toBe("warn");
+    expect(statusPresentation("disconnected").tone).toBe("err");
+    expect(statusPresentation("connected").tone).toBe("ok");
+  });
+
+  it("floors the last-seen note and stays silent when never seen", () => {
+    const now = Date.parse("2026-09-02T12:00:00Z");
+    expect(lastSeenNote(undefined, now)).toBeNull();
+    expect(lastSeenNote("2026-09-02T11:59:30Z", now)).toBe("seen just now");
+    expect(lastSeenNote("2026-09-02T11:35:00Z", now)).toBe("seen 25 min ago");
+    expect(lastSeenNote("2026-09-02T09:00:00Z", now)).toBe("seen 3 h ago");
+    expect(lastSeenNote("2026-08-28T12:00:00Z", now)).toBe("seen 5 days ago");
+  });
+});

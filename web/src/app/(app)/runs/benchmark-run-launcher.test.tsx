@@ -74,6 +74,7 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     label: "codex — Codex CLI",
     credentialProvider: "openai",
     judgeSelector: "cli_name",
+    credentialRequired: true,
   },
 ];
 
@@ -85,6 +86,7 @@ const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     label: "OpenRouter",
     credentialProvider: "openrouter",
     judgeSelector: "provider_route",
+    credentialRequired: true,
   },
 ];
 

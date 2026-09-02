@@ -6256,6 +6256,11 @@
             "title": "Credential Provider",
             "type": "string"
           },
+          "credential_required": {
+            "default": true,
+            "title": "Credential Required",
+            "type": "boolean"
+          },
           "disabled_reason": {
             "anyOf": [
               {
@@ -6270,6 +6275,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "judge_route_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Route Prefix"
           },
           "judge_selector": {
             "$ref": "#/components/schemas/JudgeSelector",

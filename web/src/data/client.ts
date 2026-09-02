@@ -12,9 +12,13 @@
  */
 
 import type {
+  AgentModelCatalog,
   AgentRosterEntry,
   Credential,
   CredentialDraft,
+  EndpointCreated,
+  EndpointDraft,
+  ModelEndpoint,
   CriteriaSet,
   GradeReport,
   Page,
@@ -278,6 +282,8 @@ const harnessRoutingWireSchema = z.object({
   gateway_blocker: z.string().min(1).nullable(),
   gateway_smoke_proven: z.boolean(),
   gateway_smoke_model: z.string().min(1).nullable(),
+  self_hosted_smoke_proven: z.boolean().default(false),
+  self_hosted_smoke_model: z.string().min(1).nullable().optional(),
   evidence_freshness: z.enum(["fresh", "stale", "unavailable"]),
   evidence_error: z.string().min(1).nullable(),
 });
@@ -292,6 +298,7 @@ const agentRosterWireSchema = z
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
+    self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
   })
   .superRefine((agent, context) => {
     if (agent.credential_provider !== "openrouter") return;
@@ -465,7 +472,7 @@ function jobErrorDetail(payload: unknown, status: number): string {
 export function requestErrorDetail(
   payload: unknown,
   status: number,
-  subject: "Job" | "Task" | "Credential" | "Gate run" | "Run group",
+  subject: "Job" | "Task" | "Credential" | "Endpoint" | "Gate run" | "Run group",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
@@ -712,6 +719,8 @@ const judgeSourceWireSchema = z.object({
   label: z.string().default(""),
   credential_provider: z.string().default(""),
   judge_selector: z.enum(["cli_name", "provider_route"]).default("cli_name"),
+  credential_required: z.boolean().default(true),
+  judge_route_prefix: z.string().min(1).nullable().optional(),
   disabled_reason: z.string().nullable().optional(),
 });
 
@@ -731,6 +740,10 @@ export interface JudgeSourceCatalog {
   readonly label: string;
   readonly credentialProvider: string;
   readonly judgeSelector: "cli_name" | "provider_route";
+  /** False for rows the platform gateway key alone reaches (self-hosted). */
+  readonly credentialRequired: boolean;
+  /** `REWARDKIT_JUDGE` prefix for provider-route judges, from the provider row. */
+  readonly judgeRoutePrefix?: string;
   readonly disabledReason?: string;
 }
 
@@ -760,8 +773,81 @@ export async function fetchJudgeCatalog(
     label: source.label || source.id,
     credentialProvider: source.credential_provider,
     judgeSelector: source.judge_selector,
+    credentialRequired: source.credential_required,
+    ...(source.judge_route_prefix
+      ? { judgeRoutePrefix: source.judge_route_prefix }
+      : {}),
     ...(source.disabled_reason ? { disabledReason: source.disabled_reason } : {}),
   }));
+}
+
+function modelCatalogFromWire(
+  wire: z.infer<typeof agentModelCatalogWireSchema>,
+): AgentModelCatalog {
+  return {
+    state: wire.state,
+    choices: wire.choices,
+    ...(wire.freshness
+      ? { freshness: wire.freshness }
+      : {}),
+    ...(wire.reason ? { reason: wire.reason } : {}),
+    ...(wire.models
+      ? {
+          models: wire.models.map((model) => ({
+            providerModelId: model.provider_model_id,
+            harborModelName: model.harbor_model_name,
+            displayName: model.display_name,
+            contextLength: model.context_length ?? null,
+            inputModalities: model.input_modalities,
+            outputModalities: model.output_modalities,
+            supportedParameters: model.supported_parameters,
+            price: model.price
+              ? {
+                  inputUsdPerToken: model.price.input_usd_per_token,
+                  outputUsdPerToken: model.price.output_usd_per_token,
+                  requestUsd: model.price.request_usd,
+                  imageUsd: model.price.image_usd,
+                  webSearchUsd: model.price.web_search_usd,
+                  internalReasoningUsd: model.price.internal_reasoning_usd,
+                  inputCacheReadUsdPerToken:
+                    model.price.input_cache_read_usd_per_token,
+                  inputCacheWriteUsdPerToken:
+                    model.price.input_cache_write_usd_per_token,
+                  currency: model.price.currency,
+                  tokenUnit: model.price.token_unit,
+                  requestUnit: model.price.request_unit,
+                  imageUnit: model.price.image_unit,
+                  observedAt: model.price.observed_at,
+                }
+              : null,
+            efforts: model.efforts,
+            ...(model.default_effort
+              ? { defaultEffort: model.default_effort }
+              : {}),
+            isFree: model.is_free,
+            available: model.available,
+            ...(model.availability_reason
+              ? { availabilityReason: model.availability_reason }
+              : {}),
+          })),
+        }
+      : {}),
+    ...(wire.observed_at
+      ? { observedAt: wire.observed_at }
+      : {}),
+    ...(wire.fresh_until
+      ? { freshUntil: wire.fresh_until }
+      : {}),
+    ...(wire.stale_until
+      ? { staleUntil: wire.stale_until }
+      : {}),
+    ...(wire.provider_total !== undefined
+      ? { providerTotal: wire.provider_total }
+      : {}),
+    ...(wire.truncated !== undefined
+      ? { truncated: wire.truncated }
+      : {}),
+  };
 }
 
 export async function fetchAgentRoster(
@@ -810,75 +896,19 @@ export async function fetchAgentRoster(
         ...(agent.routing.gateway_smoke_model
           ? { gatewaySmokeModel: agent.routing.gateway_smoke_model }
           : {}),
+        selfHostedSmokeProven: agent.routing.self_hosted_smoke_proven,
+        ...(agent.routing.self_hosted_smoke_model
+          ? { selfHostedSmokeModel: agent.routing.self_hosted_smoke_model }
+          : {}),
         evidenceFreshness: agent.routing.evidence_freshness,
         ...(agent.routing.evidence_error
           ? { evidenceError: agent.routing.evidence_error }
           : {}),
       },
-      modelCatalog: {
-        state: agent.model_catalog.state,
-        choices: agent.model_catalog.choices,
-        ...(agent.model_catalog.freshness
-          ? { freshness: agent.model_catalog.freshness }
-          : {}),
-        ...(agent.model_catalog.reason ? { reason: agent.model_catalog.reason } : {}),
-        ...(agent.model_catalog.models
-          ? {
-              models: agent.model_catalog.models.map((model) => ({
-                providerModelId: model.provider_model_id,
-                harborModelName: model.harbor_model_name,
-                displayName: model.display_name,
-                contextLength: model.context_length ?? null,
-                inputModalities: model.input_modalities,
-                outputModalities: model.output_modalities,
-                supportedParameters: model.supported_parameters,
-                price: model.price
-                  ? {
-                      inputUsdPerToken: model.price.input_usd_per_token,
-                      outputUsdPerToken: model.price.output_usd_per_token,
-                      requestUsd: model.price.request_usd,
-                      imageUsd: model.price.image_usd,
-                      webSearchUsd: model.price.web_search_usd,
-                      internalReasoningUsd: model.price.internal_reasoning_usd,
-                      inputCacheReadUsdPerToken:
-                        model.price.input_cache_read_usd_per_token,
-                      inputCacheWriteUsdPerToken:
-                        model.price.input_cache_write_usd_per_token,
-                      currency: model.price.currency,
-                      tokenUnit: model.price.token_unit,
-                      requestUnit: model.price.request_unit,
-                      imageUnit: model.price.image_unit,
-                      observedAt: model.price.observed_at,
-                    }
-                  : null,
-                efforts: model.efforts,
-                ...(model.default_effort
-                  ? { defaultEffort: model.default_effort }
-                  : {}),
-                isFree: model.is_free,
-                available: model.available,
-                ...(model.availability_reason
-                  ? { availabilityReason: model.availability_reason }
-                  : {}),
-              })),
-            }
-          : {}),
-        ...(agent.model_catalog.observed_at
-          ? { observedAt: agent.model_catalog.observed_at }
-          : {}),
-        ...(agent.model_catalog.fresh_until
-          ? { freshUntil: agent.model_catalog.fresh_until }
-          : {}),
-        ...(agent.model_catalog.stale_until
-          ? { staleUntil: agent.model_catalog.stale_until }
-          : {}),
-        ...(agent.model_catalog.provider_total !== undefined
-          ? { providerTotal: agent.model_catalog.provider_total }
-          : {}),
-        ...(agent.model_catalog.truncated !== undefined
-          ? { truncated: agent.model_catalog.truncated }
-          : {}),
-      },
+      modelCatalog: modelCatalogFromWire(agent.model_catalog),
+      ...(agent.self_hosted_models
+        ? { selfHostedModels: modelCatalogFromWire(agent.self_hosted_models) }
+        : {}),
     })),
   };
 }
@@ -1168,4 +1198,202 @@ export async function setDefaultCredential(
       },
     ),
   );
+}
+
+/* ── self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
+
+/**
+ * Mirrors `/settings/endpoints` field for field. Like the credential client,
+ * nothing here can return a secret: the connector config comes back from the
+ * create call only, and the endpoint read model carries references' shadows
+ * (`has_upstream_key`), never material.
+ */
+const endpointModelWireSchema = z.object({
+  model_id: z.string().min(1),
+  display_name: z.string(),
+  gateway_alias: z.string().min(1),
+  harbor_model_name: z.string().min(1),
+  supports_tools: z.boolean().nullable(),
+  supports_vision: z.boolean().nullable(),
+  supports_reasoning: z.boolean().nullable(),
+  context_length: z.number().int().nonnegative().nullable(),
+  loaded: z.boolean().nullable(),
+  judge_certified: z.boolean(),
+  judge_certified_at: z.string().nullable(),
+  judge_certification_reason: z.string().nullable(),
+  seen_at: z.string(),
+  disappeared_at: z.string().nullable(),
+});
+const endpointWireSchema = z.object({
+  endpoint_id: z.string().uuid(),
+  label: z.string(),
+  access: z.enum(["relay", "public_url"]),
+  server_kind: z.string().min(1).nullable(),
+  public_url: z.string().nullable(),
+  relay_port: z.number().int().positive().nullable(),
+  has_upstream_key: z.boolean(),
+  anthropic_dialect: z.boolean(),
+  status: z.enum(["pending", "connected", "disconnected", "revoked"]),
+  created_at: z.string(),
+  last_seen_at: z.string().nullable(),
+  last_probe_at: z.string().nullable(),
+  revoked_at: z.string().nullable(),
+  probe_reason: z.string().nullable().optional(),
+  models: z.array(endpointModelWireSchema).default([]),
+});
+const connectorWireSchema = z.object({
+  frpc_toml: z.string().min(1),
+  run_commands: z.record(z.string(), z.string()),
+  relay_host: z.string().min(1),
+  relay_port: z.number().int().positive(),
+  assigned_port: z.number().int().positive(),
+  frp_version: z.string().min(1),
+  downloads: z.array(
+    z.object({
+      platform: z.string().min(1),
+      url: z.string().min(1),
+      sha256: z.string().min(1),
+      binary: z.string().min(1),
+    }),
+  ),
+});
+const endpointCreatedWireSchema = z.object({
+  endpoint: endpointWireSchema,
+  connector: connectorWireSchema.nullable(),
+});
+
+function endpointFromWire(wire: z.infer<typeof endpointWireSchema>): ModelEndpoint {
+  return {
+    id: wire.endpoint_id,
+    label: wire.label,
+    access: wire.access,
+    ...(wire.server_kind ? { serverKind: wire.server_kind } : {}),
+    ...(wire.public_url ? { publicUrl: wire.public_url } : {}),
+    ...(wire.relay_port ? { relayPort: wire.relay_port } : {}),
+    hasUpstreamKey: wire.has_upstream_key,
+    anthropicDialect: wire.anthropic_dialect,
+    status: wire.status,
+    createdAt: wire.created_at,
+    ...(wire.last_seen_at ? { lastSeenAt: wire.last_seen_at } : {}),
+    ...(wire.last_probe_at ? { lastProbeAt: wire.last_probe_at } : {}),
+    ...(wire.revoked_at ? { revokedAt: wire.revoked_at } : {}),
+    ...(wire.probe_reason ? { probeReason: wire.probe_reason } : {}),
+    models: wire.models
+      .filter((model) => model.disappeared_at === null)
+      .map((model) => ({
+        modelId: model.model_id,
+        displayName: model.display_name,
+        gatewayAlias: model.gateway_alias,
+        harborModelName: model.harbor_model_name,
+        supportsTools: model.supports_tools,
+        supportsVision: model.supports_vision,
+        supportsReasoning: model.supports_reasoning,
+        contextLength: model.context_length,
+        loaded: model.loaded,
+        judgeCertified: model.judge_certified,
+        ...(model.judge_certified_at
+          ? { judgeCertifiedAt: model.judge_certified_at }
+          : {}),
+        ...(model.judge_certification_reason
+          ? { judgeCertificationReason: model.judge_certification_reason }
+          : {}),
+        seenAt: model.seen_at,
+      })),
+  };
+}
+
+async function endpointResponse(response: Response): Promise<unknown> {
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Endpoint"),
+      response.status,
+    );
+  }
+  return payload;
+}
+
+export async function fetchEndpoints(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<readonly ModelEndpoint[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/endpoints`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  return z
+    .array(endpointWireSchema)
+    .parse(await endpointResponse(response))
+    .map(endpointFromWire);
+}
+
+export async function createEndpoint(
+  draft: EndpointDraft,
+  devUserId: string,
+): Promise<EndpointCreated> {
+  const response = await fetch(`${API_BASE_URL}/settings/endpoints`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Dev-User": devUserId },
+    body: JSON.stringify({
+      access: draft.access,
+      ...(draft.label ? { label: draft.label } : {}),
+      ...(draft.localPort ? { local_port: draft.localPort } : {}),
+      ...(draft.publicUrl ? { public_url: draft.publicUrl } : {}),
+      ...(draft.upstreamApiKey ? { upstream_api_key: draft.upstreamApiKey } : {}),
+    }),
+  });
+  const wire = endpointCreatedWireSchema.parse(await endpointResponse(response));
+  return {
+    endpoint: endpointFromWire(wire.endpoint),
+    ...(wire.connector
+      ? {
+          connector: {
+            frpcToml: wire.connector.frpc_toml,
+            runCommands: wire.connector.run_commands,
+            relayHost: wire.connector.relay_host,
+            relayPort: wire.connector.relay_port,
+            assignedPort: wire.connector.assigned_port,
+            frpVersion: wire.connector.frp_version,
+            downloads: wire.connector.downloads,
+          },
+        }
+      : {}),
+  };
+}
+
+export async function revokeEndpoint(
+  endpointId: string,
+  devUserId: string,
+): Promise<ModelEndpoint> {
+  const response = await fetch(`${API_BASE_URL}/settings/endpoints/${endpointId}`, {
+    method: "DELETE",
+    headers: { "X-Dev-User": devUserId },
+  });
+  return endpointFromWire(endpointWireSchema.parse(await endpointResponse(response)));
+}
+
+/** Probe the server, refresh its model list, and register the models on the
+    gateway. The response carries `probeReason` when the probe failed. */
+export async function refreshEndpoint(
+  endpointId: string,
+  devUserId: string,
+): Promise<ModelEndpoint> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/refresh`,
+    { method: "POST", headers: { "X-Dev-User": devUserId } },
+  );
+  return endpointFromWire(endpointWireSchema.parse(await endpointResponse(response)));
+}
+
+export async function certifyEndpointJudge(
+  endpointId: string,
+  gatewayAlias: string,
+  devUserId: string,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/certify-judge`,
+    { method: "POST", headers: { "X-Dev-User": devUserId } },
+  );
+  endpointModelWireSchema.parse(await endpointResponse(response));
 }

@@ -31,6 +31,7 @@ const RESOURCE_KEYS = {
   taskTrials: true,
   credentials: true,
   agentRoster: true,
+  endpoints: true,
   forkComparison: true,
 } satisfies Record<ResourceKey, true>;
 
@@ -141,6 +142,10 @@ describe("action capabilities", () => {
     "credentials.add",
     "credentials.revoke",
     "credentials.setDefault",
+    "endpoints.create",
+    "endpoints.revoke",
+    "endpoints.refresh",
+    "endpoints.certifyJudge",
   ];
 
   it("leaves navigation intents ungated and gates every mutation the host can gate", () => {

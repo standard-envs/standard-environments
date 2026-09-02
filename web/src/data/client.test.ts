@@ -657,6 +657,7 @@ describe("fetchAgentRoster", () => {
           gatewayBlocker:
             "Pinned Harbor Codex keeps only the final model segment before --model.",
           gatewaySmokeProven: false,
+          selfHostedSmokeProven: false,
           evidenceFreshness: "fresh",
         },
         modelCatalog: { state: "runtime_default", choices: [] },
@@ -675,6 +676,7 @@ describe("fetchAgentRoster", () => {
           credentialChannel: "model_connection",
           sourceSha256: "qwen-proof",
           gatewaySmokeProven: false,
+          selfHostedSmokeProven: false,
           evidenceFreshness: "fresh",
         },
         modelCatalog: { state: "runtime_default", choices: [] },
@@ -692,6 +694,7 @@ describe("fetchAgentRoster", () => {
           sourceSha256: "goose-proof",
           gatewaySmokeProven: true,
           gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+          selfHostedSmokeProven: false,
           evidenceFreshness: "fresh",
         },
         modelCatalog: {
@@ -1873,5 +1876,251 @@ describe("credentials", () => {
       "revokeCredential",
       "setDefaultCredential",
     ]);
+  });
+});
+
+describe("self-hosted endpoints (ticket 144)", () => {
+  const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+  function endpointWire(overrides: Record<string, unknown> = {}) {
+    return {
+      endpoint_id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      server_kind: "lmstudio",
+      public_url: null,
+      relay_port: 20000,
+      has_upstream_key: true,
+      anthropic_dialect: true,
+      status: "connected",
+      created_at: "2026-09-02T10:00:00Z",
+      last_seen_at: "2026-09-02T10:05:00Z",
+      last_probe_at: "2026-09-02T10:05:00Z",
+      revoked_at: null,
+      probe_reason: null,
+      models: [
+        {
+          model_id: "qwen/qwen3.8-27b",
+          display_name: "Qwen 3.8 27B",
+          gateway_alias: ALIAS,
+          harbor_model_name: `openai/${ALIAS}`,
+          supports_tools: true,
+          supports_vision: false,
+          supports_reasoning: null,
+          context_length: 40553,
+          loaded: true,
+          judge_certified: false,
+          judge_certified_at: null,
+          judge_certification_reason: null,
+          seen_at: "2026-09-02T10:05:00Z",
+          disappeared_at: null,
+        },
+        {
+          model_id: "gone",
+          display_name: "Gone",
+          gateway_alias: "sh-1a2b3c4d-gone",
+          harbor_model_name: "openai/sh-1a2b3c4d-gone",
+          supports_tools: null,
+          supports_vision: null,
+          supports_reasoning: null,
+          context_length: null,
+          loaded: null,
+          judge_certified: false,
+          judge_certified_at: null,
+          judge_certification_reason: null,
+          seen_at: "2026-09-01T10:05:00Z",
+          disappeared_at: "2026-09-02T10:05:00Z",
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("lists the caller's servers and drops disappeared models", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([endpointWire()]), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const endpoints = await client.fetchEndpoints("dev-contributor");
+
+    expect(endpoints).toEqual([
+      {
+        id: "1a2b3c4d-0000-4000-8000-000000000001",
+        label: "workstation",
+        access: "relay",
+        serverKind: "lmstudio",
+        relayPort: 20000,
+        hasUpstreamKey: true,
+        anthropicDialect: true,
+        status: "connected",
+        createdAt: "2026-09-02T10:00:00Z",
+        lastSeenAt: "2026-09-02T10:05:00Z",
+        lastProbeAt: "2026-09-02T10:05:00Z",
+        models: [
+          {
+            modelId: "qwen/qwen3.8-27b",
+            displayName: "Qwen 3.8 27B",
+            gatewayAlias: ALIAS,
+            harborModelName: `openai/${ALIAS}`,
+            supportsTools: true,
+            supportsVision: false,
+            supportsReasoning: null,
+            contextLength: 40553,
+            loaded: true,
+            judgeCertified: false,
+            seenAt: "2026-09-02T10:05:00Z",
+          },
+        ],
+      },
+    ]);
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/settings/endpoints",
+      expect.objectContaining({ method: "GET", headers: { "X-Dev-User": "dev-contributor" } }),
+    );
+  });
+
+  it("creates a relay endpoint and hands back the once-only connector", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          endpoint: endpointWire({ status: "pending", last_seen_at: null }),
+          connector: {
+            frpc_toml: 'serverAddr = "relay.example.com"\n',
+            run_commands: { linux: "./frpc -c frpc.toml" },
+            relay_host: "relay.example.com",
+            relay_port: 7000,
+            assigned_port: 20000,
+            frp_version: "0.71.0",
+            downloads: [
+              { platform: "linux_amd64", url: "https://x/frp.tar.gz", sha256: "ab", binary: "frpc" },
+            ],
+          },
+        }),
+        { status: 201 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const created = await client.createEndpoint(
+      { access: "relay", label: "workstation", localPort: 1234, upstreamApiKey: "lm-token" },
+      "dev-contributor",
+    );
+
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:8000/settings/endpoints");
+    expect(JSON.parse(init.body as string)).toEqual({
+      access: "relay",
+      label: "workstation",
+      local_port: 1234,
+      upstream_api_key: "lm-token",
+    });
+    expect(created.endpoint.status).toBe("pending");
+    expect(created.connector).toEqual({
+      frpcToml: 'serverAddr = "relay.example.com"\n',
+      runCommands: { linux: "./frpc -c frpc.toml" },
+      relayHost: "relay.example.com",
+      relayPort: 7000,
+      assignedPort: 20000,
+      frpVersion: "0.71.0",
+      downloads: [
+        { platform: "linux_amd64", url: "https://x/frp.tar.gz", sha256: "ab", binary: "frpc" },
+      ],
+    });
+  });
+
+  it("surfaces the server's refusal verbatim", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ detail: "public URL must use https" }),
+          { status: 422 },
+        ),
+      ),
+    );
+
+    await expect(
+      client.createEndpoint(
+        { access: "public_url", publicUrl: "http://models.example.net" },
+        "dev-contributor",
+      ),
+    ).rejects.toThrow("public URL must use https");
+  });
+
+  it("refreshes, certifies, and revokes against the documented routes", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(endpointWire({ probe_reason: "provider_unavailable" })), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(endpointWire().models[0]), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify(endpointWire({ status: "revoked", revoked_at: "2026-09-02T11:00:00Z" })),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const id = "1a2b3c4d-0000-4000-8000-000000000001";
+
+    const refreshed = await client.refreshEndpoint(id, "dev-contributor");
+    expect(refreshed.probeReason).toBe("provider_unavailable");
+    await client.certifyEndpointJudge(id, ALIAS, "dev-contributor");
+    const revoked = await client.revokeEndpoint(id, "dev-contributor");
+    expect(revoked.status).toBe("revoked");
+
+    expect(fetch.mock.calls.map(([url, init]) => [url, (init as RequestInit).method])).toEqual([
+      [`http://localhost:8000/settings/endpoints/${id}/refresh`, "POST"],
+      [`http://localhost:8000/settings/endpoints/${id}/models/${ALIAS}/certify-judge`, "POST"],
+      [`http://localhost:8000/settings/endpoints/${id}`, "DELETE"],
+    ]);
+  });
+
+  it("reads the judge source's credential requirement and route prefix", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            sources: [
+              {
+                id: "self-hosted",
+                state: "live",
+                models: [{ slug: ALIAS, efforts: [] }],
+                label: "self-hosted",
+                credential_provider: "self_hosted",
+                judge_selector: "provider_route",
+                credential_required: false,
+                judge_route_prefix: "openai",
+              },
+              {
+                id: "codex",
+                state: "unavailable",
+                models: [],
+                label: "codex",
+                credential_provider: "openai",
+                judge_selector: "cli_name",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const sources = await client.fetchJudgeCatalog("dev-contributor");
+
+    expect(sources[0]).toMatchObject({
+      id: "self-hosted",
+      credentialRequired: false,
+      judgeRoutePrefix: "openai",
+    });
+    // A pre-144 server omits both: a credential is assumed, no prefix known.
+    expect(sources[1]).toMatchObject({ id: "codex", credentialRequired: true });
+    expect(sources[1]).not.toHaveProperty("judgeRoutePrefix");
   });
 });
