@@ -57,7 +57,7 @@ lint: lint-py type-py lint-web
 # cannot run the destructive migration tests at once; it has nothing to say
 # about workers inside one suite, which are isolated by database instead.
 test-py:
-	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist loadfile -m "not docker and not apex and not gcs and not live"
 
 test-api:
 	uv run python scripts/suite_lock.py -- uv run pytest services/api/tests -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
