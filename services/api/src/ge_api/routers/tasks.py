@@ -328,7 +328,7 @@ async def get_task(
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
     detail.author_run_status = await authored_task_run_status(session, task)
-    detail.validity_gate = await read_task_validity_gate(session, task_id)
+    detail.validity_gate = await read_task_validity_gate(session, task_id, principal)
     detail.credential_provenance = await read_credential_provenance(
         session,
         task,

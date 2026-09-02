@@ -62,6 +62,7 @@ export const gateWireSchema = z.object({
         status: z.enum(["not_run", "pending", "running", "pass", "fail", "void"]),
         job_id: uuid.nullable(),
         trial_id: uuid.nullable(),
+        live_trial_ids: z.array(z.string().min(1)).optional(),
         environment: z.string().min(1).nullable().optional(),
         region: z.string().min(1).nullable().optional(),
       }),
@@ -995,6 +996,9 @@ function recordedRungCheck(
       id !== "check" && recorded.status === "not_run" && !ladderActive,
     ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
     ...(recorded.job_id ? { jobId: recorded.job_id } : {}),
+    ...(recorded.live_trial_ids?.length
+      ? { liveTrialIds: recorded.live_trial_ids }
+      : {}),
     ...(lane ? { executionLane: lane } : {}),
   };
 }

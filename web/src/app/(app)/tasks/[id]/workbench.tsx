@@ -10,6 +10,7 @@
  */
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -468,7 +469,7 @@ export function GateIndicator({ check }: { check: GateCheck }) {
     .filter(Boolean)
     .join(" — ");
 
-  return (
+  const indicator = (
     <span
       className={cn(
         "flex items-center gap-1.5",
@@ -486,6 +487,18 @@ export function GateIndicator({ check }: { check: GateCheck }) {
       />
       {check.label}
     </span>
+  );
+  const liveTrialId = check.liveTrialIds?.[0];
+  if (!liveTrialId) return indicator;
+  return (
+    <Link
+      href={`/trials/${liveTrialId}`}
+      aria-label={`${check.label} live output`}
+      className="inline-flex items-center gap-1 rounded hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+    >
+      {indicator}
+      <span aria-hidden="true">live ↗</span>
+    </Link>
   );
 }
 

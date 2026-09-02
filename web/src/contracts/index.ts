@@ -359,6 +359,8 @@ export interface GateCheck {
   readonly trialId?: string;
   /** The durable job backing this rung's latest lifecycle state. */
   readonly jobId?: string;
+  /** Worker-published streams for this rung while it is active. */
+  readonly liveTrialIds?: readonly string[];
   /** Server-owned provider label, including a remote region when recorded. */
   readonly executionLane?: string;
   /** Normalized criterion evidence; raw/private trial payloads stay elsewhere. */

@@ -66,6 +66,24 @@ describe("GatePanel", () => {
     );
   });
 
+  it("opens the active rung's existing live stream from the gate panel", () => {
+    const streamRef =
+      "11111111-1111-4111-8111-111111111111:nop__live";
+    const checks = FRESH.map((check) =>
+      check.id === "nop"
+        ? { ...check, status: "running" as const, liveTrialIds: [streamRef] }
+        : check,
+    );
+
+    render(
+      <GatePanel checks={checks} outcome="not_run" canRun={false} runError={null} />,
+    );
+
+    expect(
+      screen.getByRole("link", { name: "nop 0.0 live output" }),
+    ).toHaveAttribute("href", `/trials/${streamRef}`);
+  });
+
   it("demotes the singular outcome to a footnote", () => {
     render(
       <GatePanel checks={PASSED} outcome="passing" canRun={false} runError={null} />,

@@ -714,6 +714,10 @@ export function useWorkspace(
         devUserId as string,
       ),
     enabled: liveWorkspace && !authoringMode,
+    refetchInterval: (query) =>
+      query.state.data?.task.gate.some((check) => check.status === "running")
+        ? 1_000
+        : false,
   });
   const task = useQuery({
     queryKey: queryKeys.task(taskId),

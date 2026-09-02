@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import cast
 from uuid import UUID
 
@@ -23,7 +25,9 @@ from ge_api.schemas import (
     ValidityGateRead,
     ValidityGateRungRead,
 )
+from ge_core.live_trajectory import list_live_streams
 from ge_core.models.task import RUNG_TARGETS, GateRung
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 
@@ -33,6 +37,17 @@ def _active_status(job: JobSubmission) -> GateRungStatus:
     if job.status is RunStatus.RUNNING:
         return "running"
     return "void"
+
+
+async def _active_live_trial_ids(job: JobSubmission, principal: Principal) -> list[str]:
+    if not (principal.is_admin or job.submitted_by == principal.user_id):
+        return []
+    if job.status not in (RunStatus.PENDING, RunStatus.RUNNING) or not job.output_dir:
+        return []
+    streams = await asyncio.to_thread(
+        list_live_streams, Path(job.output_dir), job.job_id
+    )
+    return [stream.stream_ref for stream in streams]
 
 
 def _scored_rung_status(
@@ -53,7 +68,7 @@ def _scored_rung_status(
 
 
 async def read_task_validity_gate(
-    session: AsyncSession, task_id: UUID
+    session: AsyncSession, task_id: UUID, principal: Principal
 ) -> ValidityGateRead | None:
     """Return the task gate through the one public read interface.
 
@@ -117,6 +132,7 @@ async def read_task_validity_gate(
                 rung="nop" if rung is GateRung.NOP else "oracle",
                 status=_scored_rung_status(run, job, gate),
                 job_id=job.job_id,
+                live_trial_ids=await _active_live_trial_ids(job, principal),
                 environment=job.environment,
                 region=job.sandbox_region,
             )
@@ -162,6 +178,7 @@ async def read_task_validity_gate(
             status=quality_status,
             job_id=quality.job_id,
             trial_id=quality.trial_id,
+            live_trial_ids=await _active_live_trial_ids(quality_job, principal),
             environment=quality_job.environment,
             region=quality_job.sandbox_region,
         )

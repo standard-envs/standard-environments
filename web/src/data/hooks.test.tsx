@@ -2463,6 +2463,58 @@ describe("invalidation", () => {
     await waitFor(() => expect(runs.mock.calls.length).toBeGreaterThan(1));
   });
 
+  it("polls the gate workspace through nop, then oracle, then stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const withActiveRung = (active: "nop" | "oracle" | null) => ({
+        task: {
+          ...fixtures.task,
+          gate: fixtures.task.gate.map((check) => ({
+            ...check,
+            status:
+              check.id === active
+                ? ("running" as const)
+                : check.id === "nop"
+                  ? ("pass" as const)
+                  : check.status,
+          })),
+        },
+        criteria: fixtures.criteria,
+      });
+      const load = vi
+        .spyOn(authoringApi, "loadTaskPreviewWorkspace")
+        .mockResolvedValueOnce(withActiveRung("nop"))
+        .mockResolvedValueOnce(withActiveRung("oracle"))
+        .mockResolvedValue(withActiveRung(null));
+      vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+      const { Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () =>
+          useWorkspace(
+            "22222222-2222-4222-8222-222222222222",
+            undefined,
+            intents,
+            "u1",
+          ),
+        { wrapper: Wrapper },
+      );
+
+      await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(load).toHaveBeenCalledTimes(3);
+      mounted.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("makes a ground-truth write visible on the grade report", async () => {
     const { Wrapper } = wrapper();
     const { result } = renderHook(

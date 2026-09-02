@@ -162,6 +162,25 @@ describe("gateChecks", () => {
     ]);
   });
 
+  it("retains the active rung's worker-published live stream", () => {
+    const streamRef = `${crypto.randomUUID()}:nop__live`;
+    const checks = byId(
+      wire({
+        rungs: [
+          {
+            rung: "nop",
+            status: "running",
+            job_id: crypto.randomUUID(),
+            trial_id: null,
+            live_trial_ids: [streamRef],
+          },
+        ],
+      }),
+    );
+
+    expect(checks.nop.liveTrialIds).toEqual([streamRef]);
+  });
+
   it.each([
     ["docker", null, "Docker"],
     ["gcpbatch", "us-east1", "GCP Batch · us-east1"],

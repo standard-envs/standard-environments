@@ -286,7 +286,7 @@ async def read_task_workspace(
     )
     return TaskWorkspaceRead(
         task=task_read,
-        validity_gate=await read_task_validity_gate(session, task_id),
+        validity_gate=await read_task_validity_gate(session, task_id, principal),
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),

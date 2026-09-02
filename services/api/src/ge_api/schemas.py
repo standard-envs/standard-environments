@@ -189,6 +189,7 @@ class ValidityGateRungRead(BaseModel):
     status: GateRungStatus
     job_id: UUID | None = None
     trial_id: UUID | None = None
+    live_trial_ids: list[str] = Field(default_factory=list)
     environment: str | None = None
     region: str | None = None
 

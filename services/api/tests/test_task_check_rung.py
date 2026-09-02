@@ -628,6 +628,7 @@ async def test_task_workspace_reports_the_active_rung_execution_lane(
         "status": "pending",
         "job_id": str(job.job_id),
         "trial_id": None,
+        "live_trial_ids": [],
         "environment": environment,
         "region": region,
     }

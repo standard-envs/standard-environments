@@ -4,6 +4,7 @@ import asyncio
 import os
 import threading
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -15,6 +16,7 @@ from ge_api.db.tables import (
     Task,
     TaskShare,
     Trial,
+    ValidityGateResult,
     ValidityGateRun,
 )
 from ge_api.services.authoring import create_or_resume_draft
@@ -36,6 +38,7 @@ from ge_core.live_trajectory import (
     write_meta,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.review import ReviewState
 from ge_core.models.task import GateRung, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -205,6 +208,97 @@ async def test_job_read_discovers_live_stream_and_resume_returns_terminal_atif(
     assert '"message":"preview answer"' in response.text
     assert '"message":"authoritative answer"' in response.text
     assert "event: complete" in response.text
+
+
+async def test_task_workspace_exposes_active_gate_rung_live_stream(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    job.kind = "validity_gate"
+    nop_run = ValidityGateRun(
+        job_id=job.job_id,
+        task_id=stream_task.task_id,
+        digest=stream_task.digest,
+        rung=GateRung.NOP,
+        oracle_authorized=False,
+        quality_estimated_usd=0.0,
+    )
+    session.add(nop_run)
+    await session.flush()
+    stream_ref = _terminal_stream(
+        job,
+        trial,
+        state=LiveStreamState.RUNNING,
+        trial_id=None,
+    )
+
+    response = await client.get(
+        f"/tasks/{stream_task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    rungs = response.json()["validity_gate"]["rungs"]
+    assert rungs[0] == {
+        "rung": "nop",
+        "status": "running",
+        "job_id": str(job.job_id),
+        "trial_id": None,
+        "live_trial_ids": [stream_ref],
+        "environment": "docker",
+        "region": None,
+    }
+    assert rungs[1]["live_trial_ids"] == []
+
+    stream_task.state = ReviewState.ACCEPTED
+    stream_task.visibility = TaskVisibility.LISTED
+    await session.flush()
+    other_reader = await client.get(
+        f"/tasks/{stream_task.task_id}/workspace",
+        headers=as_user(users["reviewer"]),
+    )
+    assert other_reader.status_code == 200, other_reader.text
+    assert other_reader.json()["validity_gate"]["rungs"][0]["live_trial_ids"] == []
+
+    job.status = RunStatus.SUCCEEDED
+    nop_run.result_recorded_at = datetime.now(UTC)
+    gate = await session.get(ValidityGateResult, stream_task.task_id)
+    assert gate is not None
+    gate.nop_reward = 0.0
+    gate.nop_exceptions = 0
+    oracle_job, oracle_trial = await _stream_job(session, stream_task, tmp_path)
+    oracle_job.kind = "validity_gate"
+    session.add(
+        ValidityGateRun(
+            job_id=oracle_job.job_id,
+            task_id=stream_task.task_id,
+            digest=stream_task.digest,
+            rung=GateRung.ORACLE,
+            oracle_authorized=True,
+            predecessor_job_id=job.job_id,
+            quality_estimated_usd=0.0,
+        )
+    )
+    await session.flush()
+    await session.refresh(gate)
+    oracle_stream_ref = _terminal_stream(
+        oracle_job,
+        oracle_trial,
+        state=LiveStreamState.RUNNING,
+        trial_id=None,
+    )
+
+    oracle_response = await client.get(
+        f"/tasks/{stream_task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert oracle_response.status_code == 200, oracle_response.text
+    oracle_rungs = oracle_response.json()["validity_gate"]["rungs"]
+    assert oracle_rungs[0]["status"] == "pass"
+    assert oracle_rungs[0]["live_trial_ids"] == []
+    assert oracle_rungs[1]["status"] == "running"
+    assert oracle_rungs[1]["live_trial_ids"] == [oracle_stream_ref]
 
 
 async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
