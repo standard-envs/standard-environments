@@ -14,6 +14,7 @@ from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import (
+    GatewayProtocol,
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
@@ -112,6 +113,19 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
     assert [call[0] for call in calls] == ["/key/delete", "/key/generate"]
     assert b'"job_id":"11111111-1111-1111-1111-111111111111"' in calls[1][1]
     assert b'"trial_id"' not in calls[1][1]
+
+
+def test_anthropic_gateway_runtime_uses_the_native_messages_endpoint() -> None:
+    runtime = GatewayRuntime(
+        key="sk-run-secret",
+        base_url="https://gateway.test",
+        protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
+    )
+
+    assert runtime.as_env() == {
+        "ANTHROPIC_API_KEY": "sk-run-secret",
+        "ANTHROPIC_BASE_URL": "https://gateway.test",
+    }
 
 
 async def test_release_revokes_before_destroying_local_material(tmp_path: Path) -> None:

@@ -3084,7 +3084,7 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
         ):
             connection.execute(
                 sa.text(
-                    "UPDATE job_gateway_routes SET protocol='anthropic' WHERE job_id=:j"
+                    "UPDATE job_gateway_routes SET protocol='unproven' WHERE job_id=:j"
                 ),
                 {"j": job_id},
             )

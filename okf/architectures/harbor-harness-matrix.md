@@ -10,15 +10,15 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-08-30T14:24:00Z"
+timestamp: "2026-09-02T00:36:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - ".notes/tickets/functional/152-harbor-harness-provider-matrix.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-08-30T14:24:00Z"
-  method: "automated-schema-check"
+  at: "2026-09-02T00:36:00Z"
+  method: "source review and retained live gateway canary"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -57,8 +57,7 @@ Every agent harness in Harbor 0.21.0 is evaluated and classified across three ri
 |    - deerflow        (agent env, OpenRouter / OpenAI / Anthropic)       |
 |    - grok-build      (agent env, OpenRouter / xAI / OpenAI)             |
 |    - trae-agent      (connection, OpenRouter / OpenAI / Anthropic)      |
-|    - codex           (connection, OpenAI / Anthropic / Direct Keys)     |
-|    - claude-code     (connection, Anthropic First-Party & OAuth)        |
+|    - claude-code     (OAuth or Anthropic-compatible gateway)            |
 |    - aider           (connection, Multi-provider via LiteLLM)           |
 |    - goose           (connection, Block Inc. Tool Execution Framework)  |
 |                                                                         |
@@ -67,6 +66,7 @@ Every agent harness in Harbor 0.21.0 is evaluated and classified across three ri
 |    - gemini-cli      (Google Vertex / AI Studio API channel)            |
 |                                                                         |
 |  Unverified in GE Sandboxes (Fail-Closed Gate):                         |
+|    - codex           (gateway model identity is not yet preserved)      |
 |    - cline-cli       (expects provider:model formatted strings)         |
 |    - hermes          (requires host os.environ bypass)                  |
 |    - kimi-cli        (untested credential delivery channel)             |
@@ -83,10 +83,11 @@ The architecture categorizes agent auth mechanisms into three explicit delivery 
 
 ## OpenRouter Routing Compatibility Gate
 
-OpenRouter serves as the multi-model virtual gateway in General Environments. Exactly three harnesses meet the dual criteria of **source-gate eligibility** and **safe credential injection** for OpenRouter:
+OpenRouter serves as the multi-model virtual gateway in General Environments. Four harnesses meet the dual criteria of **source-gate eligibility** and **safe credential injection** for an OpenRouter-backed route:
 
 - **`deerflow`**: Injects `OPENROUTER_API_KEY` into container environment; standard `/` model separator.
 - **`grok-build`**: Injects `OPENROUTER_API_KEY` with OpenRouter base URL; proven in S4 acceptance trials.
 - **`trae-agent`**: Passes custom OpenAI-compatible endpoint configurations via connection settings.
+- **`claude-code`**: Preserves its primary subscription-CLI identity while an alternative Anthropic-compatible LiteLLM route supplies `ANTHROPIC_BASE_URL` and a scoped gateway key. A retained canary proved exact model identity and reward through LiteLLM's `/v1/messages` endpoint.
 
-All other harnesses targeting OpenRouter virtual models are rejected at job submission time with a descriptive `400 Bad Request` schema error, preventing silent failures in remote worker pools.
+Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter truncates provider-qualified gateway model names, so this change does not advertise Codex gateway support.

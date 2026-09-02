@@ -220,7 +220,13 @@ def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
     )
 
 
-def _with_gateway_registry(api_app, *, smoke_proven: bool) -> None:
+def _with_gateway_registry(
+    api_app, *, smoke_proven: bool, smoke_harness: str = "goose"
+) -> None:
+    smoke_model = {
+        "goose": "openrouter/openai/gpt-4.1",
+        "claude-code": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+    }[smoke_harness]
     rows = tuple(
         HarnessRegistryRow(
             name=support.harness,
@@ -231,10 +237,10 @@ def _with_gateway_registry(api_app, *, smoke_proven: bool) -> None:
             credential_channel=support.key_resolution,
             source_sha256=support.source_sha256,
             gateway_protocol=support.gateway_protocol,
-            gateway_smoke_proven=(smoke_proven and support.harness == "goose"),
+            gateway_smoke_proven=(smoke_proven and support.harness == smoke_harness),
             gateway_smoke_model=(
-                "openrouter/openai/gpt-4.1"
-                if smoke_proven and support.harness == "goose"
+                smoke_model
+                if smoke_proven and support.harness == smoke_harness
                 else None
             ),
         )
@@ -326,6 +332,37 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
         )
         == 0
     )
+
+
+async def test_claude_code_gateway_persists_anthropic_protocol(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="claude-code")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "claude-code",
+                "provider_model_id": "inclusionai/ling-3.0-flash-fin:free",
+            }
+        ],
+        "gateway": "litellm",
+    }
+
+    response = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.model == "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    assert route.protocol == GatewayProtocol.ANTHROPIC_COMPATIBLE.value
 
 
 async def test_explicit_litellm_gateway_normalizes_exact_targets(

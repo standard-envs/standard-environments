@@ -35,7 +35,8 @@ class JobGatewayRoute(Base):
         ),
         sa.CheckConstraint("length(model) BETWEEN 1 AND 500", name="model_bounded"),
         sa.CheckConstraint(
-            "protocol IN ('openai_compatible')", name="protocol_supported"
+            "protocol IN ('openai_compatible', 'anthropic_compatible')",
+            name="protocol_supported",
         ),
         sa.CheckConstraint(
             "max_budget_usd > 0 AND max_budget_usd < 'Infinity'::double precision",

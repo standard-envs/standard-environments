@@ -93,6 +93,49 @@ describe("platform gateway launch", () => {
       gateway: "litellm",
     });
   });
+
+  it("keeps Claude OAuth optional when its gateway route is selected", () => {
+    const model = "inclusionai/ling-3.0-flash-fin:free";
+    const start = vi.fn().mockResolvedValue({});
+    const claude: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "proof",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${model}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [model] },
+    };
+
+    startConfiguredRun({
+      roster: [claude],
+      selectedTargets: [{ harness: "claude-code", providerModelId: model }],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith({
+      selection: [{ harness: "claude-code", providerModelId: model }],
+      judgeCredentialId: undefined,
+      env: undefined,
+      sandbox: "docker",
+      gateway: "litellm",
+    });
+  });
 });
 
 describe("shared run setup judge gating", () => {

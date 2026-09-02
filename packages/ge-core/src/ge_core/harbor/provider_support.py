@@ -340,6 +340,11 @@ def _derive_gateway_protocol(
         and not _openai_connection_supports_gateway_runtime()
     ):
         return GatewayProtocol.UNPROVEN
+    if (
+        row.gateway_protocol is GatewayProtocol.ANTHROPIC_COMPATIBLE
+        and not _anthropic_connection_supports_gateway_runtime()
+    ):
+        return GatewayProtocol.UNPROVEN
     return row.gateway_protocol
 
 
@@ -351,6 +356,17 @@ def _openai_connection_supports_gateway_runtime() -> bool:
         provider
         and "OPENAI_API_KEY" in provider.api_key_envs
         and "OPENAI_BASE_URL" in provider.base_url_envs
+    )
+
+
+def _anthropic_connection_supports_gateway_runtime() -> bool:
+    from harbor.agents.model_connection import PROVIDERS
+
+    provider = PROVIDERS.get("anthropic")
+    return bool(
+        provider
+        and "ANTHROPIC_API_KEY" in provider.api_key_envs
+        and "ANTHROPIC_BASE_URL" in provider.base_url_envs
     )
 
 
@@ -559,6 +575,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
+            gateway_protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
+            gateway_evidence=(
+                'base_url_envs=("ANTHROPIC_BASE_URL",)',
+                '"ANTHROPIC_BASE_URL": (None if use_bedrock else '
+                "access.configured_base_url)",
+                'elif "ANTHROPIC_BASE_URL" in env:',
+            ),
         ),
         _row(
             "copilot-cli",

@@ -96,11 +96,14 @@ def test_each_routing_class_keeps_direct_and_platform_routes_distinct(
 
 
 @pytest.mark.parametrize(
-    ("harness", "native_provider"),
-    [("codex", "openai"), ("claude-code", "anthropic")],
+    ("harness", "native_provider", "gateway_protocol"),
+    [
+        ("codex", "openai", GatewayProtocol.UNPROVEN),
+        ("claude-code", "anthropic", GatewayProtocol.ANTHROPIC_COMPATIBLE),
+    ],
 )
 def test_subscription_cli_adapter_seams_do_not_claim_openrouter(
-    harness: str, native_provider: str
+    harness: str, native_provider: str, gateway_protocol: GatewayProtocol
 ) -> None:
     definitions = {item.name: item for item in load_native_agent_definitions()}
     support = PINNED_HARNESS_PROVIDER_SUPPORT[harness]
@@ -108,5 +111,19 @@ def test_subscription_cli_adapter_seams_do_not_claim_openrouter(
     assert support.accepted_providers == frozenset({native_provider})
     assert support.routing_class is HarnessRoutingClass.SUBSCRIPTION_CLI
     assert support.routing_mechanism is HarnessRoutingMechanism.EXTERNAL_CLI
-    assert support.gateway_protocol is GatewayProtocol.UNPROVEN
+    assert support.gateway_protocol is gateway_protocol
     assert routes_openrouter_model(definitions[harness], _LING) is False
+
+
+def test_claude_code_keeps_subscription_identity_but_can_prove_gateway_route() -> None:
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+    row = view.row_for("claude-code")
+
+    assert row.classification is HarnessRoutingClass.SUBSCRIPTION_CLI
+    assert row.routing_mechanism is HarnessRoutingMechanism.EXTERNAL_CLI
+    plan = view.gateway_smoke_plan("claude-code", _LING)
+    assert plan.gateway_model == _LING
+    assert plan.harbor_model == _LING
+    assert plan.protocol is GatewayProtocol.ANTHROPIC_COMPATIBLE

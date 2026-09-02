@@ -500,6 +500,62 @@ async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_crede
     assert without_gateway["model_catalog"]["choices"] == []
 
 
+async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+
+    model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    observed = datetime(2026, 9, 1, 20, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "claude-code",
+                        "classification": "subscription-cli",
+                        "routing_mechanism": "external_cli",
+                        "accepted_providers": ["anthropic"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "b" * 64,
+                        "gateway_protocol": "anthropic_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": model,
+                    }
+                ],
+            }
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    claude = next(
+        row for row in response.json()["items"] if row["name"] == "claude-code"
+    )
+    assert claude["state"] == "available"
+    assert claude["credential_provider"] == "anthropic"
+    assert claude["credential_kinds"] == ["oauth_subscription", "api_key"]
+    assert claude["satisfying_credential_id"] is None
+    assert claude["model_catalog"] == {
+        "state": "gateway_proven",
+        "choices": ["inclusionai/ling-3.0-flash-fin:free"],
+    }
+
+
 async def test_roster_never_returns_credential_material(
     client: httpx.AsyncClient, users: dict[str, str], monkeypatch
 ) -> None:

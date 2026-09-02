@@ -230,7 +230,7 @@ async def list_agent_roster(
             if definition.discovery_fallback
             else harness_registry.retained_platform_litellm_model(definition.name)
         )
-        retained_gateway_proof = provider is None and gateway_model is not None
+        retained_gateway_proof = gateway_model is not None
         gateway_proven = platform_gateway_available and retained_gateway_proof
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
