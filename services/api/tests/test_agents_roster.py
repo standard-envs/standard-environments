@@ -1824,6 +1824,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
+    from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,
@@ -1831,6 +1832,13 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
         ModelCatalog,
         ModelPrice,
     )
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            harness_registry.discover_harness_registry(generated_at=datetime.now(UTC))
+        )
+
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
 
     headers = as_user(users["contributor"])
     created = await client.post(

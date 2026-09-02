@@ -258,20 +258,6 @@ async def list_agent_roster(
         elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
-        elif (
-            not native_credential_path
-            and registry_row.gateway_protocol is not GatewayProtocol.UNPROVEN
-        ):
-            protocol = (
-                "OpenAI-compatible"
-                if registry_row.gateway_protocol is GatewayProtocol.OPENAI_COMPATIBLE
-                else "Anthropic-compatible"
-            )
-            reason = (
-                f"Pinned Harbor {HARBOR_PINNED_VERSION} {definition.name} has a "
-                f"source-proven {protocol} LiteLLM handoff; this exact "
-                "harness/model route is awaiting a retained smoke run."
-            )
         elif compatible_models and not openrouter_catalog_revoked:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
@@ -314,6 +300,20 @@ async def list_agent_roster(
                 reason = unusable_reason(selected, credential_health(selected))
             else:
                 reason = "Add a usable openrouter api_key credential to run this agent."
+        elif (
+            not native_credential_path
+            and registry_row.gateway_protocol is not GatewayProtocol.UNPROVEN
+        ):
+            protocol = (
+                "OpenAI-compatible"
+                if registry_row.gateway_protocol is GatewayProtocol.OPENAI_COMPATIBLE
+                else "Anthropic-compatible"
+            )
+            reason = (
+                f"Pinned Harbor {HARBOR_PINNED_VERSION} {definition.name} has a "
+                f"source-proven {protocol} LiteLLM handoff; this exact "
+                "harness/model route is awaiting a retained smoke run."
+            )
         elif provider is None or not definition.credential_kinds:
             reason = _unproven_credential_path_reason(
                 definition.name,
