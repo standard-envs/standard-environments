@@ -202,10 +202,7 @@ _SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"
 
 def _default_smoke_proof_seed() -> Path | None:
     """The committed gateway-smoke ledger of the enclosing checkout, if any.
-
-    Proofs bind to the Harbor pin and each adapter's source digest, so a
-    checkout at another pin simply promotes nothing from this file.
-    """
+    Proofs bind to pin and source digest, so another pin promotes nothing."""
     for root in (Path.cwd(), *Path.cwd().parents):
         candidate = root / _SEED_PROOF_RELATIVE
         if candidate.is_file():

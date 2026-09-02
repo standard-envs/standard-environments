@@ -446,14 +446,22 @@ def _read_gateway_smoke_proofs(
     return proofs, str(ledger["digest"])
 
 
+def _proof_identity(proof: GatewaySmokeProof) -> tuple[object, ...]:
+    return (
+        proof.harness,
+        proof.provider,
+        proof.gateway_model,
+        proof.protocol,
+        proof.harness_source_sha256,
+        tuple(sorted(proof.harbor_source.items())),
+    )
+
+
 def _load_gateway_smoke_proofs(
     path: Path, seed_path: Path | None
 ) -> tuple[tuple[GatewaySmokeProof, ...], str | None]:
-    """Data-dir proofs win per route key; a committed seed fills the rest.
-
-    The combined digest changes when either ledger changes, so a snapshot
-    built from one pair of ledgers never answers for another.
-    """
+    """Union of seed and data-dir proofs; admissibility is decided at apply time.
+    The combined digest changes whenever either ledger does."""
     proofs, digest = _read_gateway_smoke_proofs(path)
     seed_proofs: tuple[GatewaySmokeProof, ...] = ()
     seed_digest: str | None = None
@@ -463,14 +471,9 @@ def _load_gateway_smoke_proofs(
         return proofs, digest
     if digest is None:
         return seed_proofs, f"seed:{seed_digest}"
-    keys = {(p.harness, p.provider, p.gateway_model, p.protocol) for p in proofs}
+    identities = {_proof_identity(proof) for proof in proofs}
     merged = (
-        tuple(
-            p
-            for p in seed_proofs
-            if (p.harness, p.provider, p.gateway_model, p.protocol) not in keys
-        )
-        + proofs
+        tuple(p for p in seed_proofs if _proof_identity(p) not in identities) + proofs
     )
     return merged, f"{digest}+seed:{seed_digest}"
 

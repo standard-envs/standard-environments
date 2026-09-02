@@ -631,12 +631,8 @@ class LocalHarborRunner:
 
     @staticmethod
     def _gateway_delivery(spec: JobSpec) -> tuple[GatewayChannel | None, str | None]:
-        """Resolve the one delivery channel every agent entry of a gateway run shares.
-
-        A config with no agent entries keeps the protocol default; a harness
-        with no source-proven route, or two harnesses on different channels,
-        refuses before any credential is staged.
-        """
+        """Resolve the one delivery channel every gateway agent entry shares.
+        No entries keeps the protocol default; mismatches refuse before staging."""
         entries = spec.harbor_job_config.get("agents") or []
         if not isinstance(entries, list):
             raise UnsafeModelRoute("gateway job agents is not a list")

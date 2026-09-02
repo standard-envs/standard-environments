@@ -781,3 +781,31 @@ def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
     assert "+seed:" in str(merged.snapshot["smoke_proofs_digest"])
     ledger = json.loads(proof_path.read_text())
     assert [row["trial_id"] for row in ledger["proofs"]] == ["trial-from-data-dir"]
+
+
+def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
+    tmp_path: Path,
+) -> None:
+    """Route keys collide across pins; only the admissible proof may promote."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    seed_path = tmp_path / "okf" / "gateway-smokes.json"
+    source_sha256 = PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    current = _goose_smoke_proof(source_sha256=source_sha256)
+    record_gateway_smoke_proof(seed_path, current)
+    stale = replace(
+        current,
+        harbor_source={**current.harbor_source, "installed_harbor_commit": "0" * 40},
+        harness_source_sha256="f" * 64,
+        trial_id="trial-from-previous-pin",
+        recorded_at=current.recorded_at + timedelta(days=1),
+    )
+    record_gateway_smoke_proof(proof_path, stale)
+
+    result = refresh_harness_registry(
+        path, smoke_proof_path=proof_path, seed_proof_path=seed_path, force=True
+    )
+
+    goose = result.view().by_name()["goose"]
+    assert goose.gateway_smoke_proven is True
+    assert goose.gateway_smoke_model == _LING

@@ -32,11 +32,8 @@ SUPPORTED_HARBOR_VERSION = "0.21.0"
 #: gate below unnoticed. Move this line in the same commit that moves the pin,
 #: having actually re-read the scaffold -- that is the whole point of the gate.
 #:
-#: Moved to `f9065e32` for ticket 152. Reviewed, not waved through: the delta
-#: from ticket 145's `501431bc` is one line in `agents/installed/codex.py`
-#: (keep the provider-qualified model after Harbor's prefix) plus its unit
-#: test. Nothing this scaffold renders -- `task.toml`, the canary, the
-#: verifier Dockerfile, `test.sh` -- reads anything that changed.
+#: Moved to `f9065e32` for ticket 152: one Codex model-prefix line plus its
+#: test; nothing this scaffold renders changed. `501431bc` was ticket 145.
 SUPPORTED_HARBOR_PIN = "git+f9065e320513"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"

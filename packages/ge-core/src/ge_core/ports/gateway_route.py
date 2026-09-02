@@ -19,11 +19,8 @@ class GatewayProtocol(StrEnum):
 
 @dataclass(frozen=True)
 class GatewayChannel:
-    """How one harness receives the platform gateway.
-
-    The wire protocol (`GatewayProtocol`) says which API surface the harness
-    speaks; the channel says where the key, endpoint, and model must land.
-    """
+    """How one harness receives the platform gateway: where the key, endpoint,
+    and model land, as distinct from the wire protocol it speaks."""
 
     harbor_provider: str
     harbor_model_prefix: str | None

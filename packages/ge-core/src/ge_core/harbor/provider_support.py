@@ -705,9 +705,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'f"{restore_flag}{extra_flags}--model={model} "',
                 'provider, model = self.model_name.split("/", 1)',
             ),
-            # Aider strips Harbor's provider segment and its LiteLLM client
-            # routes `openrouter/` names to OpenRouter itself, so the gateway
-            # model must still carry `openai/` after that strip.
+            # Aider strips one provider segment and routes bare `openrouter/`
+            # names to OpenRouter itself, so the model keeps `openai/` twice.
             gateway_channel=_openai_channel(
                 harbor_model_prefix="openai/openai",
                 extra_env={"OPENAI_API_BASE": "{base_url}"},
