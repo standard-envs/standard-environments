@@ -400,11 +400,13 @@ export function useDataset(datasetId: string, devUserId: string) {
 export function useCorpusTasks(
   devUserId: string,
   query: datasetApi.CorpusQuery,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: queryKeys.corpusTasks(devUserId, query),
     queryFn: ({ signal }) =>
       datasetApi.fetchCorpusTaskPage(devUserId, query, signal),
+    enabled,
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,

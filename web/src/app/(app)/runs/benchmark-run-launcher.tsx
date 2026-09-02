@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -23,22 +23,31 @@ import {
 
 const MAX_ROUNDS = 8;
 const TASK_PAGE_SIZE = 500;
-const MAX_SUBSET_TASKS = 500;
+export const MAX_SUBSET_TASKS = 500;
 
 type TaskSelectionMode = "all" | "subset";
 
 export function BenchmarkRunLauncher({
   datasetId,
   devUserId,
+  taskSelection,
+  selectedTaskCount,
+  totalTaskCount,
 }: {
   datasetId: string;
   devUserId: string;
+  taskSelection?: SubmitRunGroupInput["selection"];
+  selectedTaskCount?: number;
+  totalTaskCount?: number;
 }) {
   return (
     <BenchmarkRunLauncherIntent
       key={JSON.stringify([datasetId, devUserId])}
       datasetId={datasetId}
       devUserId={devUserId}
+      taskSelection={taskSelection}
+      selectedTaskCount={selectedTaskCount}
+      totalTaskCount={totalTaskCount}
     />
   );
 }
@@ -46,17 +55,28 @@ export function BenchmarkRunLauncher({
 function BenchmarkRunLauncherIntent({
   datasetId,
   devUserId,
+  taskSelection,
+  selectedTaskCount: controlledSelectedCount,
+  totalTaskCount: controlledTotalCount,
 }: {
   datasetId: string;
   devUserId: string;
+  taskSelection?: SubmitRunGroupInput["selection"];
+  selectedTaskCount?: number;
+  totalTaskCount?: number;
 }) {
   const queryClient = useQueryClient();
+  const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);
-  const tasks = useCorpusTasks(devUserId, {
-    datasetId,
-    limit: TASK_PAGE_SIZE,
-    offset: taskOffset,
-  });
+  const tasks = useCorpusTasks(
+    devUserId,
+    {
+      datasetId,
+      limit: TASK_PAGE_SIZE,
+      offset: taskOffset,
+    },
+    !controlled,
+  );
   const agents = useAgentRoster(devUserId);
   const judge = useJudgeSetup(devUserId);
   const roster = agents.data ?? [];
@@ -69,10 +89,25 @@ function BenchmarkRunLauncherIntent({
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
+  const controlledSelectionKey = taskSelection
+    ? JSON.stringify(
+        taskSelection.mode === "all"
+          ? ["all"]
+          : ["subset", ...taskSelection.taskIds],
+      )
+    : null;
+  const previousControlledSelectionKey = useRef(controlledSelectionKey);
+  const currentControlledSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
-  const totalTasks = page?.total ?? 0;
-  const selectedCount = selectionMode === "all" ? totalTasks : selectedIds.size;
+  const totalTasks = controlled
+    ? (controlledTotalCount ?? 0)
+    : (page?.total ?? 0);
+  const selectedCount = controlled
+    ? (controlledSelectedCount ?? 0)
+    : selectionMode === "all"
+      ? totalTasks
+      : selectedIds.size;
   const plannedTrials = selectedCount * targets.length * rounds;
   const refusal =
     resolveRunTargetRefusal(roster, targets) ??
@@ -90,6 +125,21 @@ function BenchmarkRunLauncherIntent({
   const hasNextTasks = Boolean(page && pageEnd < page.total);
   const previousTaskOffset = page ? Math.max(0, page.offset - page.limit) : 0;
   const nextTaskOffset = page ? page.offset + page.limit : 0;
+
+  useLayoutEffect(() => {
+    currentControlledSelectionKey.current = controlledSelectionKey;
+  }, [controlledSelectionKey]);
+
+  useEffect(() => {
+    if (previousControlledSelectionKey.current === controlledSelectionKey) {
+      return;
+    }
+    previousControlledSelectionKey.current = controlledSelectionKey;
+    idempotencyKey.current = null;
+    setIsSubmitting(false);
+    setError(null);
+    setLaunched(null);
+  }, [controlledSelectionKey]);
 
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
@@ -127,6 +177,7 @@ function BenchmarkRunLauncherIntent({
       sandboxProvider: "docker",
     });
     if (!configured || selectedCount === 0 || refusal) return;
+    const submissionSelectionKey = controlledSelectionKey;
     const key = (idempotencyKey.current ??= crypto.randomUUID());
     const run: SubmitRunGroupInput["run"] = {
       ...(typeof configured.selection === "string"
@@ -158,14 +209,16 @@ function BenchmarkRunLauncherIntent({
         {
           datasetId,
           selection:
-            selectionMode === "all"
+            taskSelection ??
+            (selectionMode === "all"
               ? { mode: "all" }
-              : { mode: "subset", taskIds: [...selectedIds] },
+              : { mode: "subset", taskIds: [...selectedIds] }),
           idempotencyKey: key,
           run,
         },
         devUserId,
       );
+      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);
       void queryClient
@@ -174,9 +227,12 @@ function BenchmarkRunLauncherIntent({
         })
         .catch(() => undefined);
     } catch (cause) {
+      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
     } finally {
-      setIsSubmitting(false);
+      if (currentControlledSelectionKey.current === submissionSelectionKey) {
+        setIsSubmitting(false);
+      }
     }
   }
 
@@ -189,35 +245,37 @@ function BenchmarkRunLauncherIntent({
         </span>
       </div>
 
-      <fieldset
-        className="mb-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
-        aria-label="Task selection mode"
-        disabled={isSubmitting}
-      >
-        <label className="flex items-center gap-1.5">
-          <input
-            type="radio"
-            name="task-selection-mode"
-            checked={selectionMode === "all"}
-            onChange={() => chooseSelectionMode("all")}
-          />
-          All tasks
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input
-            type="radio"
-            name="task-selection-mode"
-            checked={selectionMode === "subset"}
-            onChange={() => chooseSelectionMode("subset")}
-          />
-          Subset tasks
-        </label>
-        {selectionMode === "subset" ? (
-          <span>Choose up to {MAX_SUBSET_TASKS} tasks.</span>
-        ) : null}
-      </fieldset>
+      {controlled ? null : (
+        <fieldset
+          className="mb-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
+          aria-label="Task selection mode"
+          disabled={isSubmitting}
+        >
+          <label className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="task-selection-mode"
+              checked={selectionMode === "all"}
+              onChange={() => chooseSelectionMode("all")}
+            />
+            All tasks
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="task-selection-mode"
+              checked={selectionMode === "subset"}
+              onChange={() => chooseSelectionMode("subset")}
+            />
+            Subset tasks
+          </label>
+          {selectionMode === "subset" ? (
+            <span>Choose up to {MAX_SUBSET_TASKS} tasks.</span>
+          ) : null}
+        </fieldset>
+      )}
 
-      {tasks.isPending ? (
+      {controlled ? null : tasks.isPending ? (
         <p className="font-mono text-[11px] text-faint">loading tasks…</p>
       ) : tasks.error ? (
         <p role="alert" className="font-mono text-[11px] text-err">
@@ -271,7 +329,9 @@ function BenchmarkRunLauncherIntent({
         </div>
       ) : null}
 
-      {selectionMode === "subset" && selectedIds.size >= MAX_SUBSET_TASKS ? (
+      {!controlled &&
+      selectionMode === "subset" &&
+      selectedIds.size >= MAX_SUBSET_TASKS ? (
         <p className="mb-2 font-mono text-[11px] text-warn">
           The 500-task subset limit is reached. Remove one to choose another.
         </p>

@@ -36,7 +36,7 @@ export function RunGroupsTable({
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : groups.data.items.length === 0 ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">
-          No run groups yet. Choose tasks and rounds to launch one.
+          No run groups recorded yet.
         </p>
       ) : (
         <>

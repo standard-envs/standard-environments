@@ -624,6 +624,7 @@ export function qualifiedTaskName(task: CorpusTask): string {
 }
 
 export interface BenchmarkTaskNames {
+  readonly ids: ReadonlySet<string>;
   readonly names: ReadonlySet<string>;
   /** Caller-visible live platform-run count, keyed by qualified task name. */
   readonly runCounts: ReadonlyMap<string, number>;
@@ -665,6 +666,7 @@ export async function fetchBenchmarkTaskNames(
   devUserId: string,
   signal?: AbortSignal,
 ): Promise<BenchmarkTaskNames> {
+  const ids = new Set<string>();
   const names = new Set<string>();
   const runCounts = new Map<string, number>();
   let offset = 0;
@@ -676,7 +678,10 @@ export async function fetchBenchmarkTaskNames(
         { limit: MAX_PAGE, offset },
         signal,
       );
-      for (const task of result.items) names.add(qualifiedTaskName(task));
+      for (const task of result.items) {
+        ids.add(task.id);
+        names.add(qualifiedTaskName(task));
+      }
       offset += result.items.length;
       if (result.items.length === 0 || offset >= result.total) break;
     } else {
@@ -690,6 +695,7 @@ export async function fetchBenchmarkTaskNames(
       for (const item of result.items) {
         const task = corpusTaskFromWire(item.task);
         const name = qualifiedTaskName(task);
+        ids.add(task.id);
         names.add(name);
         runCounts.set(name, item.run_count);
       }
@@ -698,7 +704,7 @@ export async function fetchBenchmarkTaskNames(
     }
     truncated = page === MAX_DERIVED_PAGES - 1;
   }
-  return { names, runCounts, truncated };
+  return { ids, names, runCounts, truncated };
 }
 
 /**

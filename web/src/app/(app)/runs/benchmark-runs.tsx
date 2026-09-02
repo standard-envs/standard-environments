@@ -4,7 +4,6 @@ import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
 import { useIdentity } from "@/lib/identity";
 
 import { RunsActivity } from "./runs-activity";
-import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
 import { RunGroupsTable } from "./run-groups-table";
 import { RunsTable } from "./runs-table";
 
@@ -34,13 +33,7 @@ export function BenchmarkRuns({ datasetId }: { datasetId: string }) {
   return (
     <div>
       {datasetId === DERIVED_CORPUS_ID ? null : (
-        <>
-          <BenchmarkRunLauncher
-            datasetId={datasetId}
-            devUserId={identity.userId}
-          />
-          <RunGroupsTable devUserId={identity.userId} datasetId={datasetId} />
-        </>
+        <RunGroupsTable devUserId={identity.userId} datasetId={datasetId} />
       )}
       <RunsActivity devUserId={identity.userId} scope={scope} />
       <RunsTable devUserId={identity.userId} scope={scope} title="individual runs" />
