@@ -433,7 +433,7 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
     [
         lambda proof: replace(proof, harness_source_sha256="0" * 64),
         lambda proof: replace(
-            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.22.0"}
+            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.21.0"}
         ),
     ],
 )
