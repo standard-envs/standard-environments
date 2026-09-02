@@ -13,7 +13,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobGatewayRoute, ModelEndpoint
+from ge_api.db.tables import JobGatewayRoute, JobSubmission, ModelEndpoint
 from ge_api.deps import get_harness_registry
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
@@ -26,6 +26,7 @@ from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryV
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 pytestmark = pytest.mark.anyio
 
@@ -335,6 +336,31 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
     )
     assert certified.status_code == 200
 
+    stored = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "judge key",
+            "secret": "sk-or-v1-judge-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
+        },
+        headers=headers,
+    )
+    assert stored.status_code == 201, stored.text
+    with_credential = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+            "judge_credential_id": stored.json()["credential_id"],
+        },
+        headers=headers,
+    )
+    assert with_credential.status_code == 409, with_credential.text
+    assert "cannot be combined with a judge credential" in with_credential.text
+
     accepted = await client.post(
         "/jobs",
         json={
@@ -412,6 +438,140 @@ async def test_a_silent_connector_takes_its_models_off_the_run_surface(
         headers=headers,
     )
     assert refused.status_code == 409 and "connected endpoints" in refused.text
+
+
+async def _failed_self_hosted_job(
+    client: httpx.AsyncClient, session, task, alias: str
+) -> JobSubmission:
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.commit()
+    return source
+
+
+async def test_agent_retry_readmits_the_frozen_self_hosted_alias(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    live = await _failed_self_hosted_job(client, session, task, alias)
+    retried = await client.post(f"/jobs/{live.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+    route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert route is not None and route.model == alias
+
+    # The endpoint goes silent: still status=connected, no longer live.
+    silent = await _failed_self_hosted_job(client, session, task, alias)
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint["endpoint_id"]))
+        .values(last_seen_at=datetime.now(UTC) - timedelta(minutes=10))
+    )
+    await session.commit()
+    refused = await client.post(f"/jobs/{silent.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "no longer served" in refused.text
+
+    # Revoked outright: the deleted deployment is never copied into a retry.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint["endpoint_id"]))
+        .values(last_seen_at=datetime.now(UTC))
+    )
+    await session.commit()
+    revoked_source = await _failed_self_hosted_job(client, session, task, alias)
+    revoked = await client.delete(
+        f"/settings/endpoints/{endpoint['endpoint_id']}", headers=headers
+    )
+    assert revoked.status_code == 200, revoked.text
+    refused = await client.post(
+        f"/jobs/{revoked_source.job_id}/retry-agent", headers=headers
+    )
+    assert refused.status_code == 409 and "no longer served" in refused.text
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == revoked_source.job_id)
+        )
+        == 0
+    )
+
+
+async def test_retries_refuse_a_judge_alias_that_lost_its_certification(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    from ge_api.db.tables import EndpointModel
+
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+    headers = as_user("dev-contributor")
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/models/{judge_alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.status_code == 200, certified.text
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=headers,
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert source is not None and source.gateway_route.judge_model == judge_alias
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    # The judge model's certification is withdrawn (a re-probe changed it).
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=None)
+    )
+    await session.commit()
+
+    refused = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "no longer certified" in refused.text
 
 
 def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:

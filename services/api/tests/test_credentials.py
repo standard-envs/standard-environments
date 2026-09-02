@@ -1522,6 +1522,81 @@ async def test_registration_and_gc_serialize_the_reference_registry(
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
+@pytest.mark.parametrize("_run", range(2))
+async def test_endpoint_registration_and_gc_serialize_the_reference_registry(
+    engine, tmp_path, _run
+) -> None:
+    from ge_api.services.endpoints import create_endpoint
+    from ge_core.config import RelaySettings, Settings
+    from ge_core.models.self_hosted import EndpointAccess
+
+    class BlockingStore(LocalFileSecretStore):
+        def __init__(self, root: Path) -> None:
+            super().__init__(root)
+            self.material_written = asyncio.Event()
+            self.continue_registration = asyncio.Event()
+
+        async def put(self, secret: str) -> str:
+            ref = await super().put(secret)
+            self.material_written.set()
+            await self.continue_registration.wait()
+            return ref
+
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"endpoint-gc-race-{uuid4()}"
+    store = BlockingStore(tmp_path / f"endpoint-gc-race-{_run}")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        relay=RelaySettings(public_host="relay.example.com", port_range="26000-26001"),
+    )
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+
+    async def register() -> tuple[str, str]:
+        async with factory() as isolated:
+            endpoint, _ = await create_endpoint(
+                isolated,
+                store,
+                settings,
+                user_id=user_id,
+                label=None,
+                access=EndpointAccess.RELAY,
+                local_port=1234,
+                upstream_api_key="lm-token",
+            )
+            await isolated.commit()
+            assert endpoint.connector_secret_ref and endpoint.upstream_key_secret_ref
+            return endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref
+
+    async def sweep() -> list[str]:
+        async with factory() as isolated:
+            removed = await collect_orphaned_secrets(isolated, store, store._root)
+            await isolated.commit()
+            return removed
+
+    registration = asyncio.create_task(register())
+    try:
+        await asyncio.wait_for(store.material_written.wait(), timeout=2)
+        collection = asyncio.create_task(sweep())
+        await asyncio.sleep(0.05)
+        assert not collection.done()
+        store.continue_registration.set()
+        refs, removed = await asyncio.gather(registration, collection)
+
+        assert removed == []
+        assert await store.get(refs[1]) == "lm-token"
+        assert await store.get(refs[0])
+    finally:
+        store.continue_registration.set()
+        if not registration.done():
+            await registration
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 # ── two credentials per run: the gap 015 found by running the ladder ───────
 #
 # One credential per job cannot express a Harbor trial. Every apex task is

@@ -1,9 +1,6 @@
 /**
  * Self-hosted model servers on the run and settings surfaces (ticket 144).
- *
- * Display tables only. What is offered comes from the server: the roster's
- * `selfHostedModels` names the aliases a harness may run, and the endpoint
- * list carries the capability facts. Nothing here decides admission.
+ * Display tables only; the server decides what is offered.
  */
 
 import type {
@@ -92,10 +89,8 @@ export interface CapabilityChip {
 }
 
 /**
- * Capability chips for one model. A `null` capability is "the server did not
- * say", which renders as nothing rather than as "no": LM Studio reports
- * tool-use training, Ollama reports nothing, and a missing fact must not
- * read as a refusal.
+ * Capability chips for one model. A `null` capability means "the server did
+ * not say" and renders as nothing, never as "no".
  */
 export function capabilityChips(model: EndpointModel): readonly CapabilityChip[] {
   const chips: CapabilityChip[] = [];

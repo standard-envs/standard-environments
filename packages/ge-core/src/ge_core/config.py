@@ -330,9 +330,7 @@ _HOSTNAME = re.compile(
 class RelaySettings(BaseModel):
     """The platform relay users' connectors dial (ticket 144, ADR-0006).
 
-    `public_host` unset disables relay endpoints; public-URL endpoints still
-    work. Assigned ports are reached on `internal_host` by LiteLLM and the
-    API, never advertised publicly.
+    `public_host` unset disables relay endpoints; assigned ports stay internal.
     """
 
     public_host: str | None = None

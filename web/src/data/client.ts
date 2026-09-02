@@ -336,9 +336,8 @@ const credentialWireSchema = z
     fingerprint: z.string().min(1),
     hint: z.string().min(1),
     credential_source: credentialSourceWireSchema,
-    // `.catch` rather than a bare enum for the same reason as the provider: a
-    // health value we do not know degrades to "unknown", which is both the
-    // honest reading and a state the UI already renders.
+    // `.catch`, as with the provider: an unknown health value degrades to
+    // "unknown", a state the UI already renders.
     health: z
       .enum([
         "valid",
@@ -1235,10 +1234,8 @@ export async function setDefaultCredential(
 /* ── self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
 
 /**
- * Mirrors `/settings/endpoints` field for field. Like the credential client,
- * nothing here can return a secret: the connector config comes back from the
- * create call only, and the endpoint read model carries references' shadows
- * (`has_upstream_key`), never material.
+ * Mirrors `/settings/endpoints` field for field. No secret is readable here:
+ * the read model carries shadows (`has_upstream_key`), never material.
  */
 const endpointModelWireSchema = z.object({
   model_id: z.string().min(1),

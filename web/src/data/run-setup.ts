@@ -91,9 +91,8 @@ export function targetsUseGateway(
 }
 
 /**
- * A judge the gateway key alone reaches (self-hosted) is only reachable from
- * a gateway run: a BYO-credential run mints no gateway key for the verifier.
- * The server refuses the same combination; saying it here saves a round trip.
+ * A self-hosted judge needs a gateway run: a BYO-credential run mints no
+ * gateway key for the verifier. The server refuses the same combination.
  */
 export function judgeRouteRefusal(
   judgeSources: readonly JudgeSourceCatalog[],

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.relay_slots import RelayExhausted, allocate_slot, release_slot
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyClient,
@@ -155,6 +156,9 @@ async def create_endpoint(
     upstream_api_key: str | None = None,
 ) -> tuple[ModelEndpoint, ConnectorBundle | None]:
     """Register one endpoint. Relay mode allocates a port and mints a token."""
+    # Material is written before its refs commit; the registry lock keeps the
+    # orphan sweep from running in that window (same lock as credentials).
+    await lock_secret_registry(session)
     await sweep_pending_secret_deletions(session, store, user_id=user_id)
     upstream_ref: str | None = None
     if upstream_api_key:

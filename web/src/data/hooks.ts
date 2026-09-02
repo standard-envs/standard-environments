@@ -1848,9 +1848,8 @@ export function useVault(devUserId: string): Vault {
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 
   /**
-   * Self-hosted servers (ticket 144). A `pending` endpoint is one whose
-   * connector has not dialled in yet, so the list polls until it does — that
-   * is how the add drawer's status chip flips to "connected" on its own.
+   * Self-hosted servers (ticket 144). The list polls while any endpoint is
+   * `pending`, which is how its status chip reaches "connected".
    */
   const endpoints = useQuery({
     queryKey: endpointKey,

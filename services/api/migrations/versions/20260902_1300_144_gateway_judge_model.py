@@ -1,7 +1,6 @@
 """144b: a self-hosted judge alias travels on the job's gateway route.
 
-The run's virtual key must reach the judge alias as well as the agent alias,
-so the durable intent carries both (ticket 144).
+The run's virtual key must reach the judge alias as well as the agent's (144).
 
 Revision ID: 144b1c2d3e4f
 Revises: 144a1b2c3d4e

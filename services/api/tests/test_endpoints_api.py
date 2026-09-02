@@ -890,6 +890,30 @@ async def test_an_ambiguous_create_commit_keeps_the_stored_secrets(
     assert _stored_secret_files(tmp_path) == 2
 
 
+async def test_live_endpoint_secrets_survive_the_orphan_sweep(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, tmp_path
+) -> None:
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234, "upstream_api_key": "lm-token"},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    assert _stored_secret_files(tmp_path) == 2
+    store = api_app.state.services.secrets
+    orphan = await store.put("orphaned material")
+    assert _stored_secret_files(tmp_path) == 3
+
+    swept = await collect_orphaned_secrets(session, store, tmp_path / "secrets")
+    await session.commit()
+
+    assert swept == [orphan]
+    assert _stored_secret_files(tmp_path) == 2
+
+
 async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, tmp_path
 ) -> None:

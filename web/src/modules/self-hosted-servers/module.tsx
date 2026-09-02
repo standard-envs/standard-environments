@@ -1,20 +1,8 @@
 "use client";
 
 /**
- * Self-hosted model servers (ticket 144, ADR-0006).
- *
- * The rules this module keeps, in the order they matter:
- *
- * 1. **It never renders a secret it was not given, and it is given none.**
- *    `ModelEndpoint` has no token field. The one secret that passes through
- *    here is the connector configuration returned by the create call, which
- *    the server shows exactly once; it lives in component state until the
- *    drawer closes and is never written anywhere else.
- * 2. **Status is the server's word.** "connected" means the relay plugin saw
- *    the connector log in; the module polls nothing itself — the host
- *    refetches while an endpoint is pending.
- * 3. **A model is a judge only once certified.** The chip and the button say
- *    which, and a failed certification shows the server's reason verbatim.
+ * Self-hosted model servers (ticket 144, ADR-0006). Renders no secret but the
+ * create call's connector config; status and judge state are the server's word.
  */
 
 import { useState } from "react";

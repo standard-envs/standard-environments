@@ -1,11 +1,9 @@
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 
-/**
- * A self-hosted alias the server listed for this harness. The list is the
- * admission decision (a retained proof for the harness plus a connected
- * server of the caller's), so nothing here re-derives it from `routing`.
- */
+// The server's list of self-hosted aliases is the admission decision; nothing
+// here re-derives it from `routing`.
+
 /** The caller's self-hosted catalog is usable while the API still serves it:
  *  a heartbeat-live relay stays runnable for the API's stale window. */
 export function selfHostedCatalogFresh(

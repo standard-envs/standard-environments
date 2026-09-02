@@ -14,10 +14,8 @@ import { selfHostedServersConfigSchema } from "./manifest";
 import type { SelfHostedServersConfig } from "./manifest";
 
 /**
- * The module's own behaviour. As with the credential vault, the load-bearing
- * point is a negative one: the only secret that ever passes through here is
- * the connector configuration from the create call, and it is rendered from
- * component state exactly once, never from `data`.
+ * The module's own behaviour. The one secret it renders is the create call's
+ * connector config, shown from component state once, never from `data`.
  */
 
 const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true };

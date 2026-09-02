@@ -1,10 +1,6 @@
 """144: self-hosted model endpoints, relay slots, and their judge route shape.
 
-A user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is an endpoint
-record reached through a platform relay port or a public HTTPS URL, and every
-harness reaches it through the platform LiteLLM gateway under a slash-free
-alias. `credential_provider` gains `self_hosted` so the provider table and
-catalogs can name it; no vault row ever carries it (ticket 144, ADR-0006).
+`credential_provider` gains `self_hosted` (ticket 144, ADR-0006).
 
 Revision ID: 144a1b2c3d4e
 Revises: 161b1a2b3c4d

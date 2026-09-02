@@ -103,9 +103,8 @@ class CredentialProvider(StrEnum):
     #: would make an existing credential runnable without anybody re-consenting
     #: to it.
     ANTIGRAVITY = "antigravity"
-    #: A model server the user runs (LM Studio, Ollama, vLLM, LiteLLM), reached
-    #: only through the platform gateway (ticket 144). Never a vault row: the
-    #: endpoint record owns its secrets, so `env_for` refuses every kind.
+    #: A user-run model server reached through the gateway (ticket 144). Never a
+    #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
     SELF_HOSTED = "self_hosted"
 
 

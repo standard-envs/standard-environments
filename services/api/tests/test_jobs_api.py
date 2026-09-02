@@ -3598,7 +3598,6 @@ async def test_agent_retry_keeps_the_platform_gateway_route(
     assert created.status_code == 202, created.text
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None and source.gateway_route is not None
-    source.gateway_route.judge_model = "sh-0123abcd-judge"
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
     source.failure_reason = "runner_transport"
@@ -3614,11 +3613,73 @@ async def test_agent_retry_keeps_the_platform_gateway_route(
     assert route is not None
     assert route.gateway_id == source.gateway_route.gateway_id
     assert route.model == source.gateway_route.model
-    assert route.judge_model == "sh-0123abcd-judge"
+    assert route.judge_model is None
     assert route.protocol == source.gateway_route.protocol
     assert route.key_alias == f"ge-job-{route.job_id}"
     assert route.secret_ref == lifecycle.secret_ref(route.job_id)
     assert route.token_id is None
+
+
+@pytest.mark.parametrize("override", [False, True])
+async def test_agent_retry_keeps_a_credential_backed_judge_on_a_gateway_run(
+    client, api_app, session, task, tmp_path, override: bool
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    headers = as_user("dev-contributor")
+
+    async def judge_credential(label: str) -> str:
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "openrouter",
+                "kind": "api_key",
+                "label": label,
+                "secret": f"sk-or-v1-{label}-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+            },
+            headers=headers,
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["credential_id"]
+
+    first = await judge_credential("judge-one")
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "judge_credential_id": first,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None and source.gateway_route is not None
+    assert source.credential_for(CredentialRole.JUDGE) == UUID(first)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    expected = await judge_credential("judge-two") if override else first
+    body = {"judge_credential_id": expected} if override else {}
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", json=body, headers=headers
+    )
+    assert retried.status_code == 202, retried.text
+    replacement = await session.get(JobSubmission, UUID(retried.json()["job_id"]))
+    assert replacement is not None
+    assert replacement.credential_for(CredentialRole.JUDGE) == UUID(expected)
+    assert replacement.credential_for(CredentialRole.AGENT) is None
+    assert replacement.gateway_route is not None
+    assert replacement.gateway_route.model == source.gateway_route.model
 
 
 async def test_agent_retry_refuses_when_the_gateway_route_cannot_be_rebuilt(
@@ -3680,8 +3741,8 @@ async def test_grading_retry_keeps_the_platform_gateway_route(
     source.gateway_route = JobGatewayRoute(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{source.job_id}",
-        model="sh-0123abcd-agent",
-        judge_model="sh-0123abcd-judge",
+        model="openrouter/openai/gpt-4.1",
+        judge_model=None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=1.0,
         token_id=None,
@@ -3695,7 +3756,7 @@ async def test_grading_retry_keeps_the_platform_gateway_route(
     assert response.status_code == 202, response.text
     route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
     assert route is not None
-    assert route.judge_model == "sh-0123abcd-judge"
-    assert route.model == "sh-0123abcd-agent"
+    assert route.judge_model is None
+    assert route.model == "openrouter/openai/gpt-4.1"
     assert route.key_alias == f"ge-job-{route.job_id}"
     assert route.secret_ref == lifecycle.secret_ref(route.job_id)

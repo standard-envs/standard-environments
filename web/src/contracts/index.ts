@@ -199,9 +199,8 @@ export interface EndpointModel {
 }
 
 /**
- * A registered server, as the server is willing to describe it. Like
- * `Credential`, there is no secret field: the connector token and any
- * upstream API key live behind references and are never readable back.
+ * A registered server. No secret field: tokens and upstream keys live behind
+ * references and are never readable back.
  */
 export interface ModelEndpoint {
   readonly id: string;
@@ -361,10 +360,8 @@ export interface HarnessRouting {
   readonly gatewayBlocker?: string;
   readonly gatewaySmokeProven?: boolean;
   readonly gatewaySmokeModel?: string;
-  /** A retained real run through the platform gateway against one of the
-   *  caller's self-hosted aliases (ticket 144). Any connected alias is then
-   *  admitted for this harness; the alias in the proof is evidence, not a
-   *  restriction. */
+  /** A retained gateway run against one self-hosted alias (ticket 144). It
+   *  admits every connected alias for this harness, not just the proven one. */
   readonly selfHostedSmokeProven?: boolean;
   readonly selfHostedSmokeModel?: string;
   readonly evidenceFreshness: "fresh" | "stale" | "unavailable";
@@ -383,9 +380,8 @@ export interface AgentRosterEntry {
   readonly reason?: string;
   readonly modelCatalog: AgentModelCatalog;
   readonly routing: HarnessRouting;
-  /** The caller's connected self-hosted models this harness can run through
-   *  the platform gateway. Absent when the harness has no retained
-   *  self-hosted proof or the caller has no connected server. */
+  /** The caller's connected self-hosted models this harness can run through the
+   *  gateway. Absent without a retained proof or a connected server. */
   readonly selfHostedModels?: AgentModelCatalog;
 }
 
