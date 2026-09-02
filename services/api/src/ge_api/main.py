@@ -102,8 +102,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await listener.close()
-        await dispose_engine()
+        try:
+            await listener.close()
+        finally:
+            await dispose_engine()
 
 
 async def _validation_error_without_echo(

@@ -85,6 +85,33 @@ async def test_stream_authorization_cache_discards_expired_entries(monkeypatch) 
     assert current_key in cache._entries
 
 
+async def test_cache_rechecks_when_invalidated_during_check() -> None:
+    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
+    key = ("dev-reviewer", uuid4())
+    first_check_started = asyncio.Event()
+    release_first_check = asyncio.Event()
+    checks = 0
+
+    async def check() -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            first_check_started.set()
+            await release_first_check.wait()
+            return True
+        return False
+
+    authorization = asyncio.create_task(cache.authorize(key, check))
+    await first_check_started.wait()
+    cache.invalidate_key(key)
+    release_first_check.set()
+
+    assert not await authorization
+    assert checks == 2
+    assert not await cache.authorize(key, check)
+    assert checks == 2
+
+
 @pytest.fixture
 async def stream_task(session, users, bundle_storage, tmp_path) -> Task:
     result = await ingest_bundle(

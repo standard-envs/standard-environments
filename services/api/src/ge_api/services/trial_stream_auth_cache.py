@@ -20,6 +20,7 @@ class TrialStreamAuthorizationCache:
     def __init__(self, *, ttl_seconds: float = 1.0) -> None:
         self._ttl_seconds = ttl_seconds
         self._entries: dict[AuthorizationKey, _Entry] = {}
+        self._generation = 0
 
     async def authorize(
         self,
@@ -35,7 +36,11 @@ class TrialStreamAuthorizationCache:
         cached = self._entries.get(key)
         if cached is not None:
             return cached.allowed
-        allowed = await check()
+        while True:
+            generation = self._generation
+            allowed = await check()
+            if generation == self._generation:
+                break
         self._entries[key] = _Entry(
             allowed=allowed,
             expires_at=time.monotonic() + self._ttl_seconds,
@@ -43,9 +48,11 @@ class TrialStreamAuthorizationCache:
         return allowed
 
     def invalidate(self) -> None:
+        self._generation += 1
         self._entries.clear()
 
     def invalidate_key(self, key: AuthorizationKey) -> None:
+        self._generation += 1
         self._entries.pop(key, None)
 
 
