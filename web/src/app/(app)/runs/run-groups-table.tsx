@@ -14,6 +14,7 @@ import {
 } from "@/data/run-groups-client";
 import {
   useRunGroup,
+  useRunGroupCohort,
   useRunGroupLineage,
   useRunGroupRetryState,
   useRunGroups,
@@ -162,6 +163,14 @@ function GroupRow({
     null,
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
+  const hasNonterminalChild = group.children.some((child) =>
+    isActiveRunStatus(child.status),
+  );
+  const cohort = useRunGroupCohort(
+    devUserId,
+    group.groupId,
+    expanded && !hasNonterminalChild && group.comparisonFingerprint != null,
+  );
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
@@ -222,9 +231,6 @@ function GroupRow({
     },
   });
   const summary = groupSummary(group);
-  const hasNonterminalChild = group.children.some((child) =>
-    isActiveRunStatus(child.status),
-  );
   return (
     <tr className="border-b border-border-soft align-top">
       <td className="px-3.5 py-2.5">
@@ -323,6 +329,61 @@ function GroupRow({
                   )}
                 </div>
               ))
+            )}
+            {group.comparisonFingerprint == null ? null : (
+              <section className="mt-2 rounded border border-border-soft p-2">
+                <span className="section-label">comparable cohort</span>
+                {hasNonterminalChild ? (
+                  <p className="mt-1">
+                    Available after complete receipt-attested trials.
+                  </p>
+                ) : cohort.error ? (
+                  <p role="alert" className="mt-1 text-err">
+                    {cohort.error.message}
+                  </p>
+                ) : cohort.data === undefined ? (
+                  <p className="mt-1">loading cohort…</p>
+                ) : (
+                  <>
+                    <p className="mt-1 text-muted">
+                      {cohort.data.runCount} receipt-eligible runs ·{" "}
+                      {cohort.data.contributorCount} contributors
+                    </p>
+                    <dl className="mt-2 grid gap-1">
+                      <div>
+                        <dt className="text-muted">Task set</dt>
+                        <dd className="break-all">{group.taskSetDigest}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Targets</dt>
+                        {group.targets.map((target) => (
+                          <dd key={`${target.harness}:${target.modelName ?? ""}`}>
+                            {target.harness} · {target.modelName ?? "runtime default"}
+                          </dd>
+                        ))}
+                      </div>
+                      <div>
+                        <dt className="text-muted">Environment</dt>
+                        <dd>{group.environment}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Attempt policy</dt>
+                        <dd>Harbor n_attempts = {group.nAttempts}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Fingerprint</dt>
+                        <dd>{cohort.data.fingerprint.version}</dd>
+                        <dd className="break-all">{cohort.data.fingerprint.digest}</dd>
+                      </div>
+                    </dl>
+                    <p className="mt-2 text-muted">
+                      Fingerprint also covers provider route, normalized harness
+                      parameters, judge and grader configuration, verifier and
+                      task-bundle digests, and environment capabilities.
+                    </p>
+                  </>
+                )}
+              </section>
             )}
             {hasNonterminalChild ? (
               <button

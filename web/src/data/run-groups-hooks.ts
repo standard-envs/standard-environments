@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import {
   fetchRunGroup,
+  fetchRunGroupCohort,
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
@@ -86,6 +87,21 @@ export function useRunGroup(devUserId: string, groupId?: string) {
         query.state.data.progress.runningCount > 0)
         ? ACTIVE_POLL_INTERVAL_MS
         : IDLE_POLL_INTERVAL_MS,
+  });
+}
+
+export function useRunGroupCohort(
+  devUserId: string,
+  groupId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["run-group-cohort", devUserId, groupId],
+    queryFn: ({ signal }) =>
+      fetchRunGroupCohort(devUserId, groupId, {}, signal),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled ? IDLE_POLL_INTERVAL_MS : false,
   });
 }
 
