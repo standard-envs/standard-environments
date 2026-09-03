@@ -108,6 +108,14 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
     genuine-looking break tonight that was a peer partway between adding a field and
     populating it. Check whether the work you are blaming is committed.
 
+11. **Never commit on `main` (principal ruling, 2026-09-02 — SPEC §11 R35).** Every change
+    lands through a branch, a push, and a PR; the main checkout is read-only and `git pull`
+    there must always fast-forward. A local-only commit on `main` is a defect the moment it
+    exists: move it to a branch (`git branch <name> main`, push it, open the PR) and reset the
+    checkout to `origin/main`. Never rebase or merge unpushed main commits onto the new main.
+    Found the hard way: four docs and CLAUDE.md commits made straight on `main` left it 117
+    commits behind and unable to pull.
+
 ## The principal's standing intuitions
 
 Not rulings (those are SPEC §11 R1-R32) — the reasoning behind them, recorded because agents
