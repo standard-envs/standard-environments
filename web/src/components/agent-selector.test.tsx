@@ -141,6 +141,32 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
+  it("offers another harness after the first target is selected", async () => {
+    const agents = [openRouterAgent("aider")];
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    const view = renderSelector(agents, [], onTargetsChange);
+
+    expect(
+      screen.getByRole("option", { name: "add harness…" }),
+    ).toBeVisible();
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    view.rerender(
+      <AgentSelector
+        agents={agents}
+        targets={[initialTarget]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+
+    expect(
+      screen.getByRole("option", { name: "add another harness…" }),
+    ).toBeVisible();
+  });
+
   it("keeps native and gateway routes explicit when their model ids overlap", async () => {
     const sharedModel = "inclusionai/ling-3.0-flash-fin:free";
     const claude: AgentRosterEntry = {

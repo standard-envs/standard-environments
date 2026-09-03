@@ -362,6 +362,7 @@ export interface HarnessRouting {
     | "model_connection"
     | "harbor_env"
     | "os_environ"
+    | "scoped_env"
     | "undetermined";
   readonly sourceSha256?: string;
   readonly gatewayBlocker?: string;
