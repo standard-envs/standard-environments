@@ -269,6 +269,8 @@ class GcpBatchSettings(BaseModel):
     #: `zones` x [machine_type, fallback] before creating the Batch job.
     reserve_first: bool = False
     zones: list[str] = []
+    #: Temporary compatibility gate for catalogs whose runtime facts were indexed.
+    require_task_runtime_metadata: bool = False
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None

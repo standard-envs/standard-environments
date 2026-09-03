@@ -213,11 +213,10 @@ async def test_run_group_maps_prebuilt_verifier_image(monkeypatch) -> None:
     }
 
 
-async def test_run_group_refuses_unindexed_runtime_without_storage_reads(
+async def test_run_group_accepts_unindexed_runtime_by_default_without_storage_reads(
     monkeypatch,
 ) -> None:
     from ge_api.schemas import SandboxSelection
-    from ge_api.services.jobs import JobSubmissionRefused
     from ge_api.services.sandbox import resolve_run_group_sandboxes
     from ge_core.config import Settings
 
@@ -232,10 +231,38 @@ async def test_run_group_refuses_unindexed_runtime_without_storage_reads(
         runtime_image_references=None,
     )
 
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(),
+    )
+
+    assert resolved == [("gcpbatch", {"project_id": "p", "region": "r"})]
+
+
+async def test_run_group_can_require_indexed_runtime(monkeypatch) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import GcpBatchSettings, Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    task = SimpleNamespace(
+        org="example",
+        archive_digest="sha256:archive",
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+    )
+
+    settings = Settings(gcpbatch=GcpBatchSettings(require_task_runtime_metadata=True))
     with pytest.raises(JobSubmissionRefused, match="runtime metadata is not indexed"):
         await resolve_run_group_sandboxes(
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-            settings=Settings(),
+            settings=settings,
             tasks=[task],
             session=AsyncMock(),
         )
