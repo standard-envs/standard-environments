@@ -6,14 +6,19 @@ on the exact job spec the estate would receive.
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 
+from ge_core.adapters.factory import build_gcp_batch_runner
 from ge_core.adapters.gcp_batch_runner import (
     JOB_LABEL,
     MANAGED_LABEL,
@@ -21,23 +26,26 @@ from ge_core.adapters.gcp_batch_runner import (
     GcpBatchClients,
     GcpBatchRefused,
     GcpBatchRunner,
+    ReconcileReport,
     preflight_reasons,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path
-from ge_core.config import GcpBatchSettings
+from ge_core.config import GcpBatchSettings, Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
     CANCELLED,
     FAILED,
     QUEUED,
     RUNNING,
+    SCHEDULED,
     SUCCEEDED,
     BatchEvent,
     BatchJobExists,
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    GoogleSecretClient,
     ReservationHold,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
@@ -70,6 +78,10 @@ class FakeBatch:
         self.cancelled: list[str] = []
         self.deleted: list[str] = []
         self.fail_get = False
+        self.fail_get_error: Exception | None = None
+        self.list_jobs_error: Exception | None = None
+        self.cancel_error: Exception | None = None
+        self.cancel_attempts = 0
 
     def _name(self, job_id: str) -> str:
         return f"projects/{PROJECT}/locations/{REGION}/jobs/{job_id}"
@@ -90,6 +102,8 @@ class FakeBatch:
         return view
 
     async def get_job(self, name: str) -> BatchJobView:
+        if self.fail_get_error is not None:
+            raise self.fail_get_error
         if self.fail_get:
             raise RuntimeError("api down")
         if name not in self.jobs:
@@ -102,6 +116,9 @@ class FakeBatch:
     cancel_failures: int = 0
 
     async def cancel_job(self, name: str) -> None:
+        self.cancel_attempts += 1
+        if self.cancel_error is not None:
+            raise self.cancel_error
         if self.cancel_failures > 0:
             self.cancel_failures -= 1
             raise RuntimeError("batch cancel: 503")
@@ -115,6 +132,8 @@ class FakeBatch:
         self.jobs.pop(name, None)
 
     async def list_jobs(self, label_filter: str) -> list[BatchJobView]:
+        if self.list_jobs_error is not None:
+            raise self.list_jobs_error
         return list(self.jobs.values())
 
     def set_state(
@@ -146,17 +165,51 @@ class FakeBatch:
         )
 
 
+class SimultaneousFailureBatch(FakeBatch):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_together = False
+        self.arrived = 0
+        self.release = asyncio.Event()
+
+    async def get_job(self, name: str) -> BatchJobView:
+        if not self.fail_together:
+            return await super().get_job(name)
+        self.arrived += 1
+        if self.arrived == 2:
+            self.release.set()
+        await self.release.wait()
+        raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+
+
+class UnavailableChannelError(Exception):
+    def code(self) -> object:
+        return type("Status", (), {"name": "UNAVAILABLE"})()
+
+
 class FakeSecrets:
     def __init__(self) -> None:
         self.payloads: dict[str, bytes] = {}
         self.accessors: dict[str, str] = {}
         self.deleted: list[str] = []
+        self.ensure_calls = 0
+        self.version_adds = 0
+        self.fail_after_version = False
 
-    async def create_secret(
+    async def ensure_secret(
         self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
     ) -> str:
+        self.ensure_calls += 1
+        if secret_id in self.payloads:
+            if self.payloads[secret_id] != payload:
+                raise ValueError("secret payload conflict")
+            return f"projects/{PROJECT}/secrets/{secret_id}/versions/latest"
         self.payloads[secret_id] = payload
         self.accessors[secret_id] = accessor
+        self.version_adds += 1
+        if self.fail_after_version:
+            self.fail_after_version = False
+            raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
         return f"projects/{PROJECT}/secrets/{secret_id}/versions/1"
 
     async def delete_secret(self, secret_id: str) -> None:
@@ -217,6 +270,26 @@ class FakeReservations:
 
     async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
         return [(n, z) for n, (z, _) in self.held.items() if n.startswith(prefix)]
+
+
+class FailingNamedStore:
+    def __init__(self, delegate: LocalNamedObjectStore) -> None:
+        self.delegate = delegate
+        self.read_error: Exception | None = None
+
+    async def read(self, name: str) -> bytes:
+        if self.read_error is not None:
+            raise self.read_error
+        return await self.delegate.read(name)
+
+    async def write(self, name: str, data: bytes) -> None:
+        await self.delegate.write(name, data)
+
+    async def exists(self, name: str) -> bool:
+        return await self.delegate.exists(name)
+
+    async def delete_prefix(self, prefix: str) -> int:
+        return await self.delegate.delete_prefix(prefix)
 
 
 class Harness:
@@ -297,6 +370,52 @@ class Harness:
 
     def job_name(self, job_id: UUID, phase: BatchPhase) -> str:
         return self.batch._name(batch_job_id(job_id, phase))
+
+
+class RecoveryHarness:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime(2026, 8, 28, tzinfo=UTC),
+    ) -> None:
+        self.stale = FakeBatch()
+        self.fresh = FakeBatch()
+        self.secrets = FakeSecrets()
+        self.named = LocalNamedObjectStore(tmp_path / "named")
+        self.stale_named = FailingNamedStore(self.named)
+        self.cas = LocalFileStorage(tmp_path / "batch-cas")
+        self.built = 0
+        self.closed: list[str] = []
+        self.delays: list[float] = []
+        self.runner = GcpBatchRunner(
+            tmp_path / "runs",
+            settings=_settings(),
+            task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
+            clients=self.clients,
+            clock=clock,
+            retry_sleep=self.sleep,
+        )
+        self.spec = Harness(tmp_path / "spec").spec()
+
+    async def sleep(self, delay: float) -> None:
+        self.delays.append(delay)
+
+    async def clients(self) -> GcpBatchClients:
+        self.built += 1
+        batch = self.stale if self.built == 1 else self.fresh
+        named = self.stale_named if self.built == 1 else self.named
+
+        async def close() -> None:
+            self.closed.append("stale" if batch is self.stale else "fresh")
+
+        return GcpBatchClients(
+            batch=batch,
+            secrets=self.secrets,
+            named=named,
+            batch_cas=self.cas,
+            close=close,
+        )
 
 
 def _typed(handle: RunHandle) -> GcpBatchHandle:
@@ -804,6 +923,306 @@ async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
     h.batch.set_state(first, CANCELLED)
     await h.runner.status(handle)
     assert len(h.batch.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "transport_error",
+    [
+        OSError(errno.EADDRNOTAVAIL, "Can't assign requested address"),
+        ConnectionResetError(errno.ECONNRESET, "Connection reset by peer"),
+        UnavailableChannelError("channel unavailable"),
+    ],
+)
+async def test_status_rebuilds_the_client_bundle_after_a_network_change(
+    tmp_path: Path, transport_error: Exception
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    handle = await h.runner.submit(h.spec)
+    h.fresh.jobs.update(h.stale.jobs)
+    h.stale.fail_get_error = transport_error
+
+    current = await h.runner.status(handle)
+
+    assert current.status is RunStatus.RUNNING
+    assert h.built == 2
+    assert h.closed == ["stale"]
+
+
+async def test_status_rebuilds_all_clients_when_object_storage_loses_the_network(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    handle = await h.runner.submit(h.spec)
+    job_name = h.stale._name(batch_job_id(h.spec.job_id, BatchPhase.AGENT))
+    h.stale.set_state(job_name, SUCCEEDED)
+    h.fresh.jobs.update(h.stale.jobs)
+    h.stale_named.read_error = OSError(
+        errno.EADDRNOTAVAIL, "Can't assign requested address"
+    )
+
+    current = await h.runner.status(handle)
+
+    assert current.status is RunStatus.FAILED
+    assert h.built == 2
+    assert h.closed == ["stale"]
+
+
+async def test_reconcile_rebuilds_the_client_bundle_after_a_network_change(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    h.stale.list_jobs_error = ConnectionError(
+        "HTTPSConnectionPool: [Errno 49] Can't assign requested address"
+    )
+
+    report = await h.runner.reconcile([], [])
+
+    assert report == ReconcileReport()
+    assert h.built == 2
+    assert h.closed == ["stale"]
+
+
+async def test_status_retries_a_network_change_only_once(tmp_path: Path) -> None:
+    h = RecoveryHarness(tmp_path)
+    handle = await h.runner.submit(h.spec)
+    h.fresh.jobs.update(h.stale.jobs)
+    error = OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+    h.stale.fail_get_error = error
+    h.fresh.fail_get_error = error
+
+    with pytest.raises(OSError, match="assign requested address") as caught:
+        await h.runner.status(handle)
+
+    assert h.built == 2
+    assert h.closed == ["stale", "fresh"]
+    assert caught.value.__cause__ is error
+    assert len(h.delays) == 1
+    assert 0.2 <= h.delays[0] <= 0.3
+
+
+async def test_simultaneous_failures_create_one_replacement_bundle(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    h.stale = SimultaneousFailureBatch()
+    handle = await h.runner.submit(h.spec)
+    h.fresh.jobs.update(h.stale.jobs)
+    h.stale.fail_together = True
+
+    first, second = await asyncio.gather(
+        h.runner.status(handle), h.runner.status(handle)
+    )
+
+    assert first.status is RunStatus.RUNNING
+    assert second.status is RunStatus.RUNNING
+    assert h.built == 2
+    assert h.closed == ["stale"]
+
+
+async def test_client_acquisition_waits_for_a_concurrent_discard(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    stale = await h.runner._c()
+    await h.runner._clients_lock.acquire()
+    discard = asyncio.create_task(h.runner._discard_clients(stale))
+    await asyncio.sleep(0)
+    acquisition = asyncio.create_task(h.runner._c())
+    await asyncio.sleep(0)
+
+    assert not acquisition.done()
+    h.runner._clients_lock.release()
+    await discard
+    acquired = await acquisition
+
+    assert acquired is not stale
+    assert h.built == 2
+    assert h.closed == ["stale"]
+
+
+async def test_status_does_not_rebuild_clients_for_an_unrelated_failure(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    handle = await h.runner.submit(h.spec)
+    h.stale.fail_get_error = RuntimeError("permission denied")
+
+    with pytest.raises(RuntimeError, match="permission denied"):
+        await h.runner.status(handle)
+
+    assert h.built == 1
+    assert h.closed == []
+
+
+async def test_close_disposes_the_current_client_bundle_exactly_once(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    await h.runner.ensure_ready()
+
+    await h.runner.close()
+    await h.runner.close()
+
+    assert h.built == 1
+    assert h.closed == ["stale"]
+    with pytest.raises(RuntimeError, match="runner is closed"):
+        await h.runner.ensure_ready()
+
+
+async def test_factory_bundle_close_invokes_all_five_gcp_clients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.adapters import factory as factory_module
+    from ge_core.gcp_batch import client as client_module
+    from ge_core.gcp_batch import objects as objects_module
+
+    closed: list[str] = []
+
+    class Closable:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def close(self) -> None:
+            closed.append(self.name)
+
+    class Secrets:
+        async def get(self, ref: str) -> str:
+            return json.dumps({"client_email": "worker@proj.iam.gserviceaccount.com"})
+
+    monkeypatch.setattr(
+        factory_module.service_account.Credentials,
+        "from_service_account_info",
+        lambda *_args, **_kwargs: object(),
+    )
+    monkeypatch.setattr(factory_module.storage, "Client", lambda **_kwargs: object())
+    monkeypatch.setattr(
+        client_module, "GoogleBatchClient", lambda **_kwargs: Closable("batch")
+    )
+    monkeypatch.setattr(
+        client_module, "GoogleSecretClient", lambda **_kwargs: Closable("secrets")
+    )
+    monkeypatch.setattr(
+        client_module,
+        "GoogleReservationClient",
+        lambda **_kwargs: Closable("reservations"),
+    )
+    monkeypatch.setattr(
+        objects_module,
+        "GcsNamedObjectStore",
+        lambda *_args, **_kwargs: Closable("named"),
+    )
+    monkeypatch.setattr(
+        factory_module, "GcsStorage", lambda *_args, **_kwargs: Closable("cas")
+    )
+    settings = Settings(
+        data_dir=tmp_path,
+        storage=StorageSettings(
+            backend=StorageBackend.GCS,
+            bucket="task-cas",
+            project=PROJECT,
+            signing_service_account="signer@proj.iam.gserviceaccount.com",
+        ),
+        gcpbatch=_settings(reserve_first=True, zones=["us-east1-b"]),
+    )
+    runner = build_gcp_batch_runner(settings, Secrets())  # type: ignore[arg-type]
+    assert runner is not None
+
+    await runner.ensure_ready()
+    await runner.close()
+
+    assert sorted(closed) == ["batch", "cas", "named", "reservations", "secrets"]
+
+
+async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> None:
+    payload = b'{"credential":"opaque"}'
+
+    class RawSecrets:
+        def __init__(self) -> None:
+            members = [
+                "serviceAccount:runner@proj.iam.gserviceaccount.com",
+                "serviceAccount:worker@proj.iam.gserviceaccount.com",
+            ]
+            self.policy = SimpleNamespace(
+                bindings=[
+                    SimpleNamespace(
+                        role="roles/secretmanager.secretAccessor", members=members
+                    )
+                ]
+            )
+            self.version_adds = 0
+
+        def create_secret(self, **_kwargs: object) -> None:
+            return None
+
+        def get_iam_policy(self, **_kwargs: object) -> SimpleNamespace:
+            return self.policy
+
+        def access_secret_version(self, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                name="projects/proj/secrets/ge-job-1/versions/7",
+                payload=SimpleNamespace(data=payload),
+            )
+
+        def add_secret_version(self, **_kwargs: object) -> None:
+            self.version_adds += 1
+            raise AssertionError("an exact existing payload must be reused")
+
+    raw = RawSecrets()
+    client = GoogleSecretClient.__new__(GoogleSecretClient)
+    client._project = PROJECT
+    client._worker_email = "worker@proj.iam.gserviceaccount.com"
+    client._client = raw
+
+    version = await client.ensure_secret(
+        "ge-job-1",
+        payload,
+        accessor="runner@proj.iam.gserviceaccount.com",
+        labels={MANAGED_LABEL: "true"},
+    )
+
+    assert version.endswith("/versions/7")
+    assert raw.version_adds == 0
+
+
+async def test_status_discards_clients_but_does_not_repeat_a_cancel_action(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
+    h = RecoveryHarness(tmp_path, clock=lambda: now + timedelta(seconds=700))
+    handle = await h.runner.submit(h.spec)
+    job_name = batch_job_id(h.spec.job_id, BatchPhase.AGENT)
+    h.stale.set_state(h.stale._name(job_name), SCHEDULED, at=now)
+    h.stale.cancel_error = OSError(
+        errno.EADDRNOTAVAIL, "Can't assign requested address"
+    )
+
+    with pytest.raises(OSError, match="assign requested address"):
+        await h.runner.status(handle)
+
+    assert h.stale.cancel_attempts == 1
+    assert h.fresh.cancel_attempts == 0
+    assert h.built == 1
+    assert h.closed == ["stale"]
+    await h.runner.ensure_ready()
+    assert h.built == 2
+
+
+async def test_durable_submit_retry_reuses_an_ambiguously_created_secret_version(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    h.secrets.fail_after_version = True
+
+    with pytest.raises(OSError, match="assign requested address"):
+        await h.runner.submit(h.spec)
+
+    handle = await h.runner.submit(h.spec)
+
+    assert handle.status is RunStatus.RUNNING
+    assert h.secrets.ensure_calls == 2
+    assert h.secrets.version_adds == 1
+    assert h.built == 2
+    assert h.closed == ["stale"]
 
 
 async def test_a_capacity_exhausted_event_triggers_fallback_before_the_timeout(

@@ -80,6 +80,9 @@ class GcsNamedObjectStore:
         self._client: Any = client
         self._bucket: Any = client.bucket(bucket)
 
+    async def close(self) -> None:
+        await asyncio.to_thread(self._client.close)
+
     async def read(self, name: str) -> bytes:
         blob = self._bucket.blob(name)
         try:

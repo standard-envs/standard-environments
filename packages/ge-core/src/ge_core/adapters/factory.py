@@ -13,6 +13,7 @@ production bundle to a container's filesystem and lose it on the next deploy.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -134,27 +135,47 @@ def build_gcp_batch_runner(
         credentials = service_account.Credentials.from_service_account_info(
             info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
         )
+        batch_client = GoogleBatchClient(
+            project=project, region=region, credentials_info=info
+        )
+        secret_client = GoogleSecretClient(project=project, credentials_info=info)
+        named = GcsNamedObjectStore(
+            bucket,
+            project=project,
+            client=storage.Client(credentials=credentials, project=project),
+        )
+        batch_cas = GcsStorage(
+            bucket,
+            project=project,
+            client=storage.Client(credentials=credentials, project=project),
+            credentials=credentials,
+        )
+        reservations = (
+            GoogleReservationClient(project=project, credentials_info=info)
+            if batch.reserve_first
+            else None
+        )
+
+        async def close() -> None:
+            results = await asyncio.gather(
+                batch_client.close(),
+                secret_client.close(),
+                named.close(),
+                batch_cas.close(),
+                *(reservations.close(),) if reservations is not None else (),
+                return_exceptions=True,
+            )
+            failures = [result for result in results if isinstance(result, Exception)]
+            if failures:
+                raise ExceptionGroup("closing GCP clients failed", failures)
+
         return GcpBatchClients(
-            batch=GoogleBatchClient(
-                project=project, region=region, credentials_info=info
-            ),
-            secrets=GoogleSecretClient(project=project, credentials_info=info),
-            named=GcsNamedObjectStore(
-                bucket,
-                project=project,
-                client=storage.Client(credentials=credentials, project=project),
-            ),
-            batch_cas=GcsStorage(
-                bucket,
-                project=project,
-                client=storage.Client(credentials=credentials, project=project),
-                credentials=credentials,
-            ),
-            reservations=(
-                GoogleReservationClient(project=project, credentials_info=info)
-                if batch.reserve_first
-                else None
-            ),
+            batch=batch_client,
+            secrets=secret_client,
+            named=named,
+            batch_cas=batch_cas,
+            reservations=reservations,
+            close=close,
         )
 
     return GcpBatchRunner(

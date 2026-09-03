@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -129,13 +130,12 @@ class ReservationClient(Protocol):
 
 @runtime_checkable
 class SecretClient(Protocol):
-    async def create_secret(
+    async def ensure_secret(
         self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
     ) -> str:
-        """Create `secret_id` holding `payload`; return the version resource name.
+        """Ensure `secret_id` has this payload; return its version resource name.
 
-        `accessor` is the one service account granted `secretAccessor` on it.
-        Idempotent on an existing secret: adds a new version.
+        An existing latest version is reused only after exact payload proof.
         """
         ...
 
@@ -179,6 +179,9 @@ class GoogleBatchClient:
             scopes=("https://www.googleapis.com/auth/cloud-platform",),
         )
         self._client = batch_v1.BatchServiceClient(credentials=creds)
+
+    async def close(self) -> None:
+        await asyncio.to_thread(self._client.transport.close)
 
     def _build(self, request: BatchJobRequest) -> batch_v1.Job:
         container = batch_v1.Runnable.Container(
@@ -315,13 +318,17 @@ class GoogleBatchClient:
 class GoogleSecretClient:
     def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
         self._project = project
+        self._worker_email = str(credentials_info["client_email"])
         creds = service_account.Credentials.from_service_account_info(
             credentials_info,
             scopes=("https://www.googleapis.com/auth/cloud-platform",),
         )
         self._client = secretmanager.SecretManagerServiceClient(credentials=creds)
 
-    async def create_secret(
+    async def close(self) -> None:
+        await asyncio.to_thread(self._client.transport.close)
+
+    async def ensure_secret(
         self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
     ) -> str:
         parent = f"projects/{self._project}"
@@ -340,19 +347,33 @@ class GoogleSecretClient:
                     ),
                 )
             policy = self._client.get_iam_policy(request={"resource": name})
-            member = f"serviceAccount:{accessor}"
+            members = {
+                f"serviceAccount:{accessor}",
+                f"serviceAccount:{self._worker_email}",
+            }
             role = "roles/secretmanager.secretAccessor"
             binding = next((b for b in policy.bindings if b.role == role), None)
             if binding is None:
-                policy.bindings.add(role=role, members=[member])
+                policy.bindings.add(role=role, members=sorted(members))
                 self._client.set_iam_policy(
                     request={"resource": name, "policy": policy}
                 )
-            elif member not in binding.members:
-                binding.members.append(member)
+            elif missing := sorted(members - set(binding.members)):
+                binding.members.extend(missing)
                 self._client.set_iam_policy(
                     request={"resource": name, "policy": policy}
                 )
+            latest_name = f"{name}/versions/latest"
+            try:
+                latest = self._client.access_secret_version(
+                    request={"name": latest_name}
+                )
+            except NotFound:
+                latest = None
+            if latest is not None:
+                if not hmac.compare_digest(bytes(latest.payload.data), payload):
+                    raise ValueError(f"secret {secret_id} payload conflicts")
+                return str(latest.name)
             version = self._client.add_secret_version(
                 parent=name, payload=secretmanager.SecretPayload(data=payload)
             )
@@ -402,6 +423,9 @@ class GoogleReservationClient:
         self._project = project
         self._compute = compute_v1
         self._client = compute_v1.ReservationsClient(credentials=creds)
+
+    async def close(self) -> None:
+        await asyncio.to_thread(self._client.transport.close)
 
     async def find(self, name: str) -> ReservationHold | None:
         """The reservation of that name in any zone (crash recovery), or None."""

@@ -51,6 +51,7 @@ async def run() -> None:
     try:
         await service.run_forever(stop)
     finally:
+        await service.close()
         await dispose_engine()
         logger.info("worker stopped")
 
