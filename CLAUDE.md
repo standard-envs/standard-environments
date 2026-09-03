@@ -116,6 +116,14 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
     Found the hard way: four docs and CLAUDE.md commits made straight on `main` left it 117
     commits behind and unable to pull.
 
+12. **The canonical local `main` always reflects `origin/main` (principal ruling,
+    2026-09-03).** Fetch and fast-forward the root checkout before creating a worktree,
+    running migrations or services, reporting repository status, and immediately after a
+    known remote merge. A non-overlapping user edit does not justify staleness: preserve it
+    and use `git merge --ff-only origin/main`. If an overlapping edit or another Git
+    obstruction prevents the fast-forward, report the exact obstruction immediately; never
+    silently continue from or hand off a stale local `main`.
+
 ## The principal's standing intuitions
 
 Not rulings (those are SPEC §11 R1-R32) — the reasoning behind them, recorded because agents
@@ -181,4 +189,3 @@ Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "s
 ## Delegated agents may not spawn agents — repository rule (Dave, 2026-09-02)
 
 A lane/agent spawned from this repo MUST NOT spawn subagents, teams, workflows, or any further agents. Parallelism is sized only by the orchestrating session (the main loop), which spawns every lane directly on Sonnet. Every Agent brief must state "Do NOT spawn subagents or teams." A lane that believes it needs parallel help reports back to the orchestrator instead.
-
