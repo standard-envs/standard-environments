@@ -1,0 +1,145 @@
+---
+type: runbook
+title: "Runbook: Platform Gateway on Cloud Run"
+description: "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway."
+resource: "infra/litellm/gcp/main.tf"
+tags:
+  - runbook
+  - litellm
+  - cloud-run
+  - cloud-sql
+  - model-gateway
+  - gcp-batch
+  - terraform
+timestamp: "2026-09-03T17:00:00Z"
+status: stable
+sources:
+  - "infra/litellm/gcp/main.tf"
+  - "infra/litellm/gcp/README.md"
+  - "infra/litellm/config.yaml"
+  - "packages/ge-core/src/ge_core/config.py"
+verified:
+  by: "human:principal"
+  at: "2026-09-03T17:00:00Z"
+  method: "live apply to general-envs-poc-20260824 followed by the checks in section 3"
+  status: pass
+related:
+  - "okf/architectures/platform-gateway.md"
+  - "okf/runbooks/isolated-worktree-dev-stack.md"
+  - "okf/runbooks/relay-operations.md"
+depends_on:
+  - "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+---
+
+# Runbook: Platform Gateway on Cloud Run
+
+The platform LiteLLM gateway lives in `infra/litellm/gcp`: a Cloud Run v2
+service `ge-litellm-<env>`, a Cloud SQL Postgres 16 instance
+`ge-litellm-<env>-pg`, four Secret Manager secrets and one service account.
+Background and alternatives: ADR-0007. First deployed 2026-09-03 to
+`general-envs-poc-20260824`, region `us-east1`.
+
+## 1. Deploy or update
+
+```bash
+export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from ~/.env, never a tfvars file
+cd infra/litellm/gcp
+terraform init -backend-config=bucket=<project>-tfstate      # state prefix: litellm
+terraform plan
+terraform apply
+```
+
+A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
+met on the first deploy, each with its fix already in `main.tf`:
+
+| Symptom | Cause | Fix in place |
+| --- | --- | --- |
+| `Invalid Tier (db-f1-micro) for (ENTERPRISE_PLUS) Edition` | The API defaults new instances to Enterprise Plus, which has no shared-core tiers | `edition = "ENTERPRISE"` (the ordinary edition, about $9/month) |
+| `Image '…@sha256:…' not found` | `docker push` to Artifact Registry stores a different manifest digest than the ghcr.io one Docker shows locally | `litellm_image` is the digest from `gcloud artifacts docker images describe` |
+| `The user-provided container ran out of memory` | LiteLLM plus Prisma generation needs more than 1 GiB at startup | `memory = "2Gi"` |
+
+Mirroring a new LiteLLM version:
+
+```bash
+V=1.97.0
+docker pull --platform linux/amd64 ghcr.io/berriai/litellm-database:v$V
+docker tag ghcr.io/berriai/litellm-database:v$V us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V
+docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V
+gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm-database:v$V \
+  --format="value(image_summary.digest)"                   # this digest goes in variables.tf
+```
+
+Keep the version equal to `infra/litellm/pyproject.toml`; the two must stay one
+pin. Only tags of the form `v<ver>` exist on ghcr.io for `litellm-database`
+(`main-v<ver>` does not).
+
+## 2. Point a stack at it
+
+Every API and worker process needs the same two values; unset the runtime
+overrides because the public origin is the runtime address too:
+
+```bash
+export GE_METER__LITELLM_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
+export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
+  --secret=$(terraform -chdir=infra/litellm/gcp output -raw master_key_secret))
+unset GE_METER__LITELLM_RUNTIME_BASE_URL GE_METER__LITELLM_RUNTIME_BASE_URLS
+```
+
+Restart only when `job_submissions` has no non-terminal rows: virtual keys are
+minted on the control plane a job started on, and a key minted on the laptop
+gateway is unknown to the Cloud Run one. To keep old routes closable during a
+switch, list the previous control plane under
+`GE_METER__LITELLM_RETIRED_GATEWAYS` until they release.
+
+Never echo the master key into a log or a transcript; copy it between
+processes with `ps eww` + `export`, or fetch it from Secret Manager in the
+launching shell.
+
+## 3. Verify
+
+```bash
+URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
+curl -s "$URL/health/liveliness"                                     # "I'm alive!"
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/v1/models"   # 200
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/v1/models"             # 401: unauthenticated callers are refused
+```
+
+Then launch one gateway-routed run on each lane. On `gcpbatch` the trial's
+agent phase must show non-zero usage counters; a `failed` attempt with
+`agent_no_model_calls` means the VM still could not reach the gateway (check
+the address in the job's Secret Manager payload, and that the worker was
+restarted with the new env).
+
+## 4. Interim: laptop gateway plus tunnel
+
+Until the Cloud Run gateway exists in a project, the gcpbatch lane can be given
+a tunnel to the laptop gateway. Cheap, but the URL changes on every tunnel
+restart and the gateway dies with the laptop:
+
+```bash
+ngrok http 4000                                  # note the https URL from http://127.0.0.1:4040/api/tunnels
+export GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<tunnel-host>"}'
+```
+
+Restart the worker (it hands the address to VMs) and the API (it refuses at
+submit without a row). With no row and a Docker-only address the platform
+refuses gcpbatch gateway runs at submit and at claim, naming this env key.
+
+## 5. Size and cost
+
+Idle: one warm instance with CPU billed only while serving, plus `db-f1-micro`,
+about $15 a month. Raise `max_instances` for large benchmarks; the database is
+the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
+instance takes roughly 25 connections per LiteLLM instance; watch
+`cloudsql.googleapis.com/database/postgresql/num_backends` when scaling past a
+handful of instances.
+
+## 6. Rotate or tear down
+
+- Rotate the master key: `terraform taint random_password.master_key`,
+  `terraform apply`, then repeat section 2 on every stack. All existing virtual
+  keys survive; only the master changes.
+- Rotate the OpenRouter key: change `TF_VAR_openrouter_api_key` and apply; the
+  new secret version is picked up on the next instance start (`latest`).
+- Tear down: `terraform destroy` removes the database too; there are no backups
+  and `deletion_protection` is off by design for the POC estate.

@@ -62,6 +62,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Temporal Workflow Orchestration Architecture](architectures/temporal-orchestration.md)
 - [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
+- [Platform Gateway Architecture](architectures/platform-gateway.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:
@@ -71,6 +72,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0004: Two-VM Isolated Execution Topology on GCP Batch](adrs/adr-0004-two-vm-isolated-execution.md)
 - [ADR-0005: Temporal Workflow Engine for Long-Running Operations](adrs/adr-0005-temporal-workflow-orchestration.md)
 - [ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay](adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md)
+- [ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store](adrs/adr-0007-platform-gateway-on-cloud-run.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
@@ -82,6 +84,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Connect a Self-Hosted Model Server](runbooks/connect-self-hosted-server.md)
 - [Runbook: Relay Operations](runbooks/relay-operations.md)
 - [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
+- [Runbook: Platform Gateway on Cloud Run](runbooks/platform-gateway-cloud-run.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

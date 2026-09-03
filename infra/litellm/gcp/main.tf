@@ -1,0 +1,221 @@
+# The platform LiteLLM gateway as a Cloud Run service with a Cloud SQL store.
+# One public https origin every lane (laptop Docker, GCP Batch VMs) can dial.
+
+locals {
+  name       = "ge-litellm-${var.environment_name}"
+  config     = file("${path.module}/../config.yaml")
+  secret_ids = ["master-key", "database-url", "openrouter-api-key", "config"]
+}
+
+resource "google_project_service" "apis" {
+  for_each = toset([
+    "run.googleapis.com",
+    "sqladmin.googleapis.com",
+    "secretmanager.googleapis.com",
+  ])
+  service            = each.value
+  disable_on_destroy = false
+}
+
+# -- secrets ------------------------------------------------------------------
+
+resource "random_password" "master_key" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "db_password" {
+  length  = 32
+  special = false
+}
+
+resource "google_secret_manager_secret" "gateway" {
+  for_each  = toset(local.secret_ids)
+  secret_id = "${local.name}-${each.value}"
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_version" "master_key" {
+  secret      = google_secret_manager_secret.gateway["master-key"].id
+  secret_data = "sk-${random_password.master_key.result}"
+}
+
+resource "google_secret_manager_secret_version" "database_url" {
+  secret = google_secret_manager_secret.gateway["database-url"].id
+  # Prisma's Cloud SQL socket form; Cloud Run mounts the instance under /cloudsql.
+  secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@localhost/litellm?host=/cloudsql/${google_sql_database_instance.litellm.connection_name}"
+}
+
+resource "google_secret_manager_secret_version" "openrouter_api_key" {
+  secret      = google_secret_manager_secret.gateway["openrouter-api-key"].id
+  secret_data = var.openrouter_api_key
+}
+
+resource "google_secret_manager_secret_version" "config" {
+  secret      = google_secret_manager_secret.gateway["config"].id
+  secret_data = local.config
+}
+
+# -- database -----------------------------------------------------------------
+
+resource "google_sql_database_instance" "litellm" {
+  name                = "${local.name}-pg"
+  database_version    = "POSTGRES_16"
+  region              = var.region
+  deletion_protection = false
+  settings {
+    # Shared-core tiers exist only on the Enterprise edition; the API defaults to Enterprise Plus.
+    edition           = "ENTERPRISE"
+    tier              = var.sql_tier
+    availability_type = "ZONAL"
+    disk_size         = 10
+    disk_type         = "PD_HDD"
+    ip_configuration {
+      # Reached only through the Cloud SQL connector; no authorized networks.
+      ipv4_enabled = true
+    }
+    backup_configuration {
+      enabled = false
+    }
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_sql_database" "litellm" {
+  name     = "litellm"
+  instance = google_sql_database_instance.litellm.name
+}
+
+resource "google_sql_user" "litellm" {
+  name     = "litellm"
+  instance = google_sql_database_instance.litellm.name
+  password = random_password.db_password.result
+}
+
+# -- identity -----------------------------------------------------------------
+
+resource "google_service_account" "gateway" {
+  account_id   = local.name
+  display_name = "GE LiteLLM gateway (Cloud Run)"
+}
+
+resource "google_project_iam_member" "gateway_sql_client" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${google_service_account.gateway.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "gateway_reads" {
+  for_each  = google_secret_manager_secret.gateway
+  secret_id = each.value.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.gateway.email}"
+}
+
+# -- service ------------------------------------------------------------------
+
+resource "google_cloud_run_v2_service" "gateway" {
+  name                = local.name
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account                  = google_service_account.gateway.email
+    timeout                          = "900s"
+    max_instance_request_concurrency = 80
+    scaling {
+      min_instance_count = var.min_instances
+      max_instance_count = var.max_instances
+    }
+
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.litellm.connection_name]
+      }
+    }
+    volumes {
+      name = "config"
+      secret {
+        secret = google_secret_manager_secret.gateway["config"].secret_id
+        items {
+          version = "latest"
+          path    = "config.yaml"
+        }
+      }
+    }
+
+    containers {
+      image = var.litellm_image
+      args  = ["--config", "/config/config.yaml", "--port", "4000"]
+      ports {
+        container_port = 4000
+      }
+      resources {
+        limits            = { cpu = "1", memory = "2Gi" }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+      volume_mounts {
+        name       = "config"
+        mount_path = "/config"
+      }
+      dynamic "env" {
+        for_each = {
+          LITELLM_MASTER_KEY   = "master-key"
+          LITELLM_DATABASE_URL = "database-url"
+          DATABASE_URL         = "database-url"
+          OPENROUTER_API_KEY   = "openrouter-api-key"
+        }
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.gateway[env.value].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+      env {
+        name  = "LITELLM_LOG"
+        value = "INFO"
+      }
+      startup_probe {
+        initial_delay_seconds = 10
+        period_seconds        = 10
+        failure_threshold     = 30
+        http_get {
+          path = "/health/liveliness"
+          port = 4000
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_secret_manager_secret_version.master_key,
+    google_secret_manager_secret_version.database_url,
+    google_secret_manager_secret_version.openrouter_api_key,
+    google_secret_manager_secret_version.config,
+    google_secret_manager_secret_iam_member.gateway_reads,
+    google_project_iam_member.gateway_sql_client,
+    google_sql_user.litellm,
+  ]
+}
+
+# Authentication is LiteLLM's own master and virtual keys; the URL is public.
+resource "google_cloud_run_v2_service_iam_member" "public" {
+  name     = google_cloud_run_v2_service.gateway.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}

@@ -79,7 +79,11 @@ from ge_api.services.trial_analysis import (
     record_trial_analysis,
 )
 from ge_core.adapters.factory import Services
-from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError, LiteLlmProxyError
+from ge_core.adapters.litellm_proxy import (
+    LiteLlmProxyContractError,
+    LiteLlmProxyError,
+    validated_runtime_base_url,
+)
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
@@ -152,6 +156,11 @@ from ge_worker.trial_watcher import TrialWatcher
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
+
+
+class GatewayUnreachableFromLane(RuntimeError):
+    """The lane's containers cannot dial the configured gateway address."""
+
 
 logger = logging.getLogger(__name__)
 
@@ -464,6 +473,15 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             raise RuntimeError("job requires a platform gateway route")
+        if job.environment != RunnerEnvironment.DOCKER.value:
+            unreachable = self._services.settings.meter.cloud_unreachable_host(
+                job.environment
+            )
+            if unreachable is not None:
+                raise GatewayUnreachableFromLane(
+                    f"gateway address {unreachable} is not reachable from "
+                    f"{job.environment}; set GE_METER__LITELLM_RUNTIME_BASE_URLS"
+                )
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
         if row.token_id is None:
@@ -519,6 +537,10 @@ class JobService:
                 raise RuntimeError("gateway activation disagreed with durable intent")
             row.token_id = activated.token_id
         runtime = await lifecycle.runtime(self._gateway_route(row))
+        meter = self._services.settings.meter
+        lane_url = meter.runtime_base_url_for(job.environment)
+        if lane_url:
+            runtime = replace(runtime, base_url=validated_runtime_base_url(lane_url))
         try:
             protocol = GatewayProtocol(row.protocol)
         except ValueError:
@@ -1199,7 +1221,11 @@ class JobService:
                     session,
                     job,
                     error=error,
-                    failure_reason="credential_unusable",
+                    failure_reason=(
+                        "environment_configuration"
+                        if isinstance(exc, GatewayUnreachableFromLane)
+                        else "credential_unusable"
+                    ),
                     failure_retryable=False,
                 )
             return job

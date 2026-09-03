@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-03T01:53:28.355841+00:00",
+    "extracted_at": "2026-09-03T19:48:09.183973+00:00",
     "root_path": ".",
-    "node_count": 145,
-    "edge_count": 428,
-    "density": 0.020498,
+    "node_count": 158,
+    "edge_count": 473,
+    "density": 0.019068,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -46,8 +46,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "50f3da19b41f3cf3cc124fd5f8f8f62d48f62d5d4cfca873bbeb1c14dc31e4fc",
-        "word_count": 516,
+        "sha256": "7d57346788bd117f4acb66382f61f7016661296ab3efa522b05088cc4ac7b3b0",
+        "word_count": 552,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
@@ -223,6 +223,35 @@
       }
     },
     {
+      "id": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "label": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
+      "concept_type": "adr",
+      "file_type": "okf_concept",
+      "domain": "adrs",
+      "source_file": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "status": "stable",
+      "tags": [
+        "adr",
+        "litellm",
+        "model-gateway",
+        "cloud-run",
+        "cloud-sql",
+        "gcp-batch",
+        "metering"
+      ],
+      "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
+      "resource": "infra/litellm/gcp/main.tf",
+      "timestamp": "2026-09-03T17:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "6301e51f4af3d6a9fb07dae366489427824d8decb53744290e29640a89d5074f",
+        "word_count": 760,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/architectures/content-addressed-storage.md",
       "label": "Content-Addressed Storage Architecture",
       "concept_type": "architecture",
@@ -370,6 +399,35 @@
       }
     },
     {
+      "id": "okf/architectures/platform-gateway.md",
+      "label": "Platform Gateway Architecture",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/platform-gateway.md",
+      "status": "stable",
+      "tags": [
+        "architecture",
+        "litellm",
+        "model-gateway",
+        "gcp-batch",
+        "cloud-run",
+        "metering",
+        "lanes"
+      ],
+      "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
+      "resource": "packages/ge-core/src/ge_core/config.py",
+      "timestamp": "2026-09-03T17:00:00Z",
+      "stale_after": "2027-09-03T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "8d4fbfaae8cd58febe47d890fa1e751559fcba50db1da1c732b8f33505acb71c",
+        "word_count": 609,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/architectures/self-hosted-model-relay.md",
       "label": "Self-Hosted Model Relay Architecture",
       "concept_type": "architecture",
@@ -444,13 +502,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-03T14:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fcb364a3397497e94cce1ac8018d1e9a1d27d83529bba049ac19ebd848e587b2",
-        "word_count": 652,
+        "sha256": "8a34164b81d0e2c363a08a0d181b8b5adb8d2968f55249bc62fb47118bde6596",
+        "word_count": 853,
         "verified_count": 1
       }
     },
@@ -980,6 +1038,64 @@
       "metadata": {
         "sha256": "f4baf03112a6b22bd307c8ad0a209a26b08c1b1f53c846a5a6e494c3235875e6",
         "word_count": 750,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "label": "Runbook: Isolated Worktree Dev Stack for Real Trials",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "dev-stack",
+        "worktree",
+        "cors",
+        "dev-identity",
+        "litellm-gateway",
+        "worker-lanes"
+      ],
+      "description": "Bring up a second API, web, and worker from a git worktree against the shared local database without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken.",
+      "resource": "web/next.config.ts",
+      "timestamp": "2026-09-03T06:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "64ef039af60fbb0524eb36d50b9470ff2f2fdfd792c89f9907f35149cc67cfe7",
+        "word_count": 1259,
+        "verified_count": 0
+      }
+    },
+    {
+      "id": "okf/runbooks/platform-gateway-cloud-run.md",
+      "label": "Runbook: Platform Gateway on Cloud Run",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/platform-gateway-cloud-run.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "litellm",
+        "cloud-run",
+        "cloud-sql",
+        "model-gateway",
+        "gcp-batch",
+        "terraform"
+      ],
+      "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
+      "resource": "infra/litellm/gcp/main.tf",
+      "timestamp": "2026-09-03T17:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "human_reviewed",
+      "metadata": {
+        "sha256": "bdfb638c4e194a3c9af4f3baa5d6d71ea63a096cc065c709bbcd62004cb9d2d1",
+        "word_count": 733,
         "verified_count": 1
       }
     },
@@ -1670,6 +1786,139 @@
       "metadata": {}
     },
     {
+      "id": "infra/litellm/gcp/main.tf",
+      "label": "Main",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/gcp/main.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/gcp/main.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/litellm/config.yaml",
+      "label": "Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/config.yaml",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/config.yaml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/config.py",
+      "label": "Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/config.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/config.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/litellm_proxy.py",
+      "label": "Litellm Proxy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/litellm_proxy.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/litellm_proxy.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/service.py",
+      "label": "Service",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/service.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/service.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/sandbox.py",
+      "label": "Sandbox",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/sandbox.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/sandbox.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "label": "166 Run Group Outcome Truth And Drilldown",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: .notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/planning/gcs.md",
       "label": "Gcs",
       "concept_type": "LegacyDoc",
@@ -1898,25 +2147,6 @@
       "metadata": {}
     },
     {
-      "id": "packages/ge-core/src/ge_core/config.py",
-      "label": "Config",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-core/src/ge_core/config.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-core/src/ge_core/config.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": "packages/ge-core/src/ge_core/ports/runner.py",
       "label": "Runner",
       "concept_type": "SourceCode",
@@ -1947,25 +2177,6 @@
         "codebase"
       ],
       "description": "Referenced target: services/worker/src/ge_worker/main.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "services/worker/src/ge_worker/service.py",
-      "label": "Service",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/worker/src/ge_worker/service.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/worker/src/ge_worker/service.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2183,6 +2394,44 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py",
+      "label": "Litellm Route Lifecycle",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+      "label": "Manifest",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "services/api/src/ge_api/services/relay_slots.py",
       "label": "Relay Slots",
       "concept_type": "SourceCode",
@@ -2327,6 +2576,25 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/tickets/functional/138-run-flow-architecture.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/task_runtime_backfill.py",
+      "label": "Task Runtime Backfill",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/task_runtime_backfill.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/task_runtime_backfill.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2943,6 +3211,44 @@
       "metadata": {}
     },
     {
+      "id": "web/next.config.ts",
+      "label": "Next.Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/next.config.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/next.config.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/litellm/gcp/README.md",
+      "label": "Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/gcp/README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/gcp/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "infra/relay/README.md",
       "label": "Readme",
       "concept_type": "SourceCode",
@@ -2973,25 +3279,6 @@
         "codebase"
       ],
       "description": "Referenced target: infra/relay/ge-relay.service",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/litellm/config.yaml",
-      "label": "Config",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/litellm/config.yaml",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/litellm/config.yaml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -3478,6 +3765,19 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/architectures/platform-gateway.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Platform Gateway Architecture",
+        "line_number": 65
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/adrs",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -3486,7 +3786,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 66
+        "line_number": 67
       }
     },
     {
@@ -3499,7 +3799,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 68
+        "line_number": 69
       }
     },
     {
@@ -3512,7 +3812,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 69
+        "line_number": 70
       }
     },
     {
@@ -3525,7 +3825,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 70
+        "line_number": 71
       }
     },
     {
@@ -3538,7 +3838,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 71
+        "line_number": 72
       }
     },
     {
@@ -3551,7 +3851,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 72
+        "line_number": 73
       }
     },
     {
@@ -3564,7 +3864,20 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 73
+        "line_number": 74
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
+        "line_number": 75
       }
     },
     {
@@ -3577,7 +3890,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 75
+        "line_number": 77
       }
     },
     {
@@ -3590,7 +3903,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 77
+        "line_number": 79
       }
     },
     {
@@ -3603,7 +3916,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 78
+        "line_number": 80
       }
     },
     {
@@ -3616,7 +3929,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 79
+        "line_number": 81
       }
     },
     {
@@ -3629,7 +3942,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 80
+        "line_number": 82
       }
     },
     {
@@ -3642,7 +3955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 81
+        "line_number": 83
       }
     },
     {
@@ -3655,7 +3968,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 82
+        "line_number": 84
       }
     },
     {
@@ -3668,7 +3981,33 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 83
+        "line_number": 85
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
+        "line_number": 86
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/runbooks/platform-gateway-cloud-run.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Platform Gateway on Cloud Run",
+        "line_number": 87
       }
     },
     {
@@ -3681,7 +4020,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 85
+        "line_number": 89
       }
     },
     {
@@ -3694,7 +4033,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 87
+        "line_number": 91
       }
     },
     {
@@ -3707,7 +4046,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 88
+        "line_number": 92
       }
     },
     {
@@ -3720,7 +4059,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 89
+        "line_number": 93
       }
     },
     {
@@ -3733,7 +4072,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 90
+        "line_number": 94
       }
     },
     {
@@ -3746,7 +4085,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 92
+        "line_number": 96
       }
     },
     {
@@ -3759,7 +4098,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 94
+        "line_number": 98
       }
     },
     {
@@ -3772,7 +4111,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 95
+        "line_number": 99
       }
     },
     {
@@ -3785,7 +4124,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 96
+        "line_number": 100
       }
     },
     {
@@ -3798,7 +4137,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 97
+        "line_number": 101
       }
     },
     {
@@ -3811,7 +4150,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 98
+        "line_number": 102
       }
     },
     {
@@ -3824,7 +4163,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 99
+        "line_number": 103
       }
     },
     {
@@ -3837,7 +4176,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 100
+        "line_number": 104
       }
     },
     {
@@ -3850,7 +4189,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 101
+        "line_number": 105
       }
     },
     {
@@ -3863,7 +4202,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 103
+        "line_number": 107
       }
     },
     {
@@ -3876,7 +4215,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 105
+        "line_number": 109
       }
     },
     {
@@ -3889,7 +4228,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 106
+        "line_number": 110
       }
     },
     {
@@ -3902,7 +4241,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 107
+        "line_number": 111
       }
     },
     {
@@ -3915,7 +4254,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 108
+        "line_number": 112
       }
     },
     {
@@ -3928,7 +4267,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 110
+        "line_number": 114
       }
     },
     {
@@ -4364,6 +4703,136 @@
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
       "target": "okf/runbooks/relay-operations.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "infra/litellm/gcp/main.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "infra/litellm/config.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "packages/ge-core/src/ge_core/adapters/litellm_proxy.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "services/worker/src/ge_worker/service.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "services/api/src/ge_api/services/sandbox.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "infra/litellm/gcp/main.tf",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/architectures/platform-gateway.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/runbooks/platform-gateway-cloud-run.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
       "confidence_score": 0.85,
@@ -5167,6 +5636,156 @@
       "metadata": {}
     },
     {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:implements",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/litellm_proxy.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "services/worker/src/ge_worker/service.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "services/api/src/ge_api/services/sandbox.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "infra/litellm/gcp/main.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/runbooks/platform-gateway-cloud-run.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
       "source": "okf/architectures/self-hosted-model-relay.md",
       "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
       "relation": "depends_on",
@@ -5499,6 +6118,36 @@
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
       "target": ".notes/tickets/functional/138-run-flow-architecture.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "services/api/src/ge_api/services/sandbox.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "services/api/src/ge_api/services/task_runtime_backfill.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -7001,6 +7650,106 @@
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "okf/runbooks/relay-operations.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "target": "web/next.config.ts",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/litellm/gcp/main.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/litellm/gcp/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/litellm/config.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/litellm/gcp/main.tf",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "okf/architectures/platform-gateway.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
       "target": "okf/runbooks/relay-operations.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",

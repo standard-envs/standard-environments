@@ -1970,3 +1970,114 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
         plain.job_id,
     ]
     assert lifecycle.prepared[1].extra_models == ()
+
+
+def _with_meter(service: JobService, **meter) -> JobService:
+    from ge_core.config import MeterSettings
+
+    settings = service._services.settings.model_copy(
+        update={
+            "meter": MeterSettings(
+                litellm_base_url="http://127.0.0.1:4000",
+                litellm_runtime_base_url="http://host.docker.internal:4000",
+                **meter,
+            )
+        }
+    )
+    service._services = replace(service._services, settings=settings)
+    return service
+
+
+async def _claimed_gateway_job(session, ingested_task, service, lifecycle, environment):
+    from ge_core.ports.model_gateway import ModelTarget
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    job.environment = environment
+    await session.commit()
+    claimed = await store.claim(session)
+    assert claimed is job
+    return job
+
+
+async def test_gcpbatch_gateway_job_is_refused_before_a_key_is_minted(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_worker.service import GatewayUnreachableFromLane
+
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-lane-refuse",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        )
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "gcpbatch"
+    )
+
+    with pytest.raises(GatewayUnreachableFromLane, match="host.docker.internal"):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
+
+
+async def test_gcpbatch_gateway_job_dials_the_lane_address(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-lane-address",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "gcpbatch"
+    )
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.base_url == "https://gateway.example.com"
+    assert len(lifecycle.prepared) == 1
+
+
+async def test_docker_gateway_job_keeps_the_docker_host_address(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-lane-docker",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "docker"
+    )
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.base_url == "http://host.docker.internal:4000"

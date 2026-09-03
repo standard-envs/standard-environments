@@ -266,3 +266,98 @@ async def test_run_group_can_require_indexed_runtime(monkeypatch) -> None:
             tasks=[task],
             session=AsyncMock(),
         )
+
+
+def _indexed_tasks() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(
+            org="example",
+            archive_digest="sha256:0",
+            runtime_verifier_environment_mode="separate",
+            runtime_has_explicit_steps=False,
+            runtime_image_references=[],
+        )
+    ]
+
+
+def _gateway_settings(**meter):
+    from ge_core.config import MeterSettings, Settings
+
+    return Settings(
+        meter=MeterSettings(
+            litellm_base_url="http://127.0.0.1:4000",
+            litellm_runtime_base_url="http://host.docker.internal:4000",
+            **meter,
+        )
+    )
+
+
+async def test_gcpbatch_gateway_run_is_refused_when_only_docker_can_dial_the_gateway(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    with pytest.raises(JobSubmissionRefused) as refused:
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=_gateway_settings(),
+            tasks=_indexed_tasks(),
+            session=AsyncMock(),
+            gateway="litellm",
+        )
+    message = str(refused.value)
+    assert "host.docker.internal is not reachable from GCP Batch VMs" in message
+    assert "GE_METER__LITELLM_RUNTIME_BASE_URLS" in message
+
+
+async def test_gcpbatch_gateway_run_is_admitted_with_a_lane_address(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.registry_image_map",
+        AsyncMock(return_value=({}, [])),
+    )
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=_gateway_settings(
+            litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"}
+        ),
+        tasks=_indexed_tasks(),
+        session=AsyncMock(),
+        gateway="litellm",
+    )
+    assert [environment for environment, _kwargs in resolved] == ["gcpbatch"]
+
+
+async def test_direct_credential_gcpbatch_runs_ignore_the_gateway_address(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.registry_image_map",
+        AsyncMock(return_value=({}, [])),
+    )
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=_gateway_settings(),
+        tasks=_indexed_tasks(),
+        session=AsyncMock(),
+        gateway=None,
+    )
+    assert len(resolved) == 1

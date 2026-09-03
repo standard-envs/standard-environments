@@ -22,7 +22,7 @@ from ge_api.services.regrade import task_regrade_reasons
 from ge_api.services.task_runtime import inspect_image_references
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.bundle import materialise_bundle
-from ge_core.config import RunnerEnvironment, Settings, StorageBackend
+from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.ports.storage import ObjectStorage
@@ -71,6 +71,17 @@ async def registry_image_map(
     return mapping, [r for r in references if r not in mapping]
 
 
+def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
+    """Why a container on `environment` could not dial the platform gateway."""
+    host = meter.cloud_unreachable_host(environment)
+    if host is None:
+        return []
+    return [
+        f"gateway address {host} is not reachable from GCP Batch VMs; set "
+        f"GE_METER__LITELLM_RUNTIME_BASE_URLS for {environment}"
+    ]
+
+
 async def resolve_sandbox(
     selection: SandboxSelection | None,
     *,
@@ -80,6 +91,7 @@ async def resolve_sandbox(
     bundle_root: Path,
     session: AsyncSession | None = None,
     image_publisher: ImagePublishStarter | None = None,
+    gateway: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     if selection is None:
@@ -105,6 +117,8 @@ async def resolve_sandbox(
     reasons = preflight_reasons(
         settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
     )
+    if gateway == "litellm":
+        reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
     else:
@@ -138,6 +152,7 @@ async def resolve_run_group_sandboxes(
     tasks: list[StoredRunSubject],
     session: AsyncSession,
     image_publisher: ImagePublishStarter | None = None,
+    gateway: str | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Resolve a group from indexed facts without opening stored bundles."""
     if selection.provider == "docker":
@@ -160,6 +175,8 @@ async def resolve_run_group_sandboxes(
     reasons = preflight_reasons(
         settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
     )
+    if gateway == "litellm":
+        reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 

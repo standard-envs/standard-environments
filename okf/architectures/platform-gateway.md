@@ -1,0 +1,132 @@
+---
+type: architecture
+title: "Platform Gateway Architecture"
+description: "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin."
+resource: "packages/ge-core/src/ge_core/config.py"
+tags:
+  - architecture
+  - litellm
+  - model-gateway
+  - gcp-batch
+  - cloud-run
+  - metering
+  - lanes
+timestamp: "2026-09-03T17:00:00Z"
+status: stable
+sources:
+  - resource: "packages/ge-core/src/ge_core/config.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
+  - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "services/api/src/ge_api/services/sandbox.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
+  - resource: "infra/litellm/gcp/main.tf"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-09-03T17:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-09-03"
+related:
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/self-hosted-model-relay.md"
+  - "okf/runbooks/platform-gateway-cloud-run.md"
+  - "okf/runbooks/isolated-worktree-dev-stack.md"
+depends_on:
+  - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  - "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+implements:
+  - "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+---
+
+# Platform Gateway Architecture
+
+The platform gateway is a LiteLLM proxy that turns one upstream provider
+credential (OpenRouter today, self-hosted servers through the relay) into one
+budgeted virtual key per job. This document is about the addresses: who dials
+the gateway, from where, and what happens when a lane cannot.
+
+## Two addresses, one gateway
+
+| Address | Who dials it | Setting |
+| --- | --- | --- |
+| Control plane | API (harness admission, endpoint registration) and worker (mint, read, revoke keys) | `GE_METER__LITELLM_BASE_URL` + `GE_METER__LITELLM_MASTER_KEY` |
+| Runtime | The agent and judge processes inside the sandbox | `GE_METER__LITELLM_RUNTIME_BASE_URL`, per lane `GE_METER__LITELLM_RUNTIME_BASE_URLS` |
+
+Both are validated as bare http(s) origins (`validated_runtime_base_url`).
+With the Cloud Run gateway the two are the same public origin and the runtime
+settings stay unset. They differ only when the gateway is local: the laptop
+reaches it at `127.0.0.1:4000`, a Docker Desktop container at
+`host.docker.internal:4000`, and a GCP Batch VM not at all.
+
+## The runtime address flows to the sandbox
+
+```
+MeterSettings.runtime_base_url_for(lane)        # registry lookup, default shared
+  -> LiteLlmProxyClient.runtime(key)            # GatewayRuntime(key, base_url)
+  -> JobService._gateway_runtime(job)           # swaps base_url to the lane's row
+  -> JobSpec.gateway_runtime
+     docker lane:   local_runner writes OPENAI_BASE_URL / ANTHROPIC_BASE_URL
+     gcpbatch lane: SecretPayload.gateway_runtime -> Secret Manager -> VM runner
+                    -> local_runner on the VM, same env contract
+```
+
+The VM runner rebuilds a docker-lane `JobSpec` from the payload, so the address
+is used verbatim inside the VM. There is no translation step on the VM, which
+is why the worker has to hand it a routable origin.
+
+## The lane registry
+
+`MeterSettings.litellm_runtime_base_urls` is a `dict[lane -> origin]`; a lane
+without a row falls back to `litellm_runtime_base_url`. Environment form:
+
+```
+GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<public-origin>"}'
+```
+
+One row per lane rather than a branch per lane (principal intuition 9). It
+exists for the development topology, a laptop gateway plus a tunnel for the
+gcpbatch lane, and is unnecessary once every lane dials the Cloud Run origin.
+
+## Reachability refusals
+
+`MeterSettings.cloud_unreachable_host(lane)` returns the gateway host a cloud VM
+on that lane could never dial, or `None`:
+
+- `host.docker.internal`, `localhost`, any `*.localhost`
+- loopback, link-local and unspecified IP literals (`127.0.0.1`, `::1`,
+  `0.0.0.0`, `169.254.x`)
+- everything else passes, including RFC 1918 addresses, because a gateway
+  inside `ge-batch-vpc` is a valid shape
+
+It is checked twice, and both refusals name the env key that fixes them:
+
+| Where | Trigger | Outcome |
+| --- | --- | --- |
+| Submit (`resolve_sandbox`, `resolve_run_group_sandboxes`, `gateway="litellm"`) | gcpbatch selection with an unreachable host | `JobSubmissionRefused("gcpbatch refused at submit: gateway address … is not reachable from GCP Batch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for gcpbatch")` |
+| Claim (`JobService._gateway_runtime`, any non-docker lane) | same, before a key is minted | `GatewayUnreachableFromLane` → `fail_unstarted_launch(failure_reason="environment_configuration", failure_retryable=False)` |
+
+The claim-time check exists because retries clone the source job's environment
+and gateway route without passing through submit.
+
+## Deployment (ADR-0007)
+
+```
+                     +-------------------------------+
+  laptop API/worker  |  Cloud Run  ge-litellm-<env>  |   Cloud SQL Postgres 16
+  ------------------>|  litellm-database v1.97.0     |-->  keys, budgets, spend,
+  docker containers  |  min 1 instance, 2 GiB        |   registered models
+  ------------------>|  /config/config.yaml (secret)  |
+  GCP Batch VMs      |  LITELLM_MASTER_KEY, DATABASE_URL, OPENROUTER_API_KEY
+  (Cloud NAT egress) |    from Secret Manager         |
+  ------------------>+-------------------------------+
+```
+
+Terraform root: `infra/litellm/gcp`, state prefix `litellm` in the shared
+`<project>-tfstate` bucket. The service account can read exactly the four
+secrets and connect to the one instance. Ingress is public; authorization is
+LiteLLM's key check. Sizing facts from the first apply: the container needs more
+than 1 GiB at startup (Prisma client generation), the Cloud SQL API defaults to
+the Enterprise Plus edition which rejects `db-f1-micro`, and Cloud Run resolves
+image digests against Artifact Registry, not the digest Docker reports locally
+after a cross-registry push.

@@ -224,6 +224,10 @@ class RegistrySettings(BaseModel):
     smoke_proof_seed: Path | None = Field(default_factory=_default_smoke_proof_seed)
 
 
+#: Names only Docker Desktop resolves; a VM anywhere else has no such host.
+_DOCKER_ONLY_GATEWAY_HOSTS = frozenset({"host.docker.internal", "localhost"})
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -237,10 +241,50 @@ class MeterSettings(BaseModel):
     #: The gateway address agent containers dial when it differs from the
     #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
     litellm_runtime_base_url: str | None = None
+    #: Per-lane override of the runtime address, keyed by runner environment
+    #: (`{"gcpbatch": "https://gateway.example"}`); a VM cannot dial Docker's host.
+    litellm_runtime_base_urls: dict[str, str] = Field(default_factory=dict)
     #: Trusted prior control planes kept only until their retained routes close.
     litellm_retired_gateways: list[RetiredLiteLlmGatewaySettings] = Field(
         default_factory=list
     )
+
+    @field_validator("litellm_runtime_base_urls")
+    @classmethod
+    def runtime_base_urls_are_bare_origins(
+        cls, value: dict[str, str]
+    ) -> dict[str, str]:
+        for lane, url in value.items():
+            parsed = urlsplit(url.strip())
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                raise ValueError(f"runtime base URL for lane {lane!r} must be http(s)")
+            if parsed.path.strip("/") or parsed.query or parsed.fragment:
+                raise ValueError(
+                    f"runtime base URL for lane {lane!r} must be a bare origin"
+                )
+        return value
+
+    def runtime_base_url_for(self, environment: str) -> str | None:
+        """The gateway address containers on `environment` dial, or the shared one."""
+        return self.litellm_runtime_base_urls.get(
+            environment, self.litellm_runtime_base_url
+        )
+
+    def cloud_unreachable_host(self, environment: str) -> str | None:
+        """The gateway host a cloud VM on `environment` could never dial, else None."""
+        url = self.runtime_base_url_for(environment) or self.litellm_base_url
+        host = urlsplit(url).hostname if url else None
+        if not host:
+            return None
+        if host in _DOCKER_ONLY_GATEWAY_HOSTS or host.endswith(".localhost"):
+            return host
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        if address.is_loopback or address.is_link_local or address.is_unspecified:
+            return host
+        return None
 
 
 class GcpBatchSettings(BaseModel):

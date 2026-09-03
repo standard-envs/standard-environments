@@ -88,11 +88,20 @@ claims. `mise run litellm` reads the key from `LITELLM_MASTER_KEY`; the value
 lives in the shell that started it, not in `.env`. Copy it from a running
 process's environment rather than retyping it. Never log or commit it.
 
-The runtime base URL is one value for every lane. `host.docker.internal:4000`
-is reachable from local Docker only, so a gateway-only harness on the
-`gcpbatch` lane cannot reach a laptop gateway. For GCP Batch trials use a
-harness with a direct credential channel (`model_connection`), or expose the
-gateway on an address the VM can dial.
+`host.docker.internal:4000` is reachable from local Docker only, so a
+gateway-only harness on the `gcpbatch` lane cannot reach a laptop gateway. Both
+submit and the worker now refuse a gcpbatch gateway job whose address is
+`host.docker.internal`, `localhost` or a loopback IP (ticket 166) instead of
+letting the VM run an agent that makes zero model calls. Give the lane its own
+address with the per-lane map, for example through an `ngrok http 4000`
+tunnel while developing:
+
+```
+GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<tunnel-host>"}'
+```
+
+The durable answer is the Cloud Run gateway in `infra/litellm/gcp`: one public
+origin for control plane and runtime alike, so the map is not needed.
 
 ## 5. Every worker serves every registered lane
 

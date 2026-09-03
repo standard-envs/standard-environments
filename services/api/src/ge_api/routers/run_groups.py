@@ -190,6 +190,7 @@ async def create_run_group(
             tasks=[selected.task for selected in prepared.tasks],
             session=session,
             image_publisher=image_publisher if principal.is_admin else None,
+            gateway=body.run.gateway,
         )
         shared_sandbox_plans = {
             (
