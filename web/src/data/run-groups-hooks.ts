@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchRunGroupLineage, fetchRunGroups } from "./run-groups-client";
+import {
+  fetchRunGroup,
+  fetchRunGroupCohort,
+  fetchRunGroupLineage,
+  fetchRunGroupRetryState,
+  fetchRunGroups,
+} from "./run-groups-client";
 import { isActiveRunStatus, type RunStatus } from "./runs-client";
 
 const ACTIVE_POLL_INTERVAL_MS = 5_000;
@@ -42,6 +48,18 @@ export function runGroupLineagePollingInterval(
     : IDLE_POLL_INTERVAL_MS;
 }
 
+export function runGroupRetryStatePollingInterval(
+  state:
+    | { readonly activeCount: number; readonly pendingCount: number }
+    | undefined,
+  enabled: boolean,
+) {
+  if (!enabled) return false;
+  return state && (state.activeCount > 0 || state.pendingCount > 0)
+    ? ACTIVE_POLL_INTERVAL_MS
+    : false;
+}
+
 export function useRunGroups(
   devUserId: string,
   datasetId: string,
@@ -52,6 +70,38 @@ export function useRunGroups(
     queryFn: ({ signal }) => fetchRunGroups(devUserId, datasetId, page, signal),
     refetchInterval: (query) =>
       runGroupsPollingInterval(query.state.data?.items),
+  });
+}
+
+export function useRunGroup(devUserId: string, groupId?: string) {
+  return useQuery({
+    queryKey: ["run-group", devUserId, groupId],
+    queryFn: ({ signal }) => {
+      if (!groupId) throw new Error("run group ID is required");
+      return fetchRunGroup(devUserId, groupId, signal);
+    },
+    enabled: Boolean(groupId),
+    refetchInterval: (query) =>
+      query.state.data &&
+      (query.state.data.progress.queuedCount > 0 ||
+        query.state.data.progress.runningCount > 0)
+        ? ACTIVE_POLL_INTERVAL_MS
+        : IDLE_POLL_INTERVAL_MS,
+  });
+}
+
+export function useRunGroupCohort(
+  devUserId: string,
+  groupId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["run-group-cohort", devUserId, groupId],
+    queryFn: ({ signal }) =>
+      fetchRunGroupCohort(devUserId, groupId, {}, signal),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled ? IDLE_POLL_INTERVAL_MS : false,
   });
 }
 
@@ -68,5 +118,19 @@ export function useRunGroupLineage(
     enabled,
     refetchInterval: (query) =>
       runGroupLineagePollingInterval(query.state.data?.items, enabled),
+  });
+}
+
+export function useRunGroupRetryState(
+  devUserId: string,
+  groupId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["run-group-retry-state", devUserId, groupId],
+    queryFn: ({ signal }) => fetchRunGroupRetryState(devUserId, groupId, signal),
+    enabled,
+    refetchInterval: (query) =>
+      runGroupRetryStatePollingInterval(query.state.data, enabled),
   });
 }

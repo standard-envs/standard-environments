@@ -7,16 +7,21 @@ okf_summary_path: okf/architectures/harbor-harness-matrix.md
 
 # Harbor harness/provider matrix
 
-**Phase 1 evidence inventory — 2026-08-28. No new route is authorized by this document.**
+**Historical phase 1 inventory — 2026-08-28. No route is authorized by this document.**
 
-This inventory describes the exact dependency tree pinned by this checkout:
+This inventory describes the former Harbor 0.21 dependency tree. The checkout
+now pins Harbor 0.22; its authoritative fail-closed source inventory is
+`packages/ge-core/src/ge_core/harbor/provider_support.py`, re-derived in tests.
+Ticket 152 owns the refreshed route-proof matrix and retained smokes.
 
-- Harbor `0.21.0` and RewardKit `0.1.7` from
-  `davidbzyk/harbor-patches@501431bc5abc186beb7e9a18438712fb9b5c489b`
+The historical inventory measured:
+
+- Harbor `0.22.0` and RewardKit `0.1.7` from
+  `davidbzyk/harbor-patches@d18be1ce740308cb3a6dbd6098b78ecef029988c`
   (`packages/ge-core/pyproject.toml:63-66`, `uv.lock:1421-1452`).
-- The resolved Harbor checkout used for inspection was
-  `/Users/djb/.cache/uv/git-v0/checkouts/df8e1b1ef226dece/501431bc`; its
-  `git rev-parse HEAD` is the same full commit.
+- The pin moved to `d18be1ce` for Ticket 152's gateway matrix: Ticket 163's
+  v0.22.0 patch stack (`7ab7e4e4`) plus one line in `agents/installed/codex.py`
+  (keep the provider-qualified model after Harbor's leading prefix) and its test.
 - Its native factory contains 40 entries
   (`src/harbor/agents/factory.py:24-72`). An isolated import probe loaded all
   40 agent classes with **zero class-load failures**. This proves importability
@@ -44,6 +49,11 @@ GE through Harbor agent configuration), `agent env` (Harbor `_get_env` /
 `os.environ`, **not** populated by GE), and `?` (not statically established).
 The GE exposure column is what `/agents` can currently represent, not every
 capability a CLI might have outside GE.
+
+The per-harness gateway route matrix (subscription route, alternate gateway
+route, credential channel, model transformation, source evidence, smoke
+evidence, remaining blocker) is generated from the pinned table at
+`okf/research/harbor-gateway-route-matrix.md`.
 
 ## Complete pinned-native inventory
 
@@ -105,7 +115,7 @@ are different billing and authentication paths:
 | Route | Credential sent | Catalog source | Current proof boundary |
 |---|---|---|---|
 | Codex CLI / OpenAI | `auth.json` OAuth subscription **or** `OPENAI_API_KEY`, selected explicitly | live-enumerated Codex CLI models | Existing GE route; not an OpenRouter route |
-| Claude Code / Anthropic | `CLAUDE_CODE_OAUTH_TOKEN` with forced OAuth **or** Anthropic API key/token, with API-key precedence unless forced | four frozen-probed Claude choices | Existing GE route; not an OpenRouter route |
+| Claude Code / Anthropic | `CLAUDE_CODE_OAUTH_TOKEN` with forced OAuth **or** Anthropic API key/token, with API-key precedence unless forced | provider catalog or retained gateway canary | Native route plus a separately selected, proven Anthropic-compatible LiteLLM route |
 | Antigravity CLI | Antigravity OAuth token file | frozen-probed AGY choices | Existing GE route; not a general Google/OpenRouter route |
 | OpenRouter | `OPENROUTER_API_KEY` in reachable Harbor agent env | credential-scoped live enumeration | Source-and-channel eligible for DeerFlow, Grok Build, and Trae Agent |
 
@@ -119,10 +129,11 @@ real OpenRouter route proof found in this repository. Job
 shell, completed, and received reward `1`. That proves this combination at the
 recorded revision; it does not prove another harness or model.
 
-`inclusionai/ling-3.0-flash-fin:free` is the **planned Phase 2 live canary**.
-No retained route/trial artifact proving that model was found in this checkout,
-and no live catalog or task run was performed for this inventory. It must not
-be labeled a successful route yet.
+`inclusionai/ling-3.0-flash-fin:free` is now the retained Phase 2 canary. Goose
+trial `ef47fe3e-664f-49e4-be4e-7fd927ce08bd` and Claude Code trial
+`5bfd193e-df57-49e9-b1cc-3223e90ca6ca` each retained verifier reward `1.0`
+through LiteLLM. Each proof is harness-, source-, protocol-, and model-bound;
+neither certifies Codex or another row.
 
 ## Codex and Claude Code override seams
 
@@ -136,13 +147,13 @@ the Harbor provider prefix, and invokes Codex with the bare final segment as
 also documents custom `model_provider` / `model_providers.<id>.base_url` /
 `env_key` configuration and the Responses wire API.
 
-This is a plausible isolated experiment seam, not a proven GE OpenRouter route:
-the pinned Harbor declaration still resolves the connection as OpenAI; GE has
-no distinct OpenRouter credential/config route for `codex`; arbitrary base
-configuration alone does not establish authentication, wire compatibility, or
-a successful task. Do not alias an OpenRouter key to `OPENAI_API_KEY`, and do
-not offer Codex + OpenRouter without adapter-source proof and a retained smoke
-run.
+Pins `501431bc` and `7ab7e4e4` could not preserve an OpenRouter identity: the
+adapter kept only the final slash-delimited segment before `--model`. Fork commit `d18be1ce`
+strips only Harbor's leading provider segment, so `openai/openrouter/<v>/<m>`
+reaches Codex as `openrouter/<v>/<m>`. The retained registry now records Codex
+as `openai_compatible` with that exact source evidence, and the gateway route is
+offered only once `okf/research/gateway-smokes.json` holds its retained smoke.
+Codex OAuth and OpenAI API-key launches remain separate, selectable routes.
 
 ### Claude Code
 
@@ -152,11 +163,10 @@ full model name and sets all Claude aliases when `ANTHROPIC_BASE_URL` is custom;
 the source explicitly mentions OpenRouter/self-hosted endpoints
 (`claude_code.py:1588-1633,1679-1705`).
 
-That endpoint seam is still not a proven GE route. The resolver remains
-Anthropic, GE has no distinct OpenRouter credential path for `claude-code`, and
-no retained Claude Code + OpenRouter smoke artifact was found. Parsing an
-OpenRouter-shaped trajectory envelope is not launch proof. Existing Anthropic
-OAuth and API-key choices must remain distinct from any future experiment.
+That endpoint seam is now proven through LiteLLM's native `/v1/messages` route.
+The retained canary preserves the exact Ling model and reward `1.0`. Existing
+Anthropic OAuth/API-key choices remain distinct and selectable; choosing the
+gateway route explicitly records `gateway=litellm` rather than replacing them.
 
 ## Current `/agents` and selector behavior
 
@@ -245,9 +255,9 @@ Run from the repository worktree unless `$HARBOR` is used:
 ```sh
 git rev-parse HEAD
 rg -n 'harbor(-rewardkit)? @ git' packages/ge-core/pyproject.toml
-rg -n 'name = "harbor"|name = "harbor-rewardkit"|501431bc' uv.lock
+rg -n 'name = "harbor"|name = "harbor-rewardkit"|d18be1ce' uv.lock
 
-HARBOR=/Users/djb/.cache/uv/git-v0/checkouts/df8e1b1ef226dece/501431bc
+HARBOR=$(uv run python -c "import harbor, pathlib; print(pathlib.Path(harbor.__file__).parents[1])")
 git -C "$HARBOR" rev-parse HEAD
 sed -n '24,72p' "$HARBOR/src/harbor/agents/factory.py"
 

@@ -19,6 +19,83 @@ vi.mock("next/navigation", () => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe("workbench run actions", () => {
+  it("renders exact job diagnostics instead of run setup before a trial exists", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+    const task: Task = {
+      id: taskId,
+      org: "acme",
+      name: "scheduled-task",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Scheduled task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "accepted",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-09-02T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    const active = vi.spyOn(api, "fetchActiveJob");
+    const pendingJob: api.PlatformJob = {
+      id: jobId,
+      taskId,
+      submittedAt: "2026-09-02T14:34:45-04:00",
+      kind: "harbor_run",
+      status: "pending",
+      environment: "gcpbatch",
+      cancelRequestedAt: null,
+      estimatedUsd: null,
+      trialIds: [],
+      liveTrialIds: [],
+    };
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...pendingJob, status: "cancelled" });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    render(<Workbench taskId={taskId} initialJobId={jobId} />, {
+      wrapper: Wrapper,
+    });
+
+    expect(await screen.findByText(jobId)).toBeInTheDocument();
+    expect(screen.getByText("GCP Batch")).toBeInTheDocument();
+    expect(screen.getByText("pending")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "agent" })).not.toBeInTheDocument();
+    const cancelButton = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelButton).toBeEnabled();
+    await userEvent.click(cancelButton);
+    expect(cancel).toHaveBeenCalledWith(jobId, "dev-contributor");
+    expect(active).not.toHaveBeenCalled();
+  });
+
   it("disables both run actions until the judge catalog loads", async () => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const model = "vendor/model";
@@ -126,6 +203,7 @@ describe("Codex judge effort", () => {
             label: "codex — Codex CLI",
             credentialProvider: "openai",
             judgeSelector: "cli_name",
+            credentialRequired: true,
           },
         ]}
         onRun={vi.fn()}
@@ -213,8 +291,55 @@ describe("harness routing", () => {
     });
 
     const route = screen.getByRole("combobox", { name: "route" });
-    expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
+    expect(
+      within(route).getByRole("option", { name: "Claude OAuth / Anthropic credential" }),
+    ).toBeVisible();
     expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+
+    await userEvent.selectOptions(route, "litellm");
+    expect(onPickModel).toHaveBeenCalledWith(model, "litellm");
+  });
+
+  it("names the Codex OAuth route beside its platform LiteLLM route", async () => {
+    const model = "inclusionai/ling-3.0-flash-fin:free";
+    const credentialId = "0f1d3a6e-6d5c-4c0e-9a3f-2f7d4d3a9b11";
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: credentialId,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${model}`,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["gpt-5.6-sol"] },
+    };
+    const onPickModel = vi.fn();
+    renderEmptyRun({
+      agents: [codex],
+      target: {
+        harness: codex.name,
+        providerModelId: "gpt-5.6-sol",
+        credentialId,
+        credentialSource: "byo_oauth",
+      },
+      onPickAgent: vi.fn(),
+      onPickModel,
+    });
+
+    const route = screen.getByRole("combobox", { name: "route" });
+    expect(
+      within(route).getByRole("option", { name: "Codex OAuth / OpenAI credential" }),
+    ).toBeVisible();
+    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+    expect(within(route).queryByRole("option", { name: "Anthropic credential" })).toBeNull();
 
     await userEvent.selectOptions(route, "litellm");
     expect(onPickModel).toHaveBeenCalledWith(model, "litellm");

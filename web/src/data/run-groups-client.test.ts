@@ -3,8 +3,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
+  fetchRunGroupCohort,
+  fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
+  fetchRunGroupRetryState,
   fetchRunGroups,
+  retryRunGroupFailures,
   submitRunGroup,
 } from "./run-groups-client";
 
@@ -45,8 +49,11 @@ it("reads one retained run-group lineage page", async () => {
             predecessor_job_id: JOB_ID,
             status: "pending",
             reason_code: "rate_limit",
+            failure_reason: null,
+            operator_retry_reason: null,
             next_attempt_at: "2026-09-01T15:01:00Z",
             automatic_retry_decision: "scheduled",
+            automatic_retry_state: "evaluated",
             automatic_retry_error: null,
             automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
             is_current: true,
@@ -82,9 +89,95 @@ it("reads one retained run-group lineage page", async () => {
     predecessorJobId: JOB_ID,
     status: "pending",
     reasonCode: "rate_limit",
+    failureReason: null,
+    operatorRetryReason: null,
+    automaticRetryState: "evaluated",
     isCurrent: true,
   });
   expect(page.nextCursor).toBe("lineage-cursor");
+});
+
+it("reads receipt-eligible pooled cohort membership through the owner boundary", async () => {
+  const otherGroupId = "73e9790c-66c5-489b-90de-09fe18ed07fa";
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        comparison_fingerprint: {
+          version: "ge.comparison-fingerprint/v1",
+          digest: `sha256:${"c".repeat(64)}`,
+        },
+        contributor_count: 2,
+        run_count: 3,
+        limit: 25,
+        offset: 0,
+        members: [
+          {
+            group_id: GROUP_ID,
+            submitted_by: "dev-contributor",
+            created_at: "2026-09-02T15:00:00Z",
+          },
+          {
+            group_id: otherGroupId,
+            submitted_by: "another-contributor",
+            created_at: "2026-09-02T16:00:00Z",
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(
+    fetchRunGroupCohort("dev-contributor", GROUP_ID, { limit: 25 }),
+  ).resolves.toMatchObject({
+    fingerprint: {
+      version: "ge.comparison-fingerprint/v1",
+      digest: `sha256:${"c".repeat(64)}`,
+    },
+    contributorCount: 2,
+    runCount: 3,
+    members: [
+      { groupId: GROUP_ID, submittedBy: "dev-contributor" },
+      { groupId: otherGroupId, submittedBy: "another-contributor" },
+    ],
+  });
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/cohort?limit=25&offset=0`,
+    expect.objectContaining({
+      headers: { "X-Dev-User": "dev-contributor" },
+    }),
+  );
+});
+
+it("reads the compact server-owned retry state without walking lineage", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        active_count: 0,
+        pending_count: 2,
+        retryable_count: 3,
+        unavailable_count: 4,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(
+    fetchRunGroupRetryState("dev-contributor", GROUP_ID),
+  ).resolves.toEqual({
+    activeCount: 0,
+    pendingCount: 2,
+    retryableCount: 3,
+    unavailableCount: 4,
+  });
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/retry-state`,
+    expect.objectContaining({
+      headers: { "X-Dev-User": "dev-contributor" },
+    }),
+  );
 });
 
 it("reads one benchmark run-group page through the principal boundary", async () => {
@@ -97,6 +190,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
             dataset_id: DATASET_ID,
             dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
             task_set_digest: `sha256:${"b".repeat(64)}`,
+            comparison_fingerprint: null,
             selected_task_count: 1,
             total_task_count: 1,
             target_count: 1,
@@ -157,6 +251,62 @@ it("reads one benchmark run-group page through the principal boundary", async ()
   });
 });
 
+it("rejects a run-group response that omits the server fingerprint field", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              group_id: GROUP_ID,
+              dataset_id: DATASET_ID,
+              dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+              task_set_digest: `sha256:${"b".repeat(64)}`,
+              selected_task_count: 1,
+              total_task_count: 1,
+              target_count: 1,
+              n_attempts: 1,
+              planned_trial_count: 1,
+              submitted_by: "dev-contributor",
+              created_at: "2026-09-02T15:00:00Z",
+              environment: "docker",
+              targets: [],
+              children: [],
+              progress: {
+                queued_count: 0,
+                running_count: 0,
+                terminal_count: 1,
+                succeeded_count: 1,
+                failed_count: 0,
+                cancelled_count: 0,
+              },
+              attempts: {
+                complete_count: 1,
+                scored_count: 1,
+                void_count: 0,
+                unscored_count: 0,
+                total_count: 1,
+              },
+              elapsed_seconds: 1,
+              cost_usd: 0,
+              harbor_aggregates: [],
+            },
+          ],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+
+  await expect(fetchRunGroups("dev-contributor", DATASET_ID)).rejects.toThrow(
+    "comparison_fingerprint",
+  );
+});
+
 it("submits the launch selection and rounds through the run-groups contract", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
@@ -165,6 +315,7 @@ it("submits the launch selection and rounds through the run-groups contract", as
         dataset_id: DATASET_ID,
         dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
         task_set_digest: `sha256:${"b".repeat(64)}`,
+        comparison_fingerprint: null,
         selected_task_count: 1,
         total_task_count: 1,
         target_count: 1,
@@ -231,6 +382,30 @@ it("submits the launch selection and rounds through the run-groups contract", as
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
 });
 
+it("reads server-owned readiness for both execution lanes", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        docker: { ready: false, reason: "Docker daemon is not running" },
+        gcpbatch: { ready: true, reason: null },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const readiness = await fetchRunGroupLaneReadiness("dev-contributor");
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    "http://localhost:8000/run-groups/readiness",
+    { headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
+  );
+  expect(readiness).toEqual({
+    docker: { ready: false, reason: "Docker daemon is not running" },
+    gcpbatch: { ready: true, reason: null },
+  });
+});
+
 it("reports FastAPI validation details for a rejected launch", async () => {
   vi.stubGlobal(
     "fetch",
@@ -267,6 +442,7 @@ it("requests cancellation through the owner-scoped group boundary", async () => 
         dataset_id: DATASET_ID,
         dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
         task_set_digest: `sha256:${"b".repeat(64)}`,
+        comparison_fingerprint: null,
         selected_task_count: 1,
         total_task_count: null,
         target_count: 1,
@@ -311,4 +487,58 @@ it("requests cancellation through the owner-scoped group boundary", async () => 
     },
   );
   expect(group).toMatchObject({ groupId: GROUP_ID, totalTaskCount: null });
+});
+
+it("retries failed group slots through the operator boundary and retains response evidence", async () => {
+  const replacementJobId = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        group_id: GROUP_ID,
+        affected_count: 3,
+        created_count: 2,
+        skipped_count: 1,
+        replayed: false,
+        replacement_job_ids: [replacementJobId],
+      }),
+      { status: 202, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const result = await retryRunGroupFailures(
+    GROUP_ID,
+    "dev-contributor",
+    {
+      idempotencyKey: "stable-retry-intent",
+      reasonCodes: ["sandbox_startup_loss", "rate_limit"],
+      maxReplacements: 3,
+      spendCeilingUsd: "2.50",
+    },
+  );
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    `http://localhost:8000/run-groups/${GROUP_ID}/retry`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Dev-User": "dev-contributor",
+      },
+      body: JSON.stringify({
+        idempotency_key: "stable-retry-intent",
+        reason_codes: ["sandbox_startup_loss", "rate_limit"],
+        max_replacements: 3,
+        spend_ceiling_usd: "2.50",
+      }),
+    },
+  );
+  expect(result).toEqual({
+    groupId: GROUP_ID,
+    affectedCount: 3,
+    createdCount: 2,
+    skippedCount: 1,
+    replayed: false,
+    replacementJobIds: [replacementJobId],
+  });
 });

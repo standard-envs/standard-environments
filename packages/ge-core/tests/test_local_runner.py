@@ -1004,6 +1004,59 @@ async def test_a_failing_run_reports_the_exit_code(tmp_path: Path) -> None:
     assert "exited 1" in (handle.error or "")
 
 
+async def test_a_stopped_docker_daemon_is_the_terminal_error(tmp_path: Path) -> None:
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        'print("Docker daemon is not running. Please start Docker and try again.", '
+        "file=sys.stderr)\n"
+        "raise SystemExit(1)\n"
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.FAILED
+    assert handle.error == (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+
+
+async def test_a_retry_ignores_a_prior_docker_daemon_failure(tmp_path: Path) -> None:
+    attempts = tmp_path / "attempts"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib\n"
+        "import sys\n"
+        f"attempts = pathlib.Path({str(attempts)!r})\n"
+        "attempt = int(attempts.read_text()) + 1 if attempts.exists() else 1\n"
+        "attempts.write_text(str(attempt))\n"
+        "if attempt == 1:\n"
+        '    print("Cannot connect to the Docker daemon", file=sys.stderr)\n'
+        "else:\n"
+        '    print("current unrelated failure", file=sys.stderr)\n'
+        "raise SystemExit(1)\n"
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+
+    first = await _await_terminal(runner, await runner.submit(spec))
+    second = await _await_terminal(runner, await runner.submit(spec))
+
+    assert first.error == (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+    assert second.error == "harbor exited 1; see harbor.log"
+    assert (await runner.status(second)).error == second.error
+    assert not (runner.job_dir(spec.job_id) / ".failure-log-start").exists()
+
+
 async def test_status_survives_a_restart(tmp_path: Path) -> None:
     """The point of the handle file.
 
@@ -3260,3 +3313,190 @@ def test_credential_material_never_prints_its_values() -> None:
         assert "sk-ant-oat01-" not in rendered
         assert "CLAUDE_CODE_OAUTH_TOKEN" in rendered
         assert "byo_oauth" in rendered
+
+
+# --- platform gateway delivery channels (ticket 152) ------------------------
+
+_LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+
+
+def _gateway_spec(agents: list[dict[str, Any]], **overrides: Any) -> JobSpec:
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    return _spec(
+        harbor_job_config={"agents": agents},
+        gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
+        **overrides,
+    )
+
+
+@pytest.mark.parametrize(
+    ("harness", "model", "expected_env", "expected_kwargs"),
+    [
+        (
+            "kimi-code",
+            _LING,
+            {
+                "KIMI_MODEL_API_KEY": "sk-gw-runtime",
+                "KIMI_MODEL_BASE_URL": "https://gw.test/v1",
+            },
+            {},
+        ),
+        (
+            "grok-build",
+            f"openai/{_LING}",
+            {
+                "OPENAI_API_KEY": "sk-gw-runtime",
+                "OPENAI_BASE_URL": "https://gw.test/v1",
+            },
+            {
+                "grok_config": {
+                    "model": {
+                        _LING: {
+                            "base_url": "https://gw.test/v1",
+                            "api_backend": "chat_completions",
+                            "env_key": "OPENAI_API_KEY",
+                        }
+                    }
+                }
+            },
+        ),
+        (
+            "deerflow",
+            f"openrouter/{_LING}",
+            {
+                "OPENROUTER_API_KEY": "sk-gw-runtime",
+                "OPENROUTER_BASE_URL": "https://gw.test/v1",
+            },
+            {"openrouter_base_url": "https://gw.test/v1"},
+        ),
+        (
+            "vibe",
+            f"openai/{_LING}",
+            {
+                "OPENAI_API_KEY": "sk-gw-runtime",
+                "OPENAI_BASE_URL": "https://gw.test/v1",
+                "VIBE_BACKEND": "generic",
+            },
+            {},
+        ),
+        (
+            "codex",
+            f"openai/{_LING}",
+            {
+                "OPENAI_API_KEY": "sk-gw-runtime",
+                "OPENAI_BASE_URL": "https://gw.test/v1",
+            },
+            {},
+        ),
+    ],
+)
+def test_gateway_run_delivers_the_harness_channel_env_and_kwargs(
+    tmp_path: Path,
+    harness: str,
+    model: str,
+    expected_env: dict[str, str],
+    expected_kwargs: dict[str, Any],
+) -> None:
+    spec = _gateway_spec([{"name": harness, "model_name": model}])
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert agent.env == expected_env
+    assert agent.kwargs == expected_kwargs
+    # The verifier keeps the protocol's own names: a judge never reads the
+    # harness-specific channel, and no OAuth material exists to leak.
+    assert verifier.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+    assert not any(
+        name.startswith("CLAUDE_") or "AUTH_JSON" in name for name in agent.env
+    )
+
+
+def test_gateway_run_refuses_an_agent_credential(tmp_path: Path) -> None:
+    spec = _gateway_spec(
+        [{"name": "codex", "model_name": f"openai/{_LING}"}],
+        credential=env_for(
+            CredentialProvider.OPENAI, CredentialKind.API_KEY, "sk-byo-agent-must-not"
+        ),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="cannot also carry an agent credential"):
+        runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+
+@pytest.mark.parametrize(
+    ("agents", "message"),
+    [
+        (
+            [
+                {"name": "codex", "model_name": f"openai/{_LING}"},
+                {"name": "kimi-code", "model_name": _LING},
+            ],
+            "one delivery channel and model",
+        ),
+        ([{"name": "hermes", "model_name": f"openai/{_LING}"}], "process environment"),
+        ([{"name": "kimi-code", "model_name": f"openai/{_LING}"}], "does not fit"),
+        ([{"name": "codex"}], "has no model"),
+    ],
+)
+def test_gateway_run_refuses_mismatched_delivery(
+    tmp_path: Path, agents: list[dict[str, Any]], message: str
+) -> None:
+    spec = _gateway_spec(agents)
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match=message):
+        runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+
+def test_inject_channels_merges_gateway_kwargs_into_agent_entries() -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    config: dict[str, Any] = {
+        "agents": [{"name": "nemo-agent", "kwargs": {"keep": True}}],
+    }
+    agent_channel = RoleCredentialChannel(
+        env={"LITELLM_API_KEY": "sk"}, kwargs={"llm_type": "litellm"}
+    )
+
+    _inject_channels(config, agent_channel, RoleCredentialChannel())
+
+    assert config["agents"][0]["kwargs"] == {"keep": True, "llm_type": "litellm"}
+    assert config["agents"][0]["env"] == {"LITELLM_API_KEY": "sk"}
+    restored = RoleCredentialChannel.from_payload(
+        json.loads(json.dumps(agent_channel.to_payload()))
+    )
+    assert restored == agent_channel
+    assert "sk" not in repr(agent_channel)
+
+
+def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
+    tmp_path: Path,
+) -> None:
+    """The batch grader carries gateway_runtime but no agents: the verifier
+    keeps the judge route and the agent channel stays empty."""
+    from ge_core.harbor_process import _inject_channels
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        harbor_job_config={"verifier": {}},
+        gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert not agent
+    assert verifier.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+    config = dict(spec.harbor_job_config)
+    _inject_channels(config, agent, verifier)
+    assert "agents" not in config
+    assert config["verifier"]["env"]["OPENAI_BASE_URL"] == "https://gw.test/v1"

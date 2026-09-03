@@ -143,7 +143,14 @@ class TrialWatcher:
         except TrialDiscoveryError:
             for trial in previously_tracked:
                 self._publisher.evict(trial)
-            logger.warning("terminal live trial discovery failed safely", exc_info=True)
+            if not output_dir.exists():
+                logger.warning(
+                    "terminal live trial output unavailable for job %s", job_id
+                )
+            else:
+                logger.warning(
+                    "terminal live trial discovery failed for job %s", job_id
+                )
             return []
 
         discovered = {candidate.path for candidate in candidates}

@@ -50,6 +50,7 @@ def test_a_version_pin_still_reads_as_it_always_did(
     monkeypatch: pytest.MonkeyPatch, requirement: str, expected: str
 ) -> None:
     _declaring(requirement, monkeypatch)
+    monkeypatch.setattr(pin_module, "version", lambda _distribution: expected)
     pin = harbor_pin()
     assert pin == HarborPin(kind="version", version=expected, url=None, commit=None)
     assert pinned_harbor_version() == expected
@@ -329,7 +330,8 @@ def test_the_agy_judge_backend_is_actually_installed() -> None:
     have said so.
     """
     from rewardkit import agents
+    from rewardkit.models import AgentJudge
 
     assert "agy" in agents.known_agents()
-    backend = agents.get_agent("agy")
+    backend = agents.get_agent(AgentJudge(agent="agy"))
     assert backend.cli_name == "agy"

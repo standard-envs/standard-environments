@@ -5,7 +5,8 @@
         "description": "How the account is paid for and reached.",
         "enum": [
           "subscription_cli",
-          "api_key"
+          "api_key",
+          "user_endpoint"
         ],
         "title": "AccessMode",
         "type": "string"
@@ -426,6 +427,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "self_hosted_models": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentModelCatalogRead"
               },
               {
                 "type": "null"
@@ -1903,6 +1914,7 @@
           "provider_unavailable",
           "invalid_response",
           "response_too_large",
+          "connector_replaced",
           "cache_expired"
         ],
         "title": "CatalogUnavailableReason",
@@ -2207,6 +2219,94 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "ConnectorDownload": {
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "string"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "url",
+          "sha256",
+          "binary"
+        ],
+        "title": "ConnectorDownload",
+        "type": "object"
+      },
+      "ConnectorRead": {
+        "description": "Shown once, at creation: the token inside is never readable again.",
+        "properties": {
+          "assigned_port": {
+            "title": "Assigned Port",
+            "type": "integer"
+          },
+          "ca_file_name": {
+            "title": "Ca File Name",
+            "type": "string"
+          },
+          "ca_pem": {
+            "title": "Ca Pem",
+            "type": "string"
+          },
+          "downloads": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorDownload"
+            },
+            "title": "Downloads",
+            "type": "array"
+          },
+          "frp_version": {
+            "title": "Frp Version",
+            "type": "string"
+          },
+          "frpc_toml": {
+            "title": "Frpc Toml",
+            "type": "string"
+          },
+          "relay_host": {
+            "title": "Relay Host",
+            "type": "string"
+          },
+          "relay_port": {
+            "title": "Relay Port",
+            "type": "integer"
+          },
+          "run_commands": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Run Commands",
+            "type": "object"
+          }
+        },
+        "required": [
+          "frpc_toml",
+          "run_commands",
+          "relay_host",
+          "relay_port",
+          "assigned_port",
+          "ca_pem",
+          "ca_file_name",
+          "frp_version",
+          "downloads"
+        ],
+        "title": "ConnectorRead",
+        "type": "object"
+      },
       "CostMeasurementSource": {
         "description": "Which retained artifact supplied a trial's measured cost.",
         "enum": [
@@ -2355,7 +2455,8 @@
           "openai",
           "google",
           "openrouter",
-          "antigravity"
+          "antigravity",
+          "self_hosted"
         ],
         "title": "CredentialProvider",
         "type": "string"
@@ -4315,6 +4416,384 @@
         "title": "DraftWorkspaceRead",
         "type": "object"
       },
+      "EndpointAccess": {
+        "description": "How the platform reaches the server.",
+        "enum": [
+          "relay",
+          "public_url"
+        ],
+        "title": "EndpointAccess",
+        "type": "string"
+      },
+      "EndpointCreate": {
+        "additionalProperties": false,
+        "description": "Register a self-hosted model server the platform may route to.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EndpointAccess"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "local_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Port"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "upstream_api_key": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Api Key"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "title": "EndpointCreate",
+        "type": "object"
+      },
+      "EndpointCreated": {
+        "properties": {
+          "connector": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endpoint": {
+            "$ref": "#/components/schemas/EndpointRead"
+          }
+        },
+        "required": [
+          "endpoint",
+          "connector"
+        ],
+        "title": "EndpointCreated",
+        "type": "object"
+      },
+      "EndpointModelRead": {
+        "properties": {
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "disappeared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disappeared At"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "gateway_alias": {
+            "title": "Gateway Alias",
+            "type": "string"
+          },
+          "harbor_model_name": {
+            "title": "Harbor Model Name",
+            "type": "string"
+          },
+          "judge_certification_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Certification Reason"
+          },
+          "judge_certified": {
+            "title": "Judge Certified",
+            "type": "boolean"
+          },
+          "judge_certified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Certified At"
+          },
+          "loaded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "seen_at": {
+            "format": "date-time",
+            "title": "Seen At",
+            "type": "string"
+          },
+          "supports_reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Reasoning"
+          },
+          "supports_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Tools"
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
+          }
+        },
+        "required": [
+          "model_id",
+          "display_name",
+          "gateway_alias",
+          "harbor_model_name",
+          "supports_tools",
+          "supports_vision",
+          "supports_reasoning",
+          "context_length",
+          "loaded",
+          "judge_certified",
+          "judge_certified_at",
+          "judge_certification_reason",
+          "seen_at",
+          "disappeared_at"
+        ],
+        "title": "EndpointModelRead",
+        "type": "object"
+      },
+      "EndpointRead": {
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/EndpointAccess"
+          },
+          "anthropic_dialect": {
+            "title": "Anthropic Dialect",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "format": "uuid",
+            "title": "Endpoint Id",
+            "type": "string"
+          },
+          "has_upstream_key": {
+            "title": "Has Upstream Key",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_probe_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Probe At"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointModelRead"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "probe_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Reason"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "relay_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relay Port"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "server_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServerKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/EndpointStatus"
+          }
+        },
+        "required": [
+          "endpoint_id",
+          "label",
+          "access",
+          "server_kind",
+          "public_url",
+          "relay_port",
+          "has_upstream_key",
+          "anthropic_dialect",
+          "status",
+          "created_at",
+          "last_seen_at",
+          "last_probe_at",
+          "revoked_at"
+        ],
+        "title": "EndpointRead",
+        "type": "object"
+      },
+      "EndpointStatus": {
+        "enum": [
+          "pending",
+          "connected",
+          "disconnected",
+          "revoked"
+        ],
+        "title": "EndpointStatus",
+        "type": "string"
+      },
       "FailureAttributionBucket": {
         "enum": [
           "task",
@@ -4918,6 +5397,17 @@
             "title": "Evidence Freshness",
             "type": "string"
           },
+          "gateway_blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Blocker"
+          },
           "gateway_smoke_model": {
             "anyOf": [
               {
@@ -4947,6 +5437,22 @@
           "routing_mechanism": {
             "$ref": "#/components/schemas/HarnessRoutingMechanism"
           },
+          "self_hosted_smoke_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Self Hosted Smoke Model"
+          },
+          "self_hosted_smoke_proven": {
+            "default": false,
+            "title": "Self Hosted Smoke Proven",
+            "type": "boolean"
+          },
           "source_sha256": {
             "anyOf": [
               {
@@ -4966,6 +5472,7 @@
           "model_name_separator",
           "credential_channel",
           "source_sha256",
+          "gateway_blocker",
           "gateway_smoke_proven",
           "gateway_smoke_model",
           "evidence_freshness",
@@ -5760,6 +6267,11 @@
             "title": "Credential Provider",
             "type": "string"
           },
+          "credential_required": {
+            "default": true,
+            "title": "Credential Required",
+            "type": "boolean"
+          },
           "disabled_reason": {
             "anyOf": [
               {
@@ -5774,6 +6286,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "judge_route_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Route Prefix"
           },
           "judge_selector": {
             "$ref": "#/components/schemas/JudgeSelector",
@@ -5820,6 +6343,7 @@
           "model_connection",
           "harbor_env",
           "os_environ",
+          "scoped_env",
           "undetermined"
         ],
         "title": "KeyResolution",
@@ -6859,6 +7383,26 @@
             ],
             "title": "Automatic Retry Evaluated At"
           },
+          "automatic_retry_state": {
+            "enum": [
+              "pending",
+              "evaluated",
+              "not_applicable"
+            ],
+            "title": "Automatic Retry State",
+            "type": "string"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
           "is_current": {
             "title": "Is Current",
             "type": "boolean"
@@ -6879,6 +7423,16 @@
               }
             ],
             "title": "Next Attempt At"
+          },
+          "operator_retry_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperatorRetryReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "predecessor_job_id": {
             "anyOf": [
@@ -6942,10 +7496,13 @@
           "predecessor_job_id",
           "status",
           "reason_code",
+          "failure_reason",
+          "operator_retry_reason",
           "next_attempt_at",
           "automatic_retry_decision",
           "automatic_retry_error",
           "automatic_retry_evaluated_at",
+          "automatic_retry_state",
           "is_current"
         ],
         "title": "RunGroupAttemptExecutionRead",
@@ -7041,6 +7598,17 @@
       },
       "RunGroupChildRead": {
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
@@ -7061,6 +7629,93 @@
           "status"
         ],
         "title": "RunGroupChildRead",
+        "type": "object"
+      },
+      "RunGroupCohortMemberRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "submitted_by": {
+            "title": "Submitted By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "submitted_by",
+          "created_at"
+        ],
+        "title": "RunGroupCohortMemberRead",
+        "type": "object"
+      },
+      "RunGroupCohortRead": {
+        "properties": {
+          "comparison_fingerprint": {
+            "$ref": "#/components/schemas/RunGroupComparisonFingerprintRead"
+          },
+          "contributor_count": {
+            "minimum": 1.0,
+            "title": "Contributor Count",
+            "type": "integer"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupCohortMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "run_count": {
+            "minimum": 1.0,
+            "title": "Run Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "comparison_fingerprint",
+          "contributor_count",
+          "run_count",
+          "limit",
+          "offset",
+          "members"
+        ],
+        "title": "RunGroupCohortRead",
+        "type": "object"
+      },
+      "RunGroupComparisonFingerprintRead": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "digest"
+        ],
+        "title": "RunGroupComparisonFingerprintRead",
         "type": "object"
       },
       "RunGroupHarborAggregateRead": {
@@ -7106,6 +7761,46 @@
           "pass_at_k"
         ],
         "title": "RunGroupHarborAggregateRead",
+        "type": "object"
+      },
+      "RunGroupLaneReadinessRead": {
+        "properties": {
+          "docker": {
+            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          },
+          "gcpbatch": {
+            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          }
+        },
+        "required": [
+          "docker",
+          "gcpbatch"
+        ],
+        "title": "RunGroupLaneReadinessRead",
+        "type": "object"
+      },
+      "RunGroupLaneStatusRead": {
+        "properties": {
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "title": "RunGroupLaneStatusRead",
         "type": "object"
       },
       "RunGroupLaunchRequest": {
@@ -7195,14 +7890,7 @@
             "type": "integer"
           },
           "sandbox": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SandboxSelection"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/SandboxSelection"
           },
           "targets": {
             "anyOf": [
@@ -7220,6 +7908,9 @@
             "title": "Targets"
           }
         },
+        "required": [
+          "sandbox"
+        ],
         "title": "RunGroupLaunchRequest",
         "type": "object"
       },
@@ -7320,7 +8011,7 @@
             "type": "string"
           },
           "max_replacements": {
-            "maximum": 100.0,
+            "maximum": 256.0,
             "minimum": 1.0,
             "title": "Max Replacements",
             "type": "integer"
@@ -7355,6 +8046,38 @@
           "spend_ceiling_usd"
         ],
         "title": "RunGroupOperatorRetryRequest",
+        "type": "object"
+      },
+      "RunGroupOperatorRetryStateRead": {
+        "properties": {
+          "active_count": {
+            "minimum": 0.0,
+            "title": "Active Count",
+            "type": "integer"
+          },
+          "pending_count": {
+            "minimum": 0.0,
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "retryable_count": {
+            "minimum": 0.0,
+            "title": "Retryable Count",
+            "type": "integer"
+          },
+          "unavailable_count": {
+            "minimum": 0.0,
+            "title": "Unavailable Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active_count",
+          "pending_count",
+          "retryable_count",
+          "unavailable_count"
+        ],
+        "title": "RunGroupOperatorRetryStateRead",
         "type": "object"
       },
       "RunGroupProgressRead": {
@@ -7415,6 +8138,16 @@
             },
             "title": "Children",
             "type": "array"
+          },
+          "comparison_fingerprint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupComparisonFingerprintRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cost_usd": {
             "anyOf": [
@@ -7479,6 +8212,17 @@
           "progress": {
             "$ref": "#/components/schemas/RunGroupProgressRead"
           },
+          "root_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Error"
+          },
           "selected_task_count": {
             "title": "Selected Task Count",
             "type": "integer"
@@ -7519,6 +8263,7 @@
           "dataset_id",
           "dataset_manifest_digest",
           "task_set_digest",
+          "comparison_fingerprint",
           "selected_task_count",
           "total_task_count",
           "target_count",
@@ -8152,6 +8897,18 @@
           "revoked"
         ],
         "title": "SecurityReviewState",
+        "type": "string"
+      },
+      "ServerKind": {
+        "description": "Detected by probing, never asserted by the user (ticket 144 probes).",
+        "enum": [
+          "lmstudio",
+          "ollama",
+          "vllm",
+          "litellm",
+          "openai_compatible"
+        ],
+        "title": "ServerKind",
         "type": "string"
       },
       "ShareCreate": {
@@ -15530,6 +16287,55 @@
         ]
       }
     },
+    "/run-groups/readiness": {
+      "get": {
+        "operationId": "readRunGroupLaneReadiness",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupLaneReadinessRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read benchmark execution-lane readiness",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
     "/run-groups/{group_id}": {
       "get": {
         "operationId": "getRunGroup",
@@ -15643,6 +16449,87 @@
           }
         },
         "summary": "Cancel every nonterminal child in a benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/cohort": {
+      "get": {
+        "operationId": "getRunGroupCohort",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupCohortRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read receipt-eligible comparable run-group membership",
         "tags": [
           "run-groups"
         ]
@@ -15799,6 +16686,65 @@
           }
         },
         "summary": "Retry selected failed slots under operator authority",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/retry-state": {
+      "get": {
+        "operationId": "readRunGroupRetryStateRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupOperatorRetryStateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read compact operator retry eligibility for one run group",
         "tags": [
           "run-groups"
         ]
@@ -16560,6 +17506,369 @@
           }
         },
         "summary": "Make a credential the default for its provider path",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints": {
+      "get": {
+        "operationId": "listUserEndpoints",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_revoked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Revoked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EndpointRead"
+                  },
+                  "title": "Response Listuserendpoints",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List your endpoints",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "createUserEndpoint",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndpointCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register a self-hosted model server",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}": {
+      "delete": {
+        "operationId": "revokeUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke an endpoint",
+        "tags": [
+          "settings"
+        ]
+      },
+      "get": {
+        "operationId": "readUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One endpoint",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}/certify-judge": {
+      "post": {
+        "operationId": "certifyUserEndpointJudge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointModelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certify one model as an LLM judge through the gateway",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/refresh": {
+      "post": {
+        "operationId": "refreshUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Probe the server and refresh its model list",
         "tags": [
           "settings"
         ]

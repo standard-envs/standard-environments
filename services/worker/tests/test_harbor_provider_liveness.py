@@ -9,7 +9,6 @@ import os
 import stat
 import sys
 import threading
-import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
@@ -408,19 +407,21 @@ async def test_r11_async_result_ingest_keeps_event_loop_heartbeat_live(
 
     heartbeat_ticks = [0]
     heartbeat_running = [True]
+    heartbeat_advanced = threading.Event()
     ops = _BlockingProviderOps(heartbeat_ticks)
     monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
 
     async def event_loop_heartbeat() -> None:
         while heartbeat_running[0]:
             heartbeat_ticks[0] += 1
-            await asyncio.sleep(0.01)
+            if ops.entered.is_set():
+                heartbeat_advanced.set()
+            await asyncio.sleep(0)
 
     released = [False]
 
     def release_probe() -> None:
-        if ops.entered.wait(timeout=2):
-            time.sleep(0.25)
+        if ops.entered.wait(timeout=2) and heartbeat_advanced.wait(timeout=2):
             released[0] = True
             ops.release.set()
 
@@ -453,7 +454,7 @@ async def test_r11_async_result_ingest_keeps_event_loop_heartbeat_live(
         "artifact_reads": ops.artifact_reads,
         "heartbeat_advanced_during_probe": (
             ops.heartbeat_ticks_during_probe is not None
-            and ops.heartbeat_ticks_during_probe >= 5
+            and ops.heartbeat_ticks_during_probe >= 1
         ),
         "authority": trial.harbor_payload.get(AUTHORITY_KEY),
         "reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),

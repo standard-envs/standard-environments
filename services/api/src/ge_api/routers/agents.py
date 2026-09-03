@@ -16,6 +16,7 @@ from ge_api.deps import (
 )
 from ge_api.schemas import AgentRosterRead, Page
 from ge_api.services.agents import list_agent_roster
+from ge_api.services.endpoints import endpoint_catalog
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -44,6 +45,7 @@ async def list_agents(
         model_catalogs=settings.credential_model_catalogs,
         harness_registry=registry,
         platform_gateway_available=services.gateway_route_lifecycle is not None,
+        self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
     )
     return Page(
         items=roster[offset : offset + limit],

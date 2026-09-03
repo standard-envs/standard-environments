@@ -900,6 +900,7 @@ def test_pin_parser_accepts_equivalent_metadata_spacing_and_spelling(
     monkeypatch: pytest.MonkeyPatch, requirement: str, expected: str
 ):
     monkeypatch.setattr(pin_module, "requires", lambda _distribution: [requirement])
+    monkeypatch.setattr(pin_module, "version", lambda _distribution: expected)
     assert pin_module.pinned_harbor_version() == expected
 
 

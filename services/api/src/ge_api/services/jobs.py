@@ -71,6 +71,11 @@ from ge_api.services.credentials import (
     read_credential,
     select_credentials_for_job,
 )
+from ge_api.services.endpoints import (
+    SelfHostedAliasFacts,
+    owned_alias_facts,
+    self_hosted_route_refusal,
+)
 from ge_api.services.gate import (
     bundle_path,
     digest_from_bundle_path,
@@ -96,7 +101,11 @@ from ge_core.models.credential import (
     CredentialRole,
     credential_source_for,
 )
-from ge_core.models.model_shapes import is_openrouter_judge_route
+from ge_core.models.model_shapes import (
+    is_openrouter_judge_route,
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+)
 from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
     GatewayRoutePlan,
@@ -147,10 +156,12 @@ class ActiveJobInvariantError(RuntimeError):
 class PlatformGatewayIntent:
     lifecycle: GatewayRouteLifecycle
     plan: GatewayRoutePlan
+    #: A self-hosted judge alias the run's key must also reach (ticket 144).
+    judge_model: str | None = None
 
     @property
-    def identity(self) -> tuple[str, str]:
-        return (self.lifecycle.gateway_id, self.plan.gateway_model)
+    def identity(self) -> tuple[str, str, str | None]:
+        return (self.lifecycle.gateway_id, self.plan.gateway_model, self.judge_model)
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
         if not math.isfinite(max_budget_usd):
@@ -163,6 +174,7 @@ class PlatformGatewayIntent:
             gateway_id=self.lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=self.plan.gateway_model,
+            judge_model=self.judge_model,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -179,9 +191,16 @@ def _platform_gateway_intent(
     submitted_by: str | None,
     credential_id: UUID | None,
     litellm_key: str | None,
+    self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
+    judge_selector: str | None = None,
+    judge_credential_id: UUID | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
+        if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
+            raise JobSubmissionRefused(
+                "a self-hosted judge requires the platform gateway route"
+            )
         return None
     if registry is None:
         raise JobSubmissionRefused("retained harness routing evidence is unavailable")
@@ -191,23 +210,22 @@ def _platform_gateway_intent(
         raise JobSubmissionRefused(
             "platform gateway routing cannot be combined with another agent key"
         )
-    requested = (
-        {f"openrouter/{target.provider_model_id}" for target in targets}
+    named = (
+        [target.provider_model_id for target in targets]
         if targets
-        else {
-            model if model.startswith("openrouter/") else f"openrouter/{model}"
-            for model in models or ()
-        }
+        else list(models or ())
     )
+    requested = {
+        model
+        if is_self_hosted_alias(model)
+        else (model if model.startswith("openrouter/") else f"openrouter/{model}")
+        for model in named
+    }
     if len(requested) != 1:
         raise JobSubmissionRefused(
             "one platform gateway job must use one exact provider model"
         )
     model = next(iter(requested))
-    if not is_openrouter_judge_route(model):
-        raise JobSubmissionRefused(
-            "platform gateway model must be an openrouter/<provider>/<model> route"
-        )
     harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
         dict.fromkeys(agents)
     )
@@ -215,11 +233,45 @@ def _platform_gateway_intent(
         raise JobSubmissionRefused(
             "zero-cost harnesses do not use the platform model gateway"
         )
+    facts = self_hosted or {}
     try:
-        plan = registry.platform_litellm_plan(harnesses, model)
+        if is_self_hosted_alias(model):
+            if model not in facts:
+                raise JobSubmissionRefused(
+                    "self-hosted model is not served by one of your connected endpoints"
+                )
+            plan = registry.self_hosted_plan(harnesses, model)
+        else:
+            if not is_openrouter_judge_route(model):
+                raise JobSubmissionRefused(
+                    "platform gateway model must be an openrouter/<provider>/<model> "
+                    "route"
+                )
+            plan = registry.platform_litellm_plan(harnesses, model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
-    return PlatformGatewayIntent(lifecycle=lifecycle, plan=plan)
+    judge_model: str | None = None
+    if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
+        if judge_credential_id is not None:
+            # The credential would replace the gateway verifier channel.
+            raise JobSubmissionRefused(
+                "a self-hosted judge grades through the platform gateway; "
+                "it cannot be combined with a judge credential"
+            )
+        alias = judge_selector.removeprefix("openai/")
+        judge_facts = facts.get(alias)
+        if judge_facts is None:
+            raise JobSubmissionRefused(
+                "self-hosted judge is not served by one of your connected endpoints"
+            )
+        if not judge_facts.judge_certified:
+            raise JobSubmissionRefused(
+                "self-hosted judge model is not certified; run certify-judge first"
+            )
+        judge_model = alias
+    return PlatformGatewayIntent(
+        lifecycle=lifecycle, plan=plan, judge_model=judge_model
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +349,49 @@ def _copy_job_env(rows: Sequence[JobEnv]) -> list[JobEnv]:
         raise JobSubmissionRefused(str(exc)) from exc
 
 
+async def _readmit_self_hosted_route(
+    session: AsyncSession, source: JobGatewayRoute, *, user_id: str
+) -> None:
+    """A frozen self-hosted alias is retried only while it is still served
+    by the submitter's live endpoint and, as a judge, still certified."""
+    reason = await self_hosted_route_refusal(
+        session, user_id=user_id, model=source.model, judge_model=source.judge_model
+    )
+    if reason is not None:
+        raise JobSubmissionRefused(reason)
+
+
+async def _retry_gateway_route(
+    session: AsyncSession,
+    source: JobGatewayRoute | None,
+    lifecycle: GatewayRouteLifecycle | None,
+    replacement_job_id: UUID,
+    *,
+    user_id: str,
+    credential_override: bool,
+) -> JobGatewayRoute | None:
+    """A replacement keeps the source's gateway route under its own key."""
+    if source is None:
+        return None
+    if credential_override:
+        raise JobSubmissionRefused(
+            "a platform gateway run is retried on the gateway, not with another key"
+        )
+    if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
+        raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
+    await _readmit_self_hosted_route(session, source, user_id=user_id)
+    return JobGatewayRoute(
+        gateway_id=source.gateway_id,
+        key_alias=f"ge-job-{replacement_job_id}",
+        model=source.model,
+        judge_model=source.judge_model,
+        protocol=source.protocol,
+        max_budget_usd=source.max_budget_usd,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(replacement_job_id),
+    )
+
+
 async def retry_agent_job(
     session: AsyncSession,
     source_job_id: UUID,
@@ -309,6 +404,7 @@ async def retry_agent_job(
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
     source = await session.scalar(
@@ -384,7 +480,24 @@ async def retry_agent_job(
         CredentialRole.JUDGE: judge_credential_id
         or source_bindings.get(CredentialRole.JUDGE),
     }
-    if source.model_route is None:
+    if source.gateway_route is not None:
+        # No agent credential (the route is rebuilt below under the
+        # replacement's key); a credential-backed judge is re-selected.
+        selected_credentials = {}
+        judge_id = selected_ids[CredentialRole.JUDGE]
+        if judge_id is not None:
+            try:
+                selected_credentials.update(
+                    await select_credentials_for_job(
+                        session,
+                        user_id=submitted_by,
+                        agents=(),
+                        judge_credential_id=judge_id,
+                    )
+                )
+            except CredentialUnusable as exc:
+                raise JobSubmissionRefused(str(exc)) from exc
+    elif source.model_route is None:
         try:
             selected_credentials = await select_credentials_for_job(
                 session,
@@ -535,8 +648,19 @@ async def retry_agent_job(
             meter, user_id=submitted_by, estimated_usd=source.estimated_usd or 0.0
         )
     route_row = _model_route_row(prepared_route) if prepared_route is not None else None
+    replacement_job_id = uuid4()
+    gateway_route = await _retry_gateway_route(
+        session,
+        source.gateway_route,
+        gateway_route_lifecycle,
+        replacement_job_id,
+        user_id=submitted_by,
+        credential_override=credential_id is not None,
+    )
 
     replacement = JobSubmission(
+        job_id=replacement_job_id,
+        gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=source.submitted_by,
         task_id=source.task_id,
@@ -600,6 +724,7 @@ async def retry_grading_job(
     storage: ObjectStorage,
     bundle_root: Path,
     judge_credential_id: UUID | None = None,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence."""
     trial = await session.scalar(
@@ -686,6 +811,16 @@ async def retry_grading_job(
     else:
         raise JobSubmissionRefused("retained agent outputs are unavailable")
     source_judge = source.credential_for(CredentialRole.JUDGE)
+    if (
+        judge_credential_id is not None
+        and source.gateway_route is not None
+        and source.gateway_route.judge_model is not None
+    ):
+        # The credential would replace the gateway verifier channel (submit rule).
+        raise JobSubmissionRefused(
+            "a self-hosted judge grades through the platform gateway; "
+            "it cannot be combined with a judge credential"
+        )
     selected_judge_id = judge_credential_id or source_judge
     credentials: list[JobCredential] = []
     if selected_judge_id is not None:
@@ -718,7 +853,18 @@ async def retry_grading_job(
     config = deepcopy(source.harbor_job_config)
     config["n_attempts"] = 1
     config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
+    replacement_job_id = uuid4()
+    gateway_route = await _retry_gateway_route(
+        session,
+        source.gateway_route,
+        gateway_route_lifecycle,
+        replacement_job_id,
+        user_id=submitted_by,
+        credential_override=False,
+    )
     replacement = JobSubmission(
+        job_id=replacement_job_id,
+        gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=submitted_by,
         task_id=task.task_id,
@@ -1000,7 +1146,7 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
-    gateway_route_identity: tuple[str, str] | None = None,
+    gateway_route_identity: tuple[str, str, str | None] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
@@ -1019,7 +1165,11 @@ def _incompatible_active_fields(
     if active.litellm_key != litellm_key:
         fields.append("litellm_key")
     active_gateway_identity = (
-        (active.gateway_route.gateway_id, active.gateway_route.model)
+        (
+            active.gateway_route.gateway_id,
+            active.gateway_route.model,
+            active.gateway_route.judge_model,
+        )
         if active.gateway_route is not None
         else None
     )
@@ -1230,6 +1380,21 @@ async def submit_task_job(
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
+    judge_selector = (env or {}).get("REWARDKIT_JUDGE")
+    named_aliases = {
+        value
+        for value in (
+            *(target.provider_model_id for target in normalized_targets),
+            *(models or ()),
+            (judge_selector or "").removeprefix("openai/"),
+        )
+        if is_self_hosted_alias(value)
+    }
+    self_hosted_facts = (
+        await owned_alias_facts(session, user_id=submitted_by, aliases=named_aliases)
+        if submitted_by is not None and named_aliases
+        else {}
+    )
     gateway_intent = _platform_gateway_intent(
         platform_gateway,
         registry=harness_registry,
@@ -1239,6 +1404,9 @@ async def submit_task_job(
         submitted_by=submitted_by,
         credential_id=credential_id,
         litellm_key=litellm_key,
+        self_hosted=self_hosted_facts,
+        judge_selector=judge_selector,
+        judge_credential_id=judge_credential_id,
     )
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (

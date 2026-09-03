@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
 const EMPTY_GROUP_DETAIL = {
   totalTaskCount: 1,
+  comparisonFingerprint: null,
   attempts: {
     completeCount: 0,
     scoredCount: 0,
@@ -31,6 +32,34 @@ const EMPTY_GROUP_DETAIL = {
   costUsd: null,
   harborAggregates: [],
 } as const;
+
+function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
+  return {
+    ...EMPTY_GROUP_DETAIL,
+    groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+    datasetId: DATASET_ID,
+    datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+    taskSetDigest: `sha256:${"b".repeat(64)}`,
+    selectedTaskCount: 1,
+    targetCount: 1,
+    nAttempts: 1,
+    plannedTrialCount: 1,
+    submittedBy: "dev-contributor",
+    createdAt: "2026-08-31T15:00:00Z",
+    environment: "docker",
+    targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+    children: [],
+    progress: {
+      queuedCount: 1,
+      runningCount: 0,
+      terminalCount: 0,
+      succeededCount: 0,
+      failedCount: 0,
+      cancelledCount: 0,
+    },
+    ...overrides,
+  };
+}
 
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
@@ -46,6 +75,7 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     label: "codex — Codex CLI",
     credentialProvider: "openai",
     judgeSelector: "cli_name",
+    credentialRequired: true,
   },
 ];
 
@@ -57,6 +87,7 @@ const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     label: "OpenRouter",
     credentialProvider: "openrouter",
     judgeSelector: "provider_route",
+    credentialRequired: true,
   },
 ];
 
@@ -140,6 +171,7 @@ function rosterEntry(): AgentRosterEntry {
 function renderLauncher(
   datasetId = DATASET_ID,
   devUserId = "dev-contributor",
+  selectLocalDocker = true,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -154,10 +186,17 @@ function renderLauncher(
     />,
     { wrapper: Wrapper },
   );
+  if (selectLocalDocker) {
+    fireEvent.click(view.getByRole("radio", { name: "Local Docker" }));
+  }
   return { ...view, client };
 }
 
 beforeEach(() => {
+  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
+    docker: { ready: true, reason: null },
+    gcpbatch: { ready: true, reason: null },
+  });
   vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([
     judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
@@ -168,6 +207,345 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    const launcher = screen.getByRole("region", { name: "Launch benchmark" });
+    const harness = await within(launcher).findByRole("combobox", {
+      name: "Harness",
+    });
+    await within(harness).findByRole("option", { name: /aider/ });
+    expect(within(launcher).getAllByRole("combobox")[0]).toBe(harness);
+
+    await user.selectOptions(harness, "aider");
+
+    expect(within(launcher).getAllByText(/vendor\/model/)).toHaveLength(1);
+    const model = within(launcher).getByRole("combobox", { name: "aider model" });
+    const credential = within(launcher).getByTitle(`Credential ${CREDENTIAL_ID}`);
+    const judge = within(launcher).getByRole("combobox", { name: "judge" });
+    const rounds = within(launcher).getByRole("combobox", { name: "Rounds" });
+    const runOn = within(launcher).getByRole("group", { name: "Run on" });
+    const launch = within(launcher).getByRole("button", { name: "Launch run group" });
+    const launchSteps = within(launcher).getByRole("group", {
+      name: "Benchmark launch steps",
+    });
+    const precedes = (left: Element, right: Element) =>
+      Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    expect(precedes(harness, model)).toBe(true);
+    expect(precedes(model, credential)).toBe(true);
+    expect(precedes(credential, judge)).toBe(true);
+    expect(precedes(judge, rounds)).toBe(true);
+    expect(precedes(rounds, runOn)).toBe(true);
+    expect(precedes(runOn, launch)).toBe(true);
+    expect(launchSteps).toHaveClass("grid");
+    expect(launchSteps).not.toHaveClass("flex");
+    expect(harness.closest('[data-launch-step="harness"]')).not.toBeNull();
+    expect(model.closest('[data-launch-step="model"]')).not.toBeNull();
+    expect(credential.closest('[data-launch-step="credential"]')).not.toBeNull();
+    expect(judge.closest('[data-launch-step="judge"]')).not.toBeNull();
+    expect(rounds.closest('[data-launch-step="rounds"]')).not.toBeNull();
+    expect(runOn.closest('[data-launch-step="run-on"]')).not.toBeNull();
+    expect(launch.closest('[data-launch-step="launch"]')).not.toBeNull();
+    expect(
+      new Set(
+        [harness, model, credential, judge, rounds, runOn, launch].map(
+          (element) => element.closest("[data-launch-step]"),
+        ),
+      ).size,
+    ).toBe(7);
+    harness.focus();
+    await user.tab();
+    expect(model).toHaveFocus();
+  });
+
+  it("keeps multi-target harness and model rows paired, removable, and compact", async () => {
+    const second = rosterEntry();
+    const secondModel = second.modelCatalog.models?.[0];
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        rosterEntry(),
+        {
+          ...second,
+          name: "goose",
+          modelCatalog: {
+            ...second.modelCatalog,
+            choices: ["other/model"],
+            models: secondModel
+              ? [
+                  {
+                    ...secondModel,
+                    providerModelId: "other/model",
+                    harborModelName: "openrouter/other/model",
+                    displayName: "Other model",
+                  },
+                ]
+              : [],
+          },
+        },
+      ],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    const harness = await screen.findByRole("combobox", { name: "Harness" });
+    await within(harness).findByRole("option", { name: /goose/ });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "goose");
+
+    const rows = within(
+      screen.getByRole("list", { name: "Selected run targets" }),
+    ).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByRole("combobox", { name: "aider model" })).toBeVisible();
+    expect(within(rows[0]).getByRole("button", { name: "Remove aider target" })).toBeVisible();
+    expect(within(rows[1]).getByRole("combobox", { name: "goose model" })).toBeVisible();
+    expect(within(rows[1]).getByRole("button", { name: "Remove goose target" })).toBeVisible();
+
+    expect(screen.getAllByText("Model capabilities")).toHaveLength(2);
+    for (const detail of screen.getAllByText(/32,000 context/)) {
+      expect(detail).not.toBeVisible();
+    }
+
+    await user.click(within(rows[0]).getByRole("button", { name: "Remove aider target" }));
+    expect(screen.queryByRole("combobox", { name: "aider model" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
+  });
+
+  it("requires an explicit ready lane and retains the selected GCP provider", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(
+      runGroup({ environment: "gcpbatch" }),
+    );
+    const user = userEvent.setup();
+    renderLauncher(DATASET_ID, "dev-contributor", false);
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
+    expect(screen.getAllByText("ready")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
+  });
+
+  it("rechecks readiness after an unavailable lane recovers", async () => {
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness)
+      .mockResolvedValueOnce({
+        docker: { ready: false, reason: "Start Docker" },
+        gcpbatch: { ready: true, reason: null },
+      })
+      .mockResolvedValueOnce({
+        docker: { ready: true, reason: null },
+        gcpbatch: { ready: true, reason: null },
+      });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("Start Docker")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Recheck readiness" }));
+
+    await waitFor(() =>
+      expect(runGroupsApi.fetchRunGroupLaneReadiness).toHaveBeenCalledTimes(2),
+    );
+    expect(await screen.findAllByText("ready")).toHaveLength(2);
+    expect(screen.queryByText("Start Docker")).not.toBeInTheDocument();
+  });
+
+  it("submits the task-table selection without rendering a second picker", async () => {
+    const fetchTasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2), task(3)],
+      total: 5,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue({
+      ...EMPTY_GROUP_DETAIL,
+      groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+      datasetId: DATASET_ID,
+      datasetManifestDigest: `sha256:${"a".repeat(64)}`,
+      taskSetDigest: `sha256:${"b".repeat(64)}`,
+      selectedTaskCount: 3,
+      totalTaskCount: 5,
+      targetCount: 1,
+      nAttempts: 4,
+      plannedTrialCount: 12,
+      submittedBy: "dev-contributor",
+      createdAt: "2026-08-31T15:00:00Z",
+      environment: "docker",
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      children: [],
+      progress: {
+        queuedCount: 3,
+        runningCount: 0,
+        terminalCount: 0,
+        succeededCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+      },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{
+            mode: "subset",
+            taskIds: [task(1).id, task(2).id, task(3).id],
+          }}
+          selectedTaskCount={3}
+          totalTaskCount={5}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Local Docker" }));
+
+    expect(await screen.findByText("3 of 5 tasks selected")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Task selection mode" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tasks" })).toBeNull();
+    expect(fetchTasks).not.toHaveBeenCalled();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      selection: {
+        mode: "subset",
+        taskIds: [task(1).id, task(2).id, task(3).id],
+      },
+      run: { nAttempts: 4 },
+    });
+  });
+
+  it("does not show stale success or failure after controlled selection changes", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2), task(3)],
+      total: 3,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let resolveFirst!: (group: RunGroup) => void;
+    let rejectSecond!: (cause: Error) => void;
+    vi.spyOn(runGroupsApi, "submitRunGroup")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectSecond = reject;
+        }),
+      );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    const controlled = (selected: number) => (
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={3}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(controlled(1));
+    fireEvent.click(screen.getByRole("radio", { name: "Local Docker" }));
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    view.rerender(controlled(2));
+    await act(async () => resolveFirst(runGroup({ selectedTaskCount: 1 })));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    view.rerender(controlled(3));
+    await act(async () => rejectSecond(new Error("old selection failed")));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps judge selection unresolved while its catalog is loading", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise(() => undefined));
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -187,7 +565,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
 
@@ -222,7 +600,7 @@ describe("BenchmarkRunLauncher", () => {
     ).toBeVisible();
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
@@ -295,7 +673,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -354,7 +732,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -425,7 +803,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -482,7 +860,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -544,7 +922,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -625,7 +1003,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
@@ -735,7 +1113,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -799,7 +1177,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(
@@ -879,7 +1257,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
@@ -887,6 +1265,20 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
     );
+    expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${DATASET_ID}?view=runs&group=63e9790c-66c5-489b-90de-09fe18ed07fa`,
+    );
+    expect(screen.getByRole("link", { name: "View runs" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${DATASET_ID}?view=runs`,
+    );
+    expect(view.client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["run-groups", "dev-contributor", DATASET_ID],
+    });
+    expect(view.client.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["runs"],
+    });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
   });
@@ -933,7 +1325,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
@@ -1016,7 +1408,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Retry harnesses" }));
 
     await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole("combobox", { name: "Add harness" })).toBeEnabled();
+    expect(await screen.findByRole("combobox", { name: "Harness" })).toBeEnabled();
   });
 
   it("starts a clean launch intent when its dataset and principal change", async () => {
@@ -1082,7 +1474,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Next tasks" }));
     await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "4");
@@ -1112,15 +1504,18 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
     expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("");
+    expect(screen.getByRole("radio", { name: "Local Docker" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "GCP Batch" })).not.toBeChecked();
     expect(screen.queryByRole("combobox", { name: /^judge model/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove aider target" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("checkbox", { name: /Task 901.*apex-901/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
+    await user.click(screen.getByRole("radio", { name: "Local Docker" }));
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(submit.mock.calls[1]?.[0]).toMatchObject({
@@ -1157,7 +1552,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
@@ -1179,7 +1574,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("radio", { name: "All tasks" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Subset tasks" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Add harness" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "aider model" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove aider target" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "judge" })).toBeDisabled();
@@ -1270,7 +1665,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Next tasks" }));
     await user.click(await screen.findByRole("checkbox", { name: /Task 501.*apex-501/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
 
@@ -1369,7 +1764,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
     await user.click(screen.getByRole("checkbox", { name: /Task 3.*apex-3/ }));
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Add harness" }),
+      screen.getByRole("combobox", { name: "Harness" }),
       "aider",
     );
     await user.selectOptions(

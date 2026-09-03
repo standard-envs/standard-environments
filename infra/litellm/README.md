@@ -10,6 +10,13 @@ for example `postgresql://ge:ge@localhost:5432/litellm`.
 The task generates the pinned Prisma client before startup. LiteLLM owns and
 migrates this separate database; do not point it at the GE application database.
 
+`store_model_in_db` lets the platform register a user's self-hosted models
+(LM Studio, Ollama, vLLM, LiteLLM) as deployments, each under a slash-free
+`sh-…` alias pointing at the relay port or public URL. Registration is an
+upsert: `POST /model/update` first, falling back to `/model/new` only when
+the proxy reports the model missing. A second `/model/new` on an existing
+deployment id is a 500 on 1.97.0.
+
 The wildcard is an upstream route, not a compatibility claim. A Harbor harness
 is connected only after its OpenAI or Anthropic protocol path passes an actual
 run; subscription-native harnesses keep their existing route.

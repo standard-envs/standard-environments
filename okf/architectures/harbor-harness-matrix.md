@@ -10,19 +10,20 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-02T00:36:00Z"
+timestamp: "2026-09-02T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - ".notes/tickets/functional/152-harbor-harness-provider-matrix.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-02T00:36:00Z"
+  at: "2026-09-02T13:31:00Z"
   method: "source review and retained live gateway canary"
   status: pass
 stale_after: "2027-08-29"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/architectures/self-hosted-model-relay.md"
   - "okf/schemas/agent-roster.md"
   - "okf/research/acceptance-trials.md"
 depends_on:
@@ -40,6 +41,10 @@ supersedes:
 Harbor (version 0.21.0) provides a unified benchmark execution harness supporting 40 distinct autonomous software agents. However, each agent harness imposes unique assumptions regarding model name formats, authentication channels, environment variables, and supported model providers.
 
 The `ge-core` provider support layer (`packages/ge-core/src/ge_core/harbor/provider_support.py`) establishes a formal gatekeeper and routing architecture that validates model-agent compatibility prior to launching sandbox trials.
+
+The per-harness route matrix with source, smoke, and blocker evidence lives in
+`okf/research/harbor-gateway-route-matrix.md`; the retained proof ledger is
+`okf/research/gateway-smokes.json`.
 
 ## Harness Verification Taxonomy
 
@@ -66,7 +71,7 @@ Every agent harness in Harbor 0.21.0 is evaluated and classified across three ri
 |    - gemini-cli      (Google Vertex / AI Studio API channel)            |
 |                                                                         |
 |  Unverified in GE Sandboxes (Fail-Closed Gate):                         |
-|    - codex           (gateway model identity is not yet preserved)      |
+|    - codex           (OAuth or OpenAI-compatible gateway, fork d18be1ce) |
 |    - cline-cli       (expects provider:model formatted strings)         |
 |    - hermes          (requires host os.environ bypass)                  |
 |    - kimi-cli        (untested credential delivery channel)             |
@@ -90,4 +95,28 @@ OpenRouter serves as the multi-model virtual gateway in General Environments. Fo
 - **`trae-agent`**: Passes custom OpenAI-compatible endpoint configurations via connection settings.
 - **`claude-code`**: Preserves its primary subscription-CLI identity while an alternative Anthropic-compatible LiteLLM route supplies `ANTHROPIC_BASE_URL` and a scoped gateway key. A retained canary proved exact model identity and reward through LiteLLM's `/v1/messages` endpoint.
 
-Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter truncates provider-qualified gateway model names, so this change does not advertise Codex gateway support.
+Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter keeps only the final slash-delimited model segment before `--model`. The registry and submission preflight expose that exact blocker while leaving Codex's native OAuth and OpenAI API-key route available.
+
+## Self-Hosted Route (ticket 144, ADR-0006)
+
+A second gateway route, proven per harness exactly like the OpenRouter one
+and never inherited from it. A user's own server (LM Studio, Ollama, vLLM,
+LiteLLM) is registered as platform-LiteLLM deployments under slash-free
+aliases `sh-<endpoint8hex>-<slug>-<8hex>`, where the trailing digest is
+`sha256(model_id)[:8]` and is present whenever the slug differs from the
+model id; the alias shape sidesteps Codex's model-name truncation. `ge registry smoke-gateway --harness <name> --model
+sh-…` retains a proof with `provider = "self-hosted"`, which sets
+`routing.self_hosted_smoke_proven` on the roster row; any connected alias of
+the caller is then admitted for that harness through
+`HarnessRegistryView.self_hosted_plan`.
+
+| Harness | Protocol through the gateway | Self-hosted proof |
+|---------|------------------------------|-------------------|
+| goose | OpenAI-compatible | retained 2026-09-02: ace-diy task 4 on `sh-695e164a-qwen-qwen3.8-27b-401f` (recorded under the 4-hex digest then in force; the same model resolves to `…-401ffb2c` today), three runs (`912ffa89…` 0.375, `c8d13f4e…` 0.625, `e1230fb4…` 0.875), judge through the same alias, jobs recorded with dates |
+| claude-code | Anthropic-compatible (`/v1/messages`, translated by LiteLLM) | not yet retained |
+| codex | OpenAI Responses (`/v1/responses`) with the slash-free alias | not yet retained |
+| qwen-coder, aider, trae-agent, pi | OpenAI-compatible | not yet retained |
+
+Until a proof is retained the roster offers no self-hosted alias for that
+harness and the settings page says so; the launcher disables the harness
+with its reason.

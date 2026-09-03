@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
+  EndpointDraft,
   Transcript,
   TranscriptStep,
 } from "@/contracts";
@@ -69,6 +70,7 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: (devUserId: string) => ["credentials", devUserId] as const,
+  endpoints: (devUserId: string) => ["endpoints", devUserId] as const,
   judgeCatalog: (devUserId: string) => ["judge-catalog", devUserId] as const,
   agents: (devUserId: string) => ["agents", devUserId] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
@@ -179,9 +181,14 @@ function reconcileActiveRun(
 }
 
 /** Launch one run, then poll its durable job row until Harbor is terminal. */
-export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
+export function usePlatformRun(
+  subject: PlatformRunSubject,
+  devUserId: string,
+  initialJobId?: string,
+) {
   const queryClient = useQueryClient();
   const taskId = typeof subject === "string" ? subject : null;
+  const exactJobId = taskId === null ? undefined : initialJobId;
   const draftSubject = typeof subject === "string" ? null : subject;
   const subjectKey = runSubjectKey(subject);
   const taskResolution = useQuery({
@@ -218,6 +225,7 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
         ...(active ? { trackedJobId: active.id, latestSeen: active } : {}),
       };
     },
+    enabled: exactJobId === undefined,
     refetchInterval: 1_000,
     structuralSharing: (current, incoming) =>
       reconcileActiveRun(
@@ -225,8 +233,9 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
         incoming as ActiveRunState,
       ),
   });
-  const activeJob = activeRun.data?.active;
-  const launchedJobId = activeRun.data?.trackedJobId;
+  const activeJob =
+    exactJobId === undefined ? activeRun.data?.active : undefined;
+  const launchedJobId = exactJobId ?? activeRun.data?.trackedJobId;
   const job = useQuery({
     queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
     queryFn: () => api.fetchJob(launchedJobId as string, devUserId),
@@ -236,6 +245,13 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
       return current && TERMINAL_JOB_STATUSES.has(current.status) ? false : 1_000;
     },
   });
+  const exactJobMismatch =
+    exactJobId !== undefined &&
+    job.data !== undefined &&
+    job.data.taskId !== taskId
+      ? new Error("This run does not belong to the requested task.")
+      : null;
+  const visibleJob = exactJobMismatch ? undefined : (job.data ?? activeJob);
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => api.cancelRun(jobId, devUserId),
     onSuccess: (cancelled) => {
@@ -308,22 +324,33 @@ export function usePlatformRun(subject: PlatformRunSubject, devUserId: string) {
   const cancelAsync = cancelMutation.mutateAsync;
   const cancel = useCallback(async () => {
     const trackedActiveJob =
-      job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) ? job.data : undefined;
+      visibleJob && !TERMINAL_JOB_STATUSES.has(visibleJob.status)
+        ? visibleJob
+        : undefined;
     const target = activeJob ?? trackedActiveJob;
     if (target) await cancelAsync(target.id);
-  }, [activeJob, cancelAsync, job.data]);
+  }, [activeJob, cancelAsync, visibleJob]);
 
   return {
-    job: job.data ?? activeJob ?? undefined,
+    job: visibleJob,
     start,
     cancel,
     isStarting: (pending[launchKey] ?? 0) > 0,
     isResolvingTask: taskId !== null && taskResolution.isPending,
-    canStart: (taskId === null || taskResolution.isSuccess) && activeRun.isSuccess,
+    canStart:
+      exactJobId === undefined &&
+      (taskId === null || taskResolution.isSuccess) &&
+      activeRun.isSuccess,
+    isReentering: exactJobId !== undefined && job.isPending,
     unavailableReason:
-      taskResolution.error?.message ?? activeRun.error?.message ?? null,
+      exactJobMismatch?.message ??
+      taskResolution.error?.message ??
+      activeRun.error?.message ??
+      job.error?.message ??
+      null,
     isCancelling: cancelMutation.isPending,
-    error: (launchErrors[launchKey] ??
+    error: (exactJobMismatch ??
+      launchErrors[launchKey] ??
       activeRun.error ??
       job.error ??
       cancelMutation.error) as Error | null,
@@ -400,11 +427,13 @@ export function useDataset(datasetId: string, devUserId: string) {
 export function useCorpusTasks(
   devUserId: string,
   query: datasetApi.CorpusQuery,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: queryKeys.corpusTasks(devUserId, query),
     queryFn: ({ signal }) =>
       datasetApi.fetchCorpusTaskPage(devUserId, query, signal),
+    enabled,
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,
@@ -1784,6 +1813,10 @@ function boundedLivePreview(
 export interface Vault {
   isLoading: boolean;
   error: Error | null;
+  /** The self-hosted server list, reported apart from the credentials so a
+   *  relay outage cannot read as "your credentials failed to load". */
+  endpointsLoading: boolean;
+  endpointsError: Error | null;
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
 }
@@ -1812,13 +1845,46 @@ export function useVault(devUserId: string): Vault {
     queryFn: ({ signal }) => api.fetchCredentials(devUserId, signal),
   });
 
+  const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
+
+  /**
+   * Self-hosted servers (ticket 144). The list polls while any endpoint is
+   * `pending`, which is how its status chip reaches "connected".
+   */
+  const endpoints = useQuery({
+    queryKey: endpointKey,
+    queryFn: ({ signal }) => api.fetchEndpoints(devUserId, signal),
+    refetchInterval: (query) => {
+      const rows = query.state.data ?? [];
+      if (
+        rows.some(
+          (endpoint) =>
+            endpoint.status === "pending" || endpoint.status === "disconnected",
+        )
+      ) {
+        return 5_000;
+      }
+      // A connected relay's status is its heartbeat; the API reports it
+      // disconnected after a 3-minute window, six 30 s heartbeats.
+      return rows.some(
+        (endpoint) => endpoint.status === "connected" && endpoint.access === "relay",
+      )
+        ? 60_000
+        : false;
+    },
+  });
+
   const invalidatePrivateMetadata = useCallback(
     () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: credentialKey }),
+        queryClient.invalidateQueries({ queryKey: endpointKey }),
         queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.judgeCatalog(devUserId),
+        }),
       ]),
-    [credentialKey, devUserId, queryClient],
+    [credentialKey, devUserId, endpointKey, queryClient],
   );
 
   // Deliberately no useMutation: TanStack retains mutation variables, which
@@ -1835,6 +1901,25 @@ export function useVault(devUserId: string): Vault {
       },
       "credentials.setDefault": async (credentialId: string) => {
         await api.setDefaultCredential(credentialId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      // The upstream key in a draft is write-only, so no useMutation here
+      // either — see the credential note above.
+      "endpoints.create": async (draft: EndpointDraft) => {
+        const created = await api.createEndpoint(draft, devUserId);
+        await invalidatePrivateMetadata();
+        return created;
+      },
+      "endpoints.revoke": async (endpointId: string) => {
+        await api.revokeEndpoint(endpointId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      "endpoints.refresh": async (endpointId: string) => {
+        await api.refreshEndpoint(endpointId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      "endpoints.certifyJudge": async (endpointId: string, gatewayAlias: string) => {
+        await api.certifyEndpointJudge(endpointId, gatewayAlias, devUserId);
         await invalidatePrivateMetadata();
       },
     }),
@@ -1859,13 +1944,16 @@ export function useVault(devUserId: string): Vault {
     () => ({
       credentials: credentials.data,
       agentRoster: roster.data ?? [],
+      endpoints: endpoints.data,
     }),
-    [credentials.data, roster.data],
+    [credentials.data, endpoints.data, roster.data],
   );
 
   return {
     isLoading: credentials.isPending && credentials.fetchStatus !== "idle",
     error: (credentials.error as Error | null) ?? null,
+    endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
+    endpointsError: (endpoints.error as Error | null) ?? null,
     resources,
     actions,
   };

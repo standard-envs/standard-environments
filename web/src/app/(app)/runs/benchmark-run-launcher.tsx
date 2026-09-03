@@ -1,7 +1,8 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -13,32 +14,44 @@ import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
 import { useAgentRoster, useCorpusTasks } from "@/data/hooks";
 import {
+  fetchRunGroupLaneReadiness,
   submitRunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
 import {
   configuredRunRequest,
   judgeConfigurationRefusal,
+  judgeRouteRefusal,
 } from "@/data/run-setup";
 
 const MAX_ROUNDS = 8;
 const TASK_PAGE_SIZE = 500;
-const MAX_SUBSET_TASKS = 500;
+export const MAX_SUBSET_TASKS = 500;
 
 type TaskSelectionMode = "all" | "subset";
+type RunLane = "docker" | "gcpbatch";
 
 export function BenchmarkRunLauncher({
   datasetId,
   devUserId,
+  taskSelection,
+  selectedTaskCount,
+  totalTaskCount,
 }: {
   datasetId: string;
   devUserId: string;
+  taskSelection?: SubmitRunGroupInput["selection"];
+  selectedTaskCount?: number;
+  totalTaskCount?: number;
 }) {
   return (
     <BenchmarkRunLauncherIntent
       key={JSON.stringify([datasetId, devUserId])}
       datasetId={datasetId}
       devUserId={devUserId}
+      taskSelection={taskSelection}
+      selectedTaskCount={selectedTaskCount}
+      totalTaskCount={totalTaskCount}
     />
   );
 }
@@ -46,17 +59,28 @@ export function BenchmarkRunLauncher({
 function BenchmarkRunLauncherIntent({
   datasetId,
   devUserId,
+  taskSelection,
+  selectedTaskCount: controlledSelectedCount,
+  totalTaskCount: controlledTotalCount,
 }: {
   datasetId: string;
   devUserId: string;
+  taskSelection?: SubmitRunGroupInput["selection"];
+  selectedTaskCount?: number;
+  totalTaskCount?: number;
 }) {
   const queryClient = useQueryClient();
+  const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);
-  const tasks = useCorpusTasks(devUserId, {
-    datasetId,
-    limit: TASK_PAGE_SIZE,
-    offset: taskOffset,
-  });
+  const tasks = useCorpusTasks(
+    devUserId,
+    {
+      datasetId,
+      limit: TASK_PAGE_SIZE,
+      offset: taskOffset,
+    },
+    !controlled,
+  );
   const agents = useAgentRoster(devUserId);
   const judge = useJudgeSetup(devUserId);
   const roster = agents.data ?? [];
@@ -65,14 +89,34 @@ function BenchmarkRunLauncherIntent({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
   const [rounds, setRounds] = useState(1);
+  const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
+  const laneReadiness = useQuery({
+    queryKey: ["run-group-lane-readiness", devUserId],
+    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(devUserId, signal),
+  });
+  const controlledSelectionKey = taskSelection
+    ? JSON.stringify(
+        taskSelection.mode === "all"
+          ? ["all"]
+          : ["subset", ...taskSelection.taskIds],
+      )
+    : null;
+  const previousControlledSelectionKey = useRef(controlledSelectionKey);
+  const currentControlledSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
-  const totalTasks = page?.total ?? 0;
-  const selectedCount = selectionMode === "all" ? totalTasks : selectedIds.size;
+  const totalTasks = controlled
+    ? (controlledTotalCount ?? 0)
+    : (page?.total ?? 0);
+  const selectedCount = controlled
+    ? (controlledSelectedCount ?? 0)
+    : selectionMode === "all"
+      ? totalTasks
+      : selectedIds.size;
   const plannedTrials = selectedCount * targets.length * rounds;
   const refusal =
     resolveRunTargetRefusal(roster, targets) ??
@@ -83,13 +127,40 @@ function BenchmarkRunLauncherIntent({
       judge.judgeModel,
       judge.judgeEffort,
       judge.judgeCredentialId,
-    );
+    ) ??
+    judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
+  const selectedLaneStatus = runLane ? laneReadiness.data?.[runLane] : null;
+  const laneRefusal =
+    runLane === null
+      ? "Choose Local Docker or GCP Batch."
+      : laneReadiness.isPending
+        ? "Checking execution lane readiness…"
+        : laneReadiness.error
+          ? laneReadiness.error.message
+          : selectedLaneStatus?.ready
+            ? null
+            : (selectedLaneStatus?.reason ?? "Selected execution lane is unavailable.");
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
   const pageEnd = page ? page.offset + page.items.length : 0;
   const hasPreviousTasks = Boolean(page && page.offset > 0);
   const hasNextTasks = Boolean(page && pageEnd < page.total);
   const previousTaskOffset = page ? Math.max(0, page.offset - page.limit) : 0;
   const nextTaskOffset = page ? page.offset + page.limit : 0;
+
+  useLayoutEffect(() => {
+    currentControlledSelectionKey.current = controlledSelectionKey;
+  }, [controlledSelectionKey]);
+
+  useEffect(() => {
+    if (previousControlledSelectionKey.current === controlledSelectionKey) {
+      return;
+    }
+    previousControlledSelectionKey.current = controlledSelectionKey;
+    idempotencyKey.current = null;
+    setIsSubmitting(false);
+    setError(null);
+    setLaunched(null);
+  }, [controlledSelectionKey]);
 
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
@@ -115,6 +186,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   async function launch() {
+    if (!runLane || laneRefusal) return;
     const configured = configuredRunRequest({
       roster,
       selectedTargets: targets,
@@ -124,9 +196,10 @@ function BenchmarkRunLauncherIntent({
       judgeEffort: judge.judgeEffort,
       judgeCredentialId: judge.judgeCredentialId,
       judgeCatalogRefusal: judge.judgeCatalogRefusal,
-      sandboxProvider: "docker",
+      sandboxProvider: runLane,
     });
     if (!configured || selectedCount === 0 || refusal) return;
+    const submissionSelectionKey = controlledSelectionKey;
     const key = (idempotencyKey.current ??= crypto.randomUUID());
     const run: SubmitRunGroupInput["run"] = {
       ...(typeof configured.selection === "string"
@@ -149,7 +222,7 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
-      sandbox: configured.sandbox ?? "docker",
+      sandbox: runLane,
     };
     setIsSubmitting(true);
     setError(null);
@@ -158,25 +231,32 @@ function BenchmarkRunLauncherIntent({
         {
           datasetId,
           selection:
-            selectionMode === "all"
+            taskSelection ??
+            (selectionMode === "all"
               ? { mode: "all" }
-              : { mode: "subset", taskIds: [...selectedIds] },
+              : { mode: "subset", taskIds: [...selectedIds] }),
           idempotencyKey: key,
           run,
         },
         devUserId,
       );
+      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);
-      void queryClient
-        .invalidateQueries({
+      void Promise.all([
+        queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],
-        })
+        }),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      ])
         .catch(() => undefined);
     } catch (cause) {
+      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
     } finally {
-      setIsSubmitting(false);
+      if (currentControlledSelectionKey.current === submissionSelectionKey) {
+        setIsSubmitting(false);
+      }
     }
   }
 
@@ -189,35 +269,37 @@ function BenchmarkRunLauncherIntent({
         </span>
       </div>
 
-      <fieldset
-        className="mb-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
-        aria-label="Task selection mode"
-        disabled={isSubmitting}
-      >
-        <label className="flex items-center gap-1.5">
-          <input
-            type="radio"
-            name="task-selection-mode"
-            checked={selectionMode === "all"}
-            onChange={() => chooseSelectionMode("all")}
-          />
-          All tasks
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input
-            type="radio"
-            name="task-selection-mode"
-            checked={selectionMode === "subset"}
-            onChange={() => chooseSelectionMode("subset")}
-          />
-          Subset tasks
-        </label>
-        {selectionMode === "subset" ? (
-          <span>Choose up to {MAX_SUBSET_TASKS} tasks.</span>
-        ) : null}
-      </fieldset>
+      {controlled ? null : (
+        <fieldset
+          className="mb-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
+          aria-label="Task selection mode"
+          disabled={isSubmitting}
+        >
+          <label className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="task-selection-mode"
+              checked={selectionMode === "all"}
+              onChange={() => chooseSelectionMode("all")}
+            />
+            All tasks
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="radio"
+              name="task-selection-mode"
+              checked={selectionMode === "subset"}
+              onChange={() => chooseSelectionMode("subset")}
+            />
+            Subset tasks
+          </label>
+          {selectionMode === "subset" ? (
+            <span>Choose up to {MAX_SUBSET_TASKS} tasks.</span>
+          ) : null}
+        </fieldset>
+      )}
 
-      {tasks.isPending ? (
+      {controlled ? null : tasks.isPending ? (
         <p className="font-mono text-[11px] text-faint">loading tasks…</p>
       ) : tasks.error ? (
         <p role="alert" className="font-mono text-[11px] text-err">
@@ -271,7 +353,9 @@ function BenchmarkRunLauncherIntent({
         </div>
       ) : null}
 
-      {selectionMode === "subset" && selectedIds.size >= MAX_SUBSET_TASKS ? (
+      {!controlled &&
+      selectionMode === "subset" &&
+      selectedIds.size >= MAX_SUBSET_TASKS ? (
         <p className="mb-2 font-mono text-[11px] text-warn">
           The 500-task subset limit is reached. Remove one to choose another.
         </p>
@@ -294,71 +378,159 @@ function BenchmarkRunLauncherIntent({
         </div>
       ) : null}
 
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div
+        role="group"
+        aria-label="Benchmark launch steps"
+        className="mb-3 grid max-w-3xl gap-3"
+      >
         <AgentSelector
           agents={roster}
           targets={targets}
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || agents.isError || isSubmitting}
         />
-        <JudgeControls
-          judgeCredentialId={judge.judgeCredentialId}
-          onPickJudgeCredential={(id) =>
-            changeIntent(() => judge.setJudgeCredentialId(id))
-          }
-          judgeBackend={judge.judgeBackend}
-          onPickJudgeBackend={(backend) =>
-            changeIntent(() => judge.pickJudgeBackend(backend))
-          }
-          judgeModel={judge.judgeModel}
-          onPickJudgeModel={(model) =>
-            changeIntent(() => judge.pickJudgeModel(model))
-          }
-          judgeEffort={judge.judgeEffort}
-          onPickJudgeEffort={(effort) =>
-            changeIntent(() => judge.setJudgeEffort(effort))
-          }
-          judgeChoices={judge.judgeChoices}
-          judgeSources={judge.judgeSources}
-          judgeCatalogLoading={judge.judgeCatalogLoading}
-          judgeCatalogError={judge.judgeCatalogError}
-          onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
-          judgeCredentialsLoading={judge.judgeCredentialsLoading}
-          judgeCredentialsError={judge.judgeCredentialsError}
-          onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
-          disabled={isSubmitting}
-        />
-        <label className="grid gap-1 font-mono text-[11px] text-faint">
-          Rounds
-          <select
-            aria-label="Rounds"
-            className="input w-20"
+        <div data-launch-step="judge" className="grid gap-1">
+          <JudgeControls
+            judgeCredentialId={judge.judgeCredentialId}
+            onPickJudgeCredential={(id) =>
+              changeIntent(() => judge.setJudgeCredentialId(id))
+            }
+            judgeBackend={judge.judgeBackend}
+            onPickJudgeBackend={(backend) =>
+              changeIntent(() => judge.pickJudgeBackend(backend))
+            }
+            judgeModel={judge.judgeModel}
+            onPickJudgeModel={(model) =>
+              changeIntent(() => judge.pickJudgeModel(model))
+            }
+            judgeEffort={judge.judgeEffort}
+            onPickJudgeEffort={(effort) =>
+              changeIntent(() => judge.setJudgeEffort(effort))
+            }
+            judgeChoices={judge.judgeChoices}
+            judgeSources={judge.judgeSources}
+            judgeCatalogLoading={judge.judgeCatalogLoading}
+            judgeCatalogError={judge.judgeCatalogError}
+            onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
+            judgeCredentialsLoading={judge.judgeCredentialsLoading}
+            judgeCredentialsError={judge.judgeCredentialsError}
+            onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
             disabled={isSubmitting}
-            value={rounds}
-            onChange={(event) =>
-              changeIntent(() => setRounds(Number(event.target.value)))
+          />
+        </div>
+        <div data-launch-step="rounds" className="grid justify-items-start gap-1">
+          <label className="grid gap-1 font-mono text-[11px] text-faint">
+            Rounds
+            <select
+              aria-label="Rounds"
+              className="input w-20"
+              disabled={isSubmitting}
+              value={rounds}
+              onChange={(event) =>
+                changeIntent(() => setRounds(Number(event.target.value)))
+              }
+            >
+              {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
+                (round) => (
+                  <option key={round} value={round}>
+                    {round}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          <span className="font-mono text-[11px] text-muted">
+            {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
+          </span>
+          <span className="font-mono text-[11px] text-muted">
+            {plannedTrials} planned trials
+          </span>
+        </div>
+        <div data-launch-step="run-on">
+          <fieldset
+            className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
+            aria-label="Run on"
+            disabled={isSubmitting}
+          >
+            <legend className="text-faint">Run on</legend>
+            {(
+              [
+                ["docker", "Local Docker"],
+                ["gcpbatch", "GCP Batch"],
+              ] as const
+            ).map(([provider, label]) => {
+              const status = laneReadiness.data?.[provider];
+              return (
+                <label key={provider} className="flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="benchmark-run-lane"
+                    checked={runLane === provider}
+                    onChange={() => changeIntent(() => setRunLane(provider))}
+                  />
+                  {label}
+                  <span
+                    aria-hidden="true"
+                    className={status?.ready ? "text-ok" : "text-warn"}
+                  >
+                    {laneReadiness.isPending
+                      ? "checking…"
+                      : status?.ready
+                        ? "ready"
+                        : "unavailable"}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        </div>
+        <div data-launch-step="launch" className="justify-self-start">
+          <Button
+            type="button"
+            onClick={() => void launch()}
+            disabled={
+              isSubmitting ||
+              Boolean(refusal) ||
+              Boolean(laneRefusal) ||
+              selectedCount === 0
             }
           >
-            {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
-              (round) => (
-                <option key={round} value={round}>
-                  {round}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
-        <span className="font-mono text-[11px] text-muted">
-          {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
-        </span>
-        <span className="font-mono text-[11px] text-muted">
-          {plannedTrials} planned trials
-        </span>
+            {isSubmitting
+              ? "Launching…"
+              : error
+                ? "Retry launch"
+                : "Launch run group"}
+          </Button>
+        </div>
+      </div>
+      <div className="mb-3">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={laneReadiness.isFetching || isSubmitting}
+          onClick={() => void laneReadiness.refetch()}
+        >
+          Recheck readiness
+        </Button>
       </div>
 
-      {refusal || selectedCount === 0 ? (
+      {laneReadiness.data
+        ? (["docker", "gcpbatch"] as const).map((provider) => {
+            const status = laneReadiness.data[provider];
+            return status.reason ? (
+              <p key={provider} className="mb-2 font-mono text-[11px] text-warn">
+                {status.reason}
+              </p>
+            ) : null;
+          })
+        : null}
+
+      {refusal || laneRefusal || selectedCount === 0 ? (
         <p className="mb-2 font-mono text-[11px] text-warn">
-          {selectedCount === 0 ? "Select at least one task." : refusal}
+          {selectedCount === 0
+            ? "Select at least one task."
+            : (refusal ?? laneRefusal)}
         </p>
       ) : null}
       {error ? (
@@ -367,17 +539,19 @@ function BenchmarkRunLauncherIntent({
         </p>
       ) : null}
       {launched ? (
-        <p role="status" className="mb-2 font-mono text-[11px] text-ok">
-          Run group {launched} launched.
-        </p>
+        <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
+          <span>Run group {launched} launched.</span>
+          <Link
+            href={`/benchmarks/${datasetId}?view=runs&group=${launched}`}
+            className="underline"
+          >
+            Open run group
+          </Link>
+          <Link href={`/benchmarks/${datasetId}?view=runs`} className="underline">
+            View runs
+          </Link>
+        </div>
       ) : null}
-      <Button
-        type="button"
-        onClick={() => void launch()}
-        disabled={isSubmitting || Boolean(refusal) || selectedCount === 0}
-      >
-        {isSubmitting ? "Launching…" : error ? "Retry launch" : "Launch run group"}
-      </Button>
     </section>
   );
 }

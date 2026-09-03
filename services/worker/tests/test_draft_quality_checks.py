@@ -65,7 +65,7 @@ def _emit(wrapper: Path, document: object, output: Path) -> subprocess.Completed
 def test_pinned_quality_definition_has_the_exact_harbor_021_contract() -> None:
     definition = _quality_module().load_quality_definition()
 
-    assert definition.harbor_version == "0.21.0"
+    assert definition.harbor_version == "0.22.0"
     assert definition.agent == "claude-code"
     assert definition.model == "claude-sonnet-4-6"
     assert set(definition.criteria) == EXPECTED_CRITERIA

@@ -6,6 +6,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from click import unstyle
+from rich.console import Console
+from typer import rich_utils
 from typer.testing import CliRunner
 
 from ge_cli.main import app
@@ -27,9 +30,9 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     )
 
     assert result.exit_code == 0, result.output
-    assert "refreshed 40 Harbor harnesses" in result.output
+    assert "refreshed 41 Harbor harnesses" in result.output
     snapshot = json.loads(output.read_text(encoding="utf-8"))
-    assert snapshot["schema_version"] == 3
+    assert snapshot["schema_version"] == 5
     assert snapshot["source"] == {
         "command": "ge registry refresh-harnesses",
         "harbor_pin": harbor_pin().identity,
@@ -38,7 +41,7 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     }
     assert snapshot["generated_at"].endswith("Z")
     assert snapshot["digest"].startswith("sha256:")
-    assert len(snapshot["harnesses"]) == 40
+    assert len(snapshot["harnesses"]) == 41
     assert [row["name"] for row in snapshot["harnesses"]][:2] == ["oracle", "nop"]
     assert all("load_error" in row for row in snapshot["harnesses"])
     assert all("classification" in row for row in snapshot["harnesses"])
@@ -59,7 +62,7 @@ def test_refresh_harnesses_reuses_current_snapshot(tmp_path: Path) -> None:
 
     assert first.exit_code == 0, first.output
     assert second.exit_code == 0, second.output
-    assert "current 40 Harbor harnesses" in second.output
+    assert "current 41 Harbor harnesses" in second.output
     assert output.read_bytes() == original
 
 
@@ -81,7 +84,7 @@ def test_refresh_failure_retains_and_labels_last_good_snapshot(
     )
 
     assert result.exit_code == 1
-    assert "stale 40 Harbor harnesses retained" in result.output
+    assert "stale 41 Harbor harnesses retained" in result.output
     retained = json.loads(output.read_text(encoding="utf-8"))
     assert retained["freshness"] == "stale"
     assert retained["refresh_error"] == "RuntimeError: factory unavailable"
@@ -127,10 +130,24 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     assert observed["harness"] == "goose"
     assert observed["gateway_model"] == proof.gateway_model
     assert observed["proof_path"] == tmp_path / "data/registry/gateway-smokes.json"
+    assert observed["judge"] is None
     assert "proven goose" in result.output
 
+    judged = CliRunner().invoke(
+        app,
+        ["registry", "smoke-gateway", "--task", str(task), "--judge", "sh-0123abcd-q"],
+        env={"GE_DATA_DIR": str(tmp_path / "data")},
+    )
+    assert judged.exit_code == 0, judged.output
+    assert observed["judge"] == "sh-0123abcd-q"
 
-def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> None:
+
+def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(Console, "_environ", {})
+    monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", True)
     task = tmp_path / "task"
     task.mkdir()
     (task / "task.toml").write_text("schema_version = '1.4'\n")
@@ -148,4 +165,6 @@ def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(tmp_path: Path) -> No
     )
 
     assert result.exit_code == 2
-    assert "No such option: --output" in result.output
+    visible_output = unstyle(result.output)
+    assert "No such option" in visible_output
+    assert "--output" in visible_output

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ComparisonGateRunError,
+  type ModelEndpoint,
   type Page,
   type TaskSummary,
 } from "@/contracts";
@@ -413,6 +414,119 @@ describe("usePlatformRun", () => {
     trialIds: [],
     liveTrialIds: [],
   };
+
+  it("re-enters one exact grouped job without task-level active discovery", async () => {
+    const exactJob = { ...pendingJob, taskId: fixtures.TASK_ID };
+    const active = vi.spyOn(api, "fetchActiveJob");
+    const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue(exactJob);
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          pendingJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.job).toEqual(exactJob));
+    expect(fetchJob).toHaveBeenCalledWith(pendingJob.id, "dev-contributor");
+    expect(active).not.toHaveBeenCalled();
+  });
+
+  it("ignores a cached task-level job during exact re-entry and cancellation", async () => {
+    const cachedJob = {
+      ...pendingJob,
+      id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      taskId: fixtures.TASK_ID,
+    };
+    const exactJob = { ...pendingJob, taskId: fixtures.TASK_ID };
+    const active = vi.spyOn(api, "fetchActiveJob");
+    vi.spyOn(api, "fetchJob").mockResolvedValue(exactJob);
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...exactJob, cancelRequestedAt: SUBMITTED_AT });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    client.setQueryData(
+      queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      { active: cachedJob, trackedJobId: cachedJob.id, latestSeen: cachedJob },
+    );
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          exactJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    expect(mounted.result.current.job).toBeUndefined();
+    await waitFor(() => expect(mounted.result.current.job).toEqual(exactJob));
+    await act(async () => {
+      await mounted.result.current.cancel();
+    });
+
+    expect(cancel).toHaveBeenCalledWith(exactJob.id, "dev-contributor");
+    expect(cancel).not.toHaveBeenCalledWith(cachedJob.id, "dev-contributor");
+    expect(active).not.toHaveBeenCalled();
+  });
+
+  it("refuses an exact job whose task does not match the route", async () => {
+    vi.spyOn(api, "fetchActiveJob");
+    vi.spyOn(api, "fetchJob").mockResolvedValue({
+      ...pendingJob,
+      taskId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          pendingJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.unavailableReason).toBe(
+        "This run does not belong to the requested task.",
+      ),
+    );
+    expect(mounted.result.current.job).toBeUndefined();
+    expect(mounted.result.current.canStart).toBe(false);
+  });
+
+  it("surfaces an unauthorized exact job without falling back to active discovery", async () => {
+    const active = vi.spyOn(api, "fetchActiveJob");
+    vi.spyOn(api, "fetchJob").mockRejectedValue(
+      new api.ApiRequestError(`no job ${pendingJob.id}`, 404),
+    );
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        usePlatformRun(
+          fixtures.TASK_ID,
+          "dev-contributor",
+          pendingJob.id,
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.unavailableReason).toBe(
+        `no job ${pendingJob.id}`,
+      ),
+    );
+    expect(mounted.result.current.job).toBeUndefined();
+    expect(active).not.toHaveBeenCalled();
+  });
 
   it("launches and restores an authored run in the exact draft revision scope", async () => {
     const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
@@ -922,6 +1036,49 @@ describe("useVault", () => {
 
     expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(secret);
     expect(JSON.stringify(client.getMutationCache().getAll())).not.toContain(secret);
+  });
+
+  it("re-reads the servers after a refresh, so a failed probe states its reason", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const endpoint = (probeReason?: string): ModelEndpoint => ({
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: false,
+      anthropicDialect: false,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      ...(probeReason ? { probeReason } : {}),
+      models: [],
+    });
+    const list = vi
+      .spyOn(api, "fetchEndpoints")
+      .mockResolvedValueOnce([endpoint()])
+      .mockResolvedValue([endpoint("provider_unavailable")]);
+    vi.spyOn(api, "refreshEndpoint").mockResolvedValue(
+      endpoint("provider_unavailable"),
+    );
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints).toHaveLength(1),
+    );
+    expect(mounted.result.current.resources.endpoints?.[0]?.probeReason).toBeUndefined();
+
+    await act(async () => {
+      await mounted.result.current.actions["endpoints.refresh"]?.(
+        "1a2b3c4d-0000-4000-8000-000000000001",
+      );
+    });
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints?.[0]?.probeReason).toBe(
+        "provider_unavailable",
+      ),
+    );
+    expect(list.mock.calls.length).toBeGreaterThan(1);
   });
 });
 

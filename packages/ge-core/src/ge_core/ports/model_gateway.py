@@ -37,6 +37,8 @@ class CatalogUnavailableReason(StrEnum):
     PROVIDER_UNAVAILABLE = "provider_unavailable"
     INVALID_RESPONSE = "invalid_response"
     RESPONSE_TOO_LARGE = "response_too_large"
+    #: The relay connector session changed while the probe was in flight.
+    CONNECTOR_REPLACED = "connector_replaced"
     CACHE_EXPIRED = "cache_expired"
 
 

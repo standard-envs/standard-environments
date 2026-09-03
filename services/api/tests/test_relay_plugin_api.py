@@ -1,0 +1,526 @@
+"""frps asks the plugin; the plugin answers from the endpoint registry (144)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from ge_api.testing import as_user
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.config import RelaySettings
+
+pytestmark = pytest.mark.anyio
+
+PLUGIN = "plugin-secret-xyz"
+
+
+def _fake_ca(tmp_path) -> str:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
+    return str(ca)
+
+
+@pytest.fixture(autouse=True)
+def relay_services(api_app, tmp_path):
+    services = api_app.state.services
+    settings = services.settings.model_copy(
+        update={
+            "relay": RelaySettings(
+                public_host="relay.example.com",
+                port_range="24000-24001",
+                plugin_token=PLUGIN,
+                tls_ca_file=_fake_ca(tmp_path),
+            )
+        }
+    )
+    api_app.state.services = dataclasses.replace(
+        services, settings=settings, secrets=LocalFileSecretStore(tmp_path / "secrets")
+    )
+
+
+def _op(op: str, **content: Any) -> dict[str, Any]:
+    return {"version": "0.1.0", "op": op, "content": content}
+
+
+def _proxy_op(
+    op: str, user: str, token: str, run_id: str = "r1", **content: Any
+) -> dict[str, Any]:
+    """The real frps shape: `user` is a nested UserInfo, unlike Login."""
+    return _op(
+        op, user={"user": user, "metas": {"token": token}, "run_id": run_id}, **content
+    )
+
+
+async def _backdate_heartbeat(session, endpoint_id: str, minutes: int) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from ge_api.db.tables import ModelEndpoint
+
+    row = await session.get(ModelEndpoint, UUID(endpoint_id))
+    row.last_seen_at = datetime.now(UTC) - timedelta(minutes=minutes)
+    await session.commit()
+
+
+async def _registered(client: httpx.AsyncClient, user_id: str) -> tuple[str, str, int]:
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=as_user(user_id),
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    token = next(
+        line.split('"')[1]
+        for line in body["connector"]["frpc_toml"].splitlines()
+        if line.startswith("token = ")
+    )
+    user = next(
+        line.split('"')[1]
+        for line in body["connector"]["frpc_toml"].splitlines()
+        if line.startswith("user = ")
+    )
+    return user, token, body["connector"]["assigned_port"]
+
+
+async def test_plugin_path_secret_gates_the_route(client: httpx.AsyncClient) -> None:
+    wrong = await client.post("/relay/plugin/nope", json=_op("Ping"))
+    assert wrong.status_code == 404
+    unknown = await client.post(
+        f"/relay/plugin/{PLUGIN}",
+        json=_op("Login", user="deadbeef", metas={"token": "x"}),
+    )
+    assert unknown.status_code == 200
+    assert unknown.json()["reject"] is True
+
+
+async def test_one_token_authorises_exactly_its_port(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    login = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token})
+    )
+    assert login.json() == {
+        "reject": False,
+        "reject_reason": "",
+        "unchange": True,
+        "content": None,
+    }
+    bad_token = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token + "x"})
+    )
+    assert bad_token.json()["reject"] is True
+
+    wrong_port = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port + 1,
+        ),
+    )
+    assert wrong_port.json()["reject"] is True
+    assert "assigned relay port" in wrong_port.json()["reject_reason"]
+    not_tcp = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="http",
+            remote_port=port,
+        ),
+    )
+    assert not_tcp.json()["reject"] is True
+
+    bound = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        ),
+    )
+    assert bound.json()["reject"] is False
+    listed = await client.get(
+        "/settings/endpoints", headers=as_user(users["contributor"])
+    )
+    (row,) = listed.json()
+    assert row["status"] == "connected" and row["last_seen_at"] is not None
+
+    closed = await client.post(
+        plugin,
+        json=_proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models"),
+    )
+    assert closed.json()["reject"] is False
+    listed = await client.get(
+        "/settings/endpoints", headers=as_user(users["contributor"])
+    )
+    assert listed.json()[0]["status"] == "disconnected"
+
+    # Revoked endpoints can no longer log in, even with the old token.
+    await client.delete(
+        f"/settings/endpoints/{row['endpoint_id']}",
+        headers=as_user(users["contributor"]),
+    )
+    after = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token})
+    )
+    assert after.json()["reject"] is True
+
+
+async def test_two_endpoints_sharing_a_short_id_are_told_apart_by_token(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    from uuid import UUID
+
+    from ge_api.db.tables import ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    user, token_a, _ = await _registered(client, users["contributor"])
+    first = (
+        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+    ).json()[0]
+    twin_id = UUID(first["endpoint_id"].replace("-", "")[:8] + "cafe" * 6)
+    token_b = "twin-token-" + "b" * 24
+    store = api_app.state.services.secrets
+    session.add(
+        ModelEndpoint(
+            endpoint_id=twin_id,
+            user_id=users["lab"],
+            label="twin",
+            access=EndpointAccess.RELAY,
+            status=EndpointStatus.PENDING,
+            connector_secret_ref=await store.put(token_b),
+        )
+    )
+    await session.commit()
+
+    plugin = f"/relay/plugin/{PLUGIN}"
+    as_twin = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token_b})
+    )
+    assert as_twin.json()["reject"] is False
+    as_first = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": token_a})
+    )
+    assert as_first.json()["reject"] is False
+    listed = await client.get("/settings/endpoints", headers=as_user(users["lab"]))
+    assert listed.json()[0]["last_seen_at"] is not None
+    wrong = await client.post(
+        plugin, json=_op("Login", user=user, metas={"token": "neither"})
+    )
+    assert wrong.json()["reject"] is True
+
+
+async def test_a_reconnect_takes_the_old_catalog_off_the_run_surface_until_refreshed(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from ge_core.adapters.self_hosted_probe import HttpResponse
+
+    class Server:
+        async def request(
+            self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
+        ):
+            path = "/" + url.split("://", 1)[1].partition("/")[2]
+            if (method, path) == ("GET", "/api/v1/models"):
+                body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
+                return HttpResponse(200, json.dumps(body).encode())
+            return HttpResponse(404, b"{}")
+
+    api_app.state.endpoint_transport = Server()
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        plugin = f"/relay/plugin/{PLUGIN}"
+        bind = _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        refreshed = await client.post(
+            f"/settings/endpoints/{row['endpoint_id']}/refresh", headers=headers
+        )
+        assert (
+            refreshed.status_code == 200
+            and refreshed.json()["last_probe_at"] is not None
+        )
+
+        closed = _proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models")
+        assert (await client.post(plugin, json=closed)).json()["reject"] is False
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        assert row["status"] == "connected" and row["last_probe_at"] is None
+        judges = await client.get("/judges/models", headers=headers)
+        source = next(s for s in judges.json()["sources"] if s["id"] == "self-hosted")
+        assert source["models"] == []
+    finally:
+        api_app.state.endpoint_transport = None
+
+
+async def test_a_replaced_connectors_close_does_not_disconnect_its_successor(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    def bind(run_id: str) -> dict[str, Any]:
+        return _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            run_id=run_id,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+
+    def close(run_id: str) -> dict[str, Any]:
+        return _proxy_op(
+            "CloseProxy", user, token, run_id=run_id, proxy_name=f"{user}.models"
+        )
+
+    assert (await client.post(plugin, json=bind("old"))).json()["reject"] is False
+    assert (await client.post(plugin, json=bind("new"))).json()["reject"] is False
+    # The old connector closes after its replacement bound the port.
+    assert (await client.post(plugin, json=close("old"))).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+    ping = _proxy_op("Ping", user, token, run_id="new")
+    assert (await client.post(plugin, json=ping)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+    # The live connector's own close still disconnects.
+    assert (await client.post(plugin, json=close("new"))).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "disconnected"
+
+
+async def test_a_silent_connector_loss_reads_as_disconnected(
+    client: httpx.AsyncClient, users: dict[str, str], session
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(plugin, json=bind)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+
+    # Three missed heartbeats and no CloseProxy: the read says so.
+    await _backdate_heartbeat(session, row["endpoint_id"], minutes=4)
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "disconnected"
+    # A client whose proxy is not the bound one cannot heartbeat for it.
+    stranger = _proxy_op("Ping", user, token, run_id="other")
+    assert (await client.post(plugin, json=stranger)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "disconnected"
+    # The bound connector's heartbeat brings it back.
+    owner = _proxy_op("Ping", user, token, run_id="r1")
+    assert (await client.post(plugin, json=owner)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert row["status"] == "connected"
+
+
+async def test_a_fast_reconnect_with_a_new_session_drops_the_old_catalog(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from ge_core.adapters.self_hosted_probe import HttpResponse
+
+    class Server:
+        async def request(
+            self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
+        ):
+            path = "/" + url.split("://", 1)[1].partition("/")[2]
+            if (method, path) == ("GET", "/api/v1/models"):
+                body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
+                return HttpResponse(200, json.dumps(body).encode())
+            return HttpResponse(404, b"{}")
+
+    api_app.state.endpoint_transport = Server()
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        plugin = f"/relay/plugin/{PLUGIN}"
+
+        def bind(run_id: str) -> dict[str, Any]:
+            return _proxy_op(
+                "NewProxy",
+                user,
+                token,
+                run_id=run_id,
+                proxy_name=f"{user}.models",
+                proxy_type="tcp",
+                remote_port=port,
+            )
+
+        assert (await client.post(plugin, json=bind("first"))).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        refreshed = await client.post(
+            f"/settings/endpoints/{row['endpoint_id']}/refresh", headers=headers
+        )
+        assert refreshed.json()["last_probe_at"] is not None
+        # The connector crashed and came back inside RELAY_LIVE: no CloseProxy,
+        # still effectively connected, but a new frp session.
+        assert (await client.post(plugin, json=bind("second"))).json()[
+            "reject"
+        ] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        assert row["status"] == "connected" and row["last_probe_at"] is None
+    finally:
+        api_app.state.endpoint_transport = None
+
+
+async def test_a_revoked_endpoints_connector_is_refused_at_login_and_bind(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    login = _op("Login", user=user, metas={"token": token})
+    assert (await client.post(plugin, json=login)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    revoked = await client.delete(
+        f"/settings/endpoints/{row['endpoint_id']}", headers=headers
+    )
+    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+
+    # The same token, replayed: the row is revoked and its secret destroyed.
+    assert (await client.post(plugin, json=login)).json()["reject"] is True
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(plugin, json=bind)).json()["reject"] is True
+    ping = _proxy_op("Ping", user, token)
+    assert (await client.post(plugin, json=ping)).json()["reject"] is True
+
+
+def test_access_log_never_carries_the_plugin_secret() -> None:
+    import logging
+
+    from ge_api.main import RedactRelayPluginPath
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1", "POST", "/relay/plugin/plugin-secret-xyz", "1.1", 200),
+        None,
+    )
+    assert RedactRelayPluginPath().filter(record)
+    assert "plugin-secret-xyz" not in record.getMessage()
+    assert "/relay/plugin/[redacted]" in record.getMessage()
+
+
+async def test_work_and_user_connections_need_the_endpoint_token(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, _ = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    ok = await client.post(
+        plugin, json=_proxy_op("NewWorkConn", user, token, run_id="r1")
+    )
+    assert ok.json()["reject"] is False
+    bad = await client.post(
+        plugin, json=_proxy_op("NewUserConn", user, token + "x", proxy_name="m")
+    )
+    assert bad.json()["reject"] is True
+
+
+async def test_a_proxy_name_that_is_not_models_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The assigned port carries one named proxy; anything else binds nothing."""
+    user, token, port = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    extra = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="extra",
+            proxy_type="tcp",
+            remote_port=port,
+        ),
+    )
+    assert extra.json()["reject"] is True
+    assert "proxy name" in extra.json()["reject_reason"]
+    (row,) = (
+        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+    ).json()
+    assert row["status"] != "connected"
+    assert row["last_seen_at"] is None
+
+    # The bare name is the other accepted spelling, and it does connect.
+    bound = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="models",
+            proxy_type="tcp",
+            remote_port=port,
+        ),
+    )
+    assert bound.json()["reject"] is False
+    (row,) = (
+        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+    ).json()
+    assert row["status"] == "connected"
+
+
+async def test_a_relay_user_that_is_not_eight_hex_never_reaches_a_row(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The short-id shape is checked before the LIKE: a wildcard matches nobody."""
+    user, token, _ = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    for wildcard in ("%" * 7, "_" * 8):
+        answer = await client.post(
+            plugin, json=_op("Login", user=wildcard, metas={"token": token})
+        )
+        assert answer.json()["reject"] is True, wildcard
+        assert answer.json()["reject_reason"] == "unknown relay user or token"
+
+    # The same token under the endpoint's real short id is accepted.
+    ok = await client.post(plugin, json=_op("Login", user=user, metas={"token": token}))
+    assert ok.json()["reject"] is False

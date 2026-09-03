@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -18,6 +19,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    EnvironmentImage,
     Job,
     JobCredential,
     JobGatewayRoute,
@@ -38,6 +40,7 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
+    TaskEnvironmentImage,
     Trial,
     TrialReward,
     User,
@@ -45,6 +48,8 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.schemas import RunGroupSubmitRequest
+from ge_api.services import run_groups as run_groups_service
+from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_retries import (
     AttemptRetryPolicy,
     AutomaticRetryBatchResult,
@@ -61,6 +66,8 @@ from ge_api.services.run_groups import (
     read_run_group_attempt_slots,
 )
 from ge_api.testing import as_user
+from ge_core.config import Settings
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -75,6 +82,14 @@ from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
 USER = "dev-contributor"
+
+
+@pytest.fixture(autouse=True)
+def _ready_local_docker(monkeypatch) -> None:
+    async def ready() -> None:
+        return None
+
+    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", ready)
 
 
 class _RetryGatewayLifecycle:
@@ -233,6 +248,41 @@ def _model_route(credential_id: UUID, *, model: str) -> JobModelRoute:
     )
 
 
+async def _finish_with_receipt_evidence(
+    session: AsyncSession,
+    group: dict[str, object],
+    tasks: list[Task],
+) -> None:
+    task_by_id = {str(task.task_id): task for task in tasks}
+    children = group["children"]
+    assert isinstance(children, list) and children
+    slots_per_child = int(group["planned_trial_count"]) // len(children)
+    for child in children:
+        assert isinstance(child, dict)
+        job_id = UUID(child["job_id"])
+        task = task_by_id[child["task_id"]]
+        submission = await session.get(JobSubmission, job_id)
+        assert submission is not None
+        submission.status = RunStatus.SUCCEEDED
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        for ordinal in range(slots_per_child):
+            session.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=job_id,
+                    trial_name=f"receipt-{job_id}-{ordinal}",
+                    task_id=task.task_id,
+                    task_name=task.name,
+                    task_digest=task.digest,
+                    agent_name="nop",
+                    submitted_by=group["submitted_by"],
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={"_ge_evidence_authority": "host_attested"},
+                )
+            )
+    await session.commit()
+
+
 async def test_subset_submission_creates_one_group_with_planned_trials(
     client, session, users
 ) -> None:
@@ -261,6 +311,13 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     assert stored is not None
     assert stored.dataset_manifest_digest == _digest("manifest")
     assert stored.environment == "docker"
+    assert group["comparison_fingerprint"] == {
+        "version": "ge.comparison-fingerprint/v1",
+        "digest": stored.comparison_fingerprint_digest,
+    }
+    assert stored.comparison_fingerprint_version == "ge.comparison-fingerprint/v1"
+    assert stored.comparison_fingerprint_digest is not None
+    assert stored.comparison_fingerprint_digest.startswith("sha256:")
     persisted_tasks = tuple(
         await session.scalars(
             sa.select(RunGroupTask)
@@ -286,6 +343,464 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     read = await client.get(f"/run-groups/{group['group_id']}", headers=as_user(USER))
     assert read.status_code == 200
     assert read.json() == group
+
+
+async def test_run_group_requires_an_explicit_execution_lane(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="missing-lane")
+    del request["run"]["sandbox"]
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422
+    assert "sandbox" in response.text
+
+
+async def test_stopped_docker_refuses_before_a_group_is_visible(
+    client, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def stopped() -> None:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: Docker daemon is not running; start Docker"
+        )
+
+    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", stopped)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="docker-stopped"),
+        headers=as_user(USER),
+    )
+    groups = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 409
+    assert "Docker daemon is not running" in response.json()["detail"]
+    assert groups.status_code == 200
+    assert groups.json()["items"] == []
+
+
+async def test_lane_readiness_names_both_server_owned_boundaries(
+    client, monkeypatch
+) -> None:
+    async def stopped() -> None:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: Docker daemon is not running; start Docker"
+        )
+
+    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", stopped)
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.preflight_reasons",
+        lambda *_args, **_kwargs: ["GE_GCPBATCH__PROJECT is unset"],
+    )
+    response = await client.get("/run-groups/readiness", headers=as_user(USER))
+
+    assert response.status_code == 200
+    assert response.json()["docker"] == {
+        "ready": False,
+        "reason": (
+            "Local Docker is unavailable: Docker daemon is not running; start Docker"
+        ),
+    }
+    assert response.json()["gcpbatch"]["ready"] is False
+    assert "GE_GCPBATCH__PROJECT" in response.json()["gcpbatch"]["reason"]
+
+
+async def test_local_docker_refuses_when_the_worker_does_not_serve_docker(
+    client, session, users, api_app
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    original_services = api_app.state.services
+    api_app.state.services = replace(
+        original_services,
+        settings=Settings(runner={"environment": "gke"}),
+    )
+    try:
+        readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
+        response = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key="docker-unserved"),
+            headers=as_user(USER),
+        )
+        groups = await client.get(
+            "/run-groups",
+            params={"dataset_id": str(dataset_id)},
+            headers=as_user(USER),
+        )
+    finally:
+        api_app.state.services = original_services
+
+    assert readiness.status_code == 200
+    assert readiness.json()["docker"] == {
+        "ready": False,
+        "reason": "Local Docker is unavailable: no worker serves Docker jobs",
+    }
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Local Docker is unavailable: no worker serves Docker jobs"
+    )
+    assert groups.json()["items"] == []
+
+
+async def test_broken_docker_cli_refuses_readiness_and_submission(
+    client, session, users, monkeypatch
+) -> None:
+    from ge_api.services.run_group_lanes import require_local_docker
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def broken_cli(*_args, **_kwargs):
+        raise OSError("cannot execute")
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.shutil.which",
+        lambda *_args, **_kwargs: "docker",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", broken_cli
+    )
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.require_local_docker", require_local_docker
+    )
+    readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="docker-broken-cli"),
+        headers=as_user(USER),
+    )
+    groups = await client.get(
+        "/run-groups",
+        params={"dataset_id": str(dataset_id)},
+        headers=as_user(USER),
+    )
+
+    assert readiness.status_code == 200
+    assert readiness.json()["docker"]["ready"] is False
+    assert "cannot start Docker CLI" in readiness.json()["docker"]["reason"]
+    assert response.status_code == 409
+    assert "cannot start Docker CLI" in response.json()["detail"]
+    assert groups.json()["items"] == []
+
+
+async def test_receipt_eligible_groups_pool_across_attributed_users(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    first = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="first-owner"),
+        headers=as_user(USER),
+    )
+    second = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="second-owner"),
+        headers=as_user("dev-reviewer"),
+    )
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert (
+        first.json()["comparison_fingerprint"]
+        == second.json()["comparison_fingerprint"]
+    )
+    await _finish_with_receipt_evidence(session, first.json(), tasks)
+    await _finish_with_receipt_evidence(session, second.json(), tasks)
+
+    response = await client.get(
+        f"/run-groups/{first.json()['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    expected_members = sorted(
+        [
+            {
+                "group_id": first.json()["group_id"],
+                "submitted_by": USER,
+                "created_at": first.json()["created_at"],
+            },
+            {
+                "group_id": second.json()["group_id"],
+                "submitted_by": "dev-reviewer",
+                "created_at": second.json()["created_at"],
+            },
+        ],
+        key=lambda member: (member["created_at"], member["group_id"]),
+    )
+    assert response.json() == {
+        "comparison_fingerprint": first.json()["comparison_fingerprint"],
+        "contributor_count": 2,
+        "run_count": 2,
+        "limit": 50,
+        "offset": 0,
+        "members": expected_members,
+    }
+    hidden = await client.get(
+        f"/run-groups/{first.json()['group_id']}/cohort",
+        headers=as_user("dev-reviewer"),
+    )
+    assert hidden.status_code == 404
+    paged = await client.get(
+        f"/run-groups/{first.json()['group_id']}/cohort",
+        params={"limit": 1, "offset": 1},
+        headers=as_user(USER),
+    )
+    assert paged.status_code == 200, paged.text
+    assert paged.json()["run_count"] == 2
+    assert paged.json()["contributor_count"] == 2
+    assert paged.json()["limit"] == 1
+    assert paged.json()["offset"] == 1
+    assert paged.json()["members"] == expected_members[1:]
+
+
+async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_groups(
+    client, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+
+    async def task_scoped_sandbox(_selection, *, task, **_kwargs):
+        suffix = task.name[-1]
+        return "gcpbatch", {
+            "images": {
+                f"task-{suffix}:latest": (
+                    f"registry.example/task-{suffix}@sha256:{suffix * 64}"
+                )
+            }
+        }
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_sandbox", task_scoped_sandbox
+    )
+    request = _request(dataset_id, tasks, key="task-scoped-images")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post(
+        "/run-groups",
+        json=request,
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["environment"] == "gcpbatch"
+    for child in response.json()["children"]:
+        retained = await client.get(f"/jobs/{child['job_id']}", headers=as_user(USER))
+        assert retained.status_code == 200, retained.text
+        assert retained.json()["environment"] == "gcpbatch"
+    assert response.json()["comparison_fingerprint"]["digest"].startswith("sha256:")
+
+
+async def test_catalog_image_digest_changes_separate_docker_fingerprints(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    session.add(
+        EnvironmentImage(
+            reference="mutable:latest",
+            repository="mutable",
+            tag="latest",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+            imported_from_dataset_id=dataset_id,
+        )
+    )
+    await session.flush()
+    first = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="local-image-a"),
+        headers=as_user(USER),
+    )
+    assert first.status_code == 202, first.text
+    session.add(
+        EnvironmentImage(
+            reference="mutable:latest",
+            repository="mutable",
+            tag="latest",
+            resolved_digest="sha256:" + "b" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+            imported_from_dataset_id=dataset_id,
+        )
+    )
+    await session.flush()
+
+    second = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="local-image-b"),
+        headers=as_user(USER),
+    )
+
+    assert second.status_code == 202, second.text
+    assert (
+        first.json()["comparison_fingerprint"]
+        != second.json()["comparison_fingerprint"]
+    )
+
+
+async def test_unselected_task_unresolved_image_does_not_block_a_subset(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    unresolved = EnvironmentImage(
+        reference="unselected:latest",
+        repository="unselected",
+        tag="latest",
+        resolved_digest=None,
+        digest_source=ImageDigestSource.UNRESOLVED,
+        image_origin=ImageOrigin.IMPORTED,
+        imported_from_dataset_id=dataset_id,
+    )
+    session.add(unresolved)
+    await session.flush()
+    session.add(
+        TaskEnvironmentImage(
+            task_id=tasks[1].task_id,
+            image_id=unresolved.image_id,
+            role="agent",
+        )
+    )
+    await session.flush()
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:1], key="selected-runnable-task"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+
+
+async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    base_request = _request(dataset_id, tasks, key="base")
+    near_request = _request(dataset_id, tasks, key="near-attempt-policy")
+    near_run = near_request["run"]
+    assert isinstance(near_run, dict)
+    near_run["n_attempts"] = 3
+    harness_request = _request(dataset_id, tasks, key="near-harness")
+    harness_run = harness_request["run"]
+    assert isinstance(harness_run, dict)
+    harness_run["agents"] = ["oracle"]
+    pending_request = _request(dataset_id, tasks, key="pending-same-fingerprint")
+    base = await client.post("/run-groups", json=base_request, headers=as_user(USER))
+    near = await client.post(
+        "/run-groups", json=near_request, headers=as_user("dev-reviewer")
+    )
+    harness = await client.post(
+        "/run-groups", json=harness_request, headers=as_user("dev-reviewer")
+    )
+    pending = await client.post(
+        "/run-groups", json=pending_request, headers=as_user("dev-reviewer")
+    )
+    assert (
+        base.status_code
+        == near.status_code
+        == harness.status_code
+        == pending.status_code
+        == 202
+    )
+    assert (
+        base.json()["comparison_fingerprint"]
+        == pending.json()["comparison_fingerprint"]
+    )
+    assert (
+        base.json()["comparison_fingerprint"] != near.json()["comparison_fingerprint"]
+    )
+    assert (
+        base.json()["comparison_fingerprint"]
+        != harness.json()["comparison_fingerprint"]
+    )
+    await _finish_with_receipt_evidence(session, base.json(), tasks)
+    await _finish_with_receipt_evidence(session, near.json(), tasks)
+    await _finish_with_receipt_evidence(session, harness.json(), tasks)
+
+    response = await client.get(
+        f"/run-groups/{base.json()['group_id']}/cohort", headers=as_user(USER)
+    )
+    pending_anchor = await client.get(
+        f"/run-groups/{pending.json()['group_id']}/cohort",
+        headers=as_user("dev-reviewer"),
+    )
+
+    assert response.status_code == 200, response.text
+    assert [member["group_id"] for member in response.json()["members"]] == [
+        base.json()["group_id"]
+    ]
+    assert pending_anchor.status_code == 409
+
+
+async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="partial-retry-cohort",
+            max_retries=1,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group = created.json()
+    await _finish_with_receipt_evidence(session, group, tasks)
+    source = await session.get(JobSubmission, UUID(group["children"][0]["job_id"]))
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group["group_id"]))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and slot is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement_result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="partial-retry-cohort-slot",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, replacement_result.execution.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=replacement.job_id,
+            trial_name=f"receipt-{replacement.job_id}-0",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "host_attested"},
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["run_count"] == 1
 
 
 async def test_submission_freezes_explicit_automatic_retry_authority(
@@ -574,6 +1089,54 @@ async def test_operator_retry_can_replace_an_eligible_slot_after_automatic_exhau
     assert conflict.json()["detail"] == (
         "idempotency key belongs to another retry intent"
     )
+
+
+async def test_operator_retry_accepts_one_maximum_atomic_source_slice(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="operator-retry-maximum-source")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["agents"] = ["nop"] * 32
+    run["n_attempts"] = 8
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-maximum-source-1",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 256,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 256
+    assert response.json()["created_count"] == 256
+    assert response.json()["skipped_count"] == 0
 
 
 async def test_operator_retry_waits_for_automatic_authority_to_exhaust(
@@ -1180,6 +1743,55 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
     assert route.token_id is None
     assert route.model == "openrouter/example/model"
     assert route.protocol == "openai_compatible"
+
+
+async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-self-hosted")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    # The endpoint that served this alias is gone (revoked, silent, or unlisted).
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias=f"ge-job-{source_id}",
+        model="sh-deadbeef-gone",
+        protocol="openai_compatible",
+        max_budget_usd=1.0,
+        token_id="predecessor-token",
+        secret_ref=f"secret://gateway/{source_id}",
+    )
+
+    result = await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=10,
+        gateway_route_lifecycle=_RetryGatewayLifecycle(),
+    )
+
+    assert (result.created, result.refused) == (0, 1)
+    refused = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.automatic_retry_decision == "replacement_refused"
+        )
+    )
+    assert refused is not None
+    assert refused.automatic_retry_error == (
+        "self-hosted model is no longer served by one of your connected endpoints"
+    )
+    assert await session.scalar(sa.select(JobGatewayRoute.job_id)) == source_id
 
 
 async def test_refused_automatic_candidate_does_not_block_a_sibling(
@@ -1853,6 +2465,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
         "status": "pending",
+        "error": None,
     }
     assert pending.json()["progress"]["terminal_count"] == 1
 
@@ -1872,6 +2485,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
         "status": "failed",
+        "error": None,
     }
     assert terminal.json()["progress"]["terminal_count"] == 2
 
@@ -2194,6 +2808,154 @@ async def test_group_lineage_route_pages_in_logical_coordinate_order(
     assert combined[2]["predecessor_job_id"] == str(source.job_id)
     assert combined[2]["reason_code"] == "sandbox_startup_loss"
     assert combined[2]["is_current"] is True
+
+
+async def test_group_lineage_projects_server_owned_automatic_retry_state(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-lineage-retry-state"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    pending = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    assert pending.status_code == 200, pending.text
+    assert {item["automatic_retry_state"] for item in pending.json()["items"]} == {
+        "pending"
+    }
+
+    source.failure_retryable = False
+    await session.flush()
+    not_applicable = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert not_applicable.status_code == 200, not_applicable.text
+    assert {
+        item["automatic_retry_state"] for item in not_applicable.json()["items"]
+    } == {"not_applicable"}
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    evaluated = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert evaluated.status_code == 200, evaluated.text
+    assert {item["automatic_retry_state"] for item in evaluated.json()["items"]} == {
+        "evaluated"
+    }
+
+    source.failure_retryable = True
+    await session.flush()
+    eligible = await client.get(
+        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
+    )
+    assert eligible.status_code == 200, eligible.text
+    assert {item["failure_reason"] for item in eligible.json()["items"]} == {
+        "runner_transport"
+    }
+    assert {item["operator_retry_reason"] for item in eligible.json()["items"]} == {
+        "sandbox_startup_loss"
+    }
+
+
+async def test_group_retry_state_projects_bounded_current_slot_counts(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="public-retry-state-summary"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+
+    active = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert active.status_code == 200, active.text
+    assert active.json() == {
+        "active_count": 4,
+        "pending_count": 0,
+        "retryable_count": 0,
+        "unavailable_count": 0,
+    }
+
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+    pending = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert pending.json() == {
+        "active_count": 0,
+        "pending_count": 4,
+        "retryable_count": 0,
+        "unavailable_count": 0,
+    }
+
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    retryable = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert retryable.json() == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 4,
+        "unavailable_count": 0,
+    }
+
+    source.failure_retryable = False
+    await session.flush()
+    unavailable = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert unavailable.json() == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 0,
+        "unavailable_count": 4,
+    }
+    hidden = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")
+    )
+    assert hidden.status_code == 404
 
 
 async def test_group_lineage_cursor_ignores_an_earlier_intervening_retry(
@@ -3026,6 +3788,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "task_id": str(tasks[0].task_id),
             "job_id": str(source_id),
             "status": "succeeded",
+            "error": None,
         }
     ]
     assert detail.json()["progress"] == {
@@ -3302,6 +4065,86 @@ async def test_run_group_reports_exact_child_and_job_progress(
         "failed_count": 0,
         "cancelled_count": 0,
     }
+
+
+async def test_run_group_retains_originating_failure_on_child_and_group(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retained-root-error"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    failed = await session.get(JobSubmission, child_ids[0])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.last_error = (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["root_error"] == failed.last_error
+    assert detail["children"][0]["error"] == failed.last_error
+    assert detail["children"][1]["error"] is None
+
+
+async def test_lane_fail_fast_cancels_only_queued_current_group_siblings(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=3)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="lane-fail-fast"),
+        headers=as_user(USER),
+    )
+    independent = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks[:1], key="independent-model-failure"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    assert independent.status_code == 202, independent.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    source = await session.get(JobSubmission, child_ids[0])
+    running = await session.get(JobSubmission, child_ids[1])
+    assert source is not None and running is not None
+    source.status = RunStatus.FAILED
+    running.status = RunStatus.RUNNING
+    root_reason = (
+        "harbor exited 1: Docker daemon is not running. "
+        "Please start Docker and try again."
+    )
+    source.last_error = root_reason
+    await session.flush()
+
+    outcome = await run_groups_service.fail_fast_queued_run_group_siblings(
+        session, source_job=source, root_reason=root_reason
+    )
+    await session.commit()
+
+    assert outcome is not None
+    assert outcome.group_id == UUID(created.json()["group_id"])
+    assert outcome.cancelled_job_ids == (child_ids[2],)
+    await session.refresh(running)
+    queued = await session.get(JobSubmission, child_ids[2])
+    independent_job_id = UUID(independent.json()["children"][0]["job_id"])
+    independent_job = await session.get(JobSubmission, independent_job_id)
+    assert queued is not None and independent_job is not None
+    assert running.status is RunStatus.RUNNING
+    assert queued.status is RunStatus.CANCELLED
+    assert queued.last_error == root_reason
+    assert queued.finished_at is not None
+    assert independent_job.status is RunStatus.PENDING
 
 
 async def test_run_group_detail_reports_retained_evidence_without_deriving_scores(
@@ -3854,6 +4697,11 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
         json=_request(dataset_id, tasks[:2], key="stable-key"),
         headers=as_user(USER),
     )
+    changed_lane_request = _request(dataset_id, tasks[:3], key="stable-key")
+    changed_lane_request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    changed_lane = await client.post(
+        "/run-groups", json=changed_lane_request, headers=as_user(USER)
+    )
 
     assert first.status_code == 202, first.text
     assert replay.status_code == 202, replay.text
@@ -3869,6 +4717,10 @@ async def test_idempotency_replays_exact_group_and_refuses_changed_intent(
     assert replayed_slot_ids == initial_slot_ids
     assert changed.status_code == 409
     assert changed.json()["detail"] == "idempotency key belongs to another run intent"
+    assert changed_lane.status_code == 409
+    assert changed_lane.json()["detail"] == (
+        "idempotency key belongs to another run intent"
+    )
 
     intentional = await client.post(
         "/run-groups",
@@ -3979,7 +4831,7 @@ async def test_all_selection_is_atomic_when_one_task_is_not_visible(
         "dataset_id": str(dataset_id),
         "selection": {"mode": "all"},
         "idempotency_key": "all-tasks",
-        "run": {"agents": ["nop"]},
+        "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
     }
 
     refused = await client.post("/run-groups", json=request, headers=as_user(USER))
@@ -4108,7 +4960,10 @@ async def test_model_driven_group_without_model_is_rejected_and_rolled_back(
                         "task_ids": [str(tasks[0].task_id)],
                     },
                     "idempotency_key": "missing-model",
-                    "run": {"agents": ["codex"]},
+                    "run": {
+                        "agents": ["codex"],
+                        "sandbox": {"provider": "docker"},
+                    },
                 },
                 headers=as_user(USER),
             )
@@ -4151,7 +5006,10 @@ async def test_credentialless_group_targets_allow_missing_models(
                 "task_ids": [str(tasks[0].task_id)],
             },
             "idempotency_key": "credentialless-targets",
-            "run": {"agents": ["nop", "oracle"]},
+            "run": {
+                "agents": ["nop", "oracle"],
+                "sandbox": {"provider": "docker"},
+            },
         },
         headers=as_user(USER),
     )

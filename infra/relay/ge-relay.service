@@ -1,0 +1,21 @@
+[Unit]
+Description=general-environments relay (frps 0.71.0) for self-hosted model endpoints
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ge-relay
+Group=ge-relay
+ExecStart=/opt/ge-relay/frps -c /etc/ge-relay/frps.toml
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/log/ge-relay
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

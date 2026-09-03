@@ -1,0 +1,153 @@
+---
+type: adr
+title: "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay"
+description: "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias."
+resource: "packages/ge-core/src/ge_core/models/self_hosted.py"
+tags:
+  - adr
+  - self-hosted
+  - relay
+  - frp
+  - model-gateway
+  - ssrf
+  - litellm
+timestamp: "2026-09-02T14:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/models/self_hosted.py"
+  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "services/api/src/ge_api/services/endpoints.py"
+  - "services/api/src/ge_api/services/relay_plugin.py"
+  - "infra/relay/frps.toml"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-09-02T14:00:00Z"
+  method: "automated-schema-check plus the ticket-144 unit and API suites"
+  status: pass
+stale_after: "2027-09-02"
+related:
+  - "okf/architectures/self-hosted-model-relay.md"
+  - "okf/research/local-model-server-facts.md"
+  - "okf/research/relay-and-tunnel-options.md"
+  - "okf/research/ticket-144-local-endpoint-hf-probes.md"
+  - "okf/runbooks/connect-self-hosted-server.md"
+  - "okf/runbooks/relay-operations.md"
+depends_on:
+  - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+implements: []
+supersedes: []
+---
+
+# ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay
+
+## Status
+Accepted (principal decisions 2026-09-02: both connectivity modes; both
+execution lanes through the relay; agent and judge in v1)
+
+## Date
+2026-09-02
+
+## Context
+
+Users want to run benchmarks against open models served from their own
+hardware — LM Studio, Ollama, vLLM, or a LiteLLM proxy aggregating several
+machines — and track over time how close those models come to being usable.
+Three facts shaped the decision:
+
+1. **The user has only the web app and a downloadable binary.** The
+   platform is not open source; nothing may assume a checkout on their
+   machine.
+2. **Many users, so ingress is allocated by us.** Each user's server needs
+   its own reachable address, and the port must be chosen by the platform
+   from what other users already hold, never by the user.
+3. **A user-typed URL that our services fetch is Server-Side Request
+   Forgery.** Ticket 144's research (`ticket-144-local-endpoint-hf-probes.md`)
+   left this as the one ruling the build gated on. LM Studio's LM Link, the
+   feature that prompted the request, turned out to be a private Tailscale
+   mesh that cannot reach our workers at all.
+
+ADR-0003 already routes platform-funded runs through one LiteLLM gateway
+with per-job budgeted virtual keys, and ticket 152 proved which harnesses
+reach that gateway over the OpenAI and Anthropic protocols.
+
+## Decision
+
+1. **Two access modes, relay first.** *Relay*: the user downloads a pinned
+   `frpc` binary and runs it with a configuration the app rendered; the
+   platform's `frps` accepts the connection only through our API plugin,
+   which checks the endpoint's own token and the exact port the platform
+   allocated. *Public URL*: the user pastes an `https://` origin; the
+   platform validates it as public, re-resolves the host and rejects any
+   non-public address before every fetch, pins the connection to the checked
+   IP, and follows no redirects. The user never types a URL in relay mode.
+2. **One path for every lane.** Local Docker and GCP Batch both reach the
+   server through the platform LiteLLM, whose upstream is the relay's
+   loopback-bound port (or the validated public URL). No lane ever holds a
+   user's address.
+3. **Registry rows, not branches.** A `self-hosted` provider row
+   (`AccessMode.USER_ENDPOINT`, live-enumerated catalog, provider-route judge
+   with prefix `openai`), an ordered `KIND_PROBES` table for server
+   detection, and a per-model `gateway_alias` of the slash-free shape
+   `sh-<endpoint8hex>-<slug>[-<8hex>]` that survives Codex's model-name
+   truncation. The `<8hex>` suffix is `sha256(model_id)[:8]` and is appended
+   whenever the slug differs from the model id, which every `publisher/slug`
+   id does.
+4. **Every model is a LiteLLM deployment.** Refresh upserts each reported
+   model with `drop_params: true` and zero cost: `POST /model/update` first,
+   falling back to `/model/new` only when the gateway reports the model
+   missing. Revoke or disappearance deletes it. A job's virtual key is
+   scoped to exactly the agent alias and the judge alias.
+5. **Harness admission by retained proof, per route.** A harness runs
+   self-hosted aliases only after one real gateway smoke against a
+   self-hosted alias is retained for it (`self_hosted_smoke_proven`); any
+   connected alias is then admitted for that harness.
+6. **A judge is certified per model.** Only a model that answered the exact
+   RewardKit-shaped request (strict JSON schema plus `reasoning_effort`)
+   through the gateway is offered as a judge, and a self-hosted judge is
+   accepted only on a gateway-routed run.
+7. **Cost is measured zero, not unknown.** Self-hosted deployments carry
+   zero per-token cost; receipts show `0`, distinct from "not measured".
+
+## Security posture (SPEC §11 R34)
+
+- Relay: user data never becomes a fetch target; one token authorises one
+  endpoint and exactly its allocated port; `proxyBindAddr` keeps assigned
+  ports off the public interface; TLS on the public bind; the connector
+  token is shown once and stored behind a secret reference.
+- Relay TLS is verified, not merely enabled (PR 201 review B2). The rendered
+  `frpc.toml` carries `transport.tls.trustedCaFile = "ge-relay-ca.pem"` and
+  `transport.tls.serverName = <GE_RELAY__PUBLIC_HOST>`, and the API serves
+  that PEM with the connector bundle for the user to save next to
+  `frpc.toml`. Without it an on-path attacker answers the relay address with
+  any certificate, completes the frp handshake, and reads the connector
+  token out of the login frame — that token is the endpoint's sole
+  authenticator. Relay registration is therefore refused unless the operator
+  has set `GE_RELAY__TLS_CA_FILE` to the bundle frps' certificate chains to:
+  the public CA root for a real certificate, or the self-signed certificate
+  itself for local development.
+- Public URL: `https` only; no userinfo, query, fragment, or path traversal;
+  literal hosts must be global addresses; hostnames are re-resolved and every
+  address must be public before each fetch; transport pinned to the checked
+  IP with the reviewed Host and SNI; redirects are not followed.
+- Upstream server tokens are vault secrets: write-only, scrubbed from
+  artifacts like any credential, never returned by any route.
+
+The gateway host carries an egress obligation (ruled 2026-09-02): because the
+platform LiteLLM re-resolves a pasted public hostname on every call, the host
+running it must deny outbound traffic to private, link-local, loopback and
+cloud-metadata ranges, except the relay's internal ports. `relay-operations.md`
+holds the exact ranges; a scheduled re-resolve that revokes a public endpoint
+whose name turns private is a follow-up.
+
+## Consequences
+
+- LiteLLM must run with `store_model_in_db: true` and its own database.
+- An `frps` host with the plugin route, a matching `GE_RELAY__PLUGIN_TOKEN`,
+  a TLS certificate on the public bind, and `GE_RELAY__TLS_CA_FILE` pointing
+  at the CA bundle that certificate chains to becomes part of the deployment
+  (see `relay-operations.md`).
+- Cost provenance for self-hosted spend is derived today from the route's
+  alias shape (`job_gateway_routes.model LIKE 'sh-%'`); a dedicated
+  provenance column is recorded as debt in ticket 144.
+- Harness proofs for the self-hosted route must be retained one harness at
+  a time with real runs; none are inherited from the OpenRouter proofs.

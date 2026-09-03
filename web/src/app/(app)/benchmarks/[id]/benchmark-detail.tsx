@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
@@ -25,18 +26,16 @@ import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
+import {
+  BenchmarkRunLauncher,
+  MAX_SUBSET_TASKS,
+} from "../../runs/benchmark-run-launcher";
 import { runHref } from "../../runs/run-link";
 
-/* Selectable page size (principal, 2026-08-26): up to 500, matching the
-   server's max_page_size — offering more than the API serves would clamp
-   silently and lie about the window. */
+/* Match the server's 500-row cap so the selector never promises a larger window. */
 const PAGE_SIZES = [50, 100, 200, 500] as const;
 
-/**
- * The live wire already qualifies `name` with its own org prefix (see the
- * matching helper in `benchmarks-index.tsx`), so `name` is shown as-is when
- * it already contains a `/` rather than prepending `org` a second time.
- */
+/** Avoid duplicating the org prefix already present in qualified wire names. */
 function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
@@ -44,47 +43,78 @@ function qualifiedSlug(dataset: DatasetSummary): string {
 type View = "tasks" | "runs";
 
 const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
+const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 
-/**
- * One benchmark, its own domain/category breakdown, and every task in it.
- *
- * "They all need to be listed" is discharged here: the benchmark's own
- * corpus, paged, with a truthful count beside it. Search and taxonomy are the
- * *server's* filters (`routers/tasks.py` `q` / `domain`), never a client-side
- * pass — a filter that disagreed with `total` would make the count a lie.
- * `dataset_id` scopes both the task list and the taxonomy tallies to this
- * benchmark alone — no other benchmark's tasks or counts ever appear here.
- * The derived corpus row (`DERIVED_CORPUS_ID`) has no real dataset id to
- * scope by; it already *is* the whole corpus, so it is left unscoped.
- *
- * Initial taxonomy arrives from the server component rather than through
- * `useSearchParams`, which would drag a Suspense boundary in for two strings.
- */
+/** One benchmark with server-filtered tasks and taxonomy, plus retained runs.
+ * Initial query state arrives through the server component. */
 export function BenchmarkDetail({
   datasetId,
   initialDomain = "",
   initialCategory = "",
+  initialView = "tasks",
+  initialGroupId,
 }: {
   datasetId: string;
   initialDomain?: string;
   initialCategory?: string;
+  initialView?: View;
+  initialGroupId?: string;
+}) {
+  return (
+    <BenchmarkDetailForDataset
+      key={`${datasetId}:${initialView}:${initialGroupId ?? ""}`}
+      datasetId={datasetId}
+      initialDomain={initialDomain}
+      initialCategory={initialCategory}
+      initialView={initialView}
+      initialGroupId={initialGroupId}
+    />
+  );
+}
+
+function BenchmarkDetailForDataset({
+  datasetId,
+  initialDomain = "",
+  initialCategory = "",
+  initialView = "tasks",
+  initialGroupId,
+}: {
+  datasetId: string;
+  initialDomain?: string;
+  initialCategory?: string;
+  initialView?: View;
+  initialGroupId?: string;
 }) {
   const { identity } = useIdentity();
-  const [view, setView] = useState<View>("tasks");
+  const router = useRouter();
+  const [view, setView] = useState<View>(initialView);
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialDomain);
+
+  function selectView(nextView: View) {
+    setView(nextView);
+    const url = new URL(document.URL);
+    if (nextView === "runs") {
+      url.searchParams.set("view", "runs");
+    } else {
+      url.searchParams.delete("view");
+      url.searchParams.delete("group");
+    }
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  }
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  const [selectionState, setSelectionState] = useState(() => ({
+    userId: identity.userId,
+    allTasksSelected: false,
+    selectedTaskIds: new Set<string>(),
+  }));
   /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
      click shows THAT task's runs, not the whole Results tab). */
   const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
 
-  /**
-   * Every filter change returns to the first page. A narrower filter can leave
-   * the current offset past the end of the result, which renders an empty page
-   * beside a non-zero total and no obvious way back.
-   */
+  /** Return to page one so a narrower filter cannot strand the offset. */
   function filter(next: { search?: string; domain?: string; category?: string }) {
     if (next.search !== undefined) setSearch(next.search);
     if (next.domain !== undefined) setDomain(next.domain);
@@ -110,19 +140,7 @@ export function BenchmarkDetail({
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
-  /**
-   * The benchmark's own membership, for the Tasks view's Runs column.
-   *
-   * Not `tasks.data` above: that page is 50 rows wide and carries the user's
-   * search and taxonomy filters, so it is a view of membership rather than
-   * membership itself — scoping runs by it would hide every trial whose task
-   * sits on another page or outside the current filter.
-   *
-   * The Runs tab no longer needs this: it asks the server for
-   * `GET /runs?dataset=` and the server owns the membership join. Only the
-   * per-task counts on the task list still read the bundled snapshot, which
-   * is the corpus half the plan keeps until the live column reaches parity.
-   */
+  /** Full membership feeds per-task run counts; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
   const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped);
 
@@ -131,6 +149,69 @@ export function BenchmarkDetail({
   const runCounts = membership.data?.runCounts ?? EMPTY_RUN_COUNTS;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+  const totalTaskCount =
+    dataset.data?.taskCount ?? domains.data?.total ?? page?.total ?? 0;
+  const activeSelection =
+    selectionState.userId === identity.userId
+      ? selectionState
+      : {
+          userId: identity.userId,
+          allTasksSelected: false,
+          selectedTaskIds: EMPTY_TASK_IDS,
+        };
+  const { allTasksSelected, selectedTaskIds } = activeSelection;
+  const selectedTaskCount = allTasksSelected
+    ? Math.max(0, totalTaskCount - selectedTaskIds.size)
+    : selectedTaskIds.size;
+  const canExcludeFromAll = Boolean(
+    membership.data &&
+      !membership.data.truncated &&
+      membership.data.ids.size === totalTaskCount &&
+      totalTaskCount <= MAX_SUBSET_TASKS,
+  );
+  const taskSelection =
+    allTasksSelected && selectedTaskIds.size === 0
+      ? ({ mode: "all" } as const)
+      : ({
+          mode: "subset",
+          taskIds: allTasksSelected
+            ? [...(membership.data?.ids ?? [])].filter(
+                (id) => !selectedTaskIds.has(id),
+              )
+            : [...selectedTaskIds],
+        } as const);
+
+  function toggleTaskSelection(taskId: string) {
+    setSelectionState((current) => {
+      const currentAllTasksSelected =
+        current.userId === identity.userId ? current.allTasksSelected : false;
+      const currentTaskIds =
+        current.userId === identity.userId
+          ? current.selectedTaskIds
+          : EMPTY_TASK_IDS;
+      const next = new Set(currentTaskIds);
+      if (currentAllTasksSelected) {
+        if (!canExcludeFromAll) return current;
+        if (next.has(taskId)) next.delete(taskId);
+        else next.add(taskId);
+      } else if (next.has(taskId)) next.delete(taskId);
+      else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
+      return {
+        userId: identity.userId,
+        allTasksSelected: currentAllTasksSelected,
+        selectedTaskIds: next,
+      };
+    });
+  }
+
+  function toggleAllTasks() {
+    setSelectionState((current) => ({
+      userId: identity.userId,
+      allTasksSelected:
+        current.userId === identity.userId ? !current.allTasksSelected : true,
+      selectedTaskIds: new Set(),
+    }));
+  }
 
   return (
     <div className="h-full overflow-y-auto">
@@ -176,13 +257,7 @@ export function BenchmarkDetail({
         }
       />
 
-      {/* Tasks and Runs are two views of the same benchmark, not two places.
-          The runs used to live at a top-level `/bench` beside this page,
-          which said the bench was its own thing rather than something every
-          benchmark has. The second tab was "Results" over the bundled trial
-          snapshot until ruling 6 (2026-08-27) replaced it with the live runs
-          view; a snapshot could not contain the run that started a minute
-          ago, which is the run a reader opens this tab for. */}
+      {/* Tasks and live Runs are two views of the same benchmark. */}
       <div
         role="tablist"
         aria-label="Benchmark views"
@@ -199,7 +274,7 @@ export function BenchmarkDetail({
             type="button"
             role="tab"
             aria-selected={view === id}
-            onClick={() => setView(id)}
+            onClick={() => selectView(id)}
             className={cn(
               "rounded px-2 py-1 font-mono text-[11.5px]",
               view === id
@@ -213,14 +288,10 @@ export function BenchmarkDetail({
       </div>
 
       {view === "runs" ? (
-        <BenchmarkRuns datasetId={datasetId} />
+        <BenchmarkRuns datasetId={datasetId} initialGroupId={initialGroupId} />
       ) : (
       <>
-      {/* Membership is what the per-task Runs column below is scoped by, so
-          a failed or truncated walk is reported here rather than silently
-          drawing every row's run count as a dash. An empty state would read
-          as "this benchmark has never been run", which is a different claim
-          from "we could not read what it contains". */}
+      {/* Report incomplete membership instead of presenting unknown counts as empty. */}
       {membership.error ? (
         <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
           {membership.error.message}
@@ -244,8 +315,7 @@ export function BenchmarkDetail({
         <div className="flex-1" />
       </div>
 
-      {/* A benchmark with no domain data shows its tasks without that layer
-          rather than a lone "all" chip that filters nothing. */}
+      {/* Omit taxonomy controls when the benchmark has no values for them. */}
       {hasDomains ? (
         <div
           className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
@@ -304,6 +374,24 @@ export function BenchmarkDetail({
         </div>
       ) : null}
 
+      {selectedTaskCount > 0 && datasetId !== DERIVED_CORPUS_ID ? (
+        <BenchmarkRunLauncher
+          datasetId={datasetId}
+          devUserId={identity.userId}
+          taskSelection={taskSelection}
+          selectedTaskCount={selectedTaskCount}
+          totalTaskCount={totalTaskCount}
+        />
+      ) : null}
+
+      {!allTasksSelected &&
+      selectedTaskCount >= MAX_SUBSET_TASKS &&
+      selectedTaskCount < totalTaskCount ? (
+        <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
+          The 500-task subset limit is reached. Remove one to choose another.
+        </p>
+      ) : null}
+
       {tasks.isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : tasks.error ? (
@@ -328,7 +416,26 @@ export function BenchmarkDetail({
                       key={heading || `actions-${index}`}
                       className="section-label px-3.5 py-2 font-semibold"
                     >
-                      {heading}
+                      {index === 0 ? (
+                        <label className="flex items-center gap-2">
+                          <input
+                            ref={(input) => {
+                              if (input) {
+                                input.indeterminate =
+                                  selectedTaskCount > 0 &&
+                                  selectedTaskCount < totalTaskCount;
+                              }
+                            }}
+                            type="checkbox"
+                            aria-label="Select all benchmark tasks"
+                            checked={
+                              allTasksSelected && selectedTaskIds.size === 0
+                            }
+                            onChange={toggleAllTasks}
+                          />
+                          {heading}
+                        </label>
+                      ) : heading}
                     </th>
                   ),
                 )}
@@ -339,21 +446,43 @@ export function BenchmarkDetail({
                 <Fragment key={task.id}>
                 <tr className="border-b border-border-soft hover:bg-elev">
                   <td className="px-3.5 py-2.5">
-                    <Link href={`/tasks/${task.id}/inspect`} className="block">
-                      <span className="font-mono text-[12px] text-faint">
-                        {task.org}/
-                      </span>
-                      <span className="font-mono text-[12.5px] font-medium">
-                        {task.name}
-                      </span>
-                      <span className="ml-2 font-mono text-[10.5px] text-faint">
-                        v{task.version}
-                      </span>
-                      <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
-                        {task.title}
-                        <StateChip state={task.state} provenance={task.provenance} />
-                      </div>
-                    </Link>
+                    <div className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        aria-label={`Select ${task.title}`}
+                        checked={
+                          allTasksSelected
+                            ? !selectedTaskIds.has(task.id)
+                            : selectedTaskIds.has(task.id)
+                        }
+                        disabled={
+                          (allTasksSelected && !canExcludeFromAll) ||
+                          (!allTasksSelected &&
+                            !selectedTaskIds.has(task.id) &&
+                            selectedTaskIds.size >= MAX_SUBSET_TASKS)
+                        }
+                        onChange={() => toggleTaskSelection(task.id)}
+                      />
+                      <Link href={`/tasks/${task.id}/inspect`} className="block">
+                        <span className="font-mono text-[12px] text-faint">
+                          {task.org}/
+                        </span>
+                        <span className="font-mono text-[12.5px] font-medium">
+                          {task.name}
+                        </span>
+                        <span className="ml-2 font-mono text-[10.5px] text-faint">
+                          v{task.version}
+                        </span>
+                        <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+                          {task.title}
+                          <StateChip
+                            state={task.state}
+                            provenance={task.provenance}
+                          />
+                        </div>
+                      </Link>
+                    </div>
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
                     {task.domain ?? <span className="text-faint">—</span>}
@@ -455,10 +584,7 @@ export function BenchmarkDetail({
       </>
       )}
 
-      {/* Provenance is a fact about the publication, not about either view of
-          it, so it sits outside the tab conditional and renders under both.
-          It was briefly inside the Tasks branch, which hid the licence and
-          upstream from anyone reading the runs. */}
+      {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (
         <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
           <dt className="text-faint">licence</dt>

@@ -8,7 +8,10 @@ import type {
   PlatformJob,
   SandboxProvider,
 } from "@/data/client";
-import { agentUsesGatewayRoute } from "@/lib/harness-routing";
+import {
+  agentOffersSelfHostedModel,
+  agentUsesGatewayRoute,
+} from "@/lib/harness-routing";
 
 export function selectPreferredCredential(
   candidates: readonly Credential[],
@@ -24,10 +27,14 @@ export function judgeEnvironment(
   model: string,
   agyEffort?: string,
   codexEffort?: string,
+  routePrefix?: string,
 ): Record<string, string> | undefined {
   if (!backend) return undefined;
-  if (backend === "openrouter") {
-    return model ? { REWARDKIT_JUDGE: `openrouter/${model}` } : undefined;
+  // Provider-route judges name the model as `<prefix>/<slug>`; the prefix is
+  // the provider row's, with the pre-144 OpenRouter shape as the fallback.
+  const prefix = routePrefix ?? (backend === "openrouter" ? "openrouter" : undefined);
+  if (prefix) {
+    return model ? { REWARDKIT_JUDGE: `${prefix}/${model}` } : undefined;
   }
   return {
     REWARDKIT_JUDGE: backend,
@@ -59,7 +66,45 @@ export function judgeConfigurationRefusal(
   if (effort && !selectedModel?.efforts.includes(effort)) {
     return "The selected judge effort is no longer available.";
   }
-  return credentialId ? null : "Choose a judge credential.";
+  if (credentialId || !source.credentialRequired) return null;
+  return "Choose a judge credential.";
+}
+
+/** Every target rides the platform gateway (OpenRouter proof or self-hosted alias). */
+export function targetsUseGateway(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): boolean {
+  return (
+    targets.length > 0 &&
+    targets.every((target) => {
+      const candidate = roster.find((entry) => entry.name === target.harness);
+      return (
+        agentUsesGatewayRoute(candidate, target.providerModelId, target.gateway) &&
+        (agentOffersSelfHostedModel(candidate, target.providerModelId) ||
+          (candidate?.routing.gatewaySmokeProven === true &&
+            candidate.routing.gatewaySmokeModel ===
+              `openrouter/${target.providerModelId ?? ""}`))
+      );
+    })
+  );
+}
+
+/**
+ * A self-hosted judge needs a gateway run: a BYO-credential run mints no
+ * gateway key for the verifier. The server refuses the same combination.
+ */
+export function judgeRouteRefusal(
+  judgeSources: readonly JudgeSourceCatalog[],
+  backend: string,
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): string | null {
+  if (!backend) return null;
+  const source = judgeSources.find((candidate) => candidate.id === backend);
+  if (!source || source.credentialRequired) return null;
+  if (targets.length === 0 || targetsUseGateway(roster, targets)) return null;
+  return "A self-hosted judge needs a platform-gateway target: pick a self-hosted or gateway model.";
 }
 
 export interface RunLaunchRequest {
@@ -148,19 +193,14 @@ export function configuredRunRequest({
   ) {
     return null;
   }
+  if (judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets)) {
+    return null;
+  }
   const selectedAgents = selectedTargets.map((target) =>
     roster.find((candidate) => candidate.name === target.harness),
   );
   const agent = selectedAgents[0];
-  const gatewayRouted = selectedTargets.every((target, index) => {
-    const candidate = selectedAgents[index];
-    return (
-      agentUsesGatewayRoute(candidate, target.providerModelId, target.gateway) &&
-      candidate?.routing.gatewaySmokeProven &&
-      candidate.routing.gatewaySmokeModel ===
-        `openrouter/${target.providerModelId ?? ""}`
-    );
-  });
+  const gatewayRouted = targetsUseGateway(roster, selectedTargets);
   const routed = selectedAgents.every(
     (candidate) =>
       candidate?.credentialProvider === "openrouter" &&
@@ -180,6 +220,7 @@ export function configuredRunRequest({
     judgeModel,
     agyEffort,
     judgeEffort,
+    judgeSources.find((source) => source.id === judgeBackend)?.judgeRoutePrefix,
   );
   return gatewayRouted
     ? {

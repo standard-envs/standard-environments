@@ -234,6 +234,7 @@ describe("shared run setup judge gating", () => {
         label: "OpenRouter",
         credentialProvider: "openrouter",
         judgeSelector: "provider_route",
+        credentialRequired: true,
       },
     ]);
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);

@@ -8,6 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -34,6 +35,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
+from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -84,11 +86,22 @@ class GroupAttemptExecutionRead:
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
+    failure_reason: str | None
+    operator_retry_reason: SystemErrorKind | None
     next_attempt_at: datetime | None
     automatic_retry_decision: str | None
     automatic_retry_error: str | None
     automatic_retry_evaluated_at: datetime | None
+    automatic_retry_state: Literal["pending", "evaluated", "not_applicable"]
     is_current: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GroupOperatorRetryStateRead:
+    active_count: int
+    pending_count: int
+    retryable_count: int
+    unavailable_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,7 +250,7 @@ async def list_run_group_attempt_execution_history(
             RunGroupAttemptSlot.target_ordinal,
             RunGroupAttemptSlot.sample_ordinal,
             RunGroupTask.ordinal,
-            JobSubmission.status,
+            JobSubmission,
             RunGroupAttemptCurrentExecution.attempt_number,
             RunGroupAttemptCurrentExecution.job_id,
         )
@@ -280,12 +293,29 @@ async def list_run_group_attempt_execution_history(
                 attempt_number=execution.attempt_number,
                 job_id=execution.job_id,
                 predecessor_job_id=execution.predecessor_job_id,
-                status=job_status,
+                status=source.status,
                 reason_code=execution.reason_code,
+                failure_reason=source.failure_reason,
+                operator_retry_reason=_operator_retry_reason(
+                    execution,
+                    source,
+                    is_current=(
+                        execution.attempt_number == current_attempt_number
+                        and execution.job_id == current_job_id
+                    ),
+                ),
                 next_attempt_at=execution.next_attempt_at,
                 automatic_retry_decision=execution.automatic_retry_decision,
                 automatic_retry_error=execution.automatic_retry_error,
                 automatic_retry_evaluated_at=execution.automatic_retry_evaluated_at,
+                automatic_retry_state=_automatic_retry_state(
+                    execution,
+                    source,
+                    is_current=(
+                        execution.attempt_number == current_attempt_number
+                        and execution.job_id == current_job_id
+                    ),
+                ),
                 is_current=(
                     execution.attempt_number == current_attempt_number
                     and execution.job_id == current_job_id
@@ -296,13 +326,126 @@ async def list_run_group_attempt_execution_history(
                 target_ordinal,
                 sample_ordinal,
                 task_ordinal,
-                job_status,
+                source,
                 current_attempt_number,
                 current_job_id,
             ) in page_rows
         ),
         total,
         next_cursor,
+    )
+
+
+def _automatic_retry_state(
+    execution: RunGroupAttemptExecution,
+    source: JobSubmission,
+    *,
+    is_current: bool,
+) -> Literal["pending", "evaluated", "not_applicable"]:
+    if execution.automatic_retry_decision is not None:
+        return "evaluated"
+    if (
+        is_current
+        and source.status == RunStatus.FAILED
+        and source.cancel_requested_at is None
+        and source.failure_stage == "agent"
+        and source.failure_retryable is True
+        and source.failure_reason in _RETAINED_SYSTEM_FAILURES
+    ):
+        return "pending"
+    return "not_applicable"
+
+
+def _operator_retry_reason(
+    execution: RunGroupAttemptExecution,
+    source: JobSubmission,
+    *,
+    is_current: bool,
+) -> SystemErrorKind | None:
+    if (
+        not is_current
+        or source.status != RunStatus.FAILED
+        or source.cancel_requested_at is not None
+        or execution.automatic_retry_decision
+        not in {
+            RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
+            RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
+        }
+    ):
+        return None
+    try:
+        reason = _retained_retry_classification(source).reason
+    except (RunGroupRetryPending, RunGroupRefused):
+        return None
+    return reason if isinstance(reason, SystemErrorKind) else None
+
+
+async def read_run_group_operator_retry_state(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+) -> GroupOperatorRetryStateRead:
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id)
+    )
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+
+    current_join = sa.and_(
+        RunGroupAttemptExecution.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        RunGroupAttemptExecution.attempt_number
+        == RunGroupAttemptCurrentExecution.attempt_number,
+        RunGroupAttemptExecution.job_id == RunGroupAttemptCurrentExecution.job_id,
+    )
+    active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
+    failed = JobSubmission.status == RunStatus.FAILED
+    retained_retryable = sa.and_(
+        failed,
+        JobSubmission.cancel_requested_at.is_(None),
+        JobSubmission.failure_stage == "agent",
+        JobSubmission.failure_retryable.is_(True),
+        JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+    )
+    pending = sa.and_(
+        retained_retryable,
+        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+    )
+    retryable = sa.and_(
+        retained_retryable,
+        RunGroupAttemptExecution.automatic_retry_decision.in_(
+            (
+                RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
+                RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
+            )
+        ),
+    )
+    row = (
+        await session.execute(
+            sa.select(
+                sa.func.count().filter(active),
+                sa.func.count().filter(pending),
+                sa.func.count().filter(retryable),
+                sa.func.count().filter(failed),
+            )
+            .select_from(RunGroupAttemptCurrentExecution)
+            .join(RunGroupAttemptExecution, current_join)
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .where(RunGroupAttemptExecution.group_id == group_id)
+        )
+    ).one()
+    active_count, pending_count, retryable_count, failed_count = (
+        int(value) for value in row
+    )
+    return GroupOperatorRetryStateRead(
+        active_count=active_count,
+        pending_count=pending_count,
+        retryable_count=retryable_count,
+        unavailable_count=failed_count - pending_count - retryable_count,
     )
 
 
@@ -496,6 +639,7 @@ def _clone_gateway_route(
         gateway_id=source.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
         model=source.model,
+        judge_model=source.judge_model,
         protocol=source.protocol,
         max_budget_usd=slot_estimate or source.max_budget_usd,
         token_id=None,
@@ -736,6 +880,16 @@ async def _create_run_group_attempt_replacement(
     )
     if reserved is not None:
         raise RunGroupRefused("current logical attempt already has a retry request")
+    if source.gateway_route is not None:
+        # A frozen self-hosted alias is cloned only while it may still run.
+        reason = await self_hosted_route_refusal(
+            session,
+            user_id=source.submitted_by or "",
+            model=source.gateway_route.model,
+            judge_model=source.gateway_route.judge_model,
+        )
+        if reason is not None:
+            raise RunGroupRefused(reason)
     replacement = _build_frozen_replacement(
         source, slot, current.attempt_number, gateway_route_lifecycle
     )
@@ -806,8 +960,8 @@ async def retry_run_group_failures(
         for reason in reason_codes
     ):
         raise RunGroupRefused("retry reason codes must contain retryable failures")
-    if type(max_replacements) is not int or not 1 <= max_replacements <= 100:
-        raise RunGroupRefused("max replacements must be between 1 and 100")
+    if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
+        raise RunGroupRefused("max replacements must be between 1 and 256")
     if (
         not isinstance(spend_ceiling_usd, Decimal)
         or not spend_ceiling_usd.is_finite()

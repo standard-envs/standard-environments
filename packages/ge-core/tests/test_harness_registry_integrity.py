@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.harbor import harness_registry, import_environment
+from ge_core.harbor import harness_registry, import_environment, provider_support
 from ge_core.harbor.harness_registry import (
     SMOKE_PROOF_SCHEMA_VERSION,
     GatewaySmokeProof,
@@ -27,6 +27,7 @@ from ge_core.harbor.harness_registry import (
     write_harness_registry,
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.ports.gateway_route import GatewayProtocol
 
 
@@ -58,6 +59,33 @@ def test_refresh_rebuilds_snapshot_when_retained_payload_does_not_match_digest(
     assert result.refreshed is True
     retained = json.loads(path.read_text(encoding="utf-8"))
     assert retained["harnesses"][0]["name"] == "oracle"
+
+
+def test_refresh_rebuilds_v3_snapshot_before_gateway_preflight_reuses_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "harnesses.json"
+    now = datetime(2026, 9, 2, 12, tzinfo=UTC)
+    snapshot = discover_harness_registry(generated_at=now)
+    snapshot["schema_version"] = 3
+    for row in snapshot["harnesses"]:
+        row.pop("gateway_blocker")
+        row.pop("gateway_channel")
+        row.pop("external_cli")
+    snapshot["digest"] = harness_registry._snapshot_digest(snapshot)
+    write_harness_registry(path, snapshot)
+
+    result = refresh_harness_registry(path, now=now)
+
+    assert result.refreshed is True
+    plan = result.view().gateway_smoke_plan(
+        "codex", "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    )
+    assert plan.harbor_model == "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
+    with pytest.raises(ValueError, match="process environment"):
+        result.view().gateway_smoke_plan(
+            "hermes", "openrouter/inclusionai/ling-3.0-flash-fin:free"
+        )
 
 
 @pytest.mark.parametrize("retained_payload", [[], "not-a-snapshot", 1])
@@ -337,7 +365,126 @@ def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
 
     assert by_name["goose"]["gateway_protocol"] == "openai_compatible"
     assert by_name["goose"]["gateway_smoke_proven"] is False
-    assert by_name["aider"]["gateway_protocol"] == "unproven"
+    assert by_name["aider"]["gateway_protocol"] == "openai_compatible"
+    assert by_name["aider"]["gateway_smoke_proven"] is False
+
+
+_LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+_NOT_EXTERNAL_CLIS = {"oracle", "nop", "terminus-2", "computer-1", "dspy-rlm"}
+
+
+def test_every_external_cli_has_exactly_one_gateway_verdict() -> None:
+    """Source-proven route or one precise blocker, never neither nor both."""
+    snapshot = discover_harness_registry(
+        generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
+    )
+    external = [row for row in snapshot["harnesses"] if row["external_cli"]]
+
+    assert len(external) == 36
+    for row in external:
+        proven = row["gateway_protocol"] != "unproven"
+        blocked = row["gateway_blocker"] is not None
+        assert proven != blocked, row["name"]
+        assert (row["gateway_channel"] is not None) is proven, row["name"]
+        support = PINNED_HARNESS_PROVIDER_SUPPORT[row["name"]]
+        assert support.gateway_evidence, row["name"]
+    for row in snapshot["harnesses"]:
+        if not row["external_cli"]:
+            assert row["gateway_blocker"] is None, row["name"]
+            assert row["name"] in {
+                "oracle",
+                "nop",
+                "terminus-2",
+                "computer-1",
+                "dspy-rlm",
+            }
+
+
+def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = provider_support._module_source
+
+    def moved(module: str) -> str:
+        source = original(module)
+        if module == "harbor.agents.installed.hermes":
+            return source.replace(
+                'os.environ.get("OPENROUTER_API_KEY")',
+                'self._get_env("OPENROUTER_API_KEY")',
+            )
+        return source
+
+    monkeypatch.setattr(provider_support, "_module_source", moved)
+    with local_litellm_model_cost_map():
+        rederived = provider_support.rederive_harness_provider_support()
+
+    assert PINNED_HARNESS_PROVIDER_SUPPORT["hermes"].gateway_blocker is not None
+    assert rederived["hermes"].gateway_blocker is None
+    assert rederived["hermes"] != PINNED_HARNESS_PROVIDER_SUPPORT["hermes"]
+
+
+def test_codex_enters_the_gateway_workflow_on_the_forked_pin() -> None:
+    snapshot = discover_harness_registry(
+        generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
+    )
+    view = HarnessRegistryView.from_snapshot(snapshot)
+    codex = view.row_for("codex")
+
+    assert codex.classification.value == "subscription-cli"
+    assert codex.gateway_blocker is None
+    assert codex.gateway_protocol is GatewayProtocol.OPENAI_COMPATIBLE
+    plan = view.gateway_smoke_plan("codex", _LING)
+    assert plan.harbor_model == f"openai/{_LING}"
+    assert plan.delivery().api_key_env == "OPENAI_API_KEY"
+    with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
+        view.platform_litellm_plan(("codex",), _LING)
+
+
+@pytest.mark.parametrize(
+    ("harness", "api_key_env", "harbor_model", "kwargs_keys"),
+    [
+        ("kimi-code", "KIMI_MODEL_API_KEY", _LING, set()),
+        (
+            "deerflow",
+            "OPENROUTER_API_KEY",
+            f"openrouter/{_LING}",
+            {"openrouter_base_url"},
+        ),
+        ("nemo-agent", "LITELLM_API_KEY", f"openai/{_LING}", {"llm_type"}),
+        ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"grok_config"}),
+        ("vibe", "OPENAI_API_KEY", f"openai/{_LING}", set()),
+        ("openhands-sdk", "LLM_API_KEY", f"openai/{_LING}", set()),
+    ],
+)
+def test_registry_rows_carry_each_harness_delivery_channel(
+    harness: str, api_key_env: str, harbor_model: str, kwargs_keys: set[str]
+) -> None:
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC))
+    )
+    plan = view.gateway_smoke_plan(harness, _LING)
+    channel = plan.delivery()
+
+    assert plan.harbor_model == harbor_model
+    assert channel.api_key_env == api_key_env
+    assert set(channel.agent_kwargs) == kwargs_keys
+    env = channel.runtime_env(key="k", base_url="http://gateway:4000")
+    assert env[api_key_env] == "k"
+    assert env[channel.base_url_env] == "http://gateway:4000/v1"
+    kwargs = channel.agent_kwargs_for(
+        base_url="http://gateway:4000", gateway_model=_LING
+    )
+    assert "{base_url}" not in json.dumps(kwargs)
+
+
+def test_mixed_delivery_channels_cannot_share_one_gateway_job() -> None:
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC))
+    )
+    with pytest.raises(ValueError, match="one delivery channel"):
+        # The operator seam plans one harness; the ordered-run seam is the
+        # same private planner with the smoke requirement switched on.
+        view._litellm_plan(("codex", "kimi-code"), _LING, require_smoke=False)
 
 
 def _goose_smoke_proof(*, source_sha256: str) -> GatewaySmokeProof:
@@ -387,7 +534,7 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
         if row["gateway_smoke_proven"] is True and row["name"] != "goose"
     }
     assert other_proven == set()
-    with pytest.raises(ValueError, match="adapter-routing/agent_env"):
+    with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
         view.platform_litellm_plan(
             ("grok-build",), "openrouter/inclusionai/ling-3.0-flash-fin:free"
         )
@@ -398,7 +545,7 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
     [
         lambda proof: replace(proof, harness_source_sha256="0" * 64),
         lambda proof: replace(
-            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.22.0"}
+            proof, harbor_source={**proof.harbor_source, "harbor_version": "0.21.0"}
         ),
     ],
 )
@@ -595,3 +742,70 @@ def test_gateway_smoke_refuses_trial_result_that_does_not_prove_route(
             gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
             protocol=GatewayProtocol.OPENAI_COMPATIBLE,
         )
+
+
+def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
+    tmp_path: Path,
+) -> None:
+    """A checkout-committed ledger promotes routes; the data-dir ledger wins."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    seed_path = tmp_path / "okf" / "gateway-smokes.json"
+    source_sha256 = PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    record_gateway_smoke_proof(
+        seed_path, _goose_smoke_proof(source_sha256=source_sha256)
+    )
+
+    seeded = refresh_harness_registry(path, seed_proof_path=seed_path, force=True)
+    goose = seeded.view().by_name()["goose"]
+    assert goose.gateway_smoke_proven is True
+    assert goose.gateway_smoke_model == _LING
+    assert str(seeded.snapshot["smoke_proofs_digest"]).startswith("seed:")
+
+    # Without the seed the same data dir proves nothing.
+    bare = refresh_harness_registry(path, force=True)
+    assert bare.view().by_name()["goose"].gateway_smoke_proven is False
+
+    # A newer data-dir proof for the same route key replaces the seeded one.
+    newer = replace(
+        _goose_smoke_proof(source_sha256=source_sha256),
+        trial_id="trial-from-data-dir",
+        recorded_at=_goose_smoke_proof(source_sha256=source_sha256).recorded_at
+        + timedelta(minutes=1),
+    )
+    record_gateway_smoke_proof(proof_path, newer)
+    merged = refresh_harness_registry(
+        path, smoke_proof_path=proof_path, seed_proof_path=seed_path, force=True
+    )
+    assert merged.view().by_name()["goose"].gateway_smoke_proven is True
+    assert "+seed:" in str(merged.snapshot["smoke_proofs_digest"])
+    ledger = json.loads(proof_path.read_text())
+    assert [row["trial_id"] for row in ledger["proofs"]] == ["trial-from-data-dir"]
+
+
+def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
+    tmp_path: Path,
+) -> None:
+    """Route keys collide across pins; only the admissible proof may promote."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    seed_path = tmp_path / "okf" / "gateway-smokes.json"
+    source_sha256 = PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    current = _goose_smoke_proof(source_sha256=source_sha256)
+    record_gateway_smoke_proof(seed_path, current)
+    stale = replace(
+        current,
+        harbor_source={**current.harbor_source, "installed_harbor_commit": "0" * 40},
+        harness_source_sha256="f" * 64,
+        trial_id="trial-from-previous-pin",
+        recorded_at=current.recorded_at + timedelta(days=1),
+    )
+    record_gateway_smoke_proof(proof_path, stale)
+
+    result = refresh_harness_registry(
+        path, smoke_proof_path=proof_path, seed_proof_path=seed_path, force=True
+    )
+
+    goose = result.view().by_name()["goose"]
+    assert goose.gateway_smoke_proven is True
+    assert goose.gateway_smoke_model == _LING

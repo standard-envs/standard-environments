@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,9 +21,10 @@ import { BenchmarkDetail } from "./benchmark-detail";
 
 /* The Runs tab's table routes a clicked row, so the App Router has to exist. */
 const routerPush = vi.hoisted(() => vi.fn());
+const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: routerPush }),
+  useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }));
 
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
@@ -56,6 +57,7 @@ const CATEGORIES: TaxonomyFacets = {
 function renderDetail(
   datasetId = datasetApi.DERIVED_CORPUS_ID,
   initialDomain = "",
+  initialView: "tasks" | "runs" = "tasks",
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -64,7 +66,11 @@ function renderDetail(
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return render(
-    <BenchmarkDetail datasetId={datasetId} initialDomain={initialDomain} />,
+    <BenchmarkDetail
+      datasetId={datasetId}
+      initialDomain={initialDomain}
+      initialView={initialView}
+    />,
     { wrapper: Wrapper },
   );
 }
@@ -176,6 +182,7 @@ beforeEach(() => {
   // render asks for it. Stubbed here so no test reaches the network for it;
   // the blocks that care about its content override this.
   vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+    ids: new Set<string>(),
     names: new Set<string>(),
     runCounts: new Map<string, number>(),
     truncated: false,
@@ -192,6 +199,174 @@ afterEach(() => {
 });
 
 describe("BenchmarkDetail", () => {
+  it("selects benchmark tasks from checkboxes in the task column", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 50,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select all benchmark tasks" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Task 1" }),
+    ).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+
+    expect(screen.getByText("1 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Launch benchmark" })).toBeVisible();
+  });
+
+  it("keeps explicit task selection across pages and taxonomy filters", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => ({
+        items: [
+          query?.domain === "Investment Banking"
+            ? task(101)
+            : task((query?.offset ?? 0) + 1),
+        ],
+        total: query?.domain ? 37 : 480,
+        limit: 50,
+        offset: query?.offset ?? 0,
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 51" }),
+    );
+
+    expect(screen.getByText("2 of 480 tasks selected")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: /Investment Banking/ }),
+    );
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 101" }),
+    ).not.toBeChecked();
+    expect(screen.getByText("2 of 480 tasks selected")).toBeVisible();
+  });
+
+  it("does not carry task selection into a different benchmark", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) =>
+        query?.datasetId === AGENCY_BENCH_ID
+          ? { items: [task(9)], total: 14, limit: 50, offset: 0 }
+          : { items: [task(1)], total: 480, limit: 50, offset: 0 },
+    );
+    const user = userEvent.setup();
+    const view = renderDetail(APEX_AGENTS_ID);
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    );
+    expect(screen.getByText("1 of 480 tasks selected")).toBeVisible();
+
+    view.rerender(<BenchmarkDetail datasetId={AGENCY_BENCH_ID} />);
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 9" }),
+    ).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+  });
+
+  it("does not carry task selection into a different user", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 480,
+      limit: 50,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.type(screen.getByRole("textbox", { name: "Search" }), "needle");
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    );
+    expect(screen.getByText("1 of 480 tasks selected")).toBeVisible();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue(
+      "needle",
+    );
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+  });
+
+  it("selects and clears the whole benchmark from the TASK header", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 480,
+      limit: 50,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    const selectPage = await screen.findByRole("checkbox", {
+      name: "Select all benchmark tasks",
+    });
+    await user.click(selectPage);
+
+    expect(screen.getByText("480 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+
+    await user.click(selectPage);
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+  });
+
+  it("keeps off-page all-selection when one task is excluded", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue({
+      ...datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+      taskCount: 2,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 50,
+      offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set([task(1).id, task(2).id]),
+      names: new Set(["apex-agents/apex-1", "apex-agents/apex-2"]),
+      runCounts: new Map(),
+      truncated: false,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all benchmark tasks" }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+
+    expect(screen.getByText("1 of 2 tasks selected")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+  });
+
   it("shows the real window against the corpus total", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
@@ -231,6 +406,7 @@ describe("BenchmarkDetail", () => {
       offset: 0,
     });
     vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(),
       names: new Set(["apex-agents/world131-ib-05"]),
       runCounts: new Map([["apex-agents/world131-ib-05", 2]]),
       truncated: false,
@@ -723,6 +899,62 @@ describe("BenchmarkDetail runs tab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("opens the Runs surface directly from a durable receipt URL", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID, "", "runs");
+
+    expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByText("No run groups recorded yet.")).toBeVisible();
+  });
+
+  it("keeps the durable URL synchronized when switching benchmark views", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+    window.history.replaceState(
+      {},
+      "",
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs&group=receipt-group`,
+    );
+
+    renderDetail(APEX_AGENTS_ID, "finance", "runs");
+    await userEvent.click(await screen.findByRole("tab", { name: "Tasks" }));
+
+    expect(routerReplace).toHaveBeenLastCalledWith(
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance`,
+      { scroll: false },
+    );
+
+    window.history.replaceState(
+      {},
+      "",
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance`,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
+    expect(routerReplace).toHaveBeenLastCalledWith(
+      `/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs`,
+      { scroll: false },
+    );
+  });
+
+  it("keeps Runs as history without prospective launch controls", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+
+    await openRuns(APEX_AGENTS_ID);
+
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Launch run group" })).toBeNull();
+    expect(await screen.findByText("No run groups recorded yet.")).toBeVisible();
+  });
+
   it("asks the server for this benchmark's own runs, both surfaces", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
 
@@ -756,6 +988,7 @@ describe("BenchmarkDetail runs tab", () => {
           datasetId: APEX_AGENTS_ID,
           datasetManifestDigest: `sha256:${"a".repeat(64)}`,
           taskSetDigest: `sha256:${"b".repeat(64)}`,
+          comparisonFingerprint: null,
           selectedTaskCount: 3,
           totalTaskCount: 5,
           targetCount: 1,

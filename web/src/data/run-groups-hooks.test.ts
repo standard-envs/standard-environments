@@ -1,9 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as api from "./run-groups-client";
 import {
   runGroupLineagePollingInterval,
+  runGroupRetryStatePollingInterval,
   runGroupsPollingInterval,
+  useRunGroupCohort,
 } from "./run-groups-hooks";
+
+function wrapper() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client }, children);
+  return { Wrapper };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("run group polling cadence", () => {
   it.each([
@@ -13,6 +33,52 @@ describe("run group polling cadence", () => {
     ["terminal", [{ progress: { queuedCount: 0, runningCount: 0 } }], 30_000],
   ] as const)("polls a %s page at the bounded cadence", (_name, items, interval) => {
     expect(runGroupsPollingInterval(items)).toBe(interval);
+  });
+});
+
+describe("run group cohort polling cadence", () => {
+  it("refreshes a cohort after its initial successful response", async () => {
+    vi.useFakeTimers();
+    const cohort = vi
+      .spyOn(api, "fetchRunGroupCohort")
+      .mockResolvedValueOnce({
+        fingerprint: { version: "v1", digest: "sha256:first" },
+        contributorCount: 1,
+        runCount: 1,
+        limit: 50,
+        offset: 0,
+        members: [],
+      })
+      .mockResolvedValue({
+        fingerprint: { version: "v1", digest: "sha256:first" },
+        contributorCount: 2,
+        runCount: 2,
+        limit: 50,
+        offset: 0,
+        members: [],
+      });
+    const { Wrapper } = wrapper();
+
+    const mounted = renderHook(
+      () => useRunGroupCohort("dev-contributor", "group-id", true),
+      { wrapper: Wrapper },
+    );
+
+    await vi.waitFor(() => expect(mounted.result.current.data?.runCount).toBe(1));
+    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await vi.waitFor(() => expect(mounted.result.current.data?.runCount).toBe(2));
+    expect(cohort).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("operator retry state polling cadence", () => {
+  it.each([
+    ["active", true, { activeCount: 1, pendingCount: 0 }, 5_000],
+    ["pending failure evaluation", true, { activeCount: 0, pendingCount: 1 }, 5_000],
+    ["evaluated failure", true, { activeCount: 0, pendingCount: 0 }, false],
+    ["disabled", false, { activeCount: 1, pendingCount: 1 }, false],
+  ] as const)("%s summary uses the expected cadence", (_name, enabled, state, interval) => {
+    expect(runGroupRetryStatePollingInterval(state, enabled)).toBe(interval);
   });
 });
 

@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
+import ge_api.main as main_module
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.main import create_app, lifespan
@@ -73,6 +74,34 @@ async def test_api_only_process_starts_without_harbor(
         # Do not leak a Settings object pointing at tmp_path into a later test
         # when collection order or randomization changes.
         get_settings.cache_clear()
+
+
+async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -> None:
+    events: list[str] = []
+
+    class FailingListener:
+        def __init__(self, *_args) -> None:
+            return None
+
+        async def start(self) -> None:
+            events.append("started")
+
+        async def close(self) -> None:
+            events.append("close failed")
+            raise RuntimeError("listener close failed")
+
+    async def dispose_engine() -> None:
+        events.append("engine disposed")
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", FailingListener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+
+    with pytest.raises(RuntimeError, match="listener close failed"):
+        async with lifespan(app):
+            pass
+
+    assert events == ["started", "close failed", "engine disposed"]
 
 
 def test_api_mcp_catalog_root_is_explicit_configuration(

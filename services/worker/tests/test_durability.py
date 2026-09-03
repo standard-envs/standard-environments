@@ -1067,6 +1067,86 @@ async def test_a_launch_that_keeps_failing_eventually_gives_up(
     assert job.attempts == worker_settings.max_attempts
 
 
+async def test_group_lane_fail_fast_log_has_group_child_lane_and_scrubbed_reason(
+    session, users, runner, worker_settings, monkeypatch, caplog
+) -> None:
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    assert await service.claim_and_launch(session) is job
+    group_id = uuid4()
+    secret = "sk-user-secret"
+    observed: list[tuple[UUID, str]] = []
+
+    async def fail_fast(_session, *, source_job, root_reason):
+        observed.append((source_job.job_id, root_reason))
+        return SimpleNamespace(group_id=group_id, cancelled_job_ids=(uuid4(),))
+
+    monkeypatch.setattr(
+        "ge_worker.service.fail_fast_queued_run_group_siblings", fail_fast
+    )
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    reason = (
+        "harbor exited 1: Docker daemon is not running. "
+        f"Please start Docker and try again. {secret}"
+    )
+
+    async def terminal(handle):
+        return handle.model_copy(update={"status": RunStatus.FAILED, "error": reason})
+
+    monkeypatch.setattr(runner, "status", terminal)
+
+    with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
+        outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    assert observed == [
+        (
+            job.job_id,
+            "harbor exited 1: Docker daemon is not running. "
+            "Please start Docker and try again.",
+        )
+    ]
+    message = caplog.messages[-1]
+    assert f"group_id={group_id}" in message
+    assert f"child_id={job.job_id}" in message
+    assert "lane=docker" in message
+    assert "root_reason=harbor exited 1: Docker daemon is not running." in message
+    assert secret not in message
+
+
+async def test_group_lane_fail_fast_ignores_independent_model_failure(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    assert await service.claim_and_launch(session) is job
+
+    async def unexpected(*_args, **_kwargs):
+        raise AssertionError("independent failure must not cancel group siblings")
+
+    monkeypatch.setattr(
+        "ge_worker.service.fail_fast_queued_run_group_siblings", unexpected
+    )
+
+    async def terminal(handle):
+        return handle.model_copy(
+            update={
+                "status": RunStatus.FAILED,
+                "error": "provider rejected model: authentication failed",
+            }
+        )
+
+    monkeypatch.setattr(runner, "status", terminal)
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+
+
 async def test_two_workers_do_not_claim_the_same_job(
     session, users, runner, worker_settings
 ) -> None:
@@ -1250,7 +1330,9 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
             )
 
 
-async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) -> None:
+async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(
+    engine, monkeypatch
+) -> None:
     from ge_core.adapters.factory import build_services
 
     class SequencedRunner(FakeRunner):
@@ -1287,16 +1369,23 @@ async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) ->
         job_ids = [job.job_id for job in jobs]
         await session.commit()
 
+    heartbeat_entered = asyncio.Event()
+    original_heartbeat = store.heartbeat
+
+    async def observed_heartbeat(session, job, *, lease_seconds=300):
+        if runner.second_started.is_set():
+            heartbeat_entered.set()
+        await original_heartbeat(session, job, lease_seconds=lease_seconds)
+
+    monkeypatch.setattr(store, "heartbeat", observed_heartbeat)
     tick = asyncio.create_task(worker.tick())
     try:
         await asyncio.wait_for(runner.first_started.wait(), timeout=1)
         runner.first_release.set()
         await asyncio.wait_for(runner.second_started.wait(), timeout=1)
-        # The first handle is flushed but uncommitted. Let its independent
-        # heartbeat reach Postgres and wait on that row lock.
-        await asyncio.sleep(0.5)
+        await asyncio.wait_for(heartbeat_entered.wait(), timeout=5)
         runner.second_release.set()
-        await asyncio.wait_for(asyncio.shield(tick), timeout=0.5)
+        await asyncio.wait_for(asyncio.shield(tick), timeout=5)
     finally:
         runner.first_release.set()
         runner.second_release.set()

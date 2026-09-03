@@ -22,6 +22,7 @@ Nested settings use a double underscore:
 from __future__ import annotations
 
 import ipaddress
+import re
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -29,6 +30,8 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 
 
 def _default_data_dir() -> Path:
@@ -197,6 +200,29 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
     master_key: str = Field(min_length=1)
 
 
+_SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"
+
+
+def _default_smoke_proof_seed() -> Path | None:
+    """The committed gateway-smoke ledger of the enclosing checkout, if any.
+    Proofs bind to pin and source digest, so another pin promotes nothing."""
+    package_root = Path(__file__).resolve().parents[4]
+    for start in (Path.cwd(), package_root):
+        for root in (start, *start.parents):
+            candidate = root / _SEED_PROOF_RELATIVE
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+class RegistrySettings(BaseModel):
+    """Retained-registry inputs beyond the data-dir snapshot itself."""
+
+    #: Committed, sanitized gateway-smoke ledger read beneath the data-dir
+    #: ledger. Unset means "the checkout's `okf/research/gateway-smokes.json`".
+    smoke_proof_seed: Path | None = Field(default_factory=_default_smoke_proof_seed)
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -207,6 +233,9 @@ class MeterSettings(BaseModel):
     default_balance_usd: float | None = None
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
+    #: The gateway address agent containers dial when it differs from the
+    #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
+    litellm_runtime_base_url: str | None = None
     #: Trusted prior control planes kept only until their retained routes close.
     litellm_retired_gateways: list[RetiredLiteLlmGatewaySettings] = Field(
         default_factory=list
@@ -295,6 +324,61 @@ class GcpBatchSettings(BaseModel):
         return value
 
 
+#: One rule for the relay host, shared with the connector renderer that has to
+#: agree with it; `ge_core.relay` imports nothing from the models (cycle-free).
+_HOSTNAME = re.compile(RELAY_HOST_PATTERN)
+
+
+class RelaySettings(BaseModel):
+    """The platform relay users' connectors dial (ticket 144, ADR-0006).
+
+    `public_host` unset disables relay endpoints; assigned ports stay internal.
+    """
+
+    public_host: str | None = None
+    public_port: int = 7000
+    internal_host: str = "127.0.0.1"
+    #: Inclusive TCP range the allocator hands out, `first-last`.
+    port_range: str = "20000-20999"
+    #: Operator secret frps carries as the LAST PATH SEGMENT of the plugin URL
+    #: (`/relay/plugin/<token>`); frps sends no auth header, so there is none.
+    plugin_token: str | None = None
+    #: CA bundle the connector pins as `transport.tls.trustedCaFile`; the API
+    #: refuses relay registration while it is unset (review B2).
+    tls_ca_file: Path | None = None
+
+    @field_validator("public_host")
+    @classmethod
+    def public_host_is_bare(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        host = value.strip().casefold()
+        if not _HOSTNAME.fullmatch(host):
+            raise ValueError("relay public_host must be a bare hostname or address")
+        return host
+
+    @field_validator("port_range")
+    @classmethod
+    def port_range_parses(cls, value: str) -> str:
+        first, sep, last = value.strip().partition("-")
+        if not sep or not first.isdigit() or not last.isdigit():
+            raise ValueError("relay port_range must look like 20000-20999")
+        if not 1024 < int(first) <= int(last) <= 65535:
+            raise ValueError("relay port_range must be ordered within 1025-65535")
+        return value.strip()
+
+    @field_validator("public_port")
+    @classmethod
+    def public_port_bounded(cls, value: int) -> int:
+        if not 0 < value <= 65535:
+            raise ValueError("relay public_port must be within 1-65535")
+        return value
+
+    @property
+    def enabled(self) -> bool:
+        return self.public_host is not None
+
+
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
     #: Unset means "under `data_dir`" -- read it through `Settings.secrets_root`
@@ -343,8 +427,10 @@ class Settings(BaseSettings):
     queue: QueueSettings = Field(default_factory=QueueSettings)
     temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
+    registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
+    relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None

@@ -460,4 +460,30 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
     assert config["general_settings"] == {
         "master_key": "os.environ/LITELLM_MASTER_KEY",
         "database_url": "os.environ/LITELLM_DATABASE_URL",
+        "store_model_in_db": True,
     }
+
+
+def test_runtime_uses_the_container_facing_address_when_configured() -> None:
+    """The control plane dials loopback; agent containers dial the Docker alias."""
+    proxy = LiteLlmProxyClient(
+        base_url="http://127.0.0.1:4000",
+        master_key="sk-master",
+        runtime_base_url="http://host.docker.internal:4000/",
+    )
+
+    assert proxy.base_url == "http://127.0.0.1:4000"
+    assert proxy.runtime("sk-job").base_url == "http://host.docker.internal:4000"
+    assert proxy.runtime("sk-job").as_env()["OPENAI_BASE_URL"] == (
+        "http://host.docker.internal:4000/v1"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad", ["host.docker.internal:4000", "http://gw/v1", "http://gw?x=1", "ftp://gw"]
+)
+def test_runtime_address_must_be_a_bare_http_origin(bad: str) -> None:
+    with pytest.raises(LiteLlmProxyContractError):
+        LiteLlmProxyClient(
+            base_url="http://127.0.0.1:4000", master_key="sk", runtime_base_url=bad
+        )

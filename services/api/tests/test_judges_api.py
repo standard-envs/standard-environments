@@ -35,6 +35,12 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
         assert row["credential_provider"] == provider.credential_provider.value
         assert row["access_mode"] == provider.access_mode.value
         assert row["judge_selector"] == provider.judge_selector.value
+        assert row["credential_required"] is bool(provider.credential_kinds)
+        assert row["judge_route_prefix"] == (
+            provider.harbor_model_prefix
+            if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
+            else None
+        )
         assert row["disabled_reason"] == provider.disabled_reason
         if provider.catalog_source is CatalogSource.FROZEN_PROBED:
             assert {model["slug"] for model in row["models"]} == provider.model_values

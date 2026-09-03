@@ -1,0 +1,126 @@
+---
+type: research
+title: "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)"
+description: "Verified interface facts for the four self-hosted server kinds the platform probes and routes to: ports, binding, authentication headers, model-list schemas, dialects, and loading behaviour."
+resource: "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
+tags:
+  - research
+  - local-models
+  - lm-studio
+  - ollama
+  - vllm
+  - litellm
+  - self-hosted
+timestamp: "2026-09-02T14:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
+  - "packages/ge-core/tests/test_self_hosted_probe.py"
+  - "okf/research/ticket-144-local-endpoint-hf-probes.md"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-09-02T14:00:00Z"
+  method: "docs review by the ticket-144 research lane plus a live LM Studio probe on 2026-09-02"
+  status: pass
+stale_after: "2027-09-02"
+related:
+  - "okf/research/relay-and-tunnel-options.md"
+  - "okf/architectures/self-hosted-model-relay.md"
+  - "okf/runbooks/connect-self-hosted-server.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)
+
+What the platform relies on when it detects, lists, and routes to a user's own
+model server. Every fact here is either exercised by `self_hosted_probe.py`
+and its tests, or was checked against the vendor documentation by the
+ticket-144 research lane on 2026-09-02. Items marked *unverified* were not
+exercised and must be treated as claims.
+
+## Why this matters
+
+The probe (`KIND_PROBES`) is an ordered table: the first server kind whose
+detect path answers wins. The table is only as good as the facts below, so
+when a vendor changes a path or a field, this file and the table change
+together.
+
+## LM Studio
+
+| Fact | Value | Status |
+|------|-------|--------|
+| Default port | `1234` | verified (live, 2026-09-02) |
+| Bind wider than loopback | `lms server start --bind 0.0.0.0` (also the "Serve on Local Network" toggle) | docs |
+| Authentication | Optional bearer token; `Authorization: Bearer <token>`. `/v1/messages` also accepts `x-api-key`. Off by default — `/v1/models` answered 200 without a header on the research box. | docs + live |
+| OpenAI endpoints | `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/responses` | docs |
+| Anthropic endpoint | `POST /v1/messages` with tools and streaming | docs |
+| Native model list | `GET /api/v1/models` → `{"models": [...]}`; items carry `type`, `publisher`, `key`, `display_name`, `architecture`, `quantization{name,bits_per_weight}`, `size_bytes`, `params_string`, `format`, `max_context_length`, `loaded_instances[]`, `capabilities{vision, trained_for_tool_use, reasoning{allowed_options, default}}` | verified (live) |
+| Model ids | `publisher/slug`, optionally `@quant` | docs + live (`qwen/qwen3.8-27b`, `meta/muse-glimmer`) |
+| One key per downloaded build | The list repeats a key once per build (a GGUF and an MLX download of `qwen/qwen3.8-27b` both appear as `qwen/qwen3.8-27b`); the OpenAI route serves the key. The probe merges duplicates and keeps the loaded build's facts. | verified (live) |
+| Thinking models | With `reasoning_effort: medium` and no `max_tokens`, `qwen/qwen3.8-27b` returned the strict-schema JSON and was certified; with a 256-token cap it returned reasoning only and empty `content`. | verified (live) |
+| Unloadable model | A model that cannot load answers `400 Failed to load model "<key>"` on first use (JIT) | verified (live, `meta/muse-glimmer`) |
+| Loading | JIT loading loads a model on first request; Auto-Evict (default on) keeps one JIT-loaded model resident, so a run that alternates models thrashes unless Auto-Evict is off | docs |
+| LM Link | A private Tailscale-backed mesh between devices the user enrols. Consumers keep pointing at `localhost:1234`; it is **not** a public URL and cannot reach the platform's workers. | docs |
+| `reasoning_effort` | Rejected by some models through the OpenAI route; a thinking model returned empty `content` to a strict JSON-schema request. The judge certification probe exists because of this. | ticket-144 probes |
+
+The probe treats `loaded_instances` as the tri-state `loaded` fact and maps
+`capabilities.vision` and `capabilities.trained_for_tool_use` to their flags.
+`supports_reasoning` is `bool(capabilities.reasoning.allowed_options)`, so a
+`reasoning` object offering no options reads as no reasoning support, and a
+missing `reasoning` object leaves the flag unknown.
+
+## Ollama
+
+| Fact | Value | Status |
+|------|-------|--------|
+| Default port | `11434` | docs |
+| Bind wider than loopback | `OLLAMA_HOST=0.0.0.0` (systemd installs need a drop-in override) | docs |
+| Authentication | None built in; an `Authorization` header is accepted and ignored | docs |
+| Native model list | `GET /api/tags` → `{"models": [{"name", "model", "size", "details{family, parameter_size, quantization_level}"}]}` | docs; parser tested against a fixture |
+| OpenAI endpoints | `/v1/models`, `/v1/chat/completions` | docs |
+| Anthropic endpoint | `POST /v1/messages` (key accepted, not validated) | docs |
+| Model ids | `name:tag` (`llama3.1:8b`) | docs |
+| Concurrency | `OLLAMA_NUM_PARALLEL` bounds concurrent requests; default is low | ticket-144 probes |
+
+Ollama reports no capability facts, so its models carry `null` for tools,
+vision, and reasoning; the UI renders nothing for those rather than "no".
+
+## vLLM
+
+| Fact | Value | Status |
+|------|-------|--------|
+| Detection | `GET /version` → `{"version": "..."}` | docs |
+| Model list | `GET /v1/models` (OpenAI shape) | docs |
+| Authentication | `--api-key` guards `/v1`, `/v2`, and `/inference` only; `/version` and `/health` stay open | docs |
+| Anthropic endpoint | Not served (unverified for newest releases) | unverified |
+
+## LiteLLM (a user's own proxy)
+
+| Fact | Value | Status |
+|------|-------|--------|
+| Detection | `GET /health/liveliness` → `"I'm alive!"` | pinned source, 1.97.0 |
+| Model list | `GET /v1/models` | pinned source |
+| Authentication | Master or virtual key as bearer | pinned source |
+| Anthropic endpoint | `/v1/messages` served for any backend | pinned source |
+
+## Platform LiteLLM (the gateway itself, pinned 1.97.0)
+
+- `general_settings.store_model_in_db: true` enables `/model/new`,
+  `/model/update`, `/model/delete`, and `/model/info`.
+- Each deployment may set `litellm_params.drop_params: true`, which strips
+  parameters the upstream rejects (the `reasoning_effort` case).
+- `model_info.input_cost_per_token` and `output_cost_per_token` may be `0`;
+  spend is then measured as zero rather than unknown.
+- `/key/generate` accepts `models: [...]`, so a virtual key can be scoped to
+  exactly the agent alias and the judge alias.
+- `/v1/responses` and `/v1/messages` are served for any deployment, which is
+  what lets Codex (Responses API) and Claude Code (Messages API) reach an
+  OpenAI-only upstream.
+
+## Generic OpenAI-compatible
+
+The last row of the probe table: `GET /v1/models` with the OpenAI list shape.
+A server that answers this and nothing kind-specific is `openai_compatible`.
+A malformed 200 here is reported as `invalid_response`, never as "unavailable".

@@ -46,6 +46,17 @@ class RunGroup(Base):
         sa.CheckConstraint(
             "gateway IS NULL OR gateway = 'litellm'", name="gateway_supported"
         ),
+        sa.CheckConstraint(
+            "(comparison_fingerprint_version IS NULL) = "
+            "(comparison_fingerprint_digest IS NULL)",
+            name="comparison_fingerprint_complete",
+        ),
+        digest_check("comparison_fingerprint_digest"),
+        sa.Index(
+            "ix_run_groups_comparison_fingerprint",
+            "comparison_fingerprint_version",
+            "comparison_fingerprint_digest",
+        ),
     )
 
     group_id: Mapped[UUID] = mapped_column(
@@ -64,6 +75,8 @@ class RunGroup(Base):
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     task_set_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    comparison_fingerprint_version: Mapped[str | None] = mapped_column(sa.Text)
+    comparison_fingerprint_digest: Mapped[str | None] = mapped_column(sa.Text)
     n_attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     selected_task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     total_task_count: Mapped[int | None] = mapped_column(sa.Integer)
@@ -382,7 +395,7 @@ class RunGroupOperatorRetryRequest(Base):
         sa.UniqueConstraint("submitted_by", "idempotency_key"),
         sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
         sa.CheckConstraint(
-            "max_replacements BETWEEN 1 AND 100", name="max_replacements_bounded"
+            "max_replacements BETWEEN 1 AND 256", name="max_replacements_bounded"
         ),
         sa.CheckConstraint("spend_ceiling_usd >= 0", name="spend_nonnegative"),
         sa.CheckConstraint("affected_count >= 0", name="affected_nonnegative"),

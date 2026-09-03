@@ -22,7 +22,7 @@ from typing import Protocol
 
 import psycopg
 from psycopg import sql
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB_ROOT = REPO_ROOT / "web"
@@ -59,6 +59,11 @@ def _port(
     if not 0 < port < 65536:
         raise ValueError(f"{name} must be between 1 and 65535")
     return port
+
+
+def _prefer_localhost(url: URL) -> URL:
+    """Let local drivers try every loopback address instead of pinning IPv4."""
+    return url.set(host="localhost") if url.host == "127.0.0.1" else url
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,7 @@ def build_invocation(
         raise ValueError("the live Playwright launcher requires local PostgreSQL")
     if not (url.database or "").startswith("ge_test_"):
         raise ValueError("the live Playwright launcher requires a test database URL")
+    url = _prefer_localhost(url)
     worker_suffix = environment.get("GE_TEST_WORKER_SUFFIX", "")
     if re.fullmatch(r"(?:_gw\d+)?", worker_suffix) is None:
         raise ValueError(f"unsafe test worker suffix: {worker_suffix!r}")

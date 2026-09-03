@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 
@@ -16,13 +18,35 @@ class GatewayProtocol(StrEnum):
 
 
 @dataclass(frozen=True)
-class GatewayProtocolDefinition:
+class GatewayChannel:
+    """How one harness receives the platform gateway: where the key, endpoint,
+    and model land, as distinct from the wire protocol it speaks."""
+
     harbor_provider: str
     harbor_model_prefix: str | None
     reported_model_prefix: str | None
     api_key_env: str
     base_url_env: str
     base_url_suffix: str
+    #: Fixed non-secret variables the harness needs beside the credential.
+    extra_env: Mapping[str, str] = field(default_factory=dict)
+    #: Harbor `agents[].kwargs`; `{base_url}` and `{gateway_model}` are filled
+    #: in at launch so no endpoint is frozen into the retained table.
+    agent_kwargs: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in (self.harbor_provider, self.api_key_env, self.base_url_env):
+            if not name:
+                raise ValueError("gateway channel names must be nonempty")
+        if self.api_key_env in self.extra_env or self.base_url_env in self.extra_env:
+            raise ValueError("gateway channel extra env must not shadow the route")
+        object.__setattr__(self, "extra_env", dict(self.extra_env))
+        object.__setattr__(
+            self, "agent_kwargs", json.loads(json.dumps(self.agent_kwargs))
+        )
+
+    def __hash__(self) -> int:
+        return hash(json.dumps(self.as_mapping(), sort_keys=True))
 
     def harbor_model(self, gateway_model: str) -> str:
         if self.harbor_model_prefix is None:
@@ -30,19 +54,77 @@ class GatewayProtocolDefinition:
         return f"{self.harbor_model_prefix}/{gateway_model}"
 
     def reported_model(self, gateway_model: str) -> str:
-        if self.reported_model_prefix is None:
-            return gateway_model
-        return gateway_model.removeprefix(f"{self.reported_model_prefix}/")
+        """What Harbor's AgentInfo names: the Harbor model minus its provider."""
+        harbor_model = self.harbor_model(gateway_model)
+        _, separator, remainder = harbor_model.partition("/")
+        return remainder if separator else harbor_model
+
+    def endpoint(self, base_url: str) -> str:
+        return f"{base_url}{self.base_url_suffix}"
 
     def runtime_env(self, *, key: str, base_url: str) -> dict[str, str]:
+        endpoint = self.endpoint(base_url)
         return {
+            **{
+                name: value.format_map({"base_url": endpoint})
+                for name, value in self.extra_env.items()
+            },
             self.api_key_env: key,
-            self.base_url_env: f"{base_url}{self.base_url_suffix}",
+            self.base_url_env: endpoint,
         }
+
+    def agent_kwargs_for(self, *, base_url: str, gateway_model: str) -> dict[str, Any]:
+        values = {"base_url": self.endpoint(base_url), "gateway_model": gateway_model}
+
+        def fill(node: Any) -> Any:
+            if isinstance(node, str):
+                return node.format_map(values)
+            if isinstance(node, dict):
+                return {fill(key): fill(item) for key, item in node.items()}
+            if isinstance(node, list):
+                return [fill(item) for item in node]
+            return node
+
+        return fill(dict(self.agent_kwargs))
+
+    def as_mapping(self) -> dict[str, Any]:
+        return {
+            "harbor_provider": self.harbor_provider,
+            "harbor_model_prefix": self.harbor_model_prefix,
+            "reported_model_prefix": self.reported_model_prefix,
+            "api_key_env": self.api_key_env,
+            "base_url_env": self.base_url_env,
+            "base_url_suffix": self.base_url_suffix,
+            "extra_env": dict(self.extra_env),
+            "agent_kwargs": dict(self.agent_kwargs),
+        }
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> GatewayChannel:
+        extra_env = value.get("extra_env") or {}
+        agent_kwargs = value.get("agent_kwargs") or {}
+        if not isinstance(extra_env, Mapping) or not isinstance(agent_kwargs, Mapping):
+            raise ValueError("gateway channel env and kwargs must be mappings")
+        prefix = value.get("harbor_model_prefix")
+        reported = value.get("reported_model_prefix")
+        return cls(
+            harbor_provider=str(value["harbor_provider"]),
+            harbor_model_prefix=str(prefix) if prefix is not None else None,
+            reported_model_prefix=str(reported) if reported is not None else None,
+            api_key_env=str(value["api_key_env"]),
+            base_url_env=str(value["base_url_env"]),
+            base_url_suffix=str(value.get("base_url_suffix", "")),
+            extra_env={str(k): str(v) for k, v in extra_env.items()},
+            agent_kwargs=dict(agent_kwargs),
+        )
+
+
+#: Kept for callers that still name the channel by its old role.
+GatewayProtocolDefinition = GatewayChannel
 
 
 GATEWAY_PROTOCOL_DEFINITIONS = {
-    GatewayProtocol.OPENAI_COMPATIBLE: GatewayProtocolDefinition(
+    GatewayProtocol.OPENAI_COMPATIBLE: GatewayChannel(
         harbor_provider="openai",
         harbor_model_prefix="openai",
         reported_model_prefix=None,
@@ -50,7 +132,7 @@ GATEWAY_PROTOCOL_DEFINITIONS = {
         base_url_env="OPENAI_BASE_URL",
         base_url_suffix="/v1",
     ),
-    GatewayProtocol.ANTHROPIC_COMPATIBLE: GatewayProtocolDefinition(
+    GatewayProtocol.ANTHROPIC_COMPATIBLE: GatewayChannel(
         harbor_provider="anthropic",
         harbor_model_prefix=None,
         reported_model_prefix="openrouter",
@@ -63,7 +145,8 @@ GATEWAY_PROTOCOL_DEFINITIONS = {
 
 def gateway_protocol_definition(
     protocol: GatewayProtocol,
-) -> GatewayProtocolDefinition:
+) -> GatewayChannel:
+    """The default delivery channel for one wire protocol."""
     try:
         return GATEWAY_PROTOCOL_DEFINITIONS[protocol]
     except KeyError:
@@ -77,11 +160,17 @@ class GatewayRoutePlan:
     gateway_model: str
     harbor_model: str
     protocol: GatewayProtocol
+    channel: GatewayChannel | None = None
 
     def __post_init__(self) -> None:
-        definition = gateway_protocol_definition(self.protocol)
-        if self.harbor_model != definition.harbor_model(self.gateway_model):
+        channel = self.channel or gateway_protocol_definition(self.protocol)
+        object.__setattr__(self, "channel", channel)
+        if self.harbor_model != channel.harbor_model(self.gateway_model):
             raise ValueError("gateway route plan model mapping is incoherent")
+
+    def delivery(self) -> GatewayChannel:
+        assert self.channel is not None
+        return self.channel
 
 
 @dataclass(frozen=True)
@@ -90,10 +179,14 @@ class GatewayRouteRequest:
     user_id: str
     model: str
     max_budget_usd: float
+    #: Further gateway models the same key may reach (a self-hosted judge).
+    extra_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.user_id or not self.model:
             raise ValueError("gateway route user and model must be nonempty")
+        if any(not model for model in self.extra_models):
+            raise ValueError("gateway route extra models must be nonempty")
         if not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0:
             raise ValueError("gateway route budget must be finite and positive")
 
@@ -123,10 +216,9 @@ class GatewayRuntime:
         if not self.key or not self.base_url:
             raise ValueError("gateway runtime key and base URL must be nonempty")
 
-    def as_env(self) -> dict[str, str]:
-        return gateway_protocol_definition(self.protocol).runtime_env(
-            key=self.key, base_url=self.base_url
-        )
+    def as_env(self, channel: GatewayChannel | None = None) -> dict[str, str]:
+        delivery = channel or gateway_protocol_definition(self.protocol)
+        return delivery.runtime_env(key=self.key, base_url=self.base_url)
 
     def __repr__(self) -> str:
         return f"GatewayRuntime(base_url={self.base_url!r}, key=set)"
