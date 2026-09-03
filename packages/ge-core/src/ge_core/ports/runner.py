@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NamedTuple, Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -64,6 +64,10 @@ class RunHandle(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    #: A runner-classified terminal failure (164 KTD11); None defers to the worker.
+    failure_stage: str | None = None
+    failure_reason: str | None = None
+    failure_retryable: bool | None = None
 
 
 class JobSpec(BaseModel):
@@ -131,6 +135,51 @@ class JobSpec(BaseModel):
         if self.judge_credential is not None:
             return self.judge_credential.source
         return CredentialSource.UNKNOWN
+
+
+class SettledPlacement(NamedTuple):
+    """Where a shared placement decision sits: the candidate and its sized shape."""
+
+    candidate_index: int
+    machine_type: str | None = None
+
+
+@runtime_checkable
+class PlacementObserver(Protocol):
+    """Cancel intent in, placement attempt events out (164 KTD6); optional."""
+
+    async def cancel_requested(self) -> bool: ...
+
+    async def attempt_started(
+        self,
+        candidate_index: int,
+        region: str,
+        zone: str | None,
+        machine_type: str,
+        attempt: int,
+        *,
+        phase: str,
+    ) -> SettledPlacement | None:
+        """Returns the candidate a shared decision already sits at when it is ahead."""
+        ...
+
+    async def attempt_ended(
+        self,
+        candidate_index: int,
+        attempt: int,
+        outcome: str,
+        reason_code: str | None,
+        *,
+        phase: str,
+        # The candidate actually chosen next; eligibility can skip candidates.
+        next_candidate_index: int | None = None,
+    ) -> SettledPlacement | None:
+        """Returns where a shared decision settled: index and sized machine type."""
+        ...
+
+    async def current_placement(self) -> SettledPlacement | None:
+        """Where the shared decision sits right now; a cheap read, never a move."""
+        ...
 
 
 @runtime_checkable

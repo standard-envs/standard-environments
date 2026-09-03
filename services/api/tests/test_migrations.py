@@ -733,6 +733,9 @@ def test_live_claude_model_downgrade_refuses_and_preserves_rules(
                 .all()
             )
 
+        # Later migrations sit above 232; step down to it first so the guard
+        # under test is the one that refuses.
+        command.downgrade(config, "232a1b2c3d4e")
         with pytest.raises(
             sa.exc.DBAPIError,
             match="cannot downgrade: live Claude OAuth model values exist",
@@ -742,7 +745,7 @@ def test_live_claude_model_downgrade_refuses_and_preserves_rules(
         with engine.connect() as connection:
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == ALEMBIC_HEAD
+                == "232a1b2c3d4e"
             )
             rules_after = (
                 connection.execute(

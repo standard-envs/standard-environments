@@ -97,6 +97,32 @@ class RunGroup(Base):
     created_at: Mapped[datetime] = created_at()
 
 
+class RunGroupPlacementDecision(Base):
+    """The one placement candidate every sibling of a group starts at (164 KTD3)."""
+
+    __tablename__ = "run_group_placement_decisions"
+    __table_args__ = (
+        sa.CheckConstraint("candidate_index >= 0", name="candidate_nonnegative"),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    candidate_index: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    region: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    zone: Mapped[str | None] = mapped_column(sa.Text)
+    #: The machine type the group's headroom was sized on (Macroscope r2).
+    machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    decided_by_job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+
+
 class RunGroupTask(Base):
     """One ordered, digest-pinned task selected into a group."""
 

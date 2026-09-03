@@ -1,0 +1,1169 @@
+"""Siblings of one run group share one placement decision (ticket 164 U5, AE4)."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_durability import FakeRunner, make_service
+
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupPlacementDecision,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+    User,
+)
+from ge_api.services.run_groups import cancel_run_group
+from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.placement import (
+    DEFAULT_US_PLACEMENTS,
+    INSTANCES_METRIC,
+    PREEMPTIBLE_METRIC,
+    QUOTA_METRIC_BY_FAMILY,
+    PlacementCandidate,
+    eligible_candidates,
+)
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import JobSpec, PlacementObserver, RunHandle, RunStatus
+from ge_worker import store
+from ge_worker.settings import WorkerSettings
+
+ADMIN = "dev-admin"
+
+
+def _digest(seed: str) -> str:
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+class FakeCapacity:
+    """Regional headroom by metric; every zone offers every machine type."""
+
+    def __init__(
+        self, headroom: dict[str, dict[str, float]], *, default: float = 1000.0
+    ) -> None:
+        self.headroom = headroom
+        self.default = default
+
+    async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
+        metrics = (
+            *QUOTA_METRIC_BY_FAMILY.values(),
+            INSTANCES_METRIC,
+            PREEMPTIBLE_METRIC,
+        )
+        rows = dict.fromkeys(metrics, self.default) | self.headroom.get(region, {})
+        return {metric: (limit, 0.0) for metric, limit in rows.items()}
+
+    async def region_quota(
+        self, region: str, metric: str
+    ) -> tuple[float, float] | None:
+        return (await self.region_quotas(region)).get(metric)
+
+    async def machine_type_offered(self, zone: str, machine_type: str) -> bool:
+        return True
+
+    async def project_quotas(self) -> dict[str, tuple[float, float]]:
+        return {}
+
+
+class PlacementFakeRunner(FakeRunner):
+    """A gcpbatch-shaped fake: accepts the observer and exposes a capacity client."""
+
+    accepts_placement_observer = True
+
+    def __init__(self, *, capacity: FakeCapacity | None = None) -> None:
+        super().__init__()
+        self.capacity = capacity
+        self.observers: list[PlacementObserver | None] = []
+        self.status_observers: list[PlacementObserver | None] = []
+        self.cancel_observers: list[PlacementObserver | None] = []
+
+    async def capacity_client(self) -> FakeCapacity | None:
+        return self.capacity
+
+    async def submit(  # type: ignore[override]
+        self, spec: JobSpec, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
+        self.observers.append(observer)
+        return await super().submit(spec)
+
+    async def status(  # type: ignore[override]
+        self, handle: RunHandle, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
+        self.status_observers.append(observer)
+        return await super().status(handle)
+
+    async def cancel(  # type: ignore[override]
+        self, handle: RunHandle, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
+        self.cancel_observers.append(observer)
+        return await super().cancel(handle)
+
+
+async def _seed_users(session: AsyncSession) -> None:
+    session.add(User(user_id=ADMIN, role=Role.ADMIN, display_name="Dev Admin"))
+    await session.flush()
+
+
+async def _seed_group(
+    session: AsyncSession,
+    *,
+    count: int,
+    environment: str = "gcpbatch",
+    machine_type: str | None = None,
+) -> tuple[UUID, list[JobSubmission]]:
+    """A run group of `count` siblings, one per task, each the current execution."""
+    tag = uuid4().hex[:8]
+    dataset = Dataset(
+        name=f"ticket-164/{tag}",
+        org="ticket-164",
+        version="1.0.0",
+        description="Placement fixture",
+        content_hash=_digest(f"dataset-{tag}"),
+        task_count=count,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="git_commit",
+            source_revision_value=hashlib.sha256(tag.encode()).hexdigest()[:40],
+            manifest_digest=_digest(f"manifest-{tag}"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="ticket-test",
+            converter_version="1.0.0",
+            converter_source_commit=None,
+            converter_mapping_digest=_digest(f"mapping-{tag}"),
+            harbor_version="0.21.0",
+            harbor_source_commit=None,
+            source_upstream="https://example.invalid/ticket-164",
+            source_digest=_digest(f"source-{tag}"),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[],
+            created_by=ADMIN,
+        )
+    )
+    group = RunGroup(
+        dataset_id=dataset.dataset_id,
+        dataset_manifest_digest=_digest(f"manifest-{tag}"),
+        submitted_by=ADMIN,
+        idempotency_key=f"placement-{tag}",
+        request_digest=_digest(f"request-{tag}"),
+        task_set_digest=_digest(f"tasks-{tag}"),
+        n_attempts=1,
+        selected_task_count=count,
+        total_task_count=count,
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=0,
+        planned_trial_count=count,
+        environment=environment,
+        sandbox_project_id="p",
+        sandbox_region="us-east1",
+        sandbox_machine_type=machine_type,
+    )
+    session.add(group)
+    await session.flush()
+    session.add(RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"))
+    session.add(
+        RunGroupSampleOrdinal(group_id=group.group_id, sample_ordinal=0, n_attempts=1)
+    )
+    await session.flush()
+    jobs: list[JobSubmission] = []
+    for ordinal in range(count):
+        task = Task(
+            org="ticket-164",
+            name=f"task-{tag}-{ordinal}",
+            version=1,
+            digest=_digest(f"task-{tag}-{ordinal}"),
+            archive_digest=_digest(f"archive-{tag}-{ordinal}"),
+            contributor_id=ADMIN,
+            title=f"Task {ordinal}",
+            domain="testing",
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+        session.add(task)
+        await session.flush()
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset.dataset_id,
+                ordinal=ordinal,
+                source_task_id=f"source-{ordinal}",
+                harbor_name=f"ticket-164/task-{ordinal}",
+                bundle_path=f"tasks/task-{ordinal}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"bundle-{tag}-{ordinal}"),
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=1,
+                dimensions=["reward"],
+                app_identities=[],
+            )
+        )
+        session.add(
+            RunGroupTask(
+                group_id=group.group_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+                archive_digest=task.archive_digest,
+            )
+        )
+        job = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=ADMIN,
+            task_id=task.task_id,
+            status=RunStatus.PENDING,
+            environment=environment,
+            sandbox_project_id="p" if environment == "gcpbatch" else None,
+            sandbox_region="us-east1" if environment == "gcpbatch" else None,
+            sandbox_machine_type=machine_type,
+            harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+            max_attempts=3,
+        )
+        session.add(job)
+        await session.flush()
+        slot = RunGroupAttemptSlot(
+            slot_id=uuid4(),
+            group_id=group.group_id,
+            task_id=task.task_id,
+            target_ordinal=0,
+            sample_ordinal=0,
+        )
+        session.add(slot)
+        session.add(
+            RunGroupJob(
+                job_id=job.job_id, group_id=group.group_id, task_id=task.task_id
+            )
+        )
+        await session.flush()
+        session.add(
+            RunGroupAttemptExecution(
+                slot_id=slot.slot_id,
+                attempt_number=0,
+                group_id=group.group_id,
+                task_id=task.task_id,
+                job_id=job.job_id,
+            )
+        )
+        await session.flush()
+        session.add(
+            RunGroupAttemptCurrentExecution(
+                slot_id=slot.slot_id, attempt_number=0, job_id=job.job_id
+            )
+        )
+        await session.flush()
+        jobs.append(job)
+    return group.group_id, jobs
+
+
+def _gcp_settings() -> GcpBatchSettings:
+    """The nine-region opt-in shape an operator sets via GE_GCPBATCH__PLACEMENTS."""
+    return GcpBatchSettings(placements=list(DEFAULT_US_PLACEMENTS))
+
+
+def _service(session, runner, gcp: GcpBatchSettings | None = None, **overrides: Any):
+    gcp = gcp or _gcp_settings()
+    settings = WorkerSettings(
+        lease_seconds=60,
+        poll_interval_seconds=0.01,
+        max_running_jobs=8,
+        gcpbatch=gcp,
+        **overrides,
+    )
+    service = make_service(session, FakeRunner(), settings)
+    service._services = replace(
+        service._services,
+        runners={"gcpbatch": runner},
+        settings=service._services.settings.model_copy(update={"gcpbatch": gcp}),
+    )
+    return service
+
+
+async def _decision(session, group_id: UUID) -> RunGroupPlacementDecision | None:
+    return await session.scalar(
+        sa.select(RunGroupPlacementDecision)
+        .where(RunGroupPlacementDecision.group_id == group_id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _launch(service, session, job: JobSubmission) -> None:
+    """Lease exactly this sibling the way `store.claim` does, then launch it."""
+    now = datetime.now(UTC)
+    job.status = RunStatus.RUNNING
+    job.lease_token = uuid4()
+    job.lease_expires_at = now + timedelta(seconds=60)
+    job.attempts += 1
+    job.started_at = now
+    await session.commit()
+    await service.claim_and_launch(session, claimed_job=job, check_ready=False)
+
+
+async def test_first_stall_moves_the_decision_and_later_siblings_start_there(
+    session, users
+) -> None:
+    """AE4: six siblings, decision at 0; the first stall moves it to 1."""
+    group_id, jobs = await _seed_group(session, count=6)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.region == "us-east1" and decision.zone == "us-east1-b"
+    first_spec, first_observer = runner.submissions[0], runner.observers[0]
+    assert first_spec.environment_kwargs["placement_candidate_index"] == 0
+    assert first_observer is not None
+
+    # The first sibling exhausts candidate 0 while its own reserve loop moves on.
+    await first_observer.attempt_ended(
+        0, 1, "stalled", "RESOURCE_POOL_EXHAUSTED", phase="agent"
+    )
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4" and decision.zone == "us-east4-a"
+    assert decision.decided_by_job_id == jobs[0].job_id
+
+    await _launch(service, session, jobs[1])
+    assert runner.submissions[1].environment_kwargs["placement_candidate_index"] == 1
+    # R5: the sibling already placed at candidate 0 is untouched.
+    await session.refresh(jobs[0])
+    assert jobs[0].status is RunStatus.RUNNING and runner.cancellations == []
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupPlacementDecision)
+        )
+        == 1
+    )
+
+
+async def test_observer_sees_cancel_intent_and_reaches_status_and_cancel(
+    session, users
+) -> None:
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None and await observer.cancel_requested() is False
+
+    await service.poll(session, jobs[0])
+    assert runner.status_observers and runner.status_observers[-1] is not None
+
+    jobs[0].cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+    assert await observer.cancel_requested() is True
+    await service.poll(session, jobs[0])
+    assert runner.cancel_observers and runner.cancel_observers[-1] is not None
+    assert runner.cancellations == [jobs[0].job_id]
+
+
+async def test_a_stale_observer_never_decreases_the_index(session, users) -> None:
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+
+    # A zone stockout alone is not a spent region: the next zone may still fit.
+    await observer.attempt_ended(
+        2, 1, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED", phase="agent"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 0
+    # The runner is placing at candidate 2, so the group follows it there (R4).
+    await observer.attempt_started(
+        2, "us-central1", "us-central1-b", "e2-standard-4", 1, phase="agent"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 2
+    # Leaving the candidate after its last zone failed moves the group on again.
+    await observer.attempt_ended(
+        2, 1, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED", phase="agent"
+    )
+    await observer.attempt_started(
+        3, "us-west1", "us-west1-a", "e2-standard-4", 1, phase="agent"
+    )
+    decision = await _decision(session, group_id)
+    assert decision.candidate_index == 3 and decision.zone == "us-west1-a"
+    # An older attempt reporting an exhausted candidate 0 cannot move it back.
+    await observer.attempt_ended(0, 1, "stalled", "placement_timeout", phase="agent")
+    assert (await _decision(session, group_id)).candidate_index == 3
+    # Only stockout, not_offered, and stalled advance the group.
+    for outcome in ("quota_recreate", "budget_expired", "cancelled", "held"):
+        await observer.attempt_ended(3, 2, outcome, None, phase="agent")
+        assert (await _decision(session, group_id)).candidate_index == 3
+    await observer.attempt_ended(
+        3, 2, "not_offered", "MACHINE_TYPE_NOT_OFFERED", phase="agent"
+    )
+    await observer.attempt_started(
+        4, "us-west2", "us-west2-a", "e2-standard-4", 2, phase="agent"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 4
+    # A stall is region-level and advances at once, to the next declared candidate.
+    await observer.attempt_ended(4, 2, "stalled", "placement_timeout", phase="agent")
+    assert (await _decision(session, group_id)).candidate_index == 5
+    # Past the last declared candidate there is nowhere to advance to.
+    await observer.attempt_ended(8, 3, "stalled", "placement_timeout", phase="agent")
+    assert (await _decision(session, group_id)).candidate_index == 5
+
+
+async def test_a_stall_advances_to_the_runners_own_next_candidate(
+    session, users
+) -> None:
+    """Eligibility may skip candidates: the runner reports where it actually went."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    placements = _gcp_settings().placements
+
+    await observer.attempt_ended(
+        0,
+        1,
+        "stalled",
+        "placement_timeout",
+        phase="agent",
+        next_candidate_index=3,
+    )
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 3
+    assert decision.region == placements[3].region
+    assert decision.zone == placements[3].zones[0]
+
+    await _launch(service, session, jobs[1])
+    assert runner.submissions[1].environment_kwargs["placement_candidate_index"] == 3
+
+    # Without a reported target the observer still falls back to the next index.
+    await observer.attempt_ended(3, 2, "stalled", "placement_timeout", phase="agent")
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 4
+    assert decision.region == placements[4].region
+
+
+async def test_a_solo_job_passes_candidate_zero_and_creates_no_decision(
+    session, users
+) -> None:
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        status=RunStatus.PENDING,
+        environment="gcpbatch",
+        sandbox_project_id="p",
+        sandbox_region="us-east1",
+        harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+        max_attempts=3,
+    )
+    session.add(job)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, job)
+    assert runner.submissions[0].environment_kwargs["placement_candidate_index"] == 0
+    assert runner.observers[0] is not None
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupPlacementDecision)
+        )
+        == 0
+    )
+
+
+async def test_the_local_runner_receives_no_observer_or_candidate(
+    session, users
+) -> None:
+    """`FakeRunner.submit` has no observer kwarg: passing one would raise."""
+    _, jobs = await _seed_group(session, count=1, environment="docker")
+    await session.commit()
+    local = FakeRunner()
+    settings = WorkerSettings(
+        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=8
+    )
+    service = make_service(session, local, settings)
+    await _launch(service, session, jobs[0])
+    assert len(local.submissions) == 1
+    assert "placement_candidate_index" not in local.submissions[0].environment_kwargs
+    await service.poll(session, jobs[0])
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupPlacementDecision)
+        )
+        == 0
+    )
+
+
+async def test_group_eligibility_needs_headroom_for_every_sibling(
+    session, users
+) -> None:
+    """Six c2d-standard-4 VMs need 24 C2D vCPUs; a region with 20 is skipped."""
+    capacity = FakeCapacity(
+        {"us-east1": {"C2D_CPUS": 20.0}, "us-east4": {"C2D_CPUS": 24.0}}
+    )
+    settings = _gcp_settings()
+    eligible = await eligible_candidates(
+        settings, capacity, machine_type="c2d-standard-4", vm_count=6
+    )
+    assert [e.region for e in eligible][:2] == ["us-east4", "us-central1"]
+    assert eligible[0].index == 1
+    solo = await eligible_candidates(
+        settings, capacity, machine_type="c2d-standard-4", vm_count=1
+    )
+    assert solo[0].index == 0
+
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4"
+    assert runner.submissions[0].environment_kwargs["placement_candidate_index"] == 1
+
+
+async def test_a_group_with_no_eligible_region_falls_back_to_declared_order(
+    session, users
+) -> None:
+    """Capacity present but every region short: candidate 0 in declared order."""
+    capacity = FakeCapacity({}, default=0.0)
+    settings = _gcp_settings()
+    assert (
+        await eligible_candidates(
+            settings, capacity, machine_type="c2d-standard-4", vm_count=6
+        )
+        == []
+    )
+
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    assert runner.submissions[0].environment_kwargs["placement_candidate_index"] == 0
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.region == "us-east1" and decision.zone == "us-east1-b"
+
+
+async def test_a_start_behind_the_group_follows_it_even_when_nothing_fits(
+    session, users
+) -> None:
+    """Greptile r6: a no-fit answer must not read as permission to create behind a
+    decision a sibling already moved."""
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=FakeCapacity({}, default=0.0))
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    # A sibling moved the group to candidate 2 while headroom was still there.
+    assert await store.advance_placement_decision(
+        session,
+        group_id=group_id,
+        candidate_index=2,
+        region="us-central1",
+        zone="us-central1-b",
+        decided_by_job_id=jobs[1].job_id,
+    )
+    await session.commit()
+    # Nothing fits six VMs anywhere now, yet the recovering sibling learns the
+    # decision instead of a bare None.
+    behind = await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "c2d-standard-4", 1, phase="agent"
+    )
+    assert behind is not None and behind.candidate_index == 2
+    assert (await _decision(session, group_id)).candidate_index == 2
+
+
+async def test_a_grader_phase_stall_never_moves_the_group_decision(
+    session, users
+) -> None:
+    """KTD3: the grader inherits the final candidate and never decides."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+
+    await observer.attempt_ended(0, 1, "stalled", "placement_timeout", phase="grader")
+    assert (await _decision(session, group_id)).candidate_index == 0
+    # Nor may a grader-phase zone exhaustion arm the next agent-phase start.
+    await observer.attempt_ended(
+        0, 1, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED", phase="grader"
+    )
+    await observer.attempt_started(
+        1, "us-east4", "us-east4-a", "e2-standard-4", 1, phase="grader"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 0
+
+
+async def test_a_zone_stall_waits_for_the_runner_to_leave_the_candidate(
+    session, users
+) -> None:
+    """`stalled_zone` is zone-level: the runner may still try another zone."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+
+    await observer.attempt_ended(
+        0, 1, "stalled_zone", "placement_timeout", phase="agent"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 0
+    # Retrying another zone of the same candidate is not leaving it.
+    await observer.attempt_started(
+        0, "us-east1", "us-east1-c", "e2-standard-4", 2, phase="agent"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 0
+    await observer.attempt_ended(
+        0, 2, "stalled_zone", "placement_timeout", phase="agent"
+    )
+    await observer.attempt_started(
+        1, "us-east4", "us-east4-a", "e2-standard-4", 3, phase="agent"
+    )
+    decision = await _decision(session, group_id)
+    assert decision.candidate_index == 1 and decision.zone == "us-east4-a"
+
+
+async def test_two_launchers_create_the_decision_once_and_neither_aborts(
+    isolated_engine,
+) -> None:
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _seed_users(seed)
+        group_id, jobs = await _seed_group(seed, count=2)
+        await seed.commit()
+
+    async def launcher(job: JobSubmission) -> int:
+        async with factory() as session:
+            seeded = await store.seed_placement_decision(
+                session,
+                group_id=group_id,
+                candidate_index=0,
+                region="us-east1",
+                zone="us-east1-b",
+            )
+            await session.commit()
+            return seeded.candidate_index
+
+    indices = await asyncio.wait_for(
+        asyncio.gather(launcher(jobs[0]), launcher(jobs[1])), timeout=10
+    )
+    assert indices == [0, 0]
+    async with factory() as check:
+        rows = list(await check.scalars(sa.select(RunGroupPlacementDecision)))
+    assert len(rows) == 1 and rows[0].decided_by_job_id is None
+
+
+async def test_a_start_behind_the_group_learns_the_settled_candidate(
+    session, users
+) -> None:
+    """Macroscope r4: a sibling that read index 0 before the group moved is told
+    where the group sits, so the runner follows instead of creating behind it."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    assert (
+        await observer.attempt_started(
+            0, "us-east1", "us-east1-b", "e2-standard-4", 1, phase="agent"
+        )
+        is None
+    )
+    await observer.attempt_started(
+        2, "us-central1", "us-central1-b", "e2-standard-4", 1, phase="agent"
+    )
+    behind = await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "e2-standard-4", 1, phase="agent"
+    )
+    assert behind is not None and behind.candidate_index == 2
+    assert (await _decision(session, group_id)).candidate_index == 2
+    # The pre-create re-read sees the same decision without moving it.
+    current = await observer.current_placement()
+    assert current is not None and current.candidate_index == 2
+    assert (await _decision(session, group_id)).candidate_index == 2
+    # The grader phase never consults or moves the group.
+    assert (
+        await observer.attempt_started(
+            0, "us-east1", None, "e2-standard-4", 1, phase="grader"
+        )
+        is None
+    )
+
+
+async def test_seeding_returns_the_winning_row_not_the_proposal(
+    isolated_engine,
+) -> None:
+    """Macroscope r3: the loser of the seed race must submit the winner's shape."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _seed_users(seed)
+        group_id, _ = await _seed_group(seed, count=2)
+        await seed.commit()
+    async with factory() as first:
+        winner = await store.seed_placement_decision(
+            first,
+            group_id=group_id,
+            candidate_index=1,
+            region="us-east4",
+            zone=None,
+            machine_type="e2-standard-8",
+        )
+        await first.commit()
+    async with factory() as second:
+        loser = await store.seed_placement_decision(
+            second,
+            group_id=group_id,
+            candidate_index=0,
+            region="us-east1",
+            zone="us-east1-b",
+            machine_type="n2-standard-4",
+        )
+        await second.commit()
+    assert winner == loser
+    assert loser == store.PlacementDecision(1, "us-east4", "e2-standard-8")
+
+
+async def test_sibling_launch_and_cancel_run_group_do_not_deadlock(
+    isolated_engine,
+) -> None:
+    """Real lock order: cancel holds the group row while a sibling seeds."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _seed_users(seed)
+        group_id, jobs = await _seed_group(seed, count=3)
+        await seed.commit()
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+
+    async with factory() as canceller, factory() as launcher:
+        # `cancel_run_group` starts by locking the group row; hold it open.
+        await canceller.scalar(
+            sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+        )
+        seeding = asyncio.create_task(
+            store.seed_placement_decision(
+                launcher,
+                group_id=group_id,
+                candidate_index=0,
+                region="us-east1",
+                zone=None,
+            )
+        )
+        await asyncio.sleep(0.3)
+        assert not seeding.done(), "the FK check must wait on the held group row"
+        # The canceller then locks every child job and commits: no cycle exists
+        # because the launcher holds no job row while it waits.
+        await asyncio.wait_for(
+            cancel_run_group(canceller, group_id, principal), timeout=10
+        )
+        assert (await asyncio.wait_for(seeding, timeout=10)).candidate_index == 0
+        await launcher.commit()
+
+    async with factory() as check:
+        cancelled = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.cancel_requested_at.is_not(None))
+        )
+        assert cancelled == 3
+        assert (await _decision(check, group_id)) is not None
+
+
+async def test_membership_counts_distinct_jobs_not_slots(session, users) -> None:
+    """Headroom sizes VMs: a job covering several samples is still one VM."""
+    group_id, jobs = await _seed_group(session, count=2)
+    session.add(RunGroupTarget(group_id=group_id, ordinal=1, harness="nop"))
+    await session.flush()
+    extra = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group_id,
+        task_id=jobs[0].task_id,
+        target_ordinal=1,
+        sample_ordinal=0,
+    )
+    session.add(extra)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=extra.slot_id,
+            attempt_number=0,
+            group_id=group_id,
+            task_id=jobs[0].task_id,
+            job_id=jobs[0].job_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupAttemptCurrentExecution(
+            slot_id=extra.slot_id, attempt_number=0, job_id=jobs[0].job_id
+        )
+    )
+    await session.flush()
+
+    slots = await session.scalar(
+        sa.select(sa.func.count()).select_from(RunGroupAttemptCurrentExecution)
+    )
+    assert slots == 3
+    for job in jobs:
+        assert await store.run_group_membership(session, job.job_id) == (group_id, 2)
+
+
+class MovingHandleRunner(PlacementFakeRunner):
+    """Every status poll returns a handle whose external_ref moved on."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.polls = 0
+
+    async def status(  # type: ignore[override]
+        self, handle: RunHandle, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
+        self.polls += 1
+        current = await super().status(handle, observer=observer)
+        return current.model_copy(update={"external_ref": f"moved-{self.polls}"})
+
+
+async def test_a_live_poll_persists_the_runners_moved_handle(session, users) -> None:
+    """Devin r3: placement progress must survive a host loss, not only launch."""
+    group_id, jobs = await _seed_group(session, count=1)
+    await session.commit()
+    runner = MovingHandleRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    before = jobs[0].external_ref
+    await service.poll(session, jobs[0])
+    await session.refresh(jobs[0])
+    assert jobs[0].external_ref == "moved-1" and jobs[0].external_ref != before
+    assert jobs[0].status is RunStatus.RUNNING
+
+
+async def test_a_group_advance_skips_a_candidate_without_room_for_every_sibling(
+    session, users
+) -> None:
+    """Devin r3: the runner sized its target for one VM; the group needs six."""
+    capacity = FakeCapacity(
+        {
+            "us-east1": {"C2D_CPUS": 100.0},
+            "us-east4": {"C2D_CPUS": 8.0},  # one c2d-standard-4, not six
+            "us-central1": {"C2D_CPUS": 100.0},
+        }
+    )
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+
+    await observer.attempt_ended(
+        0, 1, "stalled", "placement_timeout", phase="agent", next_candidate_index=1
+    )
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 2
+    assert decision.region == "us-central1"
+
+
+class ProbingRunner(PlacementFakeRunner):
+    """Records the durable handle the worker hands to the liveness probe."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.probed: list[tuple[UUID, str | None]] = []
+
+    async def runtime_state(self, job_id: UUID, *, external_ref: str | None = None):
+        self.probed.append((job_id, external_ref))
+        return "active"
+
+
+async def test_the_liveness_probe_receives_the_persisted_handle(session, users) -> None:
+    """Devin r4: a lost local handle must not read as stopped; the row knows."""
+    group_id, jobs = await _seed_group(session, count=1)
+    await session.commit()
+    runner = ProbingRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    assert jobs[0].external_ref
+    state = await service._runtime_state(jobs[0])
+    assert runner.probed == [(jobs[0].job_id, jobs[0].external_ref)]
+    assert state is not None and state.value == "active"
+
+
+async def test_an_agent_start_beyond_the_decision_moves_the_group(
+    session, users
+) -> None:
+    """Devin r5: eligibility skipped candidate 0; the runner started at 1 directly."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    assert (await _decision(session, group_id)).candidate_index == 0
+
+    # No attempt_ended on this observer: the runner never probed candidate 0.
+    await observer.attempt_started(
+        1, "us-east4", "us-east4-a", "e2-standard-4", 1, phase="agent"
+    )
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4"
+
+    await _launch(service, session, jobs[1])
+    assert runner.submissions[1].environment_kwargs["placement_candidate_index"] == 1
+    # A later start at or behind the decision never moves it back.
+    await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "e2-standard-4", 2, phase="agent"
+    )
+    assert (await _decision(session, group_id)).candidate_index == 1
+
+
+async def test_group_seeding_sizes_each_candidate_on_the_machine_it_will_try(
+    session, users
+) -> None:
+    """Devin r10: without a job override the runner leads with each candidate's own
+    machine type, so the shared decision checks that type's quota, not the global."""
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["c2d-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4", zones=["us-east4-a"], machine_types=["n2-standard-4"]
+            ),
+        ],
+    )
+    # E2 is plentiful everywhere (the old check picked us-east1); C2D is short for six.
+    capacity = FakeCapacity(
+        {"us-east1": {"C2D_CPUS": 8.0}, "us-east4": {"N2_CPUS": 24.0}}
+    )
+    group_id, jobs = await _seed_group(session, count=6)
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4"
+
+
+async def test_a_lowercase_spot_setting_sizes_the_group_against_preemptible_quota(
+    session, users
+) -> None:
+    """Devin r10: a configured `spot` sizes against PREEMPTIBLE_CPUS, like Batch."""
+    gcp = GcpBatchSettings(
+        provisioning_model="spot", placements=list(DEFAULT_US_PLACEMENTS)
+    )
+    assert gcp.provisioning_model == "SPOT"
+    capacity = FakeCapacity(
+        {"us-east1": {PREEMPTIBLE_METRIC: 8.0}, "us-east4": {PREEMPTIBLE_METRIC: 24.0}}
+    )
+    group_id, jobs = await _seed_group(session, count=6)
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4"
+
+
+def _reordered(*regions: str) -> GcpBatchSettings:
+    by_region = {c.region: c for c in DEFAULT_US_PLACEMENTS}
+    return GcpBatchSettings(placements=[by_region[r] for r in regions])
+
+
+async def test_a_reordered_candidate_list_keeps_the_group_in_its_decided_region(
+    session, users
+) -> None:
+    """Devin r11: the stored region names the candidate; the index is only a hint."""
+    capacity = FakeCapacity(
+        {"us-east1": {"C2D_CPUS": 20.0}, "us-east4": {"C2D_CPUS": 24.0}}
+    )
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    first = PlacementFakeRunner(capacity=capacity)
+    await _launch(
+        _service(session, first, gcp=_reordered("us-east1", "us-east4", "us-central1")),
+        session,
+        jobs[0],
+    )
+    decision = await _decision(session, group_id)
+    assert decision is not None and (decision.candidate_index, decision.region) == (
+        1,
+        "us-east4",
+    )
+
+    # The operator moves us-east4 to the end while the group is live.
+    second = PlacementFakeRunner(capacity=capacity)
+    await _launch(
+        _service(
+            session, second, gcp=_reordered("us-east1", "us-central1", "us-east4")
+        ),
+        session,
+        jobs[1],
+    )
+    assert second.submissions[0].environment_kwargs["placement_candidate_index"] == 2
+    decision = await _decision(session, group_id)
+    assert decision is not None and (decision.candidate_index, decision.region) == (
+        2,
+        "us-east4",
+    )
+
+
+async def test_a_group_whose_region_left_the_configuration_is_refused_not_moved(
+    session, users
+) -> None:
+    """Devin r11: never launch a sibling somewhere the group did not decide."""
+    capacity = FakeCapacity(
+        {"us-east1": {"C2D_CPUS": 20.0}, "us-east4": {"C2D_CPUS": 24.0}}
+    )
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    await _launch(
+        _service(
+            session,
+            PlacementFakeRunner(capacity=capacity),
+            gcp=_reordered("us-east1", "us-east4"),
+        ),
+        session,
+        jobs[0],
+    )
+    assert (await _decision(session, group_id)).region == "us-east4"
+
+    later = PlacementFakeRunner(capacity=capacity)
+    await _launch(
+        _service(session, later, gcp=_reordered("us-east1", "us-central1")),
+        session,
+        jobs[1],
+    )
+    assert later.submissions == []
+    await session.refresh(jobs[1])
+    # Same shape as an unserved environment: back to the queue with the reason,
+    # failed outright only once attempts are exhausted (`store.nack`).
+    assert jobs[1].status != "running"
+    assert "no longer a configured gcpbatch placement candidate" in (
+        jobs[1].last_error or ""
+    )
+
+
+async def test_finished_siblings_no_longer_count_against_group_headroom(
+    session, users
+) -> None:
+    """Devin r11: five siblings done, one advancing: a region with room for one fits."""
+    capacity = FakeCapacity(
+        {
+            "us-east1": {"C2D_CPUS": 100.0},
+            "us-east4": {"C2D_CPUS": 8.0},  # two c2d-standard-4: fits one job, not six
+            "us-central1": {"C2D_CPUS": 100.0},
+        }
+    )
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    assert await store.run_group_vm_count(session, group_id) == 6
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    for job in jobs[1:]:
+        job.status = RunStatus.SUCCEEDED
+    await session.commit()
+    assert await store.run_group_vm_count(session, group_id) == 1
+
+    await observer.attempt_ended(
+        0, 1, "stalled", "placement_timeout", phase="agent", next_candidate_index=1
+    )
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4"
+
+
+async def test_cancellation_requested_siblings_do_not_count_toward_headroom(
+    session, users
+) -> None:
+    """Macroscope r2: a sibling in the cancellation lane will never need a VM."""
+    group_id, jobs = await _seed_group(session, count=3, machine_type="c2d-standard-4")
+    await session.commit()
+    assert await store.run_group_vm_count(session, group_id) == 3
+    jobs[2].cancel_requested_at = datetime.now(UTC)
+    await session.commit()
+    assert await store.run_group_vm_count(session, group_id) == 2
+
+
+async def test_every_sibling_submits_the_machine_type_the_group_was_sized_on(
+    session, users
+) -> None:
+    """Macroscope r2: the group fit only the candidate's fallback shape; siblings
+    that submit without it would make the runner try the first shape again."""
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["c2d-standard-4", "n2-standard-4"],
+            )
+        ],
+    )
+    capacity = FakeCapacity({"us-east1": {"C2D_CPUS": 8.0, "N2_CPUS": 100.0}})
+    group_id, jobs = await _seed_group(session, count=6)
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    await _launch(service, session, jobs[1])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.machine_type == "n2-standard-4"
+    assert [s.environment_kwargs["machine_type"] for s in runner.submissions] == [
+        "n2-standard-4",
+        "n2-standard-4",
+    ]

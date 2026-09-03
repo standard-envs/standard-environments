@@ -130,6 +130,7 @@ def build_gcp_batch_runner(
             GoogleSecretClient,
         )
         from ge_core.gcp_batch.objects import GcsNamedObjectStore
+        from ge_core.gcp_batch.placement import GoogleCapacityClient
 
         info = json.loads(await secrets.get(ref))
         credentials = service_account.Credentials.from_service_account_info(
@@ -156,12 +157,15 @@ def build_gcp_batch_runner(
             else None
         )
 
+        capacity = GoogleCapacityClient(project=project, credentials_info=info)
+
         async def close() -> None:
             results = await asyncio.gather(
                 batch_client.close(),
                 secret_client.close(),
                 named.close(),
                 batch_cas.close(),
+                capacity.close(),
                 *(reservations.close(),) if reservations is not None else (),
                 return_exceptions=True,
             )
@@ -175,6 +179,7 @@ def build_gcp_batch_runner(
             named=named,
             batch_cas=batch_cas,
             reservations=reservations,
+            capacity=capacity,
             close=close,
         )
 

@@ -31,30 +31,54 @@ resource "google_compute_network" "vpc" {
   depends_on              = [google_project_service.apis]
 }
 
+# One private subnet, router, and NAT per candidate region (R26, KTD9).
+# us-east1 predates the map and keeps its unsuffixed names via the moved blocks.
+locals {
+  region_suffix = { for r in keys(var.regions) : r => r == "us-east1" ? "" : "-${r}" }
+}
+
 resource "google_compute_subnetwork" "subnet" {
-  name                     = "${local.name}-subnet"
-  region                   = var.region
+  for_each                 = var.regions
+  name                     = "${local.name}-subnet${local.region_suffix[each.key]}"
+  region                   = each.key
   network                  = google_compute_network.vpc.id
-  ip_cidr_range            = var.subnet_cidr
+  ip_cidr_range            = each.value.subnet_cidr
   private_ip_google_access = true
 }
 
 resource "google_compute_router" "router" {
-  name    = "${local.name}-router"
-  region  = var.region
-  network = google_compute_network.vpc.id
+  for_each = var.regions
+  name     = "${local.name}-router${local.region_suffix[each.key]}"
+  region   = each.key
+  network  = google_compute_network.vpc.id
 }
 
 resource "google_compute_router_nat" "nat" {
-  name                               = "${local.name}-nat"
-  router                             = google_compute_router.router.name
-  region                             = var.region
+  for_each                           = var.regions
+  name                               = "${local.name}-nat${local.region_suffix[each.key]}"
+  router                             = google_compute_router.router[each.key].name
+  region                             = each.key
   nat_ip_allocate_option             = "AUTO_ONLY"
   source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
   log_config {
     enable = true
     filter = "ERRORS_ONLY"
   }
+}
+
+moved {
+  from = google_compute_subnetwork.subnet
+  to   = google_compute_subnetwork.subnet["us-east1"]
+}
+
+moved {
+  from = google_compute_router.router
+  to   = google_compute_router.router["us-east1"]
+}
+
+moved {
+  from = google_compute_router_nat.nat
+  to   = google_compute_router_nat.nat["us-east1"]
 }
 
 resource "google_compute_firewall" "deny_ingress" {
@@ -217,6 +241,13 @@ resource "google_project_iam_custom_role" "reserver" {
     "compute.reservations.get",
     "compute.reservations.list",
     "compute.zoneOperations.get",
+    # Eligibility reads for multi-region placement (KTD9).
+    "compute.regions.get",
+    "compute.regions.list",
+    "compute.machineTypes.get",
+    "compute.machineTypes.list",
+    # The project-wide CPUS_ALL_REGIONS cap every candidate draws on.
+    "compute.projects.get",
   ]
 }
 

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.bundle import bundle_path, materialise_bundle
@@ -243,7 +243,15 @@ def _load_secret_from_env(environ: dict[str, str]) -> SecretPayload | None:
     raw = environ.pop(SECRET_ENV_NAME, None)
     if not raw:
         return None
-    return SecretPayload.model_validate_json(raw)
+    try:
+        return SecretPayload.model_validate_json(raw)
+    except ValidationError as exc:
+        # Pydantic echoes input values; a secret must never reach the VM log.
+        fields = sorted({str(e["loc"][0]) for e in exc.errors() if e.get("loc")})
+        raise PhaseSetupError(
+            f"secret payload does not match this runner image (fields: {fields}); "
+            "rebuild and repin GE_GCPBATCH__RUNNER_IMAGE"
+        ) from None
 
 
 def _docker_login_artifact_registry(host: str) -> None:

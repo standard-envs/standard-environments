@@ -17,7 +17,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
-from google.oauth2 import service_account
+
+from ge_core.gcp_batch.credentials import service_account_credentials
 
 #: The runner's working root, identical on the VM host and in its container.
 WORK_DIR = "/work"
@@ -52,6 +53,8 @@ class BatchJobView:
     labels: dict[str, str] = field(default_factory=dict)
     create_time: datetime | None = None
     events: tuple[BatchEvent, ...] = ()
+    #: The Batch location the job lives in (R27); derived from `name` by the client.
+    region: str | None = None
 
     def last_description(self) -> str | None:
         return self.events[-1].description if self.events else None
@@ -72,10 +75,14 @@ class BatchJobRequest:
     machine_type: str
     max_run_seconds: int
     labels: dict[str, str]
+    #: The Batch location (`projects/{p}/locations/{region}`) this job is created in.
+    region: str
     network: str | None = None
     subnetwork: str | None = None
-    #: Pin placement to one zone (a reservation there is consumed automatically).
+    #: Pin placement to one zone. Pinning alone never consumes a reservation.
     zone: str | None = None
+    #: Bare reservation name to bind exactly; `zone` must be the hold's zone.
+    reservation: str | None = None
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -103,7 +110,11 @@ class BatchClient(Protocol):
 
     async def delete_job(self, name: str) -> None: ...
 
-    async def list_jobs(self, label_filter: str) -> list[BatchJobView]: ...
+    async def list_jobs(
+        self, label_filter: str, *, regions: Sequence[str]
+    ) -> list[BatchJobView]:
+        """The union over every region given, each view tagged with its region."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +135,10 @@ class ReservationClient(Protocol):
     ) -> ReservationHold | None: ...
 
     async def release(self, name: str, *, zone: str) -> None: ...
+
+    async def in_use_count(self, name: str, *, zone: str) -> int:
+        """VMs currently consuming the hold; 0 once it no longer exists."""
+        ...
 
     async def list_reservations(self, prefix: str) -> list[tuple[str, str]]: ...
 
@@ -154,18 +169,28 @@ def _event(raw: Any) -> BatchEvent:
     return BatchEvent(type=str(raw.type_), time=stamp, description=str(raw.description))
 
 
+def region_of(job_name: str) -> str | None:
+    """`projects/{p}/locations/{region}/jobs/{id}` -> region, else None."""
+    parts = job_name.split("/")
+    if len(parts) >= 4 and parts[2] == "locations":
+        return parts[3]
+    return None
+
+
 def _view(job: Any) -> BatchJobView:
     state = batch_v1.JobStatus.State(job.status.state).name
     created = getattr(job, "create_time", None)
     if isinstance(created, datetime) and created.tzinfo is None:
         created = created.replace(tzinfo=UTC)
+    name = str(job.name)
     return BatchJobView(
-        name=str(job.name),
+        name=name,
         uid=str(job.uid),
         state=state,
         labels=dict(job.labels),
         create_time=created if isinstance(created, datetime) else None,
         events=tuple(_event(e) for e in job.status.status_events),
+        region=region_of(name),
     )
 
 
@@ -173,15 +198,17 @@ class GoogleBatchClient:
     def __init__(
         self, *, project: str, region: str, credentials_info: dict[str, Any]
     ) -> None:
-        self._parent = f"projects/{project}/locations/{region}"
-        creds = service_account.Credentials.from_service_account_info(
-            credentials_info,
-            scopes=("https://www.googleapis.com/auth/cloud-platform",),
-        )
+        # `region` is only the default for callers that name none (KTD2).
+        self._project = project
+        self._default_region = region
+        creds = service_account_credentials(credentials_info)
         self._client = batch_v1.BatchServiceClient(credentials=creds)
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.transport.close)
+
+    def _parent(self, region: str | None) -> str:
+        return f"projects/{self._project}/locations/{region or self._default_region}"
 
     def _build(self, request: BatchJobRequest) -> batch_v1.Job:
         container = batch_v1.Runnable.Container(
@@ -236,6 +263,10 @@ class GoogleBatchClient:
                 type_="pd-balanced",
             ),
         )
+        if request.reservation:
+            # Exact binding (KTD1): the hold is inserted with
+            # `specific_reservation_required`, so only a job naming it consumes it.
+            policy.reservation = request.reservation
         instance = batch_v1.AllocationPolicy.InstancePolicyOrTemplate(policy=policy)
         allocation = batch_v1.AllocationPolicy(
             instances=[instance],
@@ -267,16 +298,17 @@ class GoogleBatchClient:
 
     async def create_job(self, request: BatchJobRequest) -> BatchJobView:
         job = self._build(request)
+        parent = self._parent(request.region)
 
         def _run() -> Any:
             try:
                 return self._client.create_job(
                     batch_v1.CreateJobRequest(
-                        parent=self._parent, job_id=request.job_id, job=job
+                        parent=parent, job_id=request.job_id, job=job
                     )
                 )
             except AlreadyExists as exc:
-                raise BatchJobExists(f"{self._parent}/jobs/{request.job_id}") from exc
+                raise BatchJobExists(f"{parent}/jobs/{request.job_id}") from exc
 
         return _view(await asyncio.to_thread(_run))
 
@@ -307,10 +339,19 @@ class GoogleBatchClient:
 
         await asyncio.to_thread(_run)
 
-    async def list_jobs(self, label_filter: str) -> list[BatchJobView]:
+    async def list_jobs(
+        self, label_filter: str, *, regions: Sequence[str]
+    ) -> list[BatchJobView]:
         def _run() -> list[BatchJobView]:
-            request = batch_v1.ListJobsRequest(parent=self._parent, filter=label_filter)
-            return [_view(job) for job in self._client.list_jobs(request=request)]
+            views: list[BatchJobView] = []
+            for region in regions:
+                request = batch_v1.ListJobsRequest(
+                    parent=self._parent(region), filter=label_filter
+                )
+                views.extend(
+                    _view(job) for job in self._client.list_jobs(request=request)
+                )
+            return views
 
         return await asyncio.to_thread(_run)
 
@@ -319,10 +360,7 @@ class GoogleSecretClient:
     def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
         self._project = project
         self._worker_email = str(credentials_info["client_email"])
-        creds = service_account.Credentials.from_service_account_info(
-            credentials_info,
-            scopes=("https://www.googleapis.com/auth/cloud-platform",),
-        )
+        creds = service_account_credentials(credentials_info)
         self._client = secretmanager.SecretManagerServiceClient(credentials=creds)
 
     async def close(self) -> None:
@@ -416,10 +454,7 @@ class GoogleReservationClient:
     def __init__(self, *, project: str, credentials_info: dict[str, Any]) -> None:
         from google.cloud import compute_v1
 
-        creds = service_account.Credentials.from_service_account_info(
-            credentials_info,
-            scopes=("https://www.googleapis.com/auth/cloud-platform",),
-        )
+        creds = service_account_credentials(credentials_info)
         self._project = project
         self._compute = compute_v1
         self._client = compute_v1.ReservationsClient(credentials=creds)
@@ -454,7 +489,8 @@ class GoogleReservationClient:
                     machine_type=machine_type
                 ),
             ),
-            specific_reservation_required=False,
+            # Exclusive: a foreign VM in the zone cannot consume the hold (KTD1).
+            specific_reservation_required=True,
         )
         try:
             op = await asyncio.to_thread(
@@ -483,6 +519,15 @@ class GoogleReservationClient:
             await asyncio.to_thread(op.result, timeout=120)
         except NotFound:
             return
+
+    async def in_use_count(self, name: str, *, zone: str) -> int:
+        try:
+            reservation = await asyncio.to_thread(
+                self._client.get, project=self._project, zone=zone, reservation=name
+            )
+        except NotFound:
+            return 0
+        return int(reservation.specific_reservation.in_use_count)
 
     async def list_reservations(self, prefix: str) -> list[tuple[str, str]]:
         found: list[tuple[str, str]] = []

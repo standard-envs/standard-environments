@@ -1,0 +1,155 @@
+"""`GcpBatchSettings` lifecycle knobs and the `GE_GCPBATCH__PLACEMENTS` shape (164)."""
+
+from __future__ import annotations
+
+import pytest
+
+from ge_core.config import GcpBatchSettings, Settings
+
+
+def _settings_from_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    return Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_lifecycle_settings_default_values():
+    s = GcpBatchSettings()
+    assert s.placement_total_seconds == 1800
+    assert s.capacity_retry_delay_seconds == 900
+    assert s.cancel_stuck_seconds == 3600
+    assert s.placement_timeout_seconds == 600
+
+
+def test_lifecycle_settings_read_from_environment(monkeypatch: pytest.MonkeyPatch):
+    s = _settings_from_env(
+        monkeypatch,
+        GE_GCPBATCH__PLACEMENT_TOTAL_SECONDS="900",
+        GE_GCPBATCH__CAPACITY_RETRY_DELAY_SECONDS="120",
+        GE_GCPBATCH__CANCEL_STUCK_SECONDS="600",
+    ).gcpbatch
+    assert (
+        s.placement_total_seconds,
+        s.capacity_retry_delay_seconds,
+        s.cancel_stuck_seconds,
+    ) == (900, 120, 600)
+
+
+def test_placements_load_from_json_environment_variable(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    s = _settings_from_env(
+        monkeypatch,
+        GE_GCPBATCH__PLACEMENTS=(
+            '[{"region":"us-west2","zones":["us-west2-a","us-west2-b"],'
+            '"subnetwork":"ge-batch-subnet","machine_types":["e2-standard-4"]}]'
+        ),
+    ).gcpbatch
+    assert [c.region for c in s.placements] == ["us-west2"]
+    assert s.placements[0].zones == ["us-west2-a", "us-west2-b"]
+    assert s.placements[0].machine_types == ["e2-standard-4"]
+
+
+def test_placements_env_refuses_zone_outside_region(monkeypatch: pytest.MonkeyPatch):
+    with pytest.raises(ValueError) as err:
+        _settings_from_env(
+            monkeypatch,
+            GE_GCPBATCH__PLACEMENTS=(
+                '[{"region":"us-west2","zones":["us-east1-b"],"machine_types":["e2-standard-4"]}]'
+            ),
+        )
+    assert "us-east1-b" in str(err.value) and "us-west2" in str(err.value)
+
+
+def test_region_set_and_placements_unset_derives_one_home_region_candidate():
+    s = GcpBatchSettings(region="us-west2")
+    assert [c.region for c in s.placements] == ["us-west2"]
+
+
+def test_explicit_nine_region_placements_are_accepted_unchanged():
+    from ge_core.gcp_batch.placement import DEFAULT_US_PLACEMENTS, DEFAULT_US_REGIONS
+
+    s = GcpBatchSettings(placements=list(DEFAULT_US_PLACEMENTS))
+    assert [c.region for c in s.placements] == list(DEFAULT_US_REGIONS)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "placement_timeout_seconds",
+        "placement_total_seconds",
+        "capacity_retry_delay_seconds",
+        "cancel_stuck_seconds",
+    ],
+)
+@pytest.mark.parametrize("bad_value", [0, -1])
+def test_lifecycle_seconds_reject_non_positive(field: str, bad_value: int):
+    with pytest.raises(ValueError):
+        GcpBatchSettings(region="us-west2", **{field: bad_value})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "placement_timeout_seconds",
+        "placement_total_seconds",
+        "capacity_retry_delay_seconds",
+        "cancel_stuck_seconds",
+    ],
+)
+def test_lifecycle_seconds_accept_positive(field: str):
+    s = GcpBatchSettings(region="us-west2", **{field: 1})
+    assert getattr(s, field) == 1
+
+
+def test_provisioning_model_is_normalised_and_checked():
+    """Devin r10: `spot` and `SPOT` are one setting; anything else is refused."""
+    assert GcpBatchSettings(provisioning_model="spot").provisioning_model == "SPOT"
+    assert (
+        GcpBatchSettings(provisioning_model=" standard ").provisioning_model
+        == "STANDARD"
+    )
+    with pytest.raises(ValueError, match="STANDARD or SPOT"):
+        GcpBatchSettings(provisioning_model="preemptible")
+
+
+def test_remote_candidates_must_name_a_subnetwork_when_the_home_one_is_set():
+    """Devin r10: the home subnet exists in the home region only."""
+    from ge_core.gcp_batch.placement import PlacementCandidate
+
+    home = PlacementCandidate(region="us-east1", machine_types=["e2-standard-4"])
+    remote = PlacementCandidate(region="us-east4", machine_types=["e2-standard-4"])
+    with pytest.raises(ValueError, match="us-east4"):
+        GcpBatchSettings(
+            region="us-east1", subnetwork="ge-batch-subnet", placements=[home, remote]
+        )
+    # An empty string is no subnetwork either: `_job_request` would drop the pin.
+    blank = remote.model_copy(update={"subnetwork": ""})
+    with pytest.raises(ValueError, match="us-east4"):
+        GcpBatchSettings(
+            region="us-east1", subnetwork="ge-batch-subnet", placements=[home, blank]
+        )
+    named = remote.model_copy(update={"subnetwork": "ge-batch-subnet-us-east4"})
+    assert (
+        GcpBatchSettings(
+            region="us-east1", subnetwork="ge-batch-subnet", placements=[home, named]
+        )
+        .placements[1]
+        .subnetwork
+        == "ge-batch-subnet-us-east4"
+    )
+    # No custom subnetwork: the network's own per-region subnets serve every candidate.
+    assert (
+        len(GcpBatchSettings(region="us-east1", placements=[home, remote]).placements)
+        == 2
+    )
+
+
+def test_placement_candidates_name_each_region_once():
+    """Macroscope r3: a stored decision realigns by region, so it must be unique."""
+    from ge_core.gcp_batch.placement import PlacementCandidate
+
+    east = PlacementCandidate(region="us-east1", machine_types=["e2-standard-4"])
+    again = PlacementCandidate(region="us-east1", machine_types=["n2-standard-4"])
+    with pytest.raises(ValueError, match=r"each region once: \['us-east1'\]"):
+        GcpBatchSettings(region="us-east1", placements=[east, again])

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from ge_api.db.tables.jobs import JobSubmission
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import apply_provider_metadata
 
@@ -149,3 +149,59 @@ async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) ->
     await service.tick()
     assert [spec.job_id for spec in remote_runner.submissions] == [batch.job_id]
     assert runner.submissions == []
+
+
+async def test_a_runner_classified_capacity_failure_keeps_its_reason(
+    session, users
+) -> None:
+    """164 KTD11: the runner's reason survives; U15 adds the delayed retry."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    settings = WorkerSettings(
+        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
+    )
+    service = make_service(session, FakeRunner(), settings)
+    service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
+    job = await _enqueue(session, "gcpbatch")
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="capacity_unavailable",
+            failure_retryable=True,
+        ),
+    )
+
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "capacity_unavailable"
+    assert job.failure_retryable is False
+
+
+async def test_an_unclassified_failed_handle_still_reports_missing_results(
+    session, users
+) -> None:
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    settings = WorkerSettings(
+        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
+    )
+    service = make_service(session, FakeRunner(), settings)
+    job = await _enqueue(session, "docker")
+
+    await service._record_terminal_failure(
+        session, job, RunHandle(job_id=job.job_id, status=RunStatus.FAILED)
+    )
+
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "run_result_missing"
+    assert job.failure_retryable is False
