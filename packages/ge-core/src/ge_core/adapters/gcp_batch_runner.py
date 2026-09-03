@@ -179,13 +179,12 @@ class GcpBatchRunner:
     # -- plumbing --------------------------------------------------------
 
     async def _c(self) -> GcpBatchClients:
-        if self._clients is None:
-            async with self._clients_lock:
-                if self._closed:
-                    raise RuntimeError("GCP Batch runner is closed")
-                if self._clients is None:
-                    self._clients = await self._clients_factory()
-        return self._clients
+        async with self._clients_lock:
+            if self._closed:
+                raise RuntimeError("GCP Batch runner is closed")
+            if self._clients is None:
+                self._clients = await self._clients_factory()
+            return self._clients
 
     async def close(self) -> None:
         async with self._clients_lock:

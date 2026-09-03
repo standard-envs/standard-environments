@@ -1019,6 +1019,27 @@ async def test_simultaneous_failures_create_one_replacement_bundle(
     assert h.closed == ["stale"]
 
 
+async def test_client_acquisition_waits_for_a_concurrent_discard(
+    tmp_path: Path,
+) -> None:
+    h = RecoveryHarness(tmp_path)
+    stale = await h.runner._c()
+    await h.runner._clients_lock.acquire()
+    discard = asyncio.create_task(h.runner._discard_clients(stale))
+    await asyncio.sleep(0)
+    acquisition = asyncio.create_task(h.runner._c())
+    await asyncio.sleep(0)
+
+    assert not acquisition.done()
+    h.runner._clients_lock.release()
+    await discard
+    acquired = await acquisition
+
+    assert acquired is not stale
+    assert h.built == 2
+    assert h.closed == ["stale"]
+
+
 async def test_status_does_not_rebuild_clients_for_an_unrelated_failure(
     tmp_path: Path,
 ) -> None:
