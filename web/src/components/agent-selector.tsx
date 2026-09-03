@@ -265,7 +265,11 @@ export function AgentSelector({
           disabled={isLoading || agents.length === 0}
         >
           <option value="">
-            {isLoading ? "loading harnesses…" : "add harness…"}
+            {isLoading
+              ? "loading harnesses…"
+              : targets.length > 0
+                ? "add another harness…"
+                : "add harness…"}
           </option>
           {addable.map(({ agent, reason }) => (
             <option
