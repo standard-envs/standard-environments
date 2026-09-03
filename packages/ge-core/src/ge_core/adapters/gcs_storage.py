@@ -263,6 +263,9 @@ class GcsStorage:
         if native_client:
             self._validate_bucket()
 
+    async def close(self) -> None:
+        await asyncio.to_thread(self._client.close)
+
     def _validate_bucket(self) -> None:
         for attempt in range(_MAX_ATTEMPTS):
             try:

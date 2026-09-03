@@ -2668,6 +2668,16 @@ class JobService:
             except TimeoutError:
                 continue
 
+    async def close(self) -> None:
+        runners = {id(self._services.runner): self._services.runner}
+        runners.update(
+            {id(runner): runner for runner in self._services.runners.values()}
+        )
+        for runner in runners.values():
+            close = getattr(runner, "close", None)
+            if close is not None:
+                await close()
+
 
 async def _release(
     session: AsyncSession, job: JobSubmission, lease_seconds: int

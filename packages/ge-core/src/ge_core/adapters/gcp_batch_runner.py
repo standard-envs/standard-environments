@@ -17,15 +17,17 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import errno
 import json
 import logging
 import os
+import random
 import shutil
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID
 
 from pydantic import TypeAdapter
@@ -84,6 +86,8 @@ _PHASES_FILE = "batch-phases.json"
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
+_T = TypeVar("_T")
+_JITTER = random.SystemRandom()
 
 
 class GcpBatchRefused(ValueError):
@@ -97,6 +101,7 @@ class GcpBatchClients:
     named: NamedObjectStore
     batch_cas: ObjectStorage
     reservations: ReservationClient | None = None
+    close: Callable[[], Awaitable[None]] | None = None
 
 
 @dataclass(slots=True)
@@ -153,6 +158,10 @@ class GcpBatchRunner:
         clients: Callable[[], Awaitable[GcpBatchClients]],
         n_concurrent_trials: int | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        retry_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        retry_delay: Callable[[int], float] = lambda attempt: (
+            min(2.0, 0.25 * (2 ** (attempt - 1))) * _JITTER.uniform(0.8, 1.2)
+        ),
     ) -> None:
         self._work_dir = Path(work_dir).resolve()
         self._work_dir.mkdir(parents=True, exist_ok=True)
@@ -161,17 +170,162 @@ class GcpBatchRunner:
         self._clients_factory = clients
         self._clients: GcpBatchClients | None = None
         self._clients_lock = asyncio.Lock()
+        self._closed = False
         self._n_concurrent_trials = n_concurrent_trials
         self._clock = clock
+        self._retry_sleep = retry_sleep
+        self._retry_delay = retry_delay
 
     # -- plumbing --------------------------------------------------------
 
     async def _c(self) -> GcpBatchClients:
         if self._clients is None:
             async with self._clients_lock:
+                if self._closed:
+                    raise RuntimeError("GCP Batch runner is closed")
                 if self._clients is None:
                     self._clients = await self._clients_factory()
         return self._clients
+
+    async def close(self) -> None:
+        async with self._clients_lock:
+            self._closed = True
+            clients = self._clients
+            self._clients = None
+        if clients is not None:
+            await self._close_clients(clients)
+
+    @staticmethod
+    async def _close_clients(clients: GcpBatchClients) -> None:
+        if clients.close is None:
+            return
+        try:
+            await clients.close()
+        except Exception:  # noqa: BLE001 -- shutdown must finish every boundary
+            logger.warning("closing GCP client bundle failed", exc_info=True)
+
+    async def _discard_clients(self, failed: GcpBatchClients) -> None:
+        async with self._clients_lock:
+            if self._clients is not failed:
+                return
+            self._clients = None
+        await self._close_clients(failed)
+
+    async def _provider_read(
+        self,
+        operation_name: str,
+        operation: Callable[[GcpBatchClients], Awaitable[_T]],
+    ) -> _T:
+        clients = await self._c()
+        first_error: Exception | None = None
+        try:
+            return await operation(clients)
+        except Exception as exc:
+            transport = _network_transport_class(exc)
+            if transport is None:
+                raise
+            logger.warning(
+                "GCP transport recovery operation=%s attempt=1 transport=%s",
+                operation_name,
+                transport,
+            )
+            first_error = exc
+            await self._discard_clients(clients)
+        await self._retry_sleep(self._retry_delay(1))
+        retry_clients = await self._c()
+        try:
+            return await operation(retry_clients)
+        except Exception as retry_exc:
+            transport = _network_transport_class(retry_exc)
+            if transport is not None:
+                await self._discard_clients(retry_clients)
+                logger.warning(
+                    "GCP transport recovery exhausted operation=%s "
+                    "attempt=2 transport=%s",
+                    operation_name,
+                    transport,
+                )
+            raise retry_exc from first_error
+
+    async def _provider_action(
+        self,
+        operation_name: str,
+        operation: Callable[[GcpBatchClients], Awaitable[_T]],
+    ) -> _T:
+        clients = await self._c()
+        try:
+            return await operation(clients)
+        except Exception as exc:
+            transport = _network_transport_class(exc)
+            if transport is not None:
+                logger.warning(
+                    "GCP action not replayed operation=%s attempt=1 transport=%s",
+                    operation_name,
+                    transport,
+                )
+                await self._discard_clients(clients)
+            raise
+
+    async def _reserve_capacity(
+        self, name: str, *, zone: str, machine_type: str
+    ) -> ReservationHold | None:
+        async def reserve(clients: GcpBatchClients) -> ReservationHold | None:
+            if clients.reservations is None:
+                return None
+            return await clients.reservations.reserve(
+                name, zone=zone, machine_type=machine_type
+            )
+
+        return await self._provider_action("reservations.reserve", reserve)
+
+    async def _find_reservation(self, name: str) -> ReservationHold | None:
+        async def find(clients: GcpBatchClients) -> ReservationHold | None:
+            if clients.reservations is None:
+                return None
+            return await clients.reservations.find(name)
+
+        return await self._provider_read("reservations.find", find)
+
+    async def _list_reservations(self) -> list[tuple[str, str]]:
+        async def list_all(clients: GcpBatchClients) -> list[tuple[str, str]]:
+            if clients.reservations is None:
+                return []
+            return await clients.reservations.list_reservations("ge-")
+
+        return await self._provider_read("reservations.list", list_all)
+
+    async def _release_reservation(self, name: str, *, zone: str) -> None:
+        async def release(clients: GcpBatchClients) -> None:
+            if clients.reservations is not None:
+                await clients.reservations.release(name, zone=zone)
+
+        await self._provider_action("reservations.release", release)
+
+    async def _write_named(self, name: str, data: bytes) -> None:
+        await self._provider_action(
+            "objects.write", lambda clients: clients.named.write(name, data)
+        )
+
+    async def _materialise_digest(self, digest: str, target: Path) -> None:
+        await self._provider_read(
+            "cas.materialise",
+            lambda clients: clients.batch_cas.materialise_dir(digest, target),
+        )
+
+    async def _cancel_job(self, name: str) -> None:
+        await self._provider_action(
+            "batch.cancel", lambda clients: clients.batch.cancel_job(name)
+        )
+
+    async def _delete_job(self, name: str) -> None:
+        await self._provider_action(
+            "batch.delete", lambda clients: clients.batch.delete_job(name)
+        )
+
+    async def _delete_secret_id(self, secret_id: str) -> None:
+        await self._provider_action(
+            "secrets.delete", lambda clients: clients.secrets.delete_secret(secret_id)
+        )
 
     async def ensure_ready(self) -> None:
         if self._settings.missing():
@@ -338,9 +492,8 @@ class GcpBatchRunner:
         provisioning_model: str,
         attempt: int = 0,
     ) -> PhaseRecord:
-        clients = await self._c()
         reserved = await self._reserve(
-            clients, job_id, phase, machine_type, provisioning_model, attempt
+            job_id, phase, machine_type, provisioning_model, attempt
         )
         if reserved is not None:
             machine_type = reserved.machine_type
@@ -356,9 +509,14 @@ class GcpBatchRunner:
         if reserved is not None:
             request = replace(request, zone=reserved.zone)
         try:
-            view = await clients.batch.create_job(request)
+            view = await self._provider_action(
+                "batch.create", lambda clients: clients.batch.create_job(request)
+            )
         except BatchJobExists as exc:
-            view = await clients.batch.get_job(exc.name)
+            existing_name = exc.name
+            view = await self._provider_read(
+                "batch.get", lambda clients: clients.batch.get_job(existing_name)
+            )
         record = PhaseRecord(
             job_name=view.name,
             uid=view.uid,
@@ -371,7 +529,6 @@ class GcpBatchRunner:
 
     async def _reserve(
         self,
-        clients: GcpBatchClients,
         job_id: UUID,
         phase: BatchPhase,
         machine_type: str,
@@ -380,17 +537,17 @@ class GcpBatchRunner:
     ) -> ReservationHold | None:
         """Capacity held for this phase, else None (queue unpinned)."""
         s = self._settings
-        if not (s.reserve_first and clients.reservations and s.zones):
+        if not s.reserve_first or not s.zones:
             return None
         if provisioning_model != "STANDARD":
             return None  # Spot VMs cannot consume on-demand reservations
         name = f"{batch_job_id(job_id, phase, attempt)}-res"
-        existing = await clients.reservations.find(name)
+        existing = await self._find_reservation(name)
         if existing is not None:
             return existing  # a crash between reserve and create left it for us
         for candidate in s.machine_type_candidates(machine_type):
             for zone in s.zones:
-                hold = await clients.reservations.reserve(
+                hold = await self._reserve_capacity(
                     name, zone=zone, machine_type=candidate
                 )
                 if hold is not None:
@@ -406,13 +563,11 @@ class GcpBatchRunner:
     async def _release(
         self, typed: GcpBatchHandle, *phases: BatchPhase
     ) -> GcpBatchHandle:
-        clients = await self._c()
         for phase in phases:
             record = typed.agent if phase is BatchPhase.AGENT else typed.grader
             if record is None or not record.reservation or not record.zone:
                 continue
-            if clients.reservations is not None:
-                await clients.reservations.release(record.reservation, zone=record.zone)
+            await self._release_reservation(record.reservation, zone=record.zone)
             typed = _with_record_for(
                 typed, phase, record.model_copy(update={"reservation": None})
             )
@@ -444,7 +599,6 @@ class GcpBatchRunner:
             if spec.model_route is not None
             else None
         )
-        clients = await self._c()
         for phase, config in (
             (BatchPhase.AGENT, agent_config),
             (BatchPhase.GRADER, self._grader_config(agent_config)),
@@ -463,7 +617,7 @@ class GcpBatchRunner:
                 submitted_by=spec.submitted_by,
                 n_concurrent_trials=self._n_concurrent_trials,
             )
-            await clients.named.write(
+            await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
             )
 
@@ -475,11 +629,15 @@ class GcpBatchRunner:
         )
         secret_id = secret_id_for(spec.job_id)
         assert s.runner_service_account
-        version = await clients.secrets.create_secret(
-            secret_id,
-            payload.model_dump_json().encode(),
-            accessor=s.runner_service_account,
-            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
+        runner_service_account = s.runner_service_account
+        version = await self._provider_action(
+            "secrets.ensure",
+            lambda clients: clients.secrets.ensure_secret(
+                secret_id,
+                payload.model_dump_json().encode(),
+                accessor=runner_service_account,
+                labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
+            ),
         )
         machine_type = str(kwargs.get("machine_type") or s.machine_type)
         dataset = kwargs.get("dataset")
@@ -517,33 +675,46 @@ class GcpBatchRunner:
     # -- status ----------------------------------------------------------
 
     async def _done(self, typed: GcpBatchHandle, phase: BatchPhase) -> PhaseDone | None:
-        clients = await self._c()
         try:
-            raw = await clients.named.read(done_object(typed.job_id, phase))
+            raw = await self._provider_read(
+                "objects.read.done",
+                lambda clients: clients.named.read(done_object(typed.job_id, phase)),
+            )
         except NamedObjectMissing:
             return None
         return PhaseDone.model_validate_json(raw)
 
     async def _error_detail(self, typed: GcpBatchHandle) -> str | None:
         """The runner's own last words, when it managed to write them."""
-        clients = await self._c()
         try:
-            raw = await clients.named.read(error_object(typed.job_id, typed.phase))
+            raw = await self._provider_read(
+                "objects.read.error",
+                lambda clients: clients.named.read(
+                    error_object(typed.job_id, typed.phase)
+                ),
+            )
         except NamedObjectMissing:
             return None
         return raw.decode(errors="replace")[-600:]
 
     async def _advance_to_grader(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        clients = await self._c()
         manifest = PhaseManifest.model_validate_json(
-            await clients.named.read(manifest_object(typed.job_id, BatchPhase.GRADER))
+            await self._provider_read(
+                "objects.read.manifest",
+                lambda clients: clients.named.read(
+                    manifest_object(typed.job_id, BatchPhase.GRADER)
+                ),
+            )
         )
         manifest = manifest.model_copy(
             update={"source_output_digest": typed.agent.output_digest}
         )
-        await clients.named.write(
-            manifest_object(typed.job_id, BatchPhase.GRADER),
-            manifest.model_dump_json().encode(),
+        await self._provider_action(
+            "objects.write.manifest",
+            lambda clients: clients.named.write(
+                manifest_object(typed.job_id, BatchPhase.GRADER),
+                manifest.model_dump_json().encode(),
+            ),
         )
         assert typed.secret_id is not None
         # The version name is stable for the secret's lifetime: re-resolve by
@@ -606,8 +777,10 @@ class GcpBatchRunner:
         """Step 1: ask Batch to cancel the stalled phase; durable intent first."""
         typed = typed.model_copy(update={"fallback_pending": True})
         self._write_handle(typed)
-        clients = await self._c()
-        await clients.batch.cancel_job(typed.live().job_name)
+        await self._provider_action(
+            "batch.cancel.fallback",
+            lambda clients: clients.batch.cancel_job(typed.live().job_name),
+        )
         logger.warning(
             "batch %s %s stalled on %s; cancelling for fallback %s",
             typed.job_id,
@@ -641,7 +814,6 @@ class GcpBatchRunner:
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        clients = await self._c()
         phases = ((BatchPhase.AGENT, typed.agent), (BatchPhase.GRADER, typed.grader))
         for phase, record in phases:
             if record is None or record.output_digest is None:
@@ -654,14 +826,13 @@ class GcpBatchRunner:
                 if any(p.is_file() for p in target.rglob("*")):
                     raise RuntimeError(f"unexpected files under {target}")
                 shutil.rmtree(target)  # the placeholder the watcher needed
-            await clients.batch_cas.materialise_dir(record.output_digest, target)
+            await self._materialise_digest(record.output_digest, target)
         return typed.model_copy(update={"materialised": True})
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         if typed.secret_deleted or typed.secret_id is None:
             return typed
-        clients = await self._c()
-        await clients.secrets.delete_secret(typed.secret_id)
+        await self._delete_secret_id(typed.secret_id)
         return typed.model_copy(update={"secret_deleted": True})
 
     def _write_phases(self, typed: GcpBatchHandle) -> None:
@@ -698,10 +869,12 @@ class GcpBatchRunner:
 
     async def status(self, handle: RunHandle) -> RunHandle:
         typed = self._rehydrate(handle)
-        clients = await self._c()
         record = typed.live()
         try:
-            view = await clients.batch.get_job(record.job_name)
+            view = await self._provider_read(
+                "batch.get.status",
+                lambda clients: clients.batch.get_job(record.job_name),
+            )
         except BatchJobMissing:
             return await self._terminal(
                 typed, RunStatus.FAILED, f"batch job {record.job_name} no longer exists"
@@ -714,7 +887,10 @@ class GcpBatchRunner:
                 typed = await self._request_fallback(typed)
             elif typed.fallback_pending and view.state != CANCELLATION_IN_PROGRESS:
                 # Intent is durable; a cancel that never reached Batch is retried.
-                await clients.batch.cancel_job(record.job_name)
+                await self._provider_action(
+                    "batch.cancel.fallback",
+                    lambda clients: clients.batch.cancel_job(record.job_name),
+                )
             self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         if (
@@ -775,9 +951,11 @@ class GcpBatchRunner:
         typed = self.read_typed_handle(job_id)
         if typed is None:
             return RuntimeState.INACTIVE
-        clients = await self._c()
         try:
-            view = await clients.batch.get_job(typed.live().job_name)
+            view = await self._provider_read(
+                "batch.get.runtime-state",
+                lambda clients: clients.batch.get_job(typed.live().job_name),
+            )
         except BatchJobMissing:
             return RuntimeState.INACTIVE
         except Exception:  # noqa: BLE001 -- unprovable is not inactive
@@ -793,17 +971,25 @@ class GcpBatchRunner:
         typed = self._rehydrate(handle)
         typed = typed.model_copy(update={"cancel_requested": True})
         self._write_handle(typed)
-        clients = await self._c()
         record = typed.live()
         try:
-            view = await clients.batch.get_job(record.job_name)
+            view = await self._provider_read(
+                "batch.get.cancel",
+                lambda clients: clients.batch.get_job(record.job_name),
+            )
         except BatchJobMissing:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if view.state in TERMINAL_STATES:
             return await self.status(handle)
         if view.state != CANCELLATION_IN_PROGRESS:
-            await clients.batch.cancel_job(record.job_name)
-            view = await clients.batch.get_job(record.job_name)
+            await self._provider_action(
+                "batch.cancel",
+                lambda clients: clients.batch.cancel_job(record.job_name),
+            )
+            view = await self._provider_read(
+                "batch.get.cancel",
+                lambda clients: clients.batch.get_job(record.job_name),
+            )
         typed = _with_record(typed, _merge_view(record, view))
         if view.state == CANCELLED:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
@@ -866,14 +1052,16 @@ class GcpBatchRunner:
         the project; it is reported, never cancelled (two workers on two
         databases cancelled each other's runs on 2026-08-28).
         """
-        clients = await self._c()
         active = {str(job_id) for job_id in active_job_ids}
         known = {str(job_id) for job_id in known_job_ids} | active
         now = self._clock()
         retention = timedelta(seconds=self._settings.job_retention_seconds)
         report = ReconcileReport()
         # Batch's list grammar wants the value quoted; `=true` is rejected.
-        jobs = await clients.batch.list_jobs(f'labels.{MANAGED_LABEL}="true"')
+        jobs = await self._provider_read(
+            "batch.list.reconcile",
+            lambda clients: clients.batch.list_jobs(f'labels.{MANAGED_LABEL}="true"'),
+        )
         for view in jobs:
             job_id = view.labels.get(JOB_LABEL)
             if job_id not in known:
@@ -882,27 +1070,30 @@ class GcpBatchRunner:
             if view.state in LIVE_STATES:
                 if job_id not in active:
                     # Live on the estate, terminal here: the lease was lost.
-                    await clients.batch.cancel_job(view.name)
+                    await self._cancel_job(view.name)
                 report.kept_jobs.append(view.name)
                 continue
             ended = view.events[-1].time if view.events else view.create_time
             if job_id in active or (ended is not None and now - ended < retention):
                 report.kept_jobs.append(view.name)
                 continue
-            await clients.batch.delete_job(view.name)
+            await self._delete_job(view.name)
             report.deleted_jobs.append(view.name)
-        if clients.reservations is not None:
-            for name, zone in await clients.reservations.list_reservations("ge-"):
-                owner = name[3:39]  # ge-<uuid>-...
-                if owner in active or owner not in known:
-                    continue
-                await clients.reservations.release(name, zone=zone)
-                report.released_reservations.append(name)
-        for secret_id in await clients.secrets.list_secret_ids("ge-job-"):
+        for name, zone in await self._list_reservations():
+            owner = name[3:39]  # ge-<uuid>-...
+            if owner in active or owner not in known:
+                continue
+            await self._release_reservation(name, zone=zone)
+            report.released_reservations.append(name)
+        secret_ids = await self._provider_read(
+            "secrets.list.reconcile",
+            lambda current: current.secrets.list_secret_ids("ge-job-"),
+        )
+        for secret_id in secret_ids:
             job_id = secret_id.removeprefix("ge-job-")
             if job_id in active or job_id not in known:
                 continue
-            await clients.secrets.delete_secret(secret_id)
+            await self._delete_secret_id(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
 
@@ -916,6 +1107,58 @@ def _network_path(name: str | None) -> str | None:
     if not name or "/" in name:
         return name
     return f"global/networks/{name}"
+
+
+_RECOVERABLE_ERRNOS = frozenset(
+    {
+        errno.EADDRNOTAVAIL,
+        errno.ECONNABORTED,
+        errno.ECONNRESET,
+        errno.ENETDOWN,
+        errno.ENETRESET,
+        errno.ENETUNREACH,
+    }
+)
+_RECOVERABLE_MESSAGES = (
+    "can't assign requested address",
+    "cannot assign requested address",
+    "connection reset by peer",
+    "connection closed",
+    "socket closed",
+    "channel closed",
+)
+
+
+def _network_transport_class(exc: BaseException) -> str | None:
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno in _RECOVERABLE_ERRNOS:
+            return type(current).__name__
+        message = str(current).lower()
+        if any(mark in message for mark in _RECOVERABLE_MESSAGES):
+            return type(current).__name__
+        code = getattr(current, "code", None)
+        if callable(code):
+            try:
+                status = code()
+            except Exception:  # noqa: BLE001 -- classifier must not mask the fault
+                status = None
+            if getattr(status, "name", None) == "UNAVAILABLE":
+                return type(current).__name__
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+        reason = getattr(current, "reason", None)
+        if isinstance(reason, BaseException):
+            pending.append(reason)
+        nested = getattr(current, "exceptions", ())
+        pending.extend(item for item in nested if isinstance(item, BaseException))
+    return None
 
 
 def _subnetwork_path(name: str | None, region: str) -> str | None:
