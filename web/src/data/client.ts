@@ -277,6 +277,7 @@ const harnessRoutingWireSchema = z.object({
     "model_connection",
     "harbor_env",
     "os_environ",
+    "scoped_env",
     "undetermined",
   ]),
   source_sha256: z.string().min(1).nullable(),

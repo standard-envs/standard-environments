@@ -16,7 +16,7 @@ shell = "bash -c"
 run = """
 set -o pipefail
 mkdir -p logs
-uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8000 --reload \
+uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload \
   --reload-dir services --reload-dir packages --reload-dir cli 2>&1 | tee -a "logs/api-$(date +%F).log"
 """
 
