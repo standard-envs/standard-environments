@@ -17,6 +17,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
 )
 from ge_core.models.model_shapes import (
+    CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
     SELF_HOSTED_JUDGE_ROUTE_PATTERN,
@@ -26,7 +27,10 @@ __all__ = ["render_exact_selector_check", "render_mapping_function_body"]
 
 #: SQL shape per shaped judge row. Patterns live in ``model_shapes`` (one
 #: source for Python and SQL); this maps provider id -> its SQL pattern.
-_SQL_SHAPES: dict[str, str] = {"codex": CODEX_JUDGE_MODEL_PATTERN}
+_SQL_SHAPES: dict[str, str] = {
+    "claude-code": CLAUDE_JUDGE_MODEL_PATTERN,
+    "codex": CODEX_JUDGE_MODEL_PATTERN,
+}
 
 #: SQL shape per routed (provider-route) judge row, in clause order.
 _ROUTED_SQL_SHAPES: tuple[tuple[str, str], ...] = (

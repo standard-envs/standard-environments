@@ -2251,6 +2251,7 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
         AGY_JUDGE_MODEL_EFFORTS,
         JOB_ENV_SELECTOR_VALUES,
         JUDGE_MODEL_VALUES,
+        SHAPED_JUDGE_MODELS,
     )
 
     def accepts(env: dict[str, str]) -> bool:
@@ -2265,28 +2266,25 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
     for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
         assert accepts({"REWARDKIT_JUDGE": judge}), judge
         exercised.add(("REWARDKIT_JUDGE", judge))
-        if judge == "codex":
-            # codex models are shape-admitted (the account catalog is
-            # queryable, not freezable), so the negative case is a value
-            # outside the shape, not a value from another backend's list.
-            assert accepts(
-                {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.6-sol"}
+        if judge in SHAPED_JUDGE_MODELS:
+            sample = "gpt-5.6-sol" if judge == "codex" else "fable[1m]"
+            assert accepts({"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": sample})
+            assert not accepts(
+                {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": "Not_A_Slug"}
             )
             assert not accepts(
-                {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "Not_A_Slug"}
+                {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": "sk-or-v1-0a1b"}
             )
-            assert not accepts(
-                {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "sk-or-v1-0a1b"}
-            )
-            for effort in JOB_ENV_SELECTOR_VALUES["CODEX_MODEL_EFFORT"]:
-                assert accepts(
-                    {
-                        "REWARDKIT_JUDGE": "codex",
-                        "REWARDKIT_MODEL": "gpt-5.6-sol",
-                        "CODEX_MODEL_EFFORT": effort,
-                    }
-                )
-                exercised.add(("CODEX_MODEL_EFFORT", effort))
+            if judge == "codex":
+                for effort in JOB_ENV_SELECTOR_VALUES["CODEX_MODEL_EFFORT"]:
+                    assert accepts(
+                        {
+                            "REWARDKIT_JUDGE": "codex",
+                            "REWARDKIT_MODEL": sample,
+                            "CODEX_MODEL_EFFORT": effort,
+                        }
+                    )
+                    exercised.add(("CODEX_MODEL_EFFORT", effort))
             continue
         for model in JUDGE_MODEL_VALUES[judge]:
             env = {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model}
@@ -2301,18 +2299,7 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
             assert accepts(env), env
             exercised.add(("REWARDKIT_MODEL", model))
         # A model reviewed for a different backend must not travel.
-        foreign = next(
-            iter(
-                frozenset().union(
-                    *(
-                        values
-                        for name, values in JUDGE_MODEL_VALUES.items()
-                        if name != judge
-                    )
-                )
-                - JUDGE_MODEL_VALUES[judge]
-            )
-        )
+        foreign = "gpt-5.6-sol"
         assert not accepts({"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": foreign}), (
             judge,
             foreign,

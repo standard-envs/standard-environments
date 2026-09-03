@@ -71,6 +71,16 @@ def test_shaped_judges_are_exactly_the_shape_admitted_cli_rows() -> None:
     assert set(job_env.SHAPED_JUDGE_MODELS) == shaped
 
 
+def test_claude_live_catalog_aliases_and_full_ids_are_admitted() -> None:
+    claude = MODEL_PROVIDERS["claude-code"]
+
+    assert claude.catalog_source is CatalogSource.LIVE_ENUMERATED
+    assert claude.admits_model("fable[1m]")
+    assert claude.admits_model("claude-fable-5-1")
+    assert not claude.admits_model("gpt-5.6-sol")
+    assert not claude.admits_model("../../secret")
+
+
 def test_agy_efforts_derive_from_the_agy_row() -> None:
     agy = MODEL_PROVIDERS["agy"]
     assert dict(job_env.AGY_JUDGE_MODEL_EFFORTS) == dict(agy.efforts_by_slug)

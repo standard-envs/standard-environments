@@ -5,7 +5,11 @@ from __future__ import annotations
 import json
 
 import httpx
-from test_agents_roster import _register, _service_with_fake_codex
+from test_agents_roster import (
+    _register,
+    _service_with_fake_claude,
+    _service_with_fake_codex,
+)
 
 from ge_api.testing import as_user
 from ge_core.models.model_providers import (
@@ -102,4 +106,41 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
     row = MODEL_PROVIDERS["codex"]
     assert codex_run["model_catalog"]["choices"] == [
         row.harbor_model_name(slug) for slug in slugs
+    ]
+
+
+async def test_claude_oauth_judge_serves_the_live_cli_catalog(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_claude(["sonnet", "haiku", "fable", "fable[1m]"])
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    claude = next(
+        source for source in response.json()["sources"] if source["id"] == "claude-code"
+    )
+    assert claude["state"] == "live"
+    assert [model["slug"] for model in claude["models"]] == [
+        "sonnet",
+        "haiku",
+        "fable",
+        "fable[1m]",
     ]

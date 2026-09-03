@@ -654,6 +654,47 @@ def test_job_env_surface_derives_from_the_provider_table(
     assert check == render_exact_selector_check()
 
 
+def test_live_claude_model_shape_reaches_the_database(migrated_database: str) -> None:
+    """A current OAuth alias is accepted without admitting another CLI's model."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    accepted, refused = uuid4(), uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, status, harbor_job_config) "
+                    "VALUES (:accepted, 'pending', '{}'::jsonb), "
+                    "(:refused, 'pending', '{}'::jsonb)"
+                ),
+                {"accepted": accepted, "refused": refused},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) VALUES "
+                    "(:job, 'REWARDKIT_JUDGE', 'claude-code'), "
+                    "(:job, 'REWARDKIT_MODEL', 'fable[1m]')"
+                ),
+                {"job": accepted},
+            )
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) VALUES "
+                    "(:job, 'REWARDKIT_JUDGE', 'claude-code'), "
+                    "(:job, 'REWARDKIT_MODEL', 'gpt-5.6-sol')"
+                ),
+                {"job": refused},
+            )
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :r)"),
+                {"a": accepted, "r": refused},
+            )
+        engine.dispose()
+
+
 def test_draft_gate_migration_binds_legacy_history_and_restores_append_only(
     migrated_database: str,
 ) -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from ge_core.adapters.model_catalogs import CodexCliCatalog
+from ge_core.adapters.model_catalogs import ClaudeCliCatalog, CodexCliCatalog
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -97,3 +97,54 @@ async def test_one_unknown_codex_default_does_not_hide_the_other_models(
     assert catalog.models[0].efforts == ("low",)
     assert catalog.models[0].default_effort is None
     assert catalog.models[1].default_effort == "medium"
+
+
+async def test_claude_catalog_reads_every_cli_oauth_model(monkeypatch) -> None:
+    payload = [
+        {
+            "type": "result",
+            "result": (
+                "Current model: `Fable 5.1`\n"
+                "Usage: /model <name>. Available: sonnet, opus, haiku, fable, "
+                "best, sonnet[1m], opus[1m], fable[1m], opusplan, default, "
+                "or a full model ID."
+            ),
+        }
+    ]
+
+    class Process:
+        returncode = 0
+
+        async def communicate(self):
+            return json.dumps(payload).encode(), b""
+
+    async def spawn(*args, **kwargs):
+        assert args == (
+            "claude",
+            "--safe-mode",
+            "--print",
+            "--output-format",
+            "json",
+            "/model",
+        )
+        del kwargs
+        return Process()
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await ClaudeCliCatalog(MODEL_PROVIDERS["claude-code"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "sonnet",
+        "opus",
+        "haiku",
+        "fable",
+        "best",
+        "sonnet[1m]",
+        "opus[1m]",
+        "fable[1m]",
+        "opusplan",
+    ]
