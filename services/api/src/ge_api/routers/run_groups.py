@@ -57,7 +57,7 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
 )
-from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.sandbox import resolve_run_group_sandboxes
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.config import StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
@@ -184,19 +184,13 @@ async def create_run_group(
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if body.run.sandbox.provider == "docker":
             await _require_local_docker_lane(services)
-        resolved_sandboxes = []
-        for selected in prepared.tasks:
-            resolved_sandboxes.append(
-                await resolve_sandbox(
-                    body.run.sandbox,
-                    settings=services.settings,
-                    storage=services.storage,
-                    task=selected.task,
-                    bundle_root=services.settings.bundle_root,
-                    session=session,
-                    image_publisher=image_publisher if principal.is_admin else None,
-                )
-            )
+        resolved_sandboxes = await resolve_run_group_sandboxes(
+            body.run.sandbox,
+            settings=services.settings,
+            tasks=[selected.task for selected in prepared.tasks],
+            session=session,
+            image_publisher=image_publisher if principal.is_admin else None,
+        )
         shared_sandbox_plans = {
             (
                 environment,

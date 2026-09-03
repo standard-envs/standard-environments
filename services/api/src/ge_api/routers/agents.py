@@ -17,6 +17,7 @@ from ge_api.deps import (
 from ge_api.schemas import AgentRosterRead, Page
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -38,6 +39,14 @@ async def list_agents(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AgentRosterRead]:
     limit = min(limit, settings.max_page_size)
+    gateway_models: tuple[str, ...] = ()
+    if services.litellm_proxy is not None:
+        try:
+            gateway_models = await services.litellm_proxy.list_model_ids()
+        except LiteLlmProxyError:
+            # The retained canary remains an honest fallback while the proxy's
+            # display catalog is transiently unavailable.
+            gateway_models = ()
     roster = await list_agent_roster(
         session,
         user_id=principal.user_id,
@@ -45,6 +54,7 @@ async def list_agents(
         model_catalogs=settings.credential_model_catalogs,
         harness_registry=registry,
         platform_gateway_available=services.gateway_route_lifecycle is not None,
+        platform_gateway_models=gateway_models,
         self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
     )
     return Page(

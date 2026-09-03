@@ -483,6 +483,18 @@ class LocalFileStorage:
     async def get_bytes(self, digest: str) -> bytes:
         return await asyncio.to_thread(self._get_bytes_sync, digest)
 
+    def _get_prefix_sync(self, digest: str, max_bytes: int) -> bytes:
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be positive")
+        path = self._path_for(digest)
+        if not path.exists():
+            raise FileNotFoundError(f"no object for {digest}")
+        with path.open("rb") as source:
+            return source.read(max_bytes)
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        return await asyncio.to_thread(self._get_prefix_sync, digest, max_bytes)
+
     def _extract_dir_sync(self, digest: str, target: Path) -> None:
         data = self._get_bytes_sync(digest)
         target = Path(target)

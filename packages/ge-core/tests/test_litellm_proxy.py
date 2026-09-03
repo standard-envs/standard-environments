@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -134,6 +135,85 @@ async def test_proxy_readiness_uses_the_pinned_public_endpoint() -> None:
             base_url="https://gateway.test:4000/", master_key="sk-master", http=http
         )
         assert await client.is_ready()
+
+
+async def test_proxy_lists_every_named_openrouter_model_once_and_caches() -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url.path == "/v1/models"
+        assert request.headers["authorization"] == "Bearer sk-master"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "openrouter/*"},
+                    {"id": "openrouter/openai/gpt-5-mini"},
+                    {"id": "self-hosted/ignored"},
+                    {"id": "openrouter/openai/gpt-5-mini"},
+                    {"id": "openrouter/anthropic/claude-sonnet-4.6"},
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        first = await client.list_model_ids()
+        second = await client.list_model_ids()
+
+    assert first == (
+        "anthropic/claude-sonnet-4.6",
+        "openai/gpt-5-mini",
+    )
+    assert second == first
+    assert calls == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        {},
+        {"data": "not-a-list"},
+        {"data": [{}]},
+        {"data": [{"id": "openrouter/*"}]},
+    ),
+)
+async def test_proxy_refuses_an_unusable_model_catalog(payload: object) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyContractError, match="LiteLLM /v1/models"):
+            await client.list_model_ids()
+
+
+async def test_proxy_collapses_concurrent_model_catalog_failures() -> None:
+    calls = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        return httpx.Response(503, text="gateway unavailable")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        failures = await asyncio.gather(
+            *(client.list_model_ids() for _ in range(4)),
+            return_exceptions=True,
+        )
+
+    assert calls == 1
+    assert all(isinstance(failure, LiteLlmProxyError) for failure in failures)
 
 
 async def test_mint_creates_a_budgeted_run_scoped_key() -> None:

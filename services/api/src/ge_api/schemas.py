@@ -1920,6 +1920,8 @@ class AgentRosterRead(BaseModel):
     reason: str | None
     model_catalog: AgentModelCatalogRead
     routing: HarnessRoutingRead
+    #: Live OpenRouter models available through a proven platform transport.
+    gateway_models: AgentModelCatalogRead | None = None
     #: The caller's connected self-hosted models this harness can run through
     #: the platform gateway; None when unproven or none are connected.
     self_hosted_models: AgentModelCatalogRead | None = None

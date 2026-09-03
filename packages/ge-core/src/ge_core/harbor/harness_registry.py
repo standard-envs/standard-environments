@@ -395,12 +395,9 @@ class HarnessRegistryView:
                 raise ValueError(
                     f"{harness} cannot receive the platform LiteLLM gateway credential"
                 )
-            if require_smoke and (
-                not row.gateway_smoke_proven or row.gateway_smoke_model != gateway_model
-            ):
+            if require_smoke and not row.gateway_smoke_proven:
                 raise ValueError(
-                    f"{harness} route to {gateway_model} is awaiting a retained "
-                    "LiteLLM smoke run"
+                    f"{harness} transport is awaiting a retained LiteLLM smoke run"
                 )
             plans.add(
                 GatewayRoutePlan(

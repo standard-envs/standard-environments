@@ -388,6 +388,8 @@ export interface AgentRosterEntry {
   readonly reason?: string;
   readonly modelCatalog: AgentModelCatalog;
   readonly routing: HarnessRouting;
+  /** Current OpenRouter catalog routed through the proven platform gateway. */
+  readonly gatewayModels?: AgentModelCatalog;
   /** The caller's connected self-hosted models this harness can run through the
    *  gateway. Absent without a retained proof or a connected server. */
   readonly selfHostedModels?: AgentModelCatalog;

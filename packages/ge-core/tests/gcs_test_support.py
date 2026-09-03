@@ -163,7 +163,12 @@ class FakeBlob:
             if failure is not None:
                 raise failure
             try:
-                return bucket.objects[self.name].data
+                data = bucket.objects[self.name].data
+                start = kwargs.get("start")
+                end = kwargs.get("end")
+                if start is not None or end is not None:
+                    return data[start or 0 : None if end is None else end + 1]
+                return data
             except KeyError as exc:
                 raise FileNotFoundError(self.name) from exc
         finally:

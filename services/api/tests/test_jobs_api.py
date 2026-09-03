@@ -501,8 +501,7 @@ async def test_explicit_litellm_gateway_refuses_unproven_model_handoff(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "aider route to openrouter/openai/gpt-4.1 is awaiting a retained "
-        "LiteLLM smoke run"
+        "aider transport is awaiting a retained LiteLLM smoke run"
     )
 
 
@@ -528,8 +527,7 @@ async def test_explicit_litellm_gateway_refuses_unretained_smoke(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "goose route to openrouter/openai/gpt-4.1 is awaiting a retained "
-        "LiteLLM smoke run"
+        "goose transport is awaiting a retained LiteLLM smoke run"
     )
 
 

@@ -300,6 +300,7 @@ const agentRosterWireSchema = z
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
+    gateway_models: agentModelCatalogWireSchema.nullable().optional(),
     self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
   })
   .superRefine((agent, context) => {
@@ -924,6 +925,9 @@ export async function fetchAgentRoster(
           : {}),
       },
       modelCatalog: modelCatalogFromWire(agent.model_catalog),
+      ...(agent.gateway_models
+        ? { gatewayModels: modelCatalogFromWire(agent.gateway_models) }
+        : {}),
       ...(agent.self_hosted_models
         ? { selfHostedModels: modelCatalogFromWire(agent.self_hosted_models) }
         : {}),

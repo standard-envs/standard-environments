@@ -139,6 +139,7 @@ async def list_agent_roster(
     model_catalogs: Sequence[CredentialModelCatalog] = (),
     harness_registry: HarnessRegistryView | None = None,
     platform_gateway_available: bool = False,
+    platform_gateway_models: Sequence[str] = (),
     self_hosted_catalog: ModelCatalog | None = None,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
@@ -243,16 +244,40 @@ async def list_agent_roster(
         )
         alternate_gateway_proof = native_credential_path and gateway_model is not None
         gateway_proven = platform_gateway_available and retained_gateway_proof
+        gateway_models: AgentModelCatalogRead | None = None
+        if (
+            definition.error is None
+            and platform_gateway_available
+            and gateway_model is not None
+        ):
+            fresh_openrouter_models = (
+                openrouter_catalog is not None
+                and openrouter_catalog.freshness is CatalogFreshness.FRESH
+                and bool(openrouter_catalog.models)
+                and not openrouter_catalog_revoked
+            )
+            gateway_models = (
+                AgentModelCatalogRead(
+                    state=ModelCatalogState.GATEWAY_PROVEN,
+                    choices=list(platform_gateway_models),
+                    provider_total=len(platform_gateway_models),
+                )
+                if platform_gateway_models
+                else _live_catalog(openrouter_catalog, list(openrouter_catalog.models))
+                if fresh_openrouter_models and openrouter_catalog is not None
+                else AgentModelCatalogRead(
+                    state=ModelCatalogState.GATEWAY_PROVEN,
+                    choices=[gateway_model.removeprefix("openrouter/")],
+                )
+            )
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:
             assert gateway_model is not None
             state = AgentAvailability.AVAILABLE
             reason = None
-            model_catalog = AgentModelCatalogRead(
-                state=ModelCatalogState.GATEWAY_PROVEN,
-                choices=[gateway_model.removeprefix("openrouter/")],
-            )
+            assert gateway_models is not None
+            model_catalog = gateway_models
         elif retained_gateway_proof:
             reason = (
                 "A retained gateway smoke proves this harness, but the platform "
@@ -390,6 +415,7 @@ async def list_agent_roster(
 
         rows.append(
             AgentRosterRead(
+                gateway_models=gateway_models,
                 self_hosted_models=self_hosted_models,
                 name=definition.name,
                 state=state,

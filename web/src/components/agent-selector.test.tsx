@@ -242,6 +242,122 @@ describe("AgentSelector", () => {
     ).not.toBeNull();
   });
 
+  it("offers every live gateway model after one transport smoke", async () => {
+    const canary = "inclusionai/ling-3.0-flash-fin:free";
+    const second = "openai/gpt-oss-120b:free";
+    const goose: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      routing: {
+        ...openRouterAgent("goose").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${canary}`,
+      },
+      modelCatalog: { state: "gateway_proven", choices: [canary, second] },
+      gatewayModels: {
+        state: "credential_derived",
+        choices: [canary, second],
+        freshness: "fresh",
+        models: [model(canary, { free: true }), model(second, { free: true })],
+      },
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([goose], [], onTargetsChange);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "goose",
+        providerModelId: canary,
+        gateway: "litellm",
+      }),
+    ]);
+  });
+
+  it("renders gateway choices beside native model objects", async () => {
+    const native = "anthropic/claude-sonnet-4.6";
+    const gateway = "openai/gpt-oss-120b:free";
+    const agent: AgentRosterEntry = {
+      ...openRouterAgent("claude-code", [model(native)]),
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [gateway],
+        freshness: "fresh",
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: agent.name,
+      providerModelId: native,
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([agent], [target], onTargetsChange);
+    const selector = screen.getByRole("combobox", {
+      name: "claude-code model",
+    });
+
+    expect(
+      within(selector).getByRole("option", {
+        name: `${gateway} — Platform LiteLLM`,
+      }),
+    ).toBeVisible();
+    await user.selectOptions(selector, gateway);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: gateway,
+        gateway: "litellm",
+      },
+    ]);
+  });
+
+  it("adds a second dual-route harness on the selected gateway model", async () => {
+    const shared = "openai/gpt-oss-120b:free";
+    const gatewayCatalog = {
+      state: "gateway_proven" as const,
+      choices: [shared],
+      freshness: "fresh" as const,
+    };
+    const first: AgentRosterEntry = {
+      ...openRouterAgent("aider", [model("native/aider")]),
+      gatewayModels: gatewayCatalog,
+    };
+    const second: AgentRosterEntry = {
+      ...openRouterAgent("goose", [model("native/goose")]),
+      gatewayModels: gatewayCatalog,
+    };
+    const selected: RunTargetSelection = {
+      harness: "aider",
+      providerModelId: shared,
+      gateway: "litellm",
+    };
+
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([first, second], [selected], onTargetsChange);
+
+    expect(enabledHarnessOptions()).toContain("goose");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      selected,
+      {
+        harness: "goose",
+        providerModelId: shared,
+        gateway: "litellm",
+      },
+    ]);
+  });
+
   it("derives the first model from the harness-first choice", async () => {
     const user = userEvent.setup();
     const ling = "inclusionai/ling-3.0-flash-fin:free";

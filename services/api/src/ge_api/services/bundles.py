@@ -64,6 +64,7 @@ from ge_api.gate_diagnostics import (
     INVALID_TASK_NAME_MESSAGE,
     MISSING_REQUIRED_FILE_MESSAGES,
 )
+from ge_api.services.task_runtime import inspect_task_runtime
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
     TaxonomyCandidate,
@@ -262,6 +263,9 @@ class BundleMetadata:
     #: mode builds the grader from the task's own `tests/` directory, which is
     #: how the per-task rubric gets in.
     verifier_docker_image: str | None = None
+    runtime_verifier_environment_mode: str = "shared"
+    runtime_has_explicit_steps: bool = False
+    runtime_image_references: list[str] = field(default_factory=list)
 
     # --- gate inputs, answered from the bundle alone ----------------------
     canary_present: bool = False
@@ -325,6 +329,7 @@ def parse_bundle(
     }
     taxonomy = extract_taxonomy(raw, dataset, readmes, dataset_id)
 
+    runtime = inspect_task_runtime(root)
     return BundleMetadata(
         org=org,
         name=name,
@@ -347,6 +352,9 @@ def parse_bundle(
         verifier_docker_image=_first_str(
             ((raw.get("verifier") or {}).get("environment") or {}).get("docker_image")
         ),
+        runtime_verifier_environment_mode=runtime.verifier_environment_mode,
+        runtime_has_explicit_steps=runtime.has_explicit_steps,
+        runtime_image_references=list(runtime.image_references),
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
@@ -574,6 +582,11 @@ async def index_prepared_bundle(
 
     existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
     if existing is not None:
+        existing.runtime_verifier_environment_mode = (
+            metadata.runtime_verifier_environment_mode
+        )
+        existing.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps
+        existing.runtime_image_references = metadata.runtime_image_references
         gate = await session.get(ValidityGateResult, existing.task_id)
         if gate is None:  # pragma: no cover -- ingest always writes one
             gate = await _write_gate(session, existing, metadata)
@@ -622,6 +635,9 @@ async def index_prepared_bundle(
         has_structured_prompt=metadata.has_structured_prompt,
         has_golden_trajectory=metadata.has_golden_trajectory,
         app_slugs=metadata.app_slugs,
+        runtime_verifier_environment_mode=(metadata.runtime_verifier_environment_mode),
+        runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
+        runtime_image_references=metadata.runtime_image_references,
         forked_from_digest=forked_from_digest,
         **({} if provenance is None else {"provenance": provenance}),
     )

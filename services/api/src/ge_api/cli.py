@@ -155,6 +155,7 @@ from ge_api.services.ingest import (
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -379,6 +380,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cost_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."
+    )
+    runtime_backfill = sub.add_parser(
+        "task-runtime-backfill",
+        help="Index runtime requirements from stored task bundles.",
+    )
+    runtime_backfill.add_argument(
+        "--limit", type=int, default=None, help="Inspect at most this many tasks."
+    )
+    runtime_backfill.add_argument(
+        "--dataset-id",
+        type=UUID,
+        default=None,
+        help="Restrict the repair to one canonical dataset publication.",
+    )
+    runtime_backfill.add_argument(
+        "--concurrency",
+        type=int,
+        default=8,
+        help="Concurrent metadata reads (default: 8).",
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -1850,6 +1870,26 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
+    if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
+        print("error: --limit and --concurrency must be positive", file=sys.stderr)
+        return 2
+    settings = get_settings()
+    async with session_scope() as session:
+        report = await backfill_task_runtime(
+            session,
+            build_object_storage(settings),
+            settings.bundle_root,
+            limit=args.limit,
+            dataset_id=args.dataset_id,
+            concurrency=args.concurrency,
+        )
+    print(f"runtime metadata updated: {report.updated}")
+    for failure in report.failures:
+        print(f"  failed: {failure}")
+    return 1 if report.failures else 0
+
+
 def _validate_gate_batch(
     args: argparse.Namespace,
 ) -> tuple[UUID | None, UUID | None, dict[str, str]]:
@@ -2581,6 +2621,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_job_submit(args)
         if args.command == "cost-backfill":
             return await _run_cost_backfill(args)
+        if args.command == "task-runtime-backfill":
+            return await _run_task_runtime_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":

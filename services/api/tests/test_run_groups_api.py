@@ -562,18 +562,25 @@ async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_g
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=2)
 
-    async def task_scoped_sandbox(_selection, *, task, **_kwargs):
-        suffix = task.name[-1]
-        return "gcpbatch", {
-            "images": {
-                f"task-{suffix}:latest": (
-                    f"registry.example/task-{suffix}@sha256:{suffix * 64}"
-                )
-            }
-        }
+    async def task_scoped_sandboxes(_selection, *, tasks, **_kwargs):
+        return [
+            (
+                "gcpbatch",
+                {
+                    "images": {
+                        f"task-{task.name[-1]}:latest": (
+                            "registry.example/"
+                            f"task-{task.name[-1]}@sha256:{task.name[-1] * 64}"
+                        )
+                    }
+                },
+            )
+            for task in tasks
+        ]
 
     monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_sandbox", task_scoped_sandbox
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes",
+        task_scoped_sandboxes,
     )
     request = _request(dataset_id, tasks, key="task-scoped-images")
     request["run"]["sandbox"] = {"provider": "gcpbatch"}
@@ -4860,15 +4867,24 @@ async def test_group_freezes_resolved_credential_target_and_sandbox(
     )
     assert credential.status_code == 201, credential.text
 
-    async def resolved_sandbox(*_args, **_kwargs):
-        return "gcpbatch", {
-            "project_id": "resolved-project",
-            "region": "us-east1",
-            "machine_type": "n2-standard-8",
-            "provisioning_model": "STANDARD",
-        }
+    async def resolved_sandboxes(_selection, *, tasks, **_kwargs):
+        return [
+            (
+                "gcpbatch",
+                {
+                    "project_id": "resolved-project",
+                    "region": "us-east1",
+                    "machine_type": "n2-standard-8",
+                    "provisioning_model": "STANDARD",
+                },
+            )
+            for _task in tasks
+        ]
 
-    monkeypatch.setattr("ge_api.routers.run_groups.resolve_sandbox", resolved_sandbox)
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes",
+        resolved_sandboxes,
+    )
     response = await client.post(
         "/run-groups",
         json={
@@ -5033,15 +5049,26 @@ async def test_group_refuses_children_with_different_resolved_plans(
         dataset_id, tasks = await _benchmark(seed, count=2)
     calls = 0
 
-    async def divergent_sandbox(*_args, **_kwargs):
+    async def divergent_sandboxes(_selection, *, tasks, **_kwargs):
         nonlocal calls
-        calls += 1
-        return "gcpbatch", {
-            "project_id": "project-a" if calls == 1 else "project-b",
-            "region": "us-east1",
-        }
+        resolved = []
+        for _task in tasks:
+            calls += 1
+            resolved.append(
+                (
+                    "gcpbatch",
+                    {
+                        "project_id": "project-a" if calls == 1 else "project-b",
+                        "region": "us-east1",
+                    },
+                )
+            )
+        return resolved
 
-    monkeypatch.setattr("ge_api.routers.run_groups.resolve_sandbox", divergent_sandbox)
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes",
+        divergent_sandboxes,
+    )
 
     async def independent_session():
         async with factory() as db:

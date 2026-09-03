@@ -80,6 +80,7 @@ from ge_api.services.trial_analysis import (
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError, LiteLlmProxyError
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.config import RunnerEnvironment
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.layer_manifest import LayerManifestError
@@ -833,11 +834,12 @@ class JobService:
             elif job.kind == TRIAL_ANALYZE_KIND:
                 await prepare_trial_analysis(session, job)
             else:
-                await prepare_task_job(
-                    job,
-                    storage=self._services.storage,
-                    bundle_root=self._services.settings.bundle_root,
-                )
+                if job.environment != RunnerEnvironment.GCPBATCH.value:
+                    await prepare_task_job(
+                        job,
+                        storage=self._services.storage,
+                        bundle_root=self._services.settings.bundle_root,
+                    )
                 await prepare_grading_retry(
                     session,
                     job,

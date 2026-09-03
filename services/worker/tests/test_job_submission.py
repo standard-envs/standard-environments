@@ -321,6 +321,46 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
     assert [t.agent_name for t in trials] == ["nop"]
 
 
+async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    data_dir = tmp_path / "gcp-data"
+    local_runner = FakeRunner()
+    batch_runner = FakeRunner()
+    service = make_service(
+        session,
+        local_runner,
+        data_dir=data_dir,
+        storage=bundle_storage,
+    )
+    service._services = replace(
+        service._services,
+        runners={"gcpbatch": batch_runner},
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "project", "region": "us-east1"},
+    )
+    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
+
+    await service.tick()
+
+    assert not expected.exists()
+    assert local_runner.submissions == []
+    assert [spec.job_id for spec in batch_runner.submissions] == [job.job_id]
+    assert batch_runner.submissions[0].harbor_job_config["tasks"] == [
+        {"path": str(expected)}
+    ]
+
+
 async def test_gateway_route_is_materialized_only_at_launch_and_released_terminally(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

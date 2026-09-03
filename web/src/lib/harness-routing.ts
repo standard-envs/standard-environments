@@ -33,6 +33,11 @@ export function agentOffersModel(
   gateway?: "litellm",
 ): boolean {
   if (agent.state !== "available") return false;
+  if (
+    agentOffersGatewayModel(agent, providerModelId) &&
+    (gateway === "litellm" || !agent?.satisfyingCredentialId)
+  )
+    return true;
   if (agentUsesGatewayRoute(agent, providerModelId, gateway)) return true;
   const models = agent.modelCatalog.models;
   if (models) {
@@ -44,6 +49,20 @@ export function agentOffersModel(
     );
   }
   return agent.modelCatalog.choices.includes(providerModelId);
+}
+
+export function agentOffersGatewayModel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+): boolean {
+  if (!agent || !providerModelId || agent.state !== "available") return false;
+  const catalog = agent.gatewayModels;
+  if (!catalog || catalog.freshness === "unavailable") return false;
+  return catalog.models
+    ? catalog.models.some(
+        (model) => model.providerModelId === providerModelId && model.available,
+      )
+    : catalog.choices.includes(providerModelId);
 }
 
 export function discoverableModels(
@@ -85,6 +104,18 @@ export function modelDiscoveryOptions(
     }
   };
   for (const agent of agents) {
+    for (const model of agent.gatewayModels?.models ?? []) {
+      retain(
+        model.providerModelId,
+        agent.state === "available" && model.available,
+        model.availabilityReason ?? agent.gatewayModels?.reason ?? agent.reason,
+      );
+    }
+    if (!agent.gatewayModels?.models) {
+      for (const model of agent.gatewayModels?.choices ?? []) {
+        retain(model, agent.state === "available", agent.reason);
+      }
+    }
     for (const model of agent.selfHostedModels?.models ?? []) {
       retain(model.providerModelId, agent.state === "available", agent.reason, {
         group: "self-hosted",
@@ -138,6 +169,11 @@ export function agentUsesGatewayRoute(
   // A self-hosted alias has no credential route to fall back to: picking one
   // is picking the platform gateway, whatever `gateway` says.
   if (agentOffersSelfHostedModel(agent, providerModelId)) return true;
+  if (
+    agentOffersGatewayModel(agent, providerModelId) &&
+    (gateway === "litellm" || !agent?.satisfyingCredentialId)
+  )
+    return true;
   const model = gatewayModelId(agent);
   return Boolean(
     model &&

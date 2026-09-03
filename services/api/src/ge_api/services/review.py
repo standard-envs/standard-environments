@@ -621,6 +621,9 @@ async def _seal_draft_submission(
         has_structured_prompt=metadata.has_structured_prompt,
         has_golden_trajectory=metadata.has_golden_trajectory,
         app_slugs=metadata.app_slugs,
+        runtime_verifier_environment_mode=metadata.runtime_verifier_environment_mode,
+        runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
+        runtime_image_references=metadata.runtime_image_references,
     )
     session.add(task)
     await session.flush()

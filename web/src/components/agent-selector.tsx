@@ -9,6 +9,7 @@ import type {
 } from "@/contracts";
 import {
   agentOffersModel,
+  agentOffersGatewayModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
@@ -114,7 +115,7 @@ function harnessReason(
   if (
     selectedUsesGateway &&
     targets[0]?.providerModelId &&
-    !agentOffersModel(agent, targets[0].providerModelId)
+    !agentOffersModel(agent, targets[0].providerModelId, "litellm")
   ) {
     return `${agent.name} does not offer ${targets[0].providerModelId}.`;
   }
@@ -186,6 +187,8 @@ function targetForModel(
     : agent.modelCatalog.choices.includes(providerModelId);
   const gatewayRouted =
     agentOffersSelfHostedModel(agent, providerModelId) ||
+    (agentOffersGatewayModel(agent, providerModelId) &&
+      (!nativeOffers || target.gateway === "litellm")) ||
     (gatewayModel === providerModelId &&
       (!nativeOffers || target.gateway === "litellm"));
   return {
@@ -228,7 +231,20 @@ export function AgentSelector({
       setPendingHarness("");
       return;
     }
-    const target = targetFor(agent);
+    const selected = targets[0];
+    const selectedAgent = agents.find(
+      (candidate) => candidate.name === selected?.harness,
+    );
+    const joiningGateway = agentUsesGatewayRoute(
+      selectedAgent,
+      selected?.providerModelId,
+      selected?.gateway,
+    );
+    const target = targetFor(
+      agent,
+      joiningGateway ? selected?.providerModelId : undefined,
+      joiningGateway ? "litellm" : undefined,
+    );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
     const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
@@ -293,10 +309,25 @@ export function AgentSelector({
           const gatewayModel = gatewayModelId(agent);
           const offersNativeRoute = Boolean(agent.satisfyingCredentialId);
           const models = agent.modelCatalog.models;
-          const gatewayModelIsNative = models
-            ? models.some((model) => model.providerModelId === gatewayModel)
-            : agent.modelCatalog.choices.includes(gatewayModel ?? "");
-          const selectedModel = models?.find(
+          const nativeModelIds = new Set(
+            models?.map((model) => model.providerModelId) ??
+              agent.modelCatalog.choices,
+          );
+          const gatewayModels = agent.gatewayModels?.models?.filter(
+            (model) => !nativeModelIds.has(model.providerModelId),
+          );
+          const gatewayModelIds = new Set(
+            gatewayModels?.map((model) => model.providerModelId),
+          );
+          const gatewayChoices = agent.gatewayModels?.choices.filter(
+            (choice) =>
+              !nativeModelIds.has(choice) && !gatewayModelIds.has(choice),
+          );
+          const gatewayModelIsListed = [...(models ?? []), ...(gatewayModels ?? [])]
+            .some((model) => model.providerModelId === gatewayModel) ||
+            agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
+            Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
+          const selectedModel = [...(models ?? []), ...(gatewayModels ?? [])].find(
             (model) => model.providerModelId === target.providerModelId,
           );
           const selfHostedTarget = agentOffersSelfHostedModel(
@@ -313,6 +344,7 @@ export function AgentSelector({
                 : undefined;
           const nothingSelectable =
             agent.modelCatalog.freshness !== "fresh" &&
+            agent.gatewayModels?.freshness !== "fresh" &&
             !firstSelfHostedModel(agent);
           return (
             <li
@@ -327,7 +359,7 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Model
                 </span>
-                {models ? (
+                {models || gatewayModels ? (
                   <>
                     <label
                       htmlFor={`target-${index}-model`}
@@ -351,7 +383,7 @@ export function AgentSelector({
                         )
                       }
                     >
-                      {models.map((model) => (
+                      {models?.map((model) => (
                         <option
                           key={model.providerModelId}
                           value={model.providerModelId}
@@ -361,7 +393,22 @@ export function AgentSelector({
                           {modelLabel(model)}
                         </option>
                       ))}
-                      {gatewayModel && !gatewayModelIsNative ? (
+                      {gatewayModels?.map((model) => (
+                        <option
+                          key={`gateway-${model.providerModelId}`}
+                          value={model.providerModelId}
+                          disabled={!model.available}
+                          title={model.availabilityReason}
+                        >
+                          {modelLabel(model)} — Platform LiteLLM
+                        </option>
+                      ))}
+                      {gatewayChoices?.map((choice) => (
+                        <option key={`gateway-${choice}`} value={choice}>
+                          {choice} — Platform LiteLLM
+                        </option>
+                      ))}
+                      {gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
                           {gatewayModel} — Platform LiteLLM
                         </option>
@@ -385,6 +432,7 @@ export function AgentSelector({
                     ) : null}
                   </>
                 ) : agent.modelCatalog.choices.length > 0 ||
+                  Boolean(gatewayChoices?.length) ||
                   gatewayModel ||
                   agent.selfHostedModels ? (
                   <>
@@ -414,7 +462,12 @@ export function AgentSelector({
                           {choice}
                         </option>
                       ))}
-                      {gatewayModel && !gatewayModelIsNative ? (
+                      {gatewayChoices?.map((choice) => (
+                        <option key={`gateway-${choice}`} value={choice}>
+                          {choice} — Platform LiteLLM
+                        </option>
+                      ))}
+                      {gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
                           {gatewayModel} — Platform LiteLLM
                         </option>
