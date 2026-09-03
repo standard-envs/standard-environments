@@ -22,6 +22,7 @@ artifact of every run it touches, not just the run that used it.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ from ge_api.db.tables import JobGatewayRoute, ModelEndpoint, UserCredential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
+    jwt_expiry,
     refresh_codex_auth_json,
 )
 from ge_core.harbor.provider_support import credentialless_harnesses
@@ -330,6 +332,21 @@ async def refresh_subscription_credential(
     return credential
 
 
+async def _stored_token_expiry(
+    store: SecretStore, credential: UserCredential
+) -> datetime | None:
+    try:
+        blob = await store.get(credential.secret_ref)
+    except SecretNotFound:
+        return None
+    try:
+        tokens = json.loads(blob).get("tokens")
+    except (ValueError, AttributeError):
+        return None
+    access = tokens.get("access_token") if isinstance(tokens, dict) else None
+    return jwt_expiry(access) if isinstance(access, str) else None
+
+
 async def refresh_expiring_subscription_credentials(
     session: AsyncSession,
     store: SecretStore,
@@ -351,6 +368,12 @@ async def refresh_expiring_subscription_credentials(
     )
     considered = refreshed = refused = unavailable = 0
     for row in rows:
+        if row.expires_at is None:
+            # Recorded without an expiry: read it from the stored token before
+            # deciding, rather than refreshing blindly on every pass.
+            row.expires_at = await _stored_token_expiry(store, row)
+            if row.expires_at is None:
+                continue
         if not refresh_due(row, within=within, now=moment):
             continue
         considered += 1

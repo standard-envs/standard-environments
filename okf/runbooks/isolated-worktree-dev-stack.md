@@ -200,6 +200,20 @@ hold, give the platform its own Codex login and import that file; keep using
 the laptop CLI under a different login. A provider refusal is logged as
 "re-login required" and the run is refused by name at submit.
 
+The first version of the sweep ran on every worker tick and treated a
+credential registered without `expires_at` as due, so one dead token sent a
+refresh to `auth.openai.com` every two seconds (428 refusals in an hour). The
+sweep now reads the expiry out of the stored token before deciding, runs at
+most once per reconcile interval, and goes quiet for six hours after a
+refusal. A dedicated login for the platform:
+
+```
+CODEX_HOME=~/.codex-platform codex login
+```
+
+then import `~/.codex-platform/auth.json` on the credentials page. The laptop
+CLI keeps `~/.codex` and never rotates the platform's token.
+
 ## 11. A dataset nobody indexed launches VMs that cannot pull their image
 
 `resolve_run_group_sandboxes` used to admit a task with no runtime metadata
@@ -210,3 +224,18 @@ whole dataset ahead of time:
 ```
 uv run ge-ingest task-runtime-backfill --dataset-id <uuid>
 ```
+
+## 12. `127.0.0.1:5432` can belong to someone else
+
+Postgres binds `*:5432`, but a more specific listener on `127.0.0.1:5432`
+wins for IPv4 loopback. On 2026-09-03 the Devin desktop app held that
+address, so `psql -h 127.0.0.1` and `pg_isready -h 127.0.0.1` hung with "no
+response" while `localhost` (which macOS resolves to `::1` first) and every
+service using the default `localhost:5432` URL kept working. Check with:
+
+```
+lsof -nP -iTCP:5432 -sTCP:LISTEN
+```
+
+Use `localhost` in scripts, and treat a hanging loopback connection as a port
+squatter before treating it as a Postgres outage.

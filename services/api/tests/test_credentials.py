@@ -2745,3 +2745,41 @@ async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
         )
     assert refreshed == [judge.credential_id]
     assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)
+
+
+async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A credential registered without `expires_at` is not refreshed blindly on
+    every pass: the sweep reads the token's own expiry and records it."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    far = int(datetime.now(UTC).timestamp()) + 9 * 86_400
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=far),
+        salt="codex-no-expiry",
+        label="Main Sub",
+    )
+    assert credential.expires_at is None
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(401)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+
+    assert calls == 0
+    assert sweep.considered == 0
+    assert credential.expires_at == datetime.fromtimestamp(far, UTC)

@@ -1,7 +1,7 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-03T22:25:23.370258+00:00`
-**Knowledge Base Root:** `okf`
+**Extracted At:** `2026-09-03T23:07:05.484098+00:00`
+**Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
 ---

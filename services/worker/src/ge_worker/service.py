@@ -74,6 +74,7 @@ from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -609,8 +610,37 @@ class JobService:
                 "gateway route release failed for %s: %s", job_id, diagnostic
             )
 
+    async def _index_task_runtime(self, session: AsyncSession) -> int:
+        """Index runtime facts for tasks imported before they were recorded (161)."""
+        batch = self._settings.runtime_index_batch
+        if batch == 0:
+            return 0
+        try:
+            report = await backfill_task_runtime(
+                session,
+                self._services.storage,
+                self._services.settings.bundle_root,
+                limit=batch,
+            )
+        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+            logger.warning("runtime index sweep failed: %s", type(exc).__name__)
+            return 0
+        if report.updated or report.failures:
+            logger.info(
+                "runtime index sweep: indexed=%s failed=%s",
+                report.updated,
+                len(report.failures),
+            )
+        return report.updated
+
     async def _refresh_expiring_credentials(self, session: AsyncSession) -> int:
-        """Rotate subscription tokens before they expire; failures log, never raise."""
+        """Rotate subscription tokens before they expire; failures log, never raise.
+        Once per reconcile interval, and six hours of silence after a refusal."""
+        now = time.monotonic()
+        if now < getattr(self, "_next_credential_sweep_at", 0.0):
+            return 0
+        interval = float(self._settings.reconcile_interval_seconds)
+        self._next_credential_sweep_at = now + interval
         try:
             sweep = await refresh_expiring_subscription_credentials(
                 session,
@@ -622,6 +652,8 @@ class JobService:
         except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
             logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
             return 0
+        if sweep.refused or sweep.unavailable:
+            self._next_credential_sweep_at = now + max(interval, 6 * 3600.0)
         if sweep.considered:
             logger.info(
                 "credential refresh sweep: refreshed=%s refused=%s unavailable=%s",
@@ -2705,6 +2737,10 @@ class JobService:
             if refreshed:
                 await session.commit()
                 touched += refreshed
+            indexed = await self._index_task_runtime(session)
+            if indexed:
+                await session.commit()
+                touched += indexed
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
                     session,

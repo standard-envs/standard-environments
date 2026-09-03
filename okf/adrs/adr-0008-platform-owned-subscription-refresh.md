@@ -101,3 +101,11 @@ not touch.
   into a logged refusal, not a silent expiry.
 - Other subscription providers join by adding a `(provider, kind)` row to
   `REFRESHABLE` and a refresher; today only Codex is refreshable.
+- The sweep is rate-limited by construction: a credential without a recorded
+  expiry is read from its stored token first, the worker sweeps once per
+  reconcile interval, and a provider refusal silences the sweep for six
+  hours. The first version lacked all three and hit the token endpoint every
+  two seconds for one revoked credential.
+- A shared login stays fatal: the platform needs its own Codex login
+  (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
+  revokes whichever refresh token it did not mint.

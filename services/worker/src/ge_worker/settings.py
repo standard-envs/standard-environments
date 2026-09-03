@@ -93,6 +93,8 @@ class WorkerSettings(BaseSettings):
     reconcile_interval_seconds: int = 300
     #: Rotate a stored subscription token this long before it expires (166).
     credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)
+    #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
+    runtime_index_batch: int = Field(default=64, ge=0, le=1000)
 
     log_level: str = "INFO"
 
