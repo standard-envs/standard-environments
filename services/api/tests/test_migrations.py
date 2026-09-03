@@ -695,6 +695,80 @@ def test_live_claude_model_shape_reaches_the_database(migrated_database: str) ->
         engine.dispose()
 
 
+def test_live_claude_model_downgrade_refuses_and_preserves_rules(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    job_id = uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, status, harbor_job_config) "
+                    "VALUES (:job, 'pending', '{}'::jsonb)"
+                ),
+                {"job": job_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) VALUES "
+                    "(:job, 'REWARDKIT_JUDGE', 'claude-code'), "
+                    "(:job, 'REWARDKIT_MODEL', 'fable[1m]')"
+                ),
+                {"job": job_id},
+            )
+            rules_before = (
+                connection.execute(
+                    sa.text(
+                        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE conname = 'ck_job_env_exact_selector' "
+                        "UNION ALL "
+                        "SELECT pg_get_functiondef(oid) FROM pg_proc "
+                        "WHERE proname = 'enforce_job_env_complete_mapping' "
+                        "ORDER BY 1"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+        with pytest.raises(
+            sa.exc.DBAPIError,
+            match="cannot downgrade: live Claude OAuth model values exist",
+        ):
+            command.downgrade(config, "-1")
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == ALEMBIC_HEAD
+            )
+            rules_after = (
+                connection.execute(
+                    sa.text(
+                        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE conname = 'ck_job_env_exact_selector' "
+                        "UNION ALL "
+                        "SELECT pg_get_functiondef(oid) FROM pg_proc "
+                        "WHERE proname = 'enforce_job_env_complete_mapping' "
+                        "ORDER BY 1"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert rules_after == rules_before
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job"),
+                {"job": job_id},
+            )
+        engine.dispose()
+
+
 def test_draft_gate_migration_binds_legacy_history_and_restores_append_only(
     migrated_database: str,
 ) -> None:

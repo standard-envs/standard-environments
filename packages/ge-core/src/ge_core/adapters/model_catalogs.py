@@ -8,6 +8,7 @@ with reasons only from ``CatalogUnavailableReason``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import time
@@ -270,11 +271,11 @@ class ClaudeCliCatalog(_CachedCliCatalog):
             slugs = tuple(
                 slug.strip()
                 for slug in match.group(1).split(",")
-                if slug.strip() != "default"
+                if slug.strip() != "default" and provider.admits_model(slug.strip())
             )
-            if not slugs or any(not provider.admits_model(slug) for slug in slugs):
+            if not slugs:
                 raise ValueError("claude /model returned an invalid model alias")
-        except FileNotFoundError:
+        except OSError:
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
             )
@@ -318,20 +319,44 @@ class ClaudeCliCatalog(_CachedCliCatalog):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        if proc.stdout is None or proc.stderr is None:
+            raise RuntimeError("claude /model pipes were not created")
+        tasks = (
+            asyncio.create_task(self._read_bounded(proc.stdout)),
+            asyncio.create_task(self._read_bounded(proc.stderr)),
+            asyncio.create_task(proc.wait()),
+        )
         try:
-            stdout, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=self.TIMEOUT_SECONDS
+            stdout, _, _ = await asyncio.wait_for(
+                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
             )
-        except TimeoutError:
-            proc.kill()
-            await proc.communicate()
+        except (Exception, asyncio.CancelledError):
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await proc.wait()
             raise
-        if proc.returncode != 0 or len(stdout) > self.MAX_OUTPUT_BYTES:
+        if proc.returncode != 0:
             raise RuntimeError("claude /model did not return a usable catalog")
         parsed = json.loads(stdout)
         if not isinstance(parsed, list):
             raise ValueError("claude /model returned a non-list payload")
         return parsed
+
+    async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
+        chunks: list[bytes] = []
+        size = 0
+        while chunk := await stream.read(
+            min(64 * 1024, self.MAX_OUTPUT_BYTES - size + 1)
+        ):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > self.MAX_OUTPUT_BYTES:
+                raise RuntimeError("claude /model output exceeded the size limit")
+        return b"".join(chunks)
 
 
 class GatewayCatalogSource:

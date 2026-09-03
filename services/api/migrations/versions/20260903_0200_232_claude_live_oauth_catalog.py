@@ -123,7 +123,7 @@ BEGIN
 
         IF judge_value = 'agy' AND model_value IS NOT NULL THEN
             SELECT effort INTO required_effort
-                FROM (VALUES 
+                FROM (VALUES
     ('gemini-3.7-flash-high', 'high'),
     ('gemini-3.7-flash-medium', 'medium'),
     ('gemini-3.7-flash-low', 'low'),
@@ -193,5 +193,25 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        """
+        DO $$ BEGIN
+          IF EXISTS (
+            SELECT 1
+            FROM job_env AS model
+            JOIN job_env AS judge USING (job_id)
+            WHERE model.name = 'REWARDKIT_MODEL'
+              AND judge.name = 'REWARDKIT_JUDGE'
+              AND judge.value = 'claude-code'
+              AND model.value NOT IN (
+                'claude-sonnet-4-6', 'claude-opus-4-6', 'sonnet', 'opus'
+              )
+          ) THEN
+            RAISE EXCEPTION
+              'cannot downgrade: live Claude OAuth model values exist';
+          END IF;
+        END $$
+        """
+    )
     _replace_check(_CHECK_BEFORE)
     _replace_mapping(_BODY_BEFORE)
