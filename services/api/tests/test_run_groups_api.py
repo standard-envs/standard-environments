@@ -2472,6 +2472,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
         "status": "pending",
+        "stage": None,
         "error": None,
     }
     assert pending.json()["progress"]["terminal_count"] == 1
@@ -2492,6 +2493,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
         "status": "failed",
+        "stage": None,
         "error": None,
     }
     assert terminal.json()["progress"]["terminal_count"] == 2
@@ -3881,12 +3883,16 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "task_id": str(tasks[0].task_id),
             "job_id": str(source_id),
             "status": "succeeded",
+            "stage": None,
             "error": None,
         }
     ]
     assert detail.json()["progress"] == {
         "queued_count": 0,
         "running_count": 0,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
         "failed_count": 0,
@@ -4155,11 +4161,56 @@ async def test_run_group_reports_exact_child_and_job_progress(
     assert response.json()["progress"] == {
         "queued_count": 1,
         "running_count": 1,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
         "failed_count": 0,
         "cancelled_count": 0,
     }
+
+
+async def test_a_provisioning_gcpbatch_child_reports_scheduled_not_running(
+    client, session, users
+) -> None:
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="stage-progress"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for job_id, state in zip(child_ids, ("SCHEDULED", "RUNNING"), strict=True):
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = RunStatus.RUNNING
+        job.environment = "gcpbatch"
+        job.external_ref = GcpBatchHandle(
+            job_id=job_id,
+            project="p",
+            region="us-east1",
+            bucket="b",
+            agent=PhaseRecord(job_name=f"ge-{job_id}-agent", state=state),
+        ).model_dump_json()
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert [
+        (child["status"], child["stage"]) for child in response.json()["children"]
+    ] == [("running", "scheduled"), ("running", "running")]
+    progress = response.json()["progress"]
+    assert progress["running_count"] == 2
+    assert progress["scheduled_count"] == 1
+    assert progress["placing_count"] == 0
+    assert progress["grading_count"] == 0
 
 
 async def test_run_group_retains_originating_failure_on_child_and_group(
@@ -4379,6 +4430,9 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
     assert detail["progress"] == {
         "queued_count": 1,
         "running_count": 1,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 0,
         "failed_count": 1,
@@ -4466,6 +4520,9 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
     assert response.json()["progress"] == {
         "queued_count": 0,
         "running_count": 2,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 0,
         "succeeded_count": 0,
         "failed_count": 0,

@@ -43,6 +43,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
+from ge_api.services.sandbox_stage import SandboxStage
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -747,12 +748,18 @@ class RunGroupChildRead(BaseModel):
     task_id: UUID
     job_id: UUID
     status: RunStatus
+    #: What a running child is doing right now (placing, scheduled, running, grading).
+    stage: SandboxStage | None = None
     error: str | None = None
 
 
 class RunGroupProgressRead(BaseModel):
     queued_count: int = Field(ge=0)
     running_count: int = Field(ge=0)
+    #: Partition of `running_count` by sandbox stage; docker jobs count as running.
+    placing_count: int = Field(default=0, ge=0)
+    scheduled_count: int = Field(default=0, ge=0)
+    grading_count: int = Field(default=0, ge=0)
     terminal_count: int = Field(ge=0)
     succeeded_count: int = Field(ge=0)
     failed_count: int = Field(ge=0)

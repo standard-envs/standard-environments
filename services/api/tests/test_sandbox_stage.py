@@ -1,0 +1,68 @@
+"""A running job's real stage comes from the runner's durable handle (ticket 166)."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.sandbox_stage import SandboxStage, earliest_stage, sandbox_stage
+from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
+from ge_core.ports.runner import RunStatus
+
+
+def _handle(*, phase=BatchPhase.AGENT, job_name="ge-x-agent", state="RUNNING") -> str:
+    return GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="us-east1",
+        bucket="b",
+        phase=phase,
+        agent=PhaseRecord(job_name=job_name, state=state),
+        grader=PhaseRecord(job_name="ge-x-grader", state="QUEUED")
+        if phase is BatchPhase.GRADER
+        else None,
+    ).model_dump_json()
+
+
+def test_non_running_jobs_have_no_stage() -> None:
+    for status in (RunStatus.PENDING, RunStatus.SUCCEEDED, RunStatus.FAILED):
+        assert sandbox_stage("gcpbatch", status, _handle()) is None
+
+
+def test_docker_jobs_run_the_moment_they_are_live() -> None:
+    assert sandbox_stage("docker", RunStatus.RUNNING, "51488") is SandboxStage.RUNNING
+
+
+def test_a_handle_without_a_batch_job_is_placing() -> None:
+    ref = _handle(job_name=None, state=None)
+    assert sandbox_stage("gcpbatch", RunStatus.RUNNING, ref) is SandboxStage.PLACING
+
+
+@pytest.mark.parametrize("state", ["QUEUED", "SCHEDULED"])
+def test_a_provisioning_vm_is_scheduled_not_running(state: str) -> None:
+    ref = _handle(state=state)
+    assert sandbox_stage("gcpbatch", RunStatus.RUNNING, ref) is SandboxStage.SCHEDULED
+
+
+def test_a_running_agent_vm_is_running() -> None:
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, _handle()) is SandboxStage.RUNNING
+    )
+
+
+def test_the_grader_phase_is_grading_whatever_its_vm_state() -> None:
+    ref = _handle(phase=BatchPhase.GRADER)
+    assert sandbox_stage("gcpbatch", RunStatus.RUNNING, ref) is SandboxStage.GRADING
+
+
+def test_an_unreadable_handle_degrades_to_running() -> None:
+    assert sandbox_stage("gcpbatch", RunStatus.RUNNING, "{}") is SandboxStage.RUNNING
+
+
+def test_a_task_with_several_live_jobs_reports_the_least_advanced() -> None:
+    assert (
+        earliest_stage([SandboxStage.GRADING, None, SandboxStage.SCHEDULED])
+        is SandboxStage.SCHEDULED
+    )
+    assert earliest_stage([None]) is None

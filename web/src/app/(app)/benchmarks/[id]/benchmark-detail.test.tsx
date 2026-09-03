@@ -1002,6 +1002,9 @@ describe("BenchmarkDetail runs tab", () => {
           progress: {
             queuedCount: 2,
             runningCount: 0,
+            placingCount: 0,
+            scheduledCount: 0,
+            gradingCount: 0,
             terminalCount: 1,
             succeededCount: 1,
             failedCount: 0,

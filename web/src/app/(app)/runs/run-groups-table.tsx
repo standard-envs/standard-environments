@@ -468,7 +468,7 @@ function GroupRow({
                 >
                   job {child.jobId.slice(0, 8)}
                 </Link>
-                <span>{child.status}</span>
+                <span>{child.stage ?? child.status}</span>
                 {child.error == null ? null : (
                   <p
                     role="alert"
@@ -634,7 +634,16 @@ function GroupRow({
       <td className="px-3.5 py-2.5">
         <div className="flex flex-wrap gap-1">
           <Chip>{group.progress.queuedCount} queued</Chip>
-          <Chip tone="accent">{group.progress.runningCount} running</Chip>
+          {group.progress.placingCount > 0 ? (
+            <Chip>{group.progress.placingCount} placing</Chip>
+          ) : null}
+          {group.progress.scheduledCount > 0 ? (
+            <Chip>{group.progress.scheduledCount} scheduled</Chip>
+          ) : null}
+          <Chip tone="accent">{activeAgentCount(group)} running</Chip>
+          {group.progress.gradingCount > 0 ? (
+            <Chip tone="accent">{group.progress.gradingCount} grading</Chip>
+          ) : null}
           <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
           {group.progress.failedCount > 0 ? (
             <Chip tone="err">{group.progress.failedCount} failed</Chip>
@@ -673,11 +682,22 @@ function formatElapsed(seconds: number): string {
   return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
+/** Running children whose agent is actually executing (not placing, scheduled, or grading). */
+function activeAgentCount(group: RunGroup): number {
+  const { runningCount, placingCount, scheduledCount, gradingCount } = group.progress;
+  return Math.max(0, runningCount - placingCount - scheduledCount - gradingCount);
+}
+
 function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
-  if (group.progress.runningCount > 0) return { label: "running", tone: "accent" };
+  if (group.progress.runningCount > 0) {
+    if (activeAgentCount(group) > 0) return { label: "running", tone: "accent" };
+    if (group.progress.gradingCount > 0) return { label: "grading", tone: "accent" };
+    if (group.progress.scheduledCount > 0) return { label: "scheduled", tone: "neutral" };
+    return { label: "placing", tone: "neutral" };
+  }
   if (group.progress.queuedCount > 0) return { label: "queued", tone: "neutral" };
   if (group.progress.failedCount > 0) return { label: "failed", tone: "err" };
   if (group.progress.cancelledCount > 0) return { label: "cancelled", tone: "warn" };

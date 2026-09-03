@@ -55,6 +55,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     RunGroupTargetRead,
 )
+from ge_api.services.sandbox_stage import SandboxStage, earliest_stage, sandbox_stage
 from ge_api.services.visibility import visible_to
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
@@ -1086,6 +1087,8 @@ async def _run_group_reads(
             JobSubmission.status,
             JobSubmission.terminal_status,
             JobSubmission.last_error,
+            JobSubmission.environment,
+            JobSubmission.external_ref,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
@@ -1199,6 +1202,7 @@ async def _run_group_reads(
         tuple[UUID, UUID],
         tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
     ] = {}
+    child_stages: dict[tuple[UUID, UUID], list[SandboxStage | None]] = {}
     for (
         group_id,
         task_id,
@@ -1207,11 +1211,16 @@ async def _run_group_reads(
         status,
         terminal_status,
         last_error,
+        environment,
+        external_ref,
     ) in children:
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
         )
         statuses.append((status, terminal_status, last_error))
+        child_stages.setdefault((group_id, task_id), []).append(
+            sandbox_stage(environment, status, external_ref)
+        )
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
         by_group[group_id].append(
@@ -1220,6 +1229,11 @@ async def _run_group_reads(
                     task_id=task_id,
                     job_id=representative_job_id,
                     status=child_status,
+                    stage=(
+                        earliest_stage(child_stages[(group_id, task_id)])
+                        if child_status is RunStatus.RUNNING
+                        else None
+                    ),
                     error=(
                         next(
                             (error for _, _, error in statuses if error is not None),
@@ -1386,9 +1400,13 @@ def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
     for child in children:
         counts[child.status] += 1
     terminal_count = sum(counts[status] for status in _TERMINAL)
+    stages = [child.stage for child in children if child.status is RunStatus.RUNNING]
     return RunGroupProgressRead(
         queued_count=counts[RunStatus.PENDING],
         running_count=counts[RunStatus.RUNNING],
+        placing_count=stages.count(SandboxStage.PLACING),
+        scheduled_count=stages.count(SandboxStage.SCHEDULED),
+        grading_count=stages.count(SandboxStage.GRADING),
         terminal_count=terminal_count,
         succeeded_count=counts[RunStatus.SUCCEEDED],
         failed_count=counts[RunStatus.FAILED],
