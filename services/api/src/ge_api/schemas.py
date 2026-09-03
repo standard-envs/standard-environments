@@ -1999,6 +1999,8 @@ class RunRead(BaseModel):
     #: the `job_submissions` table and are never listed here.
     kind: str
     status: str
+    #: What a running job is doing right now (placing, scheduled, running, grading).
+    stage: SandboxStage | None = None
     #: Durable proof Harbor finished, separate from `status`: a run stays
     #: `running` while ingestion is retried.
     terminal_status: str | None = None

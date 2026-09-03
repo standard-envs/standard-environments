@@ -98,6 +98,11 @@ const runWireSchema = z.object({
   agents: z.array(z.string()).default([]),
   models: z.array(z.string()).default([]),
   status: runStatusSchema,
+  stage: z
+    .enum(["placing", "scheduled", "running", "grading"])
+    .nullable()
+    .optional()
+    .default(null),
   cancel_requested_at: z
     .string()
     .datetime({ offset: true })
@@ -144,6 +149,8 @@ export interface Run {
   readonly agent: string | null;
   readonly model: string | null;
   readonly status: RunStatus;
+  /** What a running job is doing right now; null unless it is running. */
+  readonly stage?: "placing" | "scheduled" | "running" | "grading" | null;
   readonly cancelRequestedAt: string | null;
   /** Null is an ungraded run. It is drawn as a dash, never as a failing 0.00. */
   readonly reward: number | null;
@@ -270,6 +277,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     agent: wire.agents.join(" + ") || null,
     model: wire.models.join(" + ") || null,
     status: wire.status,
+    stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
     costUsd: wire.cost_usd,

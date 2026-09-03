@@ -136,6 +136,31 @@ describe("RunsSurface in-progress aggregation", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a live run's sandbox stage instead of a blanket running", async () => {
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
+      pageOf([
+        run({ jobId: "a", status: "running", stage: "scheduled", trialIds: [] }),
+        run({
+          jobId: "b",
+          status: "running",
+          stage: "grading",
+          taskName: "world226-rm-07",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(await screen.findByText("scheduled")).toBeInTheDocument();
+    expect(screen.getByText("grading")).toBeInTheDocument();
+    // The status filter still lists "running" as an option; no chip says it.
+    const chips = screen
+      .queryAllByText("running")
+      .filter((element) => element.tagName !== "OPTION");
+    expect(chips).toHaveLength(0);
+  });
+
   it("re-enters an own live run through its workbench", async () => {
     vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
       pageOf([run({ status: "running", trialIds: [] })]),

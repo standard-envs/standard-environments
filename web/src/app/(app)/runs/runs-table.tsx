@@ -50,6 +50,12 @@ const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
   cancelled: "warn",
 };
 
+/** A live job that is still placing or waiting on a VM is not "running" yet. */
+function runStageTone(run: Run): ChipProps["tone"] {
+  if (run.stage === "placing" || run.stage === "scheduled") return "neutral";
+  return STATUS_TONE[run.status];
+}
+
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   agent_execution: "The agent stopped before grading completed.",
   bundle_unavailable: "The task bundle could not be prepared.",
@@ -382,7 +388,7 @@ function RunRow({
       >
         <td className="px-3.5 py-2.5">
           <span className="flex items-center gap-1.5">
-            <Chip tone={STATUS_TONE[run.status]}>{run.status}</Chip>
+            <Chip tone={runStageTone(run)}>{run.stage ?? run.status}</Chip>
             {own ? null : (
               <Chip title="Someone else's run. Its trajectory is not readable by you.">
                 activity

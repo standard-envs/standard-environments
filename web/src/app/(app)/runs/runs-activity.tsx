@@ -155,8 +155,16 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
   const href = runHref(run, devUserId);
   const detail = (
     <>
-      <Chip tone={run.status === "running" ? "accent" : "neutral"}>
-        {run.status}
+      <Chip
+        tone={
+          run.status === "running" && (run.stage ?? "running") === "running"
+            ? "accent"
+            : run.stage === "grading"
+              ? "accent"
+              : "neutral"
+        }
+      >
+        {run.stage ?? run.status}
       </Chip>
       <span className="font-mono text-[11.5px] text-muted">
         {run.agent ?? "—"}

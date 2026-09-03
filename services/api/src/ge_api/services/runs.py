@@ -57,6 +57,7 @@ from ge_api.schemas import JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -288,6 +289,7 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         job_id=job.job_id,
         kind=job.kind,
         status=str(job.status),
+        stage=sandbox_stage(job.environment, RunStatus(job.status), job.external_ref),
         terminal_status=str(job.terminal_status) if job.terminal_status else None,
         cancel_requested_at=job.cancel_requested_at,
         task_id=job.task_id,
