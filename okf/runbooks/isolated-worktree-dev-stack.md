@@ -146,7 +146,17 @@ fails the job as `capacity_unavailable` when `placement_total_seconds`
 2026-09-03. Declare remote candidates, each naming its own subnetwork when
 the home one is set, before a multi-region trial.
 
-## 8. The batch-runner image must match the worker's secret contract
+## 8. Disk quota, not CPU quota, was the first wall
+
+`SSD_TOTAL_GB` is 500 GB per region on this project and pd-balanced boot
+disks count against it, so 100 GB boot disks cap a region at five concurrent
+VMs while every CPU row still shows headroom. Batch reports it as a quota
+check; the runner's quota-recreate keeps the hold and the job clears once a
+VM releases. Eligibility now reads that row alongside the CPU family and
+`INSTANCES` rows. Any quota request should list `SSD_TOTAL_GB` and
+`INSTANCES` per region next to `CPUS_ALL_REGIONS` and the CPU family.
+
+## 9. The batch-runner image must match the worker's secret contract
 
 Every VM task in the 2026-09-03 trial exited 1 before doing any work: the
 pinned `batch-runner` image (built 2026-08-28) predated the `gateway_runtime`

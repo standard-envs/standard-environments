@@ -1415,6 +1415,50 @@ class GcpBatchRunner:
             machine_type=nxt.machine_type,
         )
 
+    async def _group_ahead(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> SettledPlacement | None:
+        """The group's decision when it sits past this agent job's candidate."""
+        if typed.phase is not BatchPhase.AGENT:
+            return None
+        settled = await _current_placement(observer)
+        if settled is None:
+            return None
+        if settled.candidate_index <= (typed.live().candidate_index or 0):
+            return None
+        return settled
+
+    async def _follow_settled(
+        self,
+        typed: GcpBatchHandle,
+        settled: SettledPlacement,
+        observer: PlacementObserver | None,
+    ) -> GcpBatchHandle:
+        """Durable target at the group's candidate, then cancel the queued job; the
+        CANCELLED poll releases the hold and places there (Macroscope r8)."""
+        target = await self._target_from_candidate(typed, settled)
+        if target is None:
+            return typed
+        record = typed.live()
+        await _notify_ended(
+            observer,
+            record.candidate_index or 0,
+            record.attempt,
+            "superseded",
+            "GROUP_MOVED",
+            phase=typed.phase.value,
+        )
+        typed = typed.model_copy(update={"advance_pending": target})
+        self._write_handle(typed)
+        await self._cancel_job(_live_job_name(typed))
+        logger.warning(
+            "batch %s %s: group decision moved to candidate %s; cancelling to follow",
+            typed.job_id,
+            typed.phase.value,
+            target.candidate_index,
+        )
+        return typed
+
     async def _request_advance(
         self,
         typed: GcpBatchHandle,
@@ -1661,6 +1705,10 @@ class GcpBatchRunner:
                 typed = await self._note_consumed(typed)
             elif self._budget_expired(typed):
                 return await self._expire_budget(typed, observer)
+            elif (moved := await self._group_ahead(typed, observer)) is not None:
+                # Created or adopted behind a decision that moved meanwhile: the
+                # queued job is cancelled and follows before it holds a VM.
+                typed = await self._follow_settled(typed, moved, observer)
             else:
                 stall = self._stall_reason(typed, view)
                 if stall is not None:
@@ -1729,7 +1777,9 @@ class GcpBatchRunner:
         try:
             typed = self.read_typed_handle(job_id)
             if typed is None and external_ref:
-                typed = _refuse_newer(GcpBatchHandle.model_validate_json(external_ref))
+                typed = self._adopt_fallback_pending(
+                    _refuse_newer(GcpBatchHandle.model_validate_json(external_ref))
+                )
         except GcpBatchRefused:
             logger.warning("gcpbatch handle for %s cannot be probed", job_id)
             return RuntimeState.UNKNOWN  # a newer schema than this worker's

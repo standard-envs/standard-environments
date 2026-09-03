@@ -33,6 +33,7 @@ from ge_api.db.tables import (
 from ge_api.services.run_groups import cancel_run_group
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.placement import (
+    BOOT_DISK_METRIC,
     DEFAULT_US_PLACEMENTS,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
@@ -70,6 +71,7 @@ class FakeCapacity:
             PREEMPTIBLE_METRIC,
         )
         rows = dict.fromkeys(metrics, self.default) | self.headroom.get(region, {})
+        rows.setdefault(BOOT_DISK_METRIC, 100000.0)
         return {metric: (limit, 0.0) for metric, limit in rows.items()}
 
     async def region_quota(

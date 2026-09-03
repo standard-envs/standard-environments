@@ -63,6 +63,7 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.placement import (
+    BOOT_DISK_METRIC,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
@@ -373,6 +374,7 @@ class FakeCapacity:
         metrics = set(QUOTA_METRIC_BY_FAMILY.values()) | {
             INSTANCES_METRIC,
             PREEMPTIBLE_METRIC,
+            BOOT_DISK_METRIC,
         }
         metrics |= {m for r, m in self.quota if r == region}
         return {m: self.quota.get((region, m), (1000.0, 0.0)) for m in metrics}
@@ -3191,6 +3193,71 @@ async def test_a_group_move_during_the_probe_releases_the_hold_and_follows(
     assert len(h.reservations.released) == 1  # type: ignore[attr-defined]
     assert "us-east1" not in str(list(h.reservations.held.values()))  # type: ignore[attr-defined]
     assert ("ended", 0, 0, "superseded", None) in obs.events
+
+
+async def test_a_queued_job_follows_a_group_that_moved_after_its_create(
+    tmp_path: Path,
+) -> None:
+    """Macroscope r8: the create raced a sibling's advance; the next poll cancels
+    the queued job, releases its hold and places it with the group."""
+    h = _two_regions(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-central1-a", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=obs)
+    first = _typed(handle).agent
+    assert (first.candidate_index, first.zone) == (0, "us-east1-b")
+    assert first.job_name is not None and first.reservation is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    obs.current_answer = 1  # the group moved on right after this create
+    handle = await h.runner.status(handle, observer=obs)
+    target = _typed(handle).advance_pending
+    assert target is not None and target.candidate_index == 1
+    assert first.job_name in h.batch.cancelled
+    assert ("ended", 0, 0, "superseded", "GROUP_MOVED") in obs.events
+    h.batch.set_state(first.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+    agent = _typed(handle).agent
+    assert (agent.candidate_index, agent.region, agent.attempt) == (1, "us-central1", 1)
+    assert first.reservation in h.reservations.released  # type: ignore[attr-defined]
+    assert agent.reservation is not None and agent.zone == "us-central1-a"
+
+
+async def test_a_running_job_is_not_moved_when_the_group_advances(
+    tmp_path: Path,
+) -> None:
+    """Moving a VM that already executes would waste its work; only queued jobs
+    follow the decision."""
+    h = _two_regions(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-central1-a", "e2-standard-4")}
+    )
+    obs = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    h.batch.set_state(first.job_name, RUNNING, at=h.now)
+    obs.current_answer = 1
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).advance_pending is None
+    assert first.job_name not in h.batch.cancelled
+
+
+async def test_runtime_state_from_external_ref_finishes_a_v1_fallback(
+    tmp_path: Path,
+) -> None:
+    """Macroscope r8: recovery without a handle file must not read a cancelled v1
+    job with a pending fallback as INACTIVE."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    old = _version_1(handle.external_ref)
+    old["fallback_pending"] = True
+    h.runner._handle_path(spec.job_id).unlink()
+    h.batch.set_state(first, CANCELLED)
+    state = await h.runner.runtime_state(spec.job_id, external_ref=json.dumps(old))
+    assert state is RuntimeState.ACTIVE
 
 
 async def test_provider_metadata_carries_placement_for_each_phase(

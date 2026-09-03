@@ -92,12 +92,15 @@ Measured facts behind this: ticket 121 finding (m).
 Placement reads an ordered list of typed candidates instead of one region and a zone
 list. Order is declared; eligibility is computed per attempt from the machine type being
 offered in the zone and the region's quota headroom (`<family>_CPUS`/`CPUS` and
-`INSTANCES`) covering the VMs being placed. Headroom filters, it never ranks.
+`INSTANCES`, and `SSD_TOTAL_GB` for the pd-balanced boot disks) covering the VMs being
+placed. Headroom filters, it never ranks.
 
 - `GE_GCPBATCH__PLACEMENTS` — JSON list, tried in order:
   `[{"region":"us-east1","zones":["us-east1-b","us-east1-c"],"subnetwork":"ge-batch-subnet","machine_types":["e2-standard-4","n2-standard-4"]}, ...]`.
   Every zone must start with `<region>-` and a subnetwork path must not name another
-  region; a violation is refused at startup naming both. When `SUBNETWORK` is set, a
+  region; a violation is refused at startup naming both. Every worker sharing a
+  database must run the same list: a stored decision is realigned by region at launch
+  and advanced by index, so reorder it by draining the lane, not by rolling restarts. When `SUBNETWORK` is set, a
   candidate outside `REGION` must name its own subnetwork (the home subnet exists in
   the home region only) or startup refuses it. **Default when unset: one
   candidate from `REGION` + `ZONES`** (zones default per region when `ZONES` is empty) —

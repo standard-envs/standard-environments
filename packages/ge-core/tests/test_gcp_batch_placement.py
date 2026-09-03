@@ -10,6 +10,7 @@ import pytest
 
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.placement import (
+    BOOT_DISK_METRIC,
     DEFAULT_US_PLACEMENTS,
     DEFAULT_US_REGIONS,
     INSTANCES_METRIC,
@@ -54,7 +55,10 @@ class FakeCapacity:
         self.calls.append(("quotas", region))
         if region in self.raises:
             raise self.raises[region]
-        return {m: v for (r, m), v in self.quotas.items() if r == region}
+        rows = {m: v for (r, m), v in self.quotas.items() if r == region}
+        # Disk is ample unless a test says otherwise; CPU rows stay explicit.
+        rows.setdefault(BOOT_DISK_METRIC, (100000.0, 0.0))
+        return rows
 
     async def region_quota(
         self, region: str, metric: str
@@ -69,12 +73,16 @@ class FakeCapacity:
 
 
 def _quotas(
-    *regions: str, cpus: float = 200.0, instances: float = 100.0
+    *regions: str,
+    cpus: float = 200.0,
+    instances: float = 100.0,
+    disk_gb: float = 100000.0,
 ) -> dict[tuple[str, str], tuple[float, float]]:
     out: dict[tuple[str, str], tuple[float, float]] = {}
     for r in regions:
         out[(r, "CPUS")] = (cpus, 0.0)
         out[(r, INSTANCES_METRIC)] = (instances, 0.0)
+        out[(r, BOOT_DISK_METRIC)] = (disk_gb, 0.0)
     return out
 
 
@@ -253,6 +261,21 @@ async def test_headroom_below_n_times_vcpus_excludes_for_n_but_includes_for_one(
     five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
     assert [c.region for c in one] == ["us-east1"]
     assert five == []
+
+
+async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
+    """Live 2026-09-03: SSD_TOTAL_GB 500 with 100 GB boot disks fits five VMs,
+    not six, while every CPU row still had headroom."""
+    s = _settings(zones=["us-east1-b"])
+    assert s.boot_disk_gb == 100
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1", disk_gb=500.0),
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
+    six = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=6)
+    assert [c.region for c in five] == ["us-east1"]
+    assert six == []
 
 
 async def test_instances_headroom_below_vm_count_excludes():

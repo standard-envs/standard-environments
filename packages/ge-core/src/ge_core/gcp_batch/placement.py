@@ -29,6 +29,7 @@ __all__ = [
     "try_list",
     "DEFAULT_US_REGIONS",
     "DEFAULT_US_ZONES",
+    "BOOT_DISK_METRIC",
     "INSTANCES_METRIC",
     "QUOTA_METRIC_BY_FAMILY",
     "CapacityClient",
@@ -62,6 +63,9 @@ QUOTA_METRIC_BY_FAMILY: dict[str, str] = {
     "c3": "C3_CPUS",
 }
 INSTANCES_METRIC = "INSTANCES"
+#: pd-balanced boot disks draw on the region's SSD pool (live 2026-09-03: 500 GB
+#: capped us-east1 at five 100 GB VMs while every CPU row still had headroom).
+BOOT_DISK_METRIC = "SSD_TOTAL_GB"
 #: The project-wide cap every region draws on; short here means short everywhere.
 GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
 #: Spot capacity is one regional pool regardless of family.
@@ -415,6 +419,9 @@ async def eligible_candidates(
         if _headroom(quotas, candidate.region, regional) < vm_count * vcpus:
             return None
         if _headroom(quotas, candidate.region, INSTANCES_METRIC) < vm_count:
+            return None
+        disk_gb = vm_count * settings.boot_disk_gb
+        if _headroom(quotas, candidate.region, BOOT_DISK_METRIC) < disk_gb:
             return None
         offered = await asyncio.gather(
             *(capacity.machine_type_offered(z, machine_type) for z in candidate.zones),
