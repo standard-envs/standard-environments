@@ -7,8 +7,8 @@ import hashlib
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import inspect_task_runtime_files
 from ge_api.services.task_runtime_backfill import (
-    runtime_from_storage,
     backfill_task_runtime,
+    runtime_from_storage,
 )
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 
