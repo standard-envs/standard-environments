@@ -85,6 +85,43 @@ def _service_with_fake_codex(
     return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
 
 
+def _service_with_fake_claude(slugs: list[str]):
+    """The catalog service with Claude served by a hermetic fake."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    row = MODEL_PROVIDERS["claude-code"]
+
+    class _FakeClaude:
+        def __init__(self, provider) -> None:
+            del provider
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake claude",
+                freshness=CatalogFreshness.FRESH,
+                models=tuple(
+                    CatalogModel(
+                        provider_model_id=slug,
+                        harbor_model_name=row.harbor_model_name(slug),
+                        display_name=slug,
+                    )
+                    for slug in slugs
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=len(slugs),
+            )
+
+    return build_model_catalog_service(
+        object(), cli_adapters={"claude-code": _FakeClaude}
+    )
+
+
 async def test_initial_harness_registry_failure_keeps_the_exact_error(
     api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -775,7 +812,7 @@ async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    from ge_api.deps import get_harness_registry
+    from ge_api.deps import get_harness_registry, get_model_catalogs
 
     model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
     observed = datetime(2026, 9, 1, 20, tzinfo=UTC)
@@ -804,6 +841,9 @@ async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
         )
 
     api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_claude(["sonnet", "fable", "fable[1m]"])
+    )
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
@@ -834,7 +874,7 @@ async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
     assert claude["satisfying_credential_id"] == credential_id
     assert claude["satisfying_credential_source"] == "byo_oauth"
     assert claude["model_catalog"]["state"] == "credential_derived"
-    assert "anthropic/claude-sonnet-4-6" in claude["model_catalog"]["choices"]
+    assert "anthropic/fable[1m]" in claude["model_catalog"]["choices"]
     assert model.removeprefix("openrouter/") not in claude["model_catalog"]["choices"]
     assert claude["routing"]["gateway_smoke_model"] == model
 

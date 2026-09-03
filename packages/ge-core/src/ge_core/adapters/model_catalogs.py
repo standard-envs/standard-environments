@@ -8,7 +8,9 @@ with reasons only from ``CatalogUnavailableReason``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ from ge_core.ports.model_gateway import (
 
 __all__ = [
     "CLI_CATALOG_ADAPTERS",
+    "ClaudeCliCatalog",
     "CodexCliCatalog",
     "FrozenProviderCatalog",
     "GatewayCatalogSource",
@@ -102,14 +105,9 @@ class _CachedCatalog:
     catalog: ModelCatalog
 
 
-class CodexCliCatalog:
-    """The codex account catalog via ``codex debug models``, briefly cached.
+class _CachedCliCatalog:
+    """Shared single-flight and bounded caching for local CLI catalogs."""
 
-    Moved out of the judges router unchanged: bounded timeout, kill on
-    timeout, single-flight, and a short failure TTL.
-    """
-
-    ENDPOINT = "codex debug models"
     TIMEOUT_SECONDS = 15
     CACHE_TTL_SECONDS = 300
     #: Failures cache briefly — no hammering a broken CLI, and no hiding the
@@ -150,6 +148,15 @@ class CodexCliCatalog:
             # plus however long the CLI took to answer.
             self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
             return catalog
+
+    async def _enumerate(self) -> ModelCatalog:
+        raise NotImplementedError
+
+
+class CodexCliCatalog(_CachedCliCatalog):
+    """The codex account catalog via ``codex debug models``."""
+
+    ENDPOINT = "codex debug models"
 
     async def _enumerate(self) -> ModelCatalog:
         provider = self._provider
@@ -238,6 +245,118 @@ class CodexCliCatalog:
         if not isinstance(parsed, dict):
             raise ValueError("codex debug models returned a non-object payload")
         return parsed
+
+
+class ClaudeCliCatalog(_CachedCliCatalog):
+    """The Claude OAuth catalog reported by the CLI's own ``/model`` command."""
+
+    ENDPOINT = "claude /model"
+    _AVAILABLE = re.compile(r"Available:\s*(.+?),\s*or a full model ID\.")
+
+    async def _enumerate(self) -> ModelCatalog:
+        provider = self._provider
+        try:
+            payload = await self._read_claude()
+            result = next(
+                (
+                    item.get("result")
+                    for item in reversed(payload)
+                    if isinstance(item, dict) and isinstance(item.get("result"), str)
+                ),
+                None,
+            )
+            match = self._AVAILABLE.search(result or "")
+            if match is None:
+                raise ValueError("claude /model omitted its available models")
+            slugs = tuple(
+                slug.strip()
+                for slug in match.group(1).split(",")
+                if slug.strip() != "default" and provider.admits_model(slug.strip())
+            )
+            if not slugs:
+                raise ValueError("claude /model returned an invalid model alias")
+        except OSError:
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+            )
+        except TimeoutError:
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
+            )
+        except (RuntimeError, json.JSONDecodeError, ValueError):
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.INVALID_RESPONSE
+            )
+        models = tuple(
+            CatalogModel(
+                provider_model_id=slug,
+                harbor_model_name=provider.harbor_model_name(slug),
+                display_name=slug,
+            )
+            for slug in slugs
+        )
+        return ModelCatalog(
+            provider=provider.credential_provider,
+            credential_id=None,
+            endpoint=self.ENDPOINT,
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(models),
+        )
+
+    async def _read_claude(self) -> list[Any]:
+        proc = await asyncio.create_subprocess_exec(
+            "claude",
+            "--safe-mode",
+            "--print",
+            "--output-format",
+            "json",
+            "/model",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        if proc.stdout is None or proc.stderr is None:
+            raise RuntimeError("claude /model pipes were not created")
+        tasks = (
+            asyncio.create_task(self._read_bounded(proc.stdout)),
+            asyncio.create_task(self._read_bounded(proc.stderr)),
+            asyncio.create_task(proc.wait()),
+        )
+        try:
+            stdout, _, _ = await asyncio.wait_for(
+                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
+            )
+        except (Exception, asyncio.CancelledError):
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await proc.wait()
+            raise
+        if proc.returncode != 0:
+            raise RuntimeError("claude /model did not return a usable catalog")
+        parsed = json.loads(stdout)
+        if not isinstance(parsed, list):
+            raise ValueError("claude /model returned a non-list payload")
+        return parsed
+
+    async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
+        chunks: list[bytes] = []
+        size = 0
+        while chunk := await stream.read(
+            min(64 * 1024, self.MAX_OUTPUT_BYTES - size + 1)
+        ):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > self.MAX_OUTPUT_BYTES:
+                raise RuntimeError("claude /model output exceeded the size limit")
+        return b"".join(chunks)
 
 
 class GatewayCatalogSource:
@@ -341,7 +460,7 @@ class ModelCatalogService:
 #: Live host-CLI enumerators, by provider id. A new live-enumerated CLI
 #: provider is one row in the table plus one entry here -- its adapter.
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
-    MappingProxyType({"codex": CodexCliCatalog})
+    MappingProxyType({"codex": CodexCliCatalog, "claude-code": ClaudeCliCatalog})
 )
 
 

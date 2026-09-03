@@ -15,6 +15,7 @@ from types import MappingProxyType
 from ge_core.harbor.agy_models import AGY_MODELS, ANTIGRAVITY_ROUTE_PREFIX
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
+    is_claude_judge_model,
     is_codex_judge_model,
     is_openrouter_judge_route,
     is_self_hosted_judge_route,
@@ -190,19 +191,12 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                catalog_source=CatalogSource.FROZEN_PROBED,
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 harness="claude-code",
-                # Each value probed live against the claude CLI on this host
-                # (``claude --model <value> --print``, 2026-08-27).
-                frozen_models=(
-                    ProviderModel("claude-sonnet-4-6", "Claude Sonnet 4.6"),
-                    ProviderModel("claude-opus-4-6", "Claude Opus 4.6"),
-                    ProviderModel("sonnet", "Sonnet (CLI alias)"),
-                    ProviderModel("opus", "Opus (CLI alias)"),
-                ),
+                admits=is_claude_judge_model,
             ),
             ModelProvider(
                 id="agy",

@@ -1947,7 +1947,7 @@
       },
       "ClaudeModelJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "claude-code with a pinned judge model (principal, 2026-08-27: \"all\njudges need to be chooseable\"). Values validate against the shared\nregistry rather than a second literal list.",
+        "description": "claude-code with a model from the live account catalog.",
         "properties": {
           "REWARDKIT_JUDGE": {
             "const": "claude-code",

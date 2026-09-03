@@ -1,13 +1,35 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
-from ge_core.adapters.model_catalogs import CodexCliCatalog
+import pytest
+
+from ge_core.adapters.model_catalogs import ClaudeCliCatalog, CodexCliCatalog
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogUnavailableReason,
     FreshnessRequirement,
 )
+
+
+class _CompletedProcess:
+    def __init__(self, stdout: bytes, stderr: bytes = b"") -> None:
+        self.returncode: int | None = None
+        self.stdout = asyncio.StreamReader()
+        self.stdout.feed_data(stdout)
+        self.stdout.feed_eof()
+        self.stderr = asyncio.StreamReader()
+        self.stderr.feed_data(stderr)
+        self.stderr.feed_eof()
+
+    async def wait(self) -> int:
+        self.returncode = 0
+        return self.returncode
+
+    def kill(self) -> None:
+        self.returncode = -9
 
 
 async def test_codex_catalog_reports_the_models_default_effort(monkeypatch) -> None:
@@ -97,3 +119,181 @@ async def test_one_unknown_codex_default_does_not_hide_the_other_models(
     assert catalog.models[0].efforts == ("low",)
     assert catalog.models[0].default_effort is None
     assert catalog.models[1].default_effort == "medium"
+
+
+async def test_claude_catalog_reads_every_cli_oauth_model(monkeypatch) -> None:
+    payload = [
+        {
+            "type": "result",
+            "result": (
+                "Current model: `Fable 5.1`\n"
+                "Usage: /model <name>. Available: sonnet, opus, haiku, fable, "
+                "best, sonnet[1m], opus[1m], fable[1m], opusplan, default, "
+                "or a full model ID."
+            ),
+        }
+    ]
+
+    async def spawn(*args, **kwargs):
+        assert args == (
+            "claude",
+            "--safe-mode",
+            "--print",
+            "--output-format",
+            "json",
+            "/model",
+        )
+        del kwargs
+        return _CompletedProcess(json.dumps(payload).encode())
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await ClaudeCliCatalog(MODEL_PROVIDERS["claude-code"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "sonnet",
+        "opus",
+        "haiku",
+        "fable",
+        "best",
+        "sonnet[1m]",
+        "opus[1m]",
+        "fable[1m]",
+        "opusplan",
+    ]
+
+
+@pytest.mark.parametrize("error", [PermissionError("not executable"), OSError("busy")])
+async def test_claude_catalog_reports_spawn_os_errors_as_unavailable(
+    monkeypatch, error: OSError
+) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        raise error
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await ClaudeCliCatalog(MODEL_PROVIDERS["claude-code"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+
+async def test_cancelling_claude_catalog_kills_and_reaps_process(monkeypatch) -> None:
+    spawned = asyncio.Event()
+
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.killed = False
+            self.reaped = False
+            self._exited = asyncio.Event()
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+            self._exited.set()
+
+        async def wait(self) -> int:
+            await self._exited.wait()
+            self.reaped = True
+            return -9
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    task = asyncio.create_task(
+        ClaudeCliCatalog(MODEL_PROVIDERS["claude-code"]).list_models(
+            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+    )
+    await spawned.wait()
+    await asyncio.sleep(0)
+
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.killed
+    assert process.reaped
+
+
+@pytest.mark.parametrize("overflowing_stream", ["stdout", "stderr"])
+async def test_claude_catalog_bounds_each_output_stream_while_reading(
+    monkeypatch, overflowing_stream: str
+) -> None:
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            getattr(self, overflowing_stream).feed_data(b"12345")
+            self.killed = False
+            self.reaped = False
+            self._exited = asyncio.Event()
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+            self._exited.set()
+
+        async def wait(self) -> int:
+            await self._exited.wait()
+            self.reaped = True
+            return -9
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(ClaudeCliCatalog, "MAX_OUTPUT_BYTES", 4)
+
+    catalog = await ClaudeCliCatalog(MODEL_PROVIDERS["claude-code"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert process.killed
+    assert process.reaped
+
+
+async def test_one_unknown_claude_alias_does_not_hide_admitted_models(
+    monkeypatch,
+) -> None:
+    payload = [
+        {
+            "type": "result",
+            "result": (
+                "Usage: /model <name>. Available: sonnet, future-model, opus, "
+                "or a full model ID."
+            ),
+        }
+    ]
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(json.dumps(payload).encode())
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await ClaudeCliCatalog(MODEL_PROVIDERS["claude-code"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == ["sonnet", "opus"]

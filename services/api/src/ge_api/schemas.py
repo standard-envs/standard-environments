@@ -58,7 +58,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import (
     AGY_JUDGE_MODEL_EFFORTS,
-    JUDGE_MODEL_VALUES,
+    is_claude_judge_model,
     is_codex_judge_model,
     is_openrouter_judge_route,
 )
@@ -357,9 +357,7 @@ class CodexModelJobEnvSelectors(BaseModel):
 
 
 class ClaudeModelJobEnvSelectors(BaseModel):
-    """claude-code with a pinned judge model (principal, 2026-08-27: "all
-    judges need to be chooseable"). Values validate against the shared
-    registry rather than a second literal list."""
+    """claude-code with a model from the live account catalog."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -371,7 +369,7 @@ class ClaudeModelJobEnvSelectors(BaseModel):
     def _reviewed_for_claude(cls, value: str) -> str:
         # The message must not restate any supplied value (the judge name
         # included) -- `_validation_error_without_echo` keeps `msg` verbatim.
-        if value not in JUDGE_MODEL_VALUES["claude-code"]:
+        if not is_claude_judge_model(value):
             raise ValueError(
                 "REWARDKIT_MODEL is not reviewed for the named judge backend"
             )

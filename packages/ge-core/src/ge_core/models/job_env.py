@@ -26,14 +26,17 @@ from ge_core.models.model_providers import (
     ModelSurface,
 )
 from ge_core.models.model_shapes import (
+    CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
+    is_claude_judge_model,
     is_codex_judge_model,
     is_openrouter_judge_route,
 )
 
 __all__ = [
     "AGY_JUDGE_MODEL_EFFORTS",
+    "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
     "JOB_ENV_SELECTOR_HELP",
     "JOB_ENV_SELECTOR_NAMES",
@@ -41,6 +44,7 @@ __all__ = [
     "JUDGE_MODEL_VALUES",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SHAPED_JUDGE_MODELS",
+    "is_claude_judge_model",
     "is_codex_judge_model",
     "is_openrouter_judge_route",
     "safe_job_env_selectors",

@@ -8,15 +8,23 @@ from __future__ import annotations
 import re
 
 __all__ = [
+    "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
     "SELF_HOSTED_JUDGE_ROUTE_PATTERN",
+    "is_claude_judge_model",
     "is_codex_judge_model",
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
     "is_self_hosted_judge_route",
 ]
+
+# Claude accepts its account aliases (including ``sonnet[1m]``) and full IDs.
+CLAUDE_JUDGE_MODEL_PATTERN = (
+    r"^(claude-[a-z0-9][a-z0-9.-]{0,56}|sonnet(\[1m\])?|"
+    r"opus(\[1m\])?|haiku|fable(\[1m\])?|best|opusplan|default)$"
+)
 
 #: One bounded lowercase slug, the shape the account catalog returns
 #: (``gpt-5.6-sol``). The value reaches ``codex exec -m`` as a single argv
@@ -37,6 +45,7 @@ SELF_HOSTED_ALIAS_PATTERN = r"^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
 SELF_HOSTED_JUDGE_ROUTE_PATTERN = r"^openai/sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
 
 _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
+_CLAUDE_JUDGE_MODEL = re.compile(CLAUDE_JUDGE_MODEL_PATTERN)
 _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
 _SELF_HOSTED_ALIAS = re.compile(SELF_HOSTED_ALIAS_PATTERN)
 _SELF_HOSTED_JUDGE_ROUTE = re.compile(SELF_HOSTED_JUDGE_ROUTE_PATTERN)
@@ -46,6 +55,11 @@ def is_codex_judge_model(value: str) -> bool:
     """Admissible codex judge model by reviewed shape. ``fullmatch``: Python's
     ``$`` admits a trailing newline the DB CHECK refuses (Devin, PR 101)."""
     return bool(_CODEX_JUDGE_MODEL.fullmatch(value)) and "sk-" not in value
+
+
+def is_claude_judge_model(value: str) -> bool:
+    """Admissible Claude CLI alias or full model ID from its live catalog."""
+    return bool(_CLAUDE_JUDGE_MODEL.fullmatch(value)) and "sk-" not in value
 
 
 def is_openrouter_judge_route(value: str) -> bool:
