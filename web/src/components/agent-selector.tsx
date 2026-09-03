@@ -115,7 +115,7 @@ function harnessReason(
   if (
     selectedUsesGateway &&
     targets[0]?.providerModelId &&
-    !agentOffersModel(agent, targets[0].providerModelId)
+    !agentOffersModel(agent, targets[0].providerModelId, "litellm")
   ) {
     return `${agent.name} does not offer ${targets[0].providerModelId}.`;
   }

@@ -318,6 +318,32 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("allows a second dual-route harness on the selected gateway model", () => {
+    const shared = "openai/gpt-oss-120b:free";
+    const gatewayCatalog = {
+      state: "gateway_proven" as const,
+      choices: [shared],
+      freshness: "fresh" as const,
+    };
+    const first: AgentRosterEntry = {
+      ...openRouterAgent("aider", [model("native/aider")]),
+      gatewayModels: gatewayCatalog,
+    };
+    const second: AgentRosterEntry = {
+      ...openRouterAgent("goose", [model("native/goose")]),
+      gatewayModels: gatewayCatalog,
+    };
+    const selected: RunTargetSelection = {
+      harness: "aider",
+      providerModelId: shared,
+      gateway: "litellm",
+    };
+
+    renderSelector([first, second], [selected]);
+
+    expect(enabledHarnessOptions()).toContain("goose");
+  });
+
   it("derives the first model from the harness-first choice", async () => {
     const user = userEvent.setup();
     const ling = "inclusionai/ling-3.0-flash-fin:free";
