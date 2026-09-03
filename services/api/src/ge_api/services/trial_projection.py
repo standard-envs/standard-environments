@@ -27,7 +27,8 @@ join the trial back to its task.
 from __future__ import annotations
 
 from ge_api.db.tables import Trial
-from ge_api.schemas import TrialRead
+from ge_api.schemas import AttemptFailureRead, TrialRead
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.ports.identity import Principal
 
 #: Set to null in the public view. Named once, here, so the list and detail
@@ -54,9 +55,28 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
     view and two places to forget.
     """
     read = TrialRead.model_validate(trial)
+    _attach_attempt_outcome(read, trial)
     if viewer_owns(trial, principal):
         return read
     for field in REDACTED_FIELDS:
         setattr(read, field, None)
+    if read.attempt_failure is not None:
+        # The bounded detail may name the operator's own network; the code
+        # and phase are enough for a public reader.
+        read.attempt_failure = read.attempt_failure.model_copy(update={"message": None})
     read.redacted = True
     return read
+
+
+def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
+    """The platform's attempt classification rides in the payload projection."""
+    payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
+    if payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
+        return
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    read.attempt_outcome = "failed"
+    if isinstance(failure, dict):
+        try:
+            read.attempt_failure = AttemptFailureRead.model_validate(failure)
+        except ValueError:
+            read.attempt_failure = None

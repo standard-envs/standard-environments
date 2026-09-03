@@ -72,6 +72,13 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    AttemptFailure,
+    classify_agent_phase,
+    collect_agent_final_message,
+)
 from ge_core.harbor.batch_evidence import (
     agent_phase_window,
     batch_job_dir,
@@ -195,6 +202,8 @@ class _TrialEvidence:
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
     atif_final_metrics: Mapping[str, Any] | None = None
+    #: Last trajectory step text, bounded; detail for a failed attempt (166).
+    agent_final_message: str | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
@@ -348,6 +357,7 @@ def _read_trial_results(
         reward_errors = None
         reward_details = None
         atif_final_metrics = None
+        agent_final_message = None
         if evidence.sidecars_allowed:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -359,6 +369,7 @@ def _read_trial_results(
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
+            agent_final_message = collect_agent_final_message(result_path.parent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -369,6 +380,7 @@ def _read_trial_results(
                     reward_details_present=evidence.sidecars_allowed,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
+                    agent_final_message=agent_final_message,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     replay_payload_hmac=(
@@ -910,6 +922,17 @@ async def ingest_trial_result(
             else None
         }
 
+    # 166: an agent phase that finished without one model call failed before
+    # scoring; its verifier output is recorded, never counted as a score.
+    attempt_failure = classify_agent_phase(
+        scrubbed_trial,
+        final_message=(
+            scrub(evidence.agent_final_message)
+            if evidence.agent_final_message
+            else None
+        ),
+    )
+
     agent_id = await _intern_agent(session, agent_info)
     model_id = await _intern_model(session, model_info)
 
@@ -939,6 +962,9 @@ async def ingest_trial_result(
     harbor_payload.update(evidence_projection)
     if evidence.grader_window:
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
+    if attempt_failure is not None:
+        harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
+        harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
@@ -1023,6 +1049,7 @@ async def ingest_trial_result(
             trial_result,
             reward_errors=reward_errors if sidecars_allowed else None,
             scrub=scrub,
+            attempt_failure=attempt_failure,
         )
         await _ingest_criterion_results(
             session,
@@ -1147,8 +1174,12 @@ async def _ingest_rewards(
     *,
     reward_errors: Mapping[str, Any] | None,
     scrub: Callable[[str], str] = shape_scrub,
+    attempt_failure: AttemptFailure | None = None,
 ) -> int:
     """Flatten `VerifierResult.rewards` into rows.
+
+    A failed attempt's verifier numbers persist as `errored` rows (kind
+    `agent_failed`): a grader can only score what the agent produced (166).
 
     Multi-step trials carry a verifier result per step; their rewards are
     namespaced by step so two steps scoring the same dimension do not collide
@@ -1167,6 +1198,17 @@ async def _ingest_rewards(
         return number
 
     def add(dimension: object, row: dict[str, Any]) -> None:
+        if (
+            attempt_failure is not None
+            and row.get("status") == RewardStatus.SCORED.value
+        ):
+            row = {
+                **row,
+                "value": None,
+                "status": RewardStatus.ERRORED.value,
+                "error": attempt_failure.code,
+                "kind": "agent_failed",
+            }
         raw_dimension = str(dimension)
         safe_dimension = scrub(raw_dimension)
         previous_raw = raw_dimensions.get(safe_dimension)

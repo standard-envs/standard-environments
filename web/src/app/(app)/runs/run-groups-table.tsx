@@ -266,8 +266,10 @@ function GroupRow({
             </span>
             <div className="flex flex-wrap gap-1">
               <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
-              {group.progress.failedCount > 0 ? (
-                <Chip tone="err">{group.progress.failedCount} failed</Chip>
+              {group.progress.failedCount + group.attempts.failedCount > 0 ? (
+                <Chip tone="err">
+                  {group.progress.failedCount + group.attempts.failedCount} failed
+                </Chip>
               ) : null}
               <Chip tone="warn">{group.attempts.voidCount} void</Chip>
               <Chip>{group.attempts.unscoredCount} unscored</Chip>

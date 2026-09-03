@@ -3658,6 +3658,92 @@ async def test_grouped_replacement_cannot_escape_through_standalone_retry(
     )
 
 
+async def test_a_failed_attempt_counts_as_failed_not_void_or_scored(
+    client, session, users
+) -> None:
+    """166: an agent that never reached a model has errored rewards and the
+    platform's `failed` classification; the group must not call it scored or void."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="failed-attempt-group")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    job_id = UUID(created.json()["children"][0]["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status = RunStatus.SUCCEEDED
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.finished_at = datetime(2026, 9, 3, 17, 39, tzinfo=UTC)
+    session.add(
+        Job(
+            job_id=job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            started_at=datetime(2026, 9, 3, 17, 32, tzinfo=UTC),
+            finished_at=datetime(2026, 9, 3, 17, 39, tzinfo=UTC),
+            harbor_payload={},
+        )
+    )
+    trial = Trial(
+        trial_id=UUID("00000000-0000-4000-8000-000000000166"),
+        job_id=job_id,
+        trial_name="no-model-calls",
+        task_id=tasks[0].task_id,
+        task_name=tasks[0].name,
+        task_digest=tasks[0].digest,
+        agent_name="goose",
+        model_name="openrouter/x:free",
+        model_provider="openai",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        n_input_tokens=0,
+        n_output_tokens=0,
+        harbor_payload={
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+                "message": "Network error: could not connect",
+                "retryable": True,
+            },
+        },
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=None,
+            status="errored",
+            error="agent_no_model_calls",
+            attempts=None,
+            kind="agent_failed",
+        )
+    )
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["attempts"] == {
+        "complete_count": 1,
+        "scored_count": 0,
+        "void_count": 0,
+        "unscored_count": 0,
+        "failed_count": 1,
+        "total_count": 1,
+    }
+
+    read = await client.get(f"/trials/{trial.trial_id}", headers=as_user(USER))
+    assert read.status_code == 200, read.text
+    assert read.json()["attempt_outcome"] == "failed"
+    assert read.json()["attempt_failure"]["code"] == "agent_no_model_calls"
+    assert read.json()["reward"] is None
+
+
 async def test_replacement_is_current_slot_execution_but_task_child_identity_is_stable(
     client, session, users
 ) -> None:
@@ -3811,6 +3897,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         "scored_count": 1,
         "void_count": 0,
         "unscored_count": 0,
+        "failed_count": 0,
         "total_count": 1,
     }
     assert detail.json()["cost_usd"] == 0.75
@@ -3964,6 +4051,7 @@ async def test_partially_replaced_source_is_excluded_from_metric_authority(
         "scored_count": 1,
         "void_count": 0,
         "unscored_count": 0,
+        "failed_count": 0,
         "total_count": 2,
     }
     assert {row["job_id"] for row in detail.json()["harbor_aggregates"]} == {
@@ -4301,6 +4389,7 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         "scored_count": 2,
         "void_count": 2,
         "unscored_count": 1,
+        "failed_count": 0,
         "total_count": 12,
     }
     assert detail["elapsed_seconds"] is None

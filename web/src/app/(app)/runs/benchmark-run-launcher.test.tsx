@@ -26,6 +26,7 @@ const EMPTY_GROUP_DETAIL = {
     scoredCount: 0,
     voidCount: 0,
     unscoredCount: 0,
+    failedCount: 0,
     totalCount: 1,
   },
   elapsedSeconds: null,

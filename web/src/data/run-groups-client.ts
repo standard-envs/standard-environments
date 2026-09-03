@@ -73,6 +73,7 @@ const groupWireSchema = z.object({
     scored_count: z.number().int().nonnegative(),
     void_count: z.number().int().nonnegative(),
     unscored_count: z.number().int().nonnegative(),
+    failed_count: z.number().int().nonnegative().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
   elapsed_seconds: z.number().nonnegative().nullable(),
@@ -212,6 +213,8 @@ export interface RunGroup {
     readonly scoredCount: number;
     readonly voidCount: number;
     readonly unscoredCount: number;
+    /** Attempts that failed before scoring (166); distinct from void. */
+    readonly failedCount: number;
     readonly totalCount: number;
   };
   readonly elapsedSeconds: number | null;
@@ -365,6 +368,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       scoredCount: wire.attempts.scored_count,
       voidCount: wire.attempts.void_count,
       unscoredCount: wire.attempts.unscored_count,
+      failedCount: wire.attempts.failed_count,
       totalCount: wire.attempts.total_count,
     },
     elapsedSeconds: wire.elapsed_seconds,

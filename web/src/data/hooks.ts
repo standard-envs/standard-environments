@@ -759,11 +759,12 @@ export function useWorkspace(
           /* "running" means not finished — never "reward missing": a
              finished unscored trial rendered as perpetually running under
              the reward heuristic (Devin, PR 101). */
-          status: run.exceptionType
-            ? "error"
-            : run.finishedAt
-              ? "complete"
-              : "running",
+          status:
+            run.exceptionType || run.attemptOutcome === "failed"
+              ? "error"
+              : run.finishedAt
+                ? "complete"
+                : "running",
           score: run.reward,
           costUsd: run.costUsd,
           // The run row carries the wire started_at; null while queued —

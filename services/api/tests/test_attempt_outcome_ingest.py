@@ -1,0 +1,122 @@
+"""Ticket 166: an agent phase that never reached a model is a failed attempt at
+ingest, never a scored zero; the run group counts it as failed, not void."""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import Trial, TrialReward
+from ge_api.services.results import ingest_trial_result
+from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+)
+
+FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
+
+
+def _trial_result(trial_id: UUID, *, usage: int, rewards: dict[str, float]) -> dict:
+    return {
+        "id": str(trial_id),
+        "task_name": "apex-agents/world226-bs-01",
+        "trial_name": f"trial-{trial_id}",
+        "task_id": {"path": "tasks/world226-bs-01"},
+        "agent_info": {
+            "name": "goose",
+            "version": "1.48.0",
+            "model_info": {"name": "openrouter/x:free", "provider": "openai"},
+        },
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": usage,
+            "cost_usd": None,
+        },
+        "agent_execution": FINISHED,
+        "verifier_result": {"rewards": rewards},
+        "verifier_environment_mode": "separate",
+        "exception_info": None,
+        "started_at": "2026-09-03T17:32:47Z",
+        "finished_at": "2026-09-03T17:38:46Z",
+    }
+
+
+async def _rows(
+    session, trial_id: UUID
+) -> list[tuple[str, float | None, str, str | None]]:
+    rows = await session.execute(
+        sa.select(
+            TrialReward.dimension,
+            TrialReward.value,
+            TrialReward.status,
+            TrialReward.kind,
+        )
+        .where(TrialReward.trial_id == trial_id)
+        .order_by(TrialReward.dimension)
+    )
+    return [tuple(row) for row in rows]
+
+
+async def test_zero_usage_ingests_as_a_failed_attempt_with_errored_rewards(
+    session, users
+) -> None:
+    """Live 2026-09-03: the verifier scored an empty answer 0; that 0 must not be
+    a score, and the failure must be structured and visible."""
+    trial_id = uuid4()
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0, "mean_score": 0.0}),
+        submitted_by="dev-admin",
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.exception_type is None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "agent" and failure["code"] == AGENT_NO_MODEL_CALLS
+    assert failure["retryable"] is True
+    # The verifier's numbers are retained in the document, not as scores.
+    assert trial.harbor_payload["verifier_result"]["rewards"]["reward"] == 0.0
+    assert n_rewards == 2
+    assert await _rows(session, trial_id) == [
+        ("mean_score", None, "errored", "agent_failed"),
+        ("reward", None, "errored", "agent_failed"),
+    ]
+
+
+async def test_a_real_zero_from_an_agent_that_called_the_model_stays_scored(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+async def test_a_raw_attempt_outcome_in_the_harbor_document_is_not_authority(
+    session, users
+) -> None:
+    """Only the platform writes `_ge_attempt_*`; a document claiming failure
+    with real usage is ingested as the scored trial it is."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=9, rewards={"reward": 1.0})
+    result[ATTEMPT_OUTCOME_KEY] = "failed"
+    result[ATTEMPT_FAILURE_KEY] = {
+        "phase": "agent",
+        "code": "forged",
+        "retryable": True,
+    }
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert ATTEMPT_FAILURE_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 1.0, "scored", None)]

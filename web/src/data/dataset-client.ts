@@ -18,7 +18,13 @@
 
 import { z } from "zod";
 
-import type { CriteriaSet, GateCheck, TaskProvenance, TaskState } from "@/contracts";
+import type {
+  AttemptFailure,
+  CriteriaSet,
+  GateCheck,
+  TaskProvenance,
+  TaskState,
+} from "@/contracts";
 
 import {
   criteriaWireSchema,
@@ -939,6 +945,10 @@ export interface TaskRun {
   readonly durationMs: number | null;
   readonly costUsd: number | null;
   readonly exceptionType: string | null;
+  /** 166: `failed` when the platform classified the attempt as failed
+      before scoring; `reward` is then never a score. */
+  readonly attemptOutcome?: "failed" | null;
+  readonly attemptFailure?: AttemptFailure | null;
   /** Null while the trial has not started (queued). */
   readonly startedAt: string | null;
   /** Null while the trial is still running. */
@@ -1000,6 +1010,8 @@ export async function fetchTaskRuns(
       durationMs: millisBetween(entry.startedAt, entry.finishedAt),
       costUsd: entry.costUsd,
       exceptionType: entry.exceptionType,
+      attemptOutcome: null,
+      attemptFailure: null,
       startedAt: entry.startedAt,
       finishedAt: entry.finishedAt,
       source: "corpus" as const,
@@ -1030,6 +1042,8 @@ export async function fetchTaskRuns(
       durationMs: millisBetween(trial.started_at, trial.finished_at),
       costUsd: trial.cost_usd,
       exceptionType: trial.exception_type,
+      attemptOutcome: trial.attempt_outcome ?? null,
+      attemptFailure: trial.attempt_failure ?? null,
       startedAt: trial.started_at,
       finishedAt: trial.finished_at,
       source: "api" as const,

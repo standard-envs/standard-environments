@@ -238,6 +238,23 @@ async def stream_trial(
                                     "detail": "authoritative trajectory unavailable",
                                 },
                             )
+                        elif resolved.attempt_failure is not None:
+                            # 166: the process finished, the attempt did not.
+                            failure = resolved.attempt_failure
+                            yield _sse(
+                                "failed",
+                                {
+                                    "state": "failed",
+                                    "detail": failure.get("message")
+                                    or failure.get("code")
+                                    or "attempt failed",
+                                    "attempt_failure": failure,
+                                    "trial_id": (
+                                        str(meta.trial_id) if meta.trial_id else None
+                                    ),
+                                    "trajectory": trajectory,
+                                },
+                            )
                         else:
                             yield _sse(
                                 "complete",

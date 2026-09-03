@@ -769,6 +769,9 @@ class RunGroupAttemptsRead(BaseModel):
     scored_count: int = Field(ge=0)
     void_count: int = Field(ge=0)
     unscored_count: int = Field(ge=0)
+    #: Attempts that failed before scoring, e.g. an agent that never reached a
+    #: model; distinct from void, which is a grader that produced no verdict (166).
+    failed_count: int = Field(default=0, ge=0)
     total_count: int = Field(ge=0)
 
 
@@ -1341,6 +1344,15 @@ class TrialAnalysisRead(BaseModel):
     error: str | None = None
 
 
+class AttemptFailureRead(BaseModel):
+    """Structured failure of an attempt: phase, stable code, bounded detail (166)."""
+
+    phase: Literal["agent"]
+    code: str
+    message: str | None = None
+    retryable: bool
+
+
 class TrialRead(ORMModel):
     """Promoted columns only.
 
@@ -1398,6 +1410,10 @@ class TrialRead(ORMModel):
     #: value and must not be read as a zero.
     reward: float | None = None
     reward_dimension: str | None = None
+    #: `failed` when the platform classified the attempt as failed before
+    #: scoring; its reward rows are errored and `reward` stays null (166).
+    attempt_outcome: Literal["failed"] | None = None
+    attempt_failure: AttemptFailureRead | None = None
     #: True when this is the *public* view of someone else's trial, readable
     #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,
     #: and `harbor_payload` are withheld on a redacted trial; see

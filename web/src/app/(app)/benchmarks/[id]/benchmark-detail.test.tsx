@@ -1012,6 +1012,7 @@ describe("BenchmarkDetail runs tab", () => {
             scoredCount: 1,
             voidCount: 0,
             unscoredCount: 0,
+            failedCount: 0,
             totalCount: 12,
           },
           elapsedSeconds: null,

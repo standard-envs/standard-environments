@@ -131,6 +131,19 @@ export const trialWireSchema = z.object({
   model_name: z.string().nullable(),
   model_provider: z.string().nullable().default(null),
   exception_type: z.string().nullable(),
+  /* 166: the platform's attempt classification. `failed` means the agent
+     phase never produced a gradable answer; its rewards are errored. */
+  attempt_outcome: z.enum(["failed"]).nullable().optional().default(null),
+  attempt_failure: z
+    .object({
+      phase: z.enum(["agent"]),
+      code: z.string(),
+      message: z.string().nullable().optional().default(null),
+      retryable: z.boolean(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
   started_at: z.string().datetime({ offset: true }).nullable(),
   finished_at: z.string().datetime({ offset: true }).nullable(),
   cost_usd: z.number().nonnegative().nullable(),
@@ -964,11 +977,13 @@ export async function fetchTranscript(
     agent: trial.agent_name,
     model: trial.model_name ?? "runtime default",
     modelProvider: trial.model_provider,
-    status: trial.exception_type
-      ? "error"
-      : trial.finished_at
-        ? "complete"
-        : "running",
+    status:
+      trial.exception_type || trial.attempt_outcome === "failed"
+        ? "error"
+        : trial.finished_at
+          ? "complete"
+          : "running",
+    attemptFailure: trial.attempt_failure ?? null,
     canAnalyze: trial.can_analyze,
     startedAt: trial.started_at,
     durationMs: Math.max(0, finished - started),

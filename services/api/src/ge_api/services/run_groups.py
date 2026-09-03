@@ -67,6 +67,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
@@ -145,6 +146,8 @@ class AttemptOutcomeCounts:
     scored: int = 0
     void: int = 0
     unscored: int = 0
+    #: Attempts the platform classified as failed before scoring (166).
+    failed: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1147,6 +1150,10 @@ async def _run_group_reads(
             metric_jobs.c.group_id,
             sa.case(
                 (
+                    Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
+                    "failed",
+                ),
+                (
                     sa.or_(
                         Trial.exception_type.is_not(None),
                         sa.func.coalesce(reward_statuses.c.has_errored, False),
@@ -1170,6 +1177,7 @@ async def _run_group_reads(
             sa.func.count().filter(trial_outcomes.c.outcome == "scored"),
             sa.func.count().filter(trial_outcomes.c.outcome == "void"),
             sa.func.count().filter(trial_outcomes.c.outcome == "unscored"),
+            sa.func.count().filter(trial_outcomes.c.outcome == "failed"),
         ).group_by(trial_outcomes.c.group_id)
     )
     by_group: dict[UUID, list[ChildStateProjection]] = {
@@ -1244,8 +1252,10 @@ async def _run_group_reads(
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
             metric_jobs_by_group[row.group_id].append(retained)
-    for group_id, scored, void, unscored in retained_outcomes:
-        attempts_by_group[group_id] = AttemptOutcomeCounts(scored, void, unscored)
+    for group_id, scored, void, unscored, failed in retained_outcomes:
+        attempts_by_group[group_id] = AttemptOutcomeCounts(
+            scored, void, unscored, failed
+        )
     return [
         RunGroupRead(
             group_id=group.group_id,
@@ -1313,10 +1323,13 @@ def _task_child_status(statuses: list[RunStatus]) -> RunStatus:
 
 def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemptsRead:
     return RunGroupAttemptsRead(
-        complete_count=outcomes.scored + outcomes.void + outcomes.unscored,
+        complete_count=(
+            outcomes.scored + outcomes.void + outcomes.unscored + outcomes.failed
+        ),
         scored_count=outcomes.scored,
         void_count=outcomes.void,
         unscored_count=outcomes.unscored,
+        failed_count=outcomes.failed,
         total_count=group.planned_trial_count,
     )
 
