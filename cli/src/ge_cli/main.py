@@ -119,6 +119,15 @@ def registry_smoke_gateway(
     timeout_seconds: float = typer.Option(
         1200.0, "--timeout-seconds", min=1, help="Whole Harbor smoke timeout."
     ),
+    judge: str | None = typer.Option(
+        None, "--judge", help="Self-hosted alias the task's verifier judges with."
+    ),
+    record_dir: Path | None = typer.Option(
+        None, "--record-dir", help="Benchmark jobs folder to keep the Harbor job in."
+    ),
+    record_tag: str | None = typer.Option(
+        None, "--record-tag", help="Folder tag under --record-dir (<day>__<tag>)."
+    ),
 ) -> None:
     """Run one sanitized gateway canary and retain its exact proof."""
     settings = Settings()
@@ -135,6 +144,9 @@ def registry_smoke_gateway(
                 proof_path=proof_path,
                 registry_path=registry_path,
                 timeout_seconds=timeout_seconds,
+                judge=judge,
+                record_dir=record_dir,
+                record_tag=record_tag,
             )
         )
     except Exception as exc:
@@ -147,6 +159,8 @@ def registry_smoke_gateway(
         fg=typer.colors.GREEN,
     )
     typer.echo(f"retained -> {proof_path}")
+    if record_dir is not None:
+        typer.echo(f"recorded under -> {record_dir}")
 
 
 def _report(title: str, findings: list[Finding]) -> bool:

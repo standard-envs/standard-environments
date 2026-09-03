@@ -61,6 +61,7 @@ class LiteLlmRouteLifecycle:
                 user_id=request.user_id,
                 model=request.model,
                 max_budget_usd=request.max_budget_usd,
+                extra_models=request.extra_models,
             )
         )
         try:

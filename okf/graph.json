@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-08-29T18:39:07.554397+00:00",
+    "extracted_at": "2026-09-03T00:13:31.987826+00:00",
     "root_path": ".",
-    "node_count": 100,
-    "edge_count": 310,
-    "density": 0.031313,
+    "node_count": 126,
+    "edge_count": 390,
+    "density": 0.024762,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -26,7 +26,7 @@
   "nodes": [
     {
       "id": "okf/README.md",
-      "label": "Open Knowledge Format (OKF v0.2) Canonical Knowledge Base",
+      "label": "Open Knowledge Format (OKF v0.2) Knowledge Base",
       "concept_type": "index",
       "file_type": "okf_index",
       "domain": "root",
@@ -39,16 +39,22 @@
         "architecture",
         "documentation"
       ],
-      "description": "Authoritative, graph-validated, content-addressed knowledge repository for general-environments.",
-      "resource": "packages/ge-okf/src/ge_okf/models.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "description": "Graph-validated OKF foundation for selected general-environments architecture, operations, dataset, and research knowledge.",
+      "resource": null,
+      "timestamp": "2026-08-30T12:31:48-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a9524f99fefa78873f8bdf3da14a329545f6896c1072bb305aabb2ddde2e34c9",
-        "word_count": 442,
-        "verified_count": 1
+        "sha256": "fd224af039598309ac284987ed9303a7e84c7e4757d2a62bea5337172cf6d840",
+        "word_count": 511,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:31:48-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -188,6 +194,35 @@
       }
     },
     {
+      "id": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "label": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
+      "concept_type": "adr",
+      "file_type": "okf_concept",
+      "domain": "adrs",
+      "source_file": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "status": "stable",
+      "tags": [
+        "adr",
+        "self-hosted",
+        "relay",
+        "frp",
+        "model-gateway",
+        "ssrf",
+        "litellm"
+      ],
+      "description": "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias.",
+      "resource": "packages/ge-core/src/ge_core/models/self_hosted.py",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "5ae836c82a1b0e190f71e72e603a3dadef0bc880c92c566d88354e1540c55e88",
+        "word_count": 950,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/architectures/content-addressed-storage.md",
       "label": "Content-Addressed Storage Architecture",
       "concept_type": "architecture",
@@ -261,13 +296,13 @@
       ],
       "description": "Comprehensive architectural matrix and credential routing contract for the 40 native Harbor 0.21.0 agent harnesses.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-02T14:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "21c545f7de3255bb45e1a8afc5c593191cdc0fb873c6dbffdb38fc68e293eb9d",
-        "word_count": 514,
+        "sha256": "882b98d310d431e4693376832e603e23ffc969b17db6be7c4b2ea1872eedebb0",
+        "word_count": 816,
         "verified_count": 1
       }
     },
@@ -300,6 +335,35 @@
       }
     },
     {
+      "id": "okf/architectures/self-hosted-model-relay.md",
+      "label": "Self-Hosted Model Relay Architecture",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/self-hosted-model-relay.md",
+      "status": "stable",
+      "tags": [
+        "architecture",
+        "self-hosted",
+        "relay",
+        "frp",
+        "litellm",
+        "model-gateway",
+        "lm-studio"
+      ],
+      "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
+      "resource": "services/api/src/ge_api/services/endpoints.py",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "60b1ed3e7ee398cdcd3d2427d615876a2a76cc4f69a57b4be438c2abd73338cd",
+        "word_count": 2078,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/architectures/temporal-orchestration.md",
       "label": "Temporal Workflow Orchestration Architecture",
       "concept_type": "architecture",
@@ -322,7 +386,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5e0ba7f0631c8dac77d973a97db69edb43e30070159ad09432467f2faefa540a",
+        "sha256": "c32c14c91e4cf2889895c139075b0fb9f2e33de0d0a4f2a7499d7c70bf2828d0",
         "word_count": 502,
         "verified_count": 1
       }
@@ -350,7 +414,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6003fa849b9a4e845d92292fa96b7654ed41f9496bc93ff1af24851a2bd5c755",
+        "sha256": "fcb364a3397497e94cce1ac8018d1e9a1d27d83529bba049ac19ebd848e587b2",
         "word_count": 652,
         "verified_count": 1
       }
@@ -433,7 +497,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "156f51b056afdadd00e8119a2d1ad40faccd0dd4c1ffbfe280b2887f2f2ea81f",
+        "sha256": "12450d6423c17afba683985f691da9331a2cd1a74b36e64013076523c03b7553",
         "word_count": 218,
         "verified_count": 1
       }
@@ -522,6 +586,61 @@
       }
     },
     {
+      "id": "okf/research/harbor-gateway-route-matrix.md",
+      "label": "Harbor gateway route matrix (Ticket 152)",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "research",
+      "source_file": "okf/research/harbor-gateway-route-matrix.md",
+      "status": "stable",
+      "tags": [
+        "research",
+        "harbor",
+        "gateway",
+        "harness-registry"
+      ],
+      "description": "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason.",
+      "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "timestamp": "2026-09-02T20:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "1c04c60d7d3de92999e4970c79b26e3897cf9b7323cf128cb4214d16a377687e",
+        "word_count": 1469,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/research/local-model-server-facts.md",
+      "label": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "research",
+      "source_file": "okf/research/local-model-server-facts.md",
+      "status": "stable",
+      "tags": [
+        "research",
+        "local-models",
+        "lm-studio",
+        "ollama",
+        "vllm",
+        "litellm",
+        "self-hosted"
+      ],
+      "description": "Verified interface facts for the four self-hosted server kinds the platform probes and routes to: ports, binding, authentication headers, model-list schemas, dialects, and loading behaviour.",
+      "resource": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "e14e05904e823c3a8dcaae955bd6c92628d846c6c1ec577888e3bead3177c15c",
+        "word_count": 903,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/research/milestone-ticket-history.md",
       "label": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
       "concept_type": "research",
@@ -546,6 +665,34 @@
       "metadata": {
         "sha256": "9d11099e9225493a97f7c5bb8f9605b18c4d8d502c8a98284272664ec2ee4fd8",
         "word_count": 187,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/research/relay-and-tunnel-options.md",
+      "label": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "research",
+      "source_file": "okf/research/relay-and-tunnel-options.md",
+      "status": "stable",
+      "tags": [
+        "research",
+        "relay",
+        "tunnel",
+        "frp",
+        "self-hosted",
+        "networking"
+      ],
+      "description": "Comparison of frp, bore, sish, chisel, cloudflared, ngrok, and Tailscale tsnet as the mechanism that lets a user's model server reach the platform without exposing it, and why frp was chosen.",
+      "resource": "infra/relay/frp-release.toml",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "b364643f1355fe378be0024a5f065ce5632a176365005dfffbe022ee02319048",
+        "word_count": 869,
         "verified_count": 1
       }
     },
@@ -653,8 +800,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d42547580ae2cbddf290914142a41089e8bffe8119a937961ee68c342e538faa",
-        "word_count": 211,
+        "sha256": "f47a11802c9bd5cc22ede593bfb1e87e96e7d48b5429a646b8cd5618d7604f41",
+        "word_count": 295,
         "verified_count": 1
       }
     },
@@ -674,15 +821,21 @@
         "engineering-standards"
       ],
       "description": "Standard operating procedures for running implementation agents, invoking LLM judges, generating proof packets, and executing code reviews.",
-      "resource": "packages/ge-okf/src/ge_okf/validator.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "resource": ".notes/runbooks/agent-and-review.md",
+      "timestamp": "2026-08-30T12:31:48-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90c206ea93a0ef5281068e1e2468b81438b489ac8b82ef2092dcfd75f85c03bf",
+        "sha256": "36c87ba4af63540c7c1af7c8ca5fded09c9921f0644585366548794b39e5f84d",
         "word_count": 304,
-        "verified_count": 1
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:31:48-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -768,6 +921,62 @@
       }
     },
     {
+      "id": "okf/runbooks/connect-self-hosted-server.md",
+      "label": "Runbook: Connect a Self-Hosted Model Server",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/connect-self-hosted-server.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "self-hosted",
+        "lm-studio",
+        "ollama",
+        "relay",
+        "frpc"
+      ],
+      "description": "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
+      "resource": "web/src/modules/self-hosted-servers/module.tsx",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "f4baf03112a6b22bd307c8ad0a209a26b08c1b1f53c846a5a6e494c3235875e6",
+        "word_count": 750,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/relay-operations.md",
+      "label": "Runbook: Relay Operations",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/relay-operations.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "relay",
+        "frps",
+        "operations",
+        "litellm",
+        "self-hosted"
+      ],
+      "description": "Operator procedures for the platform relay: installing pinned frps with the GE plugin, settings that must agree, LiteLLM store_model_in_db, checking slots and endpoint status, and recovering from a stuck or leaked connector.",
+      "resource": "infra/relay/README.md",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-09-02T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "2c5aaa6be6c8cc5d1e90fd39ba5b287371dcc672cebbb0408830b60e8b46536f",
+        "word_count": 1312,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/runbooks/worker-loop.md",
       "label": "Runbook: Task Execution through the Internal Worker Queue",
       "concept_type": "runbook",
@@ -789,7 +998,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bd2ef71571da45ea01755b5cdb2f5f2d177707fad93482855a2e23ab78d47e4",
+        "sha256": "c9c17bb88206e3f2438ec82a9bcf172eac9ab11d15047c9aca94e726fb7f1c1a",
         "word_count": 339,
         "verified_count": 1
       }
@@ -811,13 +1020,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-09-02T14:00:00Z",
+      "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0939edaf4f2e515a59a241f875fd265746a729a5dad7f38923bcd27d2498612e",
-        "word_count": 232,
+        "sha256": "bcc921a3b3069252795d3154e3540fee9c3927d3b334c32bee5cc4f065c089e4",
+        "word_count": 344,
         "verified_count": 1
       }
     },
@@ -866,14 +1075,20 @@
       ],
       "description": "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML).",
       "resource": "packages/ge-okf/src/ge_okf/graph.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-08-30T12:31:48-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "77f8be43a609c66087770ca2d2ffe33307539d2c43d74a8235321f6e3e2cf5a6",
-        "word_count": 241,
-        "verified_count": 1
+        "sha256": "f06487672722b5d8c5711c578613b18910b854c9ef0ff48f923bcfec6c36554e",
+        "word_count": 267,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:31:48-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -918,16 +1133,22 @@
         "validation-rules",
         "pydantic"
       ],
-      "description": "Formal specification for OKF v0.2 YAML frontmatter fields, type validation, trust signals, and validation rules (VAL-S01..VAL-S09, LNK-001..LNK-006).",
+      "description": "Google OKF v0.2 interoperability fields plus the separate General Environments graph validation profile.",
       "resource": "packages/ge-okf/src/ge_okf/models.py",
-      "timestamp": "2026-08-29T12:00:00Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-08-30T12:53:00-04:00",
+      "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "22be1d7570f0b48b5c0daa93f387667f4166cb15b7027e9a8bf730dbdc9bc5b0",
-        "word_count": 362,
-        "verified_count": 1
+        "sha256": "3c41668e2c8c2114fe70a685bc52d88989f63db56d29a1cdadd8e31f6c2ab319",
+        "word_count": 420,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:okf-protocol-sync",
+          "at": "2026-08-30T12:53:00-04:00",
+          "tool": null,
+          "metadata": {}
+        }
       }
     },
     {
@@ -1007,25 +1228,6 @@
         "legacy"
       ],
       "description": "Referenced target: docs/harbor-harness-provider-matrix.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-okf/src/ge_okf/models.py",
-      "label": "Models",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-okf/src/ge_okf/models.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-okf/src/ge_okf/models.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1338,6 +1540,101 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/models/self_hosted.py",
+      "label": "Self Hosted",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/models/self_hosted.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/models/self_hosted.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/models/model_providers.py",
+      "label": "Model Providers",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/models/model_providers.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/models/model_providers.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/endpoints.py",
+      "label": "Endpoints",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/endpoints.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/endpoints.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/relay_plugin.py",
+      "label": "Relay Plugin",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/relay_plugin.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/relay_plugin.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/relay/frps.toml",
+      "label": "Frps",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/relay/frps.toml",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/relay/frps.toml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/planning/gcs.md",
       "label": "Gcs",
       "concept_type": "LegacyDoc",
@@ -1490,17 +1787,112 @@
       "metadata": {}
     },
     {
-      "id": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
-      "label": "Pr 132 Ticket 155 Stage Retry Review",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
+      "id": "services/api/src/ge_api/services/relay_slots.py",
+      "label": "Relay Slots",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/relay_slots.py",
       "status": "unverified",
       "tags": [
-        "legacy"
+        "codebase"
       ],
-      "description": "Referenced target: .notes/issues/pr-132-ticket-155-stage-retry-review.md",
+      "description": "Referenced target: services/api/src/ge_api/services/relay_slots.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/db/tables/endpoints.py",
+      "label": "Endpoints",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/db/tables/endpoints.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/db/tables/endpoints.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "label": "Self Hosted Probe",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/self_hosted_judge.py",
+      "label": "Self Hosted Judge",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/self_hosted_judge.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/self_hosted_judge.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "label": "Harness Registry",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/retry_policy.py",
+      "label": "Retry Policy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/retry_policy.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/retry_policy.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1642,17 +2034,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/157-benchmark-library-completeness.md",
-      "label": "157 Benchmark Library Completeness",
+      "id": ".notes/tickets/functional/README.md",
+      "label": "Readme",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/157-benchmark-library-completeness.md",
+      "source_file": ".notes/tickets/functional/README.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/157-benchmark-library-completeness.md",
+      "description": "Referenced target: .notes/tickets/functional/README.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1851,6 +2243,25 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/tests/test_self_hosted_probe.py",
+      "label": "Test Self Hosted Probe",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/tests/test_self_hosted_probe.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/tests/test_self_hosted_probe.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/tickets/AUDIT-2026-08-29.md",
       "label": "Audit 2026 08 29",
       "concept_type": "LegacyDoc",
@@ -1881,6 +2292,44 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/planning/master-plan-2026-08-27.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/relay/frp-release.toml",
+      "label": "Frp Release",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/relay/frp-release.toml",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/relay/frp-release.toml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/relay/plugin_protocol.py",
+      "label": "Plugin Protocol",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/relay/plugin_protocol.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/relay/plugin_protocol.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1984,44 +2433,6 @@
       "metadata": {}
     },
     {
-      "id": ".notes/issues/code-review-excellence-monorepo.md",
-      "label": "Code Review Excellence Monorepo",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/issues/code-review-excellence-monorepo.md",
-      "status": "unverified",
-      "tags": [
-        "legacy"
-      ],
-      "description": "Referenced target: .notes/issues/code-review-excellence-monorepo.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-okf/src/ge_okf/validator.py",
-      "label": "Validator",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-okf/src/ge_okf/validator.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-okf/src/ge_okf/validator.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": ".notes/runbooks/archipelago-skills.sha256",
       "label": "Archipelago Skills",
       "concept_type": "LegacyDoc",
@@ -2071,6 +2482,120 @@
         "codebase"
       ],
       "description": "Referenced target: infra/gcpbatch/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "web/src/modules/self-hosted-servers/module.tsx",
+      "label": "Module",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/src/modules/self-hosted-servers/module.tsx",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/src/modules/self-hosted-servers/module.tsx",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/routers/endpoints.py",
+      "label": "Endpoints",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/routers/endpoints.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/routers/endpoints.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/relay/connector_config.py",
+      "label": "Connector Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/relay/connector_config.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/relay/connector_config.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/relay/README.md",
+      "label": "Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/relay/README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/relay/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/relay/ge-relay.service",
+      "label": "Ge Relay",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/relay/ge-relay.service",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/relay/ge-relay.service",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/litellm/config.yaml",
+      "label": "Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/config.yaml",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/config.yaml",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2193,6 +2718,25 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-okf/src/ge_okf/models.py",
+      "label": "Models",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-okf/src/ge_okf/models.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-okf/src/ge_okf/models.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-okf/src/ge_okf/graph.py",
       "label": "Graph",
       "concept_type": "SourceCode",
@@ -2204,6 +2748,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-okf/src/ge_okf/graph.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "label": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-okf/src/ge_okf/validator.py",
+      "label": "Validator",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-okf/src/ge_okf/validator.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-okf/src/ge_okf/validator.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2240,16 +2822,6 @@
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {}
-    },
-    {
-      "source": "okf/README.md",
-      "target": "packages/ge-okf/src/ge_okf/models.py",
-      "relation": "implements_resource",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:resource",
       "weight": 0.9,
       "metadata": {}
     },
@@ -2383,7 +2955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OKF v0.2 Frontmatter Specification",
-        "line_number": 48,
+        "line_number": 49,
         "reference_count": 2
       }
     },
@@ -2397,7 +2969,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectures",
-        "line_number": 52
+        "line_number": 53
       }
     },
     {
@@ -2410,7 +2982,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Conversion and Import Boundary Architecture",
-        "line_number": 54
+        "line_number": 55
       }
     },
     {
@@ -2423,7 +2995,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 55
+        "line_number": 56
       }
     },
     {
@@ -2436,7 +3008,20 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 56
+        "line_number": 57
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Self-Hosted Model Relay Architecture",
+        "line_number": 58
       }
     },
     {
@@ -2449,7 +3034,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 57
+        "line_number": 59
       }
     },
     {
@@ -2462,7 +3047,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 58
+        "line_number": 60
       }
     },
     {
@@ -2475,7 +3060,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 59
+        "line_number": 61
       }
     },
     {
@@ -2488,7 +3073,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 60
+        "line_number": 62
       }
     },
     {
@@ -2501,7 +3086,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 62
+        "line_number": 64
       }
     },
     {
@@ -2514,7 +3099,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 64
+        "line_number": 66
       }
     },
     {
@@ -2527,7 +3112,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 65
+        "line_number": 67
       }
     },
     {
@@ -2540,7 +3125,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 66
+        "line_number": 68
       }
     },
     {
@@ -2553,7 +3138,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 67
+        "line_number": 69
       }
     },
     {
@@ -2566,7 +3151,20 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 68
+        "line_number": 70
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
+        "line_number": 71
       }
     },
     {
@@ -2579,7 +3177,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 70
+        "line_number": 73
       }
     },
     {
@@ -2592,7 +3190,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 72
+        "line_number": 75
       }
     },
     {
@@ -2605,7 +3203,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 73
+        "line_number": 76
       }
     },
     {
@@ -2618,7 +3216,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 74
+        "line_number": 77
       }
     },
     {
@@ -2631,7 +3229,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 75
+        "line_number": 78
       }
     },
     {
@@ -2644,7 +3242,33 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 76
+        "line_number": 79
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/runbooks/connect-self-hosted-server.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Connect a Self-Hosted Model Server",
+        "line_number": 80
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/runbooks/relay-operations.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Relay Operations",
+        "line_number": 81
       }
     },
     {
@@ -2657,7 +3281,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 78
+        "line_number": 83
       }
     },
     {
@@ -2670,7 +3294,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 80
+        "line_number": 85
       }
     },
     {
@@ -2683,7 +3307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 81
+        "line_number": 86
       }
     },
     {
@@ -2696,7 +3320,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 82
+        "line_number": 87
       }
     },
     {
@@ -2709,7 +3333,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 83
+        "line_number": 88
       }
     },
     {
@@ -2722,7 +3346,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 85
+        "line_number": 90
       }
     },
     {
@@ -2735,7 +3359,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 87
+        "line_number": 92
       }
     },
     {
@@ -2748,7 +3372,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 88
+        "line_number": 93
       }
     },
     {
@@ -2761,7 +3385,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 89
+        "line_number": 94
       }
     },
     {
@@ -2774,7 +3398,33 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 90
+        "line_number": 95
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
+        "line_number": 96
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/research/relay-and-tunnel-options.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
+        "line_number": 97
       }
     },
     {
@@ -2787,7 +3437,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 91
+        "line_number": 98
       }
     },
     {
@@ -2800,7 +3450,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 92
+        "line_number": 99
       }
     },
     {
@@ -2813,7 +3463,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 94
+        "line_number": 101
       }
     },
     {
@@ -2826,7 +3476,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 96
+        "line_number": 103
       }
     },
     {
@@ -2839,7 +3489,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 97
+        "line_number": 104
       }
     },
     {
@@ -2852,7 +3502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 98
+        "line_number": 105
       }
     },
     {
@@ -2865,7 +3515,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 99
+        "line_number": 106
       }
     },
     {
@@ -2878,7 +3528,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 101
+        "line_number": 108
       }
     },
     {
@@ -3192,6 +3842,136 @@
       "metadata": {}
     },
     {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "packages/ge-core/src/ge_core/models/self_hosted.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "packages/ge-core/src/ge_core/models/model_providers.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "services/api/src/ge_api/services/endpoints.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "services/api/src/ge_api/services/relay_plugin.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "infra/relay/frps.toml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "packages/ge-core/src/ge_core/models/self_hosted.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/research/relay-and-tunnel-options.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/research/ticket-144-local-endpoint-hf-probes.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/runbooks/connect-self-hosted-server.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "target": "okf/runbooks/relay-operations.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
       "source": "okf/architectures/content-addressed-storage.md",
       "target": "okf/adrs/adr-0002-content-addressed-task-store.md",
       "relation": "depends_on",
@@ -3486,6 +4266,16 @@
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "okf/schemas/agent-roster.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -3605,6 +4395,186 @@
       "metadata": {}
     },
     {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:implements",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/api/src/ge_api/services/endpoints.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/api/src/ge_api/services/relay_slots.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/api/src/ge_api/services/relay_plugin.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/api/src/ge_api/db/tables/endpoints.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "packages/ge-core/src/ge_core/adapters/self_hosted_judge.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/api/src/ge_api/services/endpoints.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/architectures/oidc-byok-vaulting.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/schemas/agent-roster.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/research/relay-and-tunnel-options.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/runbooks/connect-self-hosted-server.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/runbooks/relay-operations.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
       "source": "okf/architectures/temporal-orchestration.md",
       "target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
       "relation": "depends_on",
@@ -3621,16 +4591,6 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
-      "weight": 1.0,
-      "metadata": {}
-    },
-    {
-      "source": "okf/architectures/temporal-orchestration.md",
-      "target": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
-      "relation": "supersedes",
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "provenance": "frontmatter:supersedes",
       "weight": 1.0,
       "metadata": {}
     },
@@ -3656,7 +4616,7 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": ".notes/issues/pr-132-ticket-155-stage-retry-review.md",
+      "target": "packages/ge-core/src/ge_core/retry_policy.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4056,7 +5016,17 @@
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
-      "target": ".notes/tickets/functional/157-benchmark-library-completeness.md",
+      "target": ".notes/tickets/functional/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/datasets/benchmark-suites.md",
+      "target": ".notes/tickets/PROGRESS.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4428,6 +5398,116 @@
       "metadata": {}
     },
     {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "packages/ge-core/tests/test_self_hosted_probe.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "okf/research/ticket-144-local-endpoint-hf-probes.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "okf/research/relay-and-tunnel-options.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/local-model-server-facts.md",
+      "target": "okf/runbooks/connect-self-hosted-server.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
       "source": "okf/research/milestone-ticket-history.md",
       "target": ".notes/tickets/AUDIT-2026-08-29.md",
       "relation": "supersedes",
@@ -4490,6 +5570,76 @@
     {
       "source": "okf/research/milestone-ticket-history.md",
       "target": "okf/architectures/conversion-import-boundary.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "infra/relay/frp-release.toml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "infra/relay/frps.toml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "packages/ge-core/src/ge_core/relay/plugin_protocol.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "infra/relay/frp-release.toml",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/relay-and-tunnel-options.md",
+      "target": "okf/runbooks/relay-operations.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
       "confidence_score": 0.85,
@@ -4728,6 +5878,36 @@
       "metadata": {}
     },
     {
+      "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
       "source": "okf/runbooks/agent-and-review.md",
       "target": ".notes/runbooks/agent-and-review.md",
       "relation": "supersedes",
@@ -4749,7 +5929,7 @@
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
-      "target": ".notes/issues/code-review-excellence-monorepo.md",
+      "target": ".notes/tickets/PROGRESS.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4759,7 +5939,7 @@
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
-      "target": "packages/ge-okf/src/ge_okf/validator.py",
+      "target": ".notes/runbooks/agent-and-review.md",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -4968,6 +6148,206 @@
       "metadata": {}
     },
     {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:implements",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "web/src/modules/self-hosted-servers/module.tsx",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "services/api/src/ge_api/routers/endpoints.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "packages/ge-core/src/ge_core/relay/connector_config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "web/src/modules/self-hosted-servers/module.tsx",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/connect-self-hosted-server.md",
+      "target": "okf/runbooks/relay-operations.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
+      "relation": "implements",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:implements",
+      "weight": 1.0,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "infra/relay/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "infra/relay/frps.toml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "infra/relay/ge-relay.service",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "infra/litellm/config.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "services/api/src/ge_api/services/relay_plugin.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "infra/relay/README.md",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "okf/research/relay-and-tunnel-options.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/relay-operations.md",
+      "target": "okf/runbooks/connect-self-hosted-server.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
       "source": "okf/runbooks/worker-loop.md",
       "target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
       "relation": "depends_on",
@@ -5110,6 +6490,16 @@
     {
       "source": "okf/schemas/agent-roster.md",
       "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/schemas/agent-roster.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
       "confidence_score": 0.85,
@@ -5315,6 +6705,16 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/schemas/okf-frontmatter-v02.md",
+      "target": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
       "metadata": {}
     },
     {

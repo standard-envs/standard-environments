@@ -7,6 +7,9 @@ model_list:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/LITELLM_DATABASE_URL
+  # Self-hosted endpoint models are upserted at runtime via /model/update,
+  # falling back to /model/new when missing; rows live in LiteLLM's own DB.
+  store_model_in_db: true
 
 litellm_settings:
   telemetry: false

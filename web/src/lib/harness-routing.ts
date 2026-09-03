@@ -1,4 +1,31 @@
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import { isSelfHostedAlias } from "@/lib/self-hosted";
+
+// The server's list of self-hosted aliases is the admission decision; nothing
+// here re-derives it from `routing`.
+
+/** The caller's self-hosted catalog is usable while the API still serves it:
+ *  a heartbeat-live relay stays runnable for the API's stale window. */
+export function selfHostedCatalogFresh(
+  agent: AgentRosterEntry | undefined,
+): boolean {
+  const catalog = agent?.selfHostedModels;
+  return Boolean(catalog && catalog.freshness !== "unavailable");
+}
+
+export function agentOffersSelfHostedModel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+): boolean {
+  return Boolean(
+    agent &&
+    agent.state === "available" &&
+    providerModelId &&
+    isSelfHostedAlias(providerModelId) &&
+    selfHostedCatalogFresh(agent) &&
+    agent.selfHostedModels?.choices.includes(providerModelId),
+  );
+}
 
 export function agentOffersModel(
   agent: AgentRosterEntry,
@@ -27,20 +54,43 @@ export function discoverableModels(
     .map((model) => model.id);
 }
 
+export interface ModelDiscoveryOption {
+  readonly id: string;
+  readonly available: boolean;
+  readonly reason?: string;
+  /** Self-hosted aliases render under their own group with the server's
+   *  display name; provider models keep the id as the label. */
+  readonly group?: "self-hosted";
+  readonly label?: string;
+}
+
 export function modelDiscoveryOptions(
   agents: readonly AgentRosterEntry[],
-): readonly { id: string; available: boolean; reason?: string }[] {
-  const options = new Map<
-    string,
-    { id: string; available: boolean; reason?: string }
-  >();
-  const retain = (id: string, available: boolean, reason?: string) => {
+): readonly ModelDiscoveryOption[] {
+  const options = new Map<string, ModelDiscoveryOption>();
+  const retain = (
+    id: string,
+    available: boolean,
+    reason?: string,
+    extra: Pick<ModelDiscoveryOption, "group" | "label"> = {},
+  ) => {
     const current = options.get(id);
     if (!current || (!current.available && available)) {
-      options.set(id, { id, available, ...(reason ? { reason } : {}) });
+      options.set(id, {
+        id,
+        available,
+        ...(reason ? { reason } : {}),
+        ...extra,
+      });
     }
   };
   for (const agent of agents) {
+    for (const model of agent.selfHostedModels?.models ?? []) {
+      retain(model.providerModelId, agent.state === "available", agent.reason, {
+        group: "self-hosted",
+        label: model.displayName,
+      });
+    }
     if (agent.modelCatalog.models) {
       for (const model of agent.modelCatalog.models) {
         const available =
@@ -57,9 +107,12 @@ export function modelDiscoveryOptions(
       for (const model of agent.modelCatalog.choices) retain(model, true);
     }
     const gatewayModel = gatewayModelId(agent);
-    if (gatewayModel) retain(gatewayModel, agent.state === "available", agent.reason);
+    if (gatewayModel)
+      retain(gatewayModel, agent.state === "available", agent.reason);
   }
-  return [...options.values()].sort((left, right) => left.id.localeCompare(right.id));
+  return [...options.values()].sort((left, right) =>
+    left.id.localeCompare(right.id),
+  );
 }
 
 export function agentUsesOrderedRoute(
@@ -67,12 +120,8 @@ export function agentUsesOrderedRoute(
   target?: RunTargetSelection,
 ): boolean {
   return Boolean(
-    agentUsesGatewayRoute(
-      agent,
-      target?.providerModelId,
-      target?.gateway,
-    ) ||
-      (agent?.credentialProvider === "openrouter" && agent.modelCatalog.models),
+    agentUsesGatewayRoute(agent, target?.providerModelId, target?.gateway) ||
+    (agent?.credentialProvider === "openrouter" && agent.modelCatalog.models),
   );
 }
 
@@ -86,11 +135,14 @@ export function agentUsesGatewayRoute(
   providerModelId?: string,
   gateway?: "litellm",
 ): boolean {
+  // A self-hosted alias has no credential route to fall back to: picking one
+  // is picking the platform gateway, whatever `gateway` says.
+  if (agentOffersSelfHostedModel(agent, providerModelId)) return true;
   const model = gatewayModelId(agent);
   return Boolean(
     model &&
-      (providerModelId === undefined ||
-        (gateway === "litellm" && providerModelId === model)),
+    (providerModelId === undefined ||
+      (gateway === "litellm" && providerModelId === model)),
   );
 }
 
@@ -108,7 +160,9 @@ export function nativeRouteLabel(agent?: AgentRosterEntry): string {
   return "Native credential";
 }
 
-function routingLabel(classification: AgentRosterEntry["routing"]["classification"]): string {
+function routingLabel(
+  classification: AgentRosterEntry["routing"]["classification"],
+): string {
   if (classification === "subscription-cli") return "subscription CLI";
   return classification.replaceAll("-", " ");
 }
@@ -128,9 +182,12 @@ export function harnessOptionLabel(
   const smoke = agent.routing.gatewaySmokeProven
     ? `gateway proven${agent.routing.gatewaySmokeModel ? ` via ${agent.routing.gatewaySmokeModel}` : ""}`
     : "smoke unproven";
+  const selfHosted = agent.routing.selfHostedSmokeProven
+    ? "; self-hosted proven"
+    : "";
   const providers = agent.routing.acceptedProviders.length
-    ? `source accepts ${agent.routing.acceptedProviders.join(", ")}; ${smoke}`
-    : (agent.credentialProvider ?? "no proven provider");
+    ? `source accepts ${agent.routing.acceptedProviders.join(", ")}; ${smoke}${selfHosted}`
+    : `${agent.credentialProvider ?? "no proven provider"}${selfHosted}`;
   const route = routingLabel(agent.routing.classification);
   const mechanism = mechanismLabel(agent.routing.routingMechanism);
   const evidence =

@@ -206,6 +206,11 @@ export const settingsLayout: LayoutConfig = {
           moduleId: "credential-vault",
           config: { showTierNotice: true, allowAdd: true, allowRevoke: true },
         },
+        {
+          instanceId: "settings-endpoints",
+          moduleId: "self-hosted-servers",
+          config: {},
+        },
       ],
     },
   },

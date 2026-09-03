@@ -460,6 +460,7 @@ class JobService:
                     user_id=job.submitted_by,
                     model=row.model,
                     max_budget_usd=row.max_budget_usd,
+                    extra_models=(row.judge_model,) if row.judge_model else (),
                 )
             )
             if (

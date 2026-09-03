@@ -68,7 +68,12 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import refused_job_env_selector_names
-from ge_core.ports.gateway_route import GatewayChannel
+from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
+from ge_core.ports.gateway_route import (
+    GatewayChannel,
+    GatewayProtocol,
+    gateway_protocol_definition,
+)
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
 logger = logging.getLogger(__name__)
@@ -606,6 +611,16 @@ class LocalHarborRunner:
             agent_platform_env = platform_env
         agent_env = dict(agent_platform_env)
         verifier_env = dict(platform_env)
+        if spec.gateway_runtime is not None and is_self_hosted_judge_route(
+            spec.extra_env.get("REWARDKIT_JUDGE", "")
+        ):
+            # RewardKit's judge is LiteLLM-based and reaches the gateway alias
+            # through OPENAI_BASE_URL, even when the agent speaks Anthropic.
+            verifier_env = gateway_protocol_definition(
+                GatewayProtocol.OPENAI_COMPATIBLE
+            ).runtime_env(
+                key=spec.gateway_runtime.key, base_url=spec.gateway_runtime.base_url
+            )
         agent_unset: frozenset[str] = frozenset()
         verifier_unset: frozenset[str] = frozenset()
         if spec.credential is not None:
@@ -655,10 +670,10 @@ class LocalHarborRunner:
             gateway_model = (
                 model.removeprefix(f"{prefix}/") if prefix is not None else model
             )
-            if (
-                not gateway_model.startswith("openrouter/")
-                or channel.harbor_model(gateway_model) != model
-            ):
+            reviewed = gateway_model.startswith("openrouter/") or is_self_hosted_alias(
+                gateway_model
+            )
+            if not reviewed or channel.harbor_model(gateway_model) != model:
                 raise UnsafeModelRoute(
                     f"{entry['name']} model {model} does not fit its gateway channel"
                 )

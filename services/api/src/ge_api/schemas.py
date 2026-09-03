@@ -64,12 +64,14 @@ from ge_core.models.job_env import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
+from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.models.review import (
     AuthoredRunStatus,
     ReviewDecision,
     ReviewState,
     SubmissionTarget,
 )
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -428,10 +430,10 @@ class OpenRouterJudgeJobEnvSelectors(BaseModel):
     @classmethod
     def _shaped_route(cls, value: str) -> str:
         # Message must not restate the supplied value.
-        if not is_openrouter_judge_route(value):
+        if not (is_openrouter_judge_route(value) or is_self_hosted_judge_route(value)):
             raise ValueError(
-                "REWARDKIT_JUDGE must be a CLI judge name or an "
-                "openrouter/<vendor>/<model> route"
+                "REWARDKIT_JUDGE must be a CLI judge name, an "
+                "openrouter/<vendor>/<model> route, or a self-hosted openai/sh-… route"
             )
         return value
 
@@ -1643,6 +1645,99 @@ class ComponentRead(ORMModel):
 
 
 # --------------------------------------------------------------------------
+# self-hosted endpoints (ticket 144, ADR-0006)
+# --------------------------------------------------------------------------
+
+
+class EndpointCreate(BaseModel):
+    """Register a self-hosted model server the platform may route to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    access: EndpointAccess
+    #: Relay mode: the port the server listens on at the user's machine.
+    local_port: int | None = Field(default=None, ge=1, le=65535)
+    #: Public mode: the HTTPS origin (optional path) the platform fetches.
+    public_url: str | None = Field(default=None, max_length=2048)
+    #: Write-only bearer the server itself requires (LM Studio token, vLLM
+    #: --api-key, a LiteLLM virtual key). Never returned.
+    upstream_api_key: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def access_names_its_route(self) -> EndpointCreate:
+        if self.access is EndpointAccess.RELAY and self.public_url:
+            raise ValueError("a relay endpoint takes no public URL")
+        if self.access is EndpointAccess.PUBLIC_URL and self.local_port:
+            raise ValueError("a public endpoint takes no local port")
+        return self
+
+
+class EndpointModelRead(BaseModel):
+    model_id: str
+    display_name: str
+    #: The slash-free gateway alias; also the run-surface provider model id.
+    gateway_alias: str
+    harbor_model_name: str
+    supports_tools: bool | None
+    supports_vision: bool | None
+    supports_reasoning: bool | None
+    context_length: int | None
+    loaded: bool | None
+    judge_certified: bool
+    judge_certified_at: datetime | None
+    judge_certification_reason: str | None
+    seen_at: datetime
+    disappeared_at: datetime | None
+
+
+class EndpointRead(BaseModel):
+    endpoint_id: UUID
+    label: str
+    access: EndpointAccess
+    server_kind: ServerKind | None
+    public_url: str | None
+    relay_port: int | None
+    has_upstream_key: bool
+    anthropic_dialect: bool
+    status: EndpointStatus
+    created_at: datetime
+    last_seen_at: datetime | None
+    last_probe_at: datetime | None
+    revoked_at: datetime | None
+    #: Why the last probe in this response failed, when it did.
+    probe_reason: str | None = None
+    models: list[EndpointModelRead] = Field(default_factory=list)
+
+
+class ConnectorDownload(BaseModel):
+    platform: str
+    url: str
+    sha256: str
+    binary: str
+
+
+class ConnectorRead(BaseModel):
+    """Shown once, at creation: the token inside is never readable again."""
+
+    frpc_toml: str
+    run_commands: dict[str, str]
+    relay_host: str
+    relay_port: int
+    assigned_port: int
+    #: The relay CA the connector pins, saved as `ca_file_name` beside frpc.toml.
+    ca_pem: str
+    ca_file_name: str
+    frp_version: str
+    downloads: list[ConnectorDownload]
+
+
+class EndpointCreated(BaseModel):
+    endpoint: EndpointRead
+    connector: ConnectorRead | None
+
+
+# --------------------------------------------------------------------------
 # credential vault (SPEC 5.3c, 8.4j -- ticket 101)
 # --------------------------------------------------------------------------
 
@@ -1806,6 +1901,9 @@ class HarnessRoutingRead(BaseModel):
     gateway_blocker: str | None
     gateway_smoke_proven: bool
     gateway_smoke_model: str | None
+    #: A retained real run through the gateway against a self-hosted alias.
+    self_hosted_smoke_proven: bool = False
+    self_hosted_smoke_model: str | None = None
     evidence_freshness: Literal["fresh", "stale", "unavailable"]
     evidence_error: str | None
 
@@ -1822,6 +1920,9 @@ class AgentRosterRead(BaseModel):
     reason: str | None
     model_catalog: AgentModelCatalogRead
     routing: HarnessRoutingRead
+    #: The caller's connected self-hosted models this harness can run through
+    #: the platform gateway; None when unproven or none are connected.
+    self_hosted_models: AgentModelCatalogRead | None = None
 
 
 # --------------------------------------------------------------------------

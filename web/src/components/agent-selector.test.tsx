@@ -70,7 +70,9 @@ function openRouterAgent(
     },
     modelCatalog: {
       state: "credential_derived",
-      choices: models.filter((item) => item.available).map((item) => item.providerModelId),
+      choices: models
+        .filter((item) => item.available)
+        .map((item) => item.providerModelId),
       freshness: "fresh",
       models,
       observedAt: "2026-08-24T12:00:00Z",
@@ -177,8 +179,12 @@ describe("AgentSelector", () => {
       model.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
-    expect(within(route).getByRole("option", { name: "Anthropic credential" })).toBeVisible();
-    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+    expect(
+      within(route).getByRole("option", { name: "Anthropic credential" }),
+    ).toBeVisible();
+    expect(
+      within(route).getByRole("option", { name: "Platform LiteLLM" }),
+    ).toBeVisible();
 
     await user.selectOptions(route, "litellm");
 
@@ -224,9 +230,14 @@ describe("AgentSelector", () => {
       onTargetsChange,
     );
 
-    expect(screen.queryByRole("combobox", { name: /model/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: /model/i }),
+    ).not.toBeInTheDocument();
     expect(enabledHarnessOptions()).toEqual(["goose", "deerflow", "aider"]);
-    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
 
     expect(onTargetsChange).toHaveBeenCalledWith([
       expect.objectContaining({ harness: "goose", providerModelId: ling }),
@@ -246,7 +257,9 @@ describe("AgentSelector", () => {
     expect(choices[1]).toHaveTextContent(
       "$0.00000125 input · $0.00001 output / token",
     );
-    const capabilities = screen.getByText(/131,072 context · text → text · tools/);
+    const capabilities = screen.getByText(
+      /131,072 context · text → text · tools/,
+    );
     expect(capabilities).not.toBeVisible();
     await user.click(screen.getByText("Model capabilities"));
     expect(capabilities).toBeVisible();
@@ -267,9 +280,10 @@ describe("AgentSelector", () => {
       },
     };
 
-    renderSelector([stale], [
-      { ...initialTarget, providerModelId: "vendor/stale" },
-    ]);
+    renderSelector(
+      [stale],
+      [{ ...initialTarget, providerModelId: "vendor/stale" }],
+    );
 
     const option = screen.getByRole("option", {
       name: new RegExp(`vendor/stale.*${staleReason}`),
@@ -280,9 +294,10 @@ describe("AgentSelector", () => {
 
   it("renders a server-only model canary without a frontend or fixture fallback", () => {
     const serverOnlyModel = `server-only/${crypto.randomUUID()}`;
-    renderSelector([openRouterAgent("aider", [model(serverOnlyModel)])], [
-      { ...initialTarget, providerModelId: serverOnlyModel },
-    ]);
+    renderSelector(
+      [openRouterAgent("aider", [model(serverOnlyModel)])],
+      [{ ...initialTarget, providerModelId: serverOnlyModel }],
+    );
 
     expect(
       within(screen.getByRole("combobox", { name: "aider model" })).getByRole(
@@ -290,7 +305,9 @@ describe("AgentSelector", () => {
         { name: new RegExp(serverOnlyModel) },
       ),
     ).toBeVisible();
-    expect(document.querySelector('input[type="text"]')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('input[type="text"]'),
+    ).not.toBeInTheDocument();
   });
 
   it("adds compatible harnesses in user-selected order and announces credential identity", async () => {
@@ -334,7 +351,8 @@ describe("AgentSelector", () => {
   });
 
   it("keeps unavailable harnesses visible and keyboard-disabled with the exact reason", () => {
-    const reason = "Add a usable openrouter api_key credential to run this agent.";
+    const reason =
+      "Add a usable openrouter api_key credential to run this agent.";
     renderSelector([
       openRouterAgent("aider"),
       {
@@ -365,7 +383,9 @@ describe("AgentSelector", () => {
     const user = userEvent.setup();
     renderSelector([openRouterAgent("aider")], []);
 
-    expect(screen.getByRole("option", { name: "aider" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("option", { name: "aider" })).not.toHaveAttribute(
+      "title",
+    );
     const facts = screen.getByText(
       "aider — source accepts openrouter; smoke unproven · shared routing",
     );
@@ -419,8 +439,7 @@ describe("AgentSelector", () => {
           routing: {
             ...agent.routing,
             gatewaySmokeProven: true,
-            gatewaySmokeModel:
-              "openrouter/inclusionai/ling-3.0-flash-fin:free",
+            gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
           },
         },
       ],
@@ -429,7 +448,7 @@ describe("AgentSelector", () => {
 
     expect(
       screen.getByText(
-      "goose — source accepts openrouter; gateway proven via openrouter/inclusionai/ling-3.0-flash-fin:free · shared routing",
+        "goose — source accepts openrouter; gateway proven via openrouter/inclusionai/ling-3.0-flash-fin:free · shared routing",
       ),
     ).toBeInTheDocument();
   });
@@ -452,7 +471,7 @@ describe("AgentSelector", () => {
 
     expect(
       screen.getByText(
-      "terminus-2 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
+        "terminus-2 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
       ),
     ).toBeInTheDocument();
   });
@@ -475,7 +494,7 @@ describe("AgentSelector", () => {
 
     expect(
       screen.getByText(
-      "aider — source accepts openrouter; smoke unproven · shared routing · stale evidence: RuntimeError: Harbor unavailable",
+        "aider — source accepts openrouter; smoke unproven · shared routing · stale evidence: RuntimeError: Harbor unavailable",
       ),
     ).toBeInTheDocument();
   });
@@ -542,7 +561,10 @@ describe("AgentSelector", () => {
   it("offers every compatible harness once the target list is empty", () => {
     // "oracle" is a gate probe now (ticket 135): it runs through the task's
     // Run-gate button and is never offered as a harness.
-    renderSelector([runtimeDefaultAgent("oracle"), openRouterAgent("aider")], []);
+    renderSelector(
+      [runtimeDefaultAgent("oracle"), openRouterAgent("aider")],
+      [],
+    );
 
     expect(enabledHarnessOptions()).toEqual(["aider"]);
   });
@@ -553,7 +575,13 @@ describe("AgentSelector", () => {
     const onTargetsChange = vi.fn();
     renderSelector(
       [runtimeDefaultAgent("codex"), runtimeDefaultAgent("antigravity-cli")],
-      [{ harness: "codex", providerModelId: undefined, credentialId: undefined }],
+      [
+        {
+          harness: "codex",
+          providerModelId: undefined,
+          credentialId: undefined,
+        },
+      ],
       onTargetsChange,
     );
     await userEvent.selectOptions(
@@ -563,5 +591,102 @@ describe("AgentSelector", () => {
     expect(onTargetsChange).toHaveBeenCalledWith([
       expect.objectContaining({ harness: "antigravity-cli" }),
     ]);
+  });
+});
+
+describe("self-hosted models beside a stale native catalog", () => {
+  const ALIAS = "sh-0123abcd-qwen";
+  const selfHosted = {
+    state: "gateway_proven" as const,
+    freshness: "fresh" as const,
+    choices: [ALIAS],
+    models: [
+      {
+        providerModelId: ALIAS,
+        harborModelName: `openai/${ALIAS}`,
+        displayName: "Qwen · workstation",
+        contextLength: 40_553,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportedParameters: ["tools"],
+        price: null,
+        efforts: [],
+        isFree: true,
+        available: true,
+      },
+    ],
+  };
+
+  it("keeps fresh self-hosted models selectable when the native catalog is stale", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      modelCatalog: {
+        ...fresh.modelCatalog,
+        freshness: "stale",
+        reason: "cache_expired",
+        choices: [],
+      },
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+
+    renderSelector(
+      [agent],
+      [{ ...initialTarget, harness: "goose", providerModelId: ALIAS }],
+    );
+
+    const select = screen.getByLabelText("goose model");
+    expect(select).not.toBeDisabled();
+    expect(
+      screen.getByRole("option", { name: new RegExp(ALIAS) }),
+    ).not.toBeDisabled();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps a heartbeat-live but stale relay catalog selectable", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: { ...selfHosted, freshness: "stale" },
+    };
+
+    renderSelector(
+      [agent],
+      [{ ...initialTarget, harness: "goose", providerModelId: ALIAS }],
+    );
+
+    expect(
+      screen.getByRole("option", { name: new RegExp(ALIAS) }),
+    ).not.toBeDisabled();
+  });
+
+  it("disables self-hosted models only when the API says their catalog is unavailable", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: {
+        ...selfHosted,
+        freshness: "unavailable",
+        reason: "provider_unavailable",
+      },
+    };
+
+    renderSelector(
+      [agent],
+      [
+        {
+          ...initialTarget,
+          harness: "goose",
+          providerModelId: "vendor/native",
+        },
+      ],
+    );
+
+    expect(
+      screen.getByRole("option", { name: new RegExp(ALIAS) }),
+    ).toBeDisabled();
   });
 });

@@ -124,6 +124,8 @@ def _routing_facts(
         gateway_blocker=row.gateway_blocker,
         gateway_smoke_proven=row.gateway_smoke_proven,
         gateway_smoke_model=row.gateway_smoke_model,
+        self_hosted_smoke_proven=row.self_hosted_smoke_proven,
+        self_hosted_smoke_model=row.self_hosted_smoke_model,
         evidence_freshness=registry.freshness,
         evidence_error=evidence_error,
     )
@@ -137,6 +139,7 @@ async def list_agent_roster(
     model_catalogs: Sequence[CredentialModelCatalog] = (),
     harness_registry: HarnessRegistryView | None = None,
     platform_gateway_available: bool = False,
+    self_hosted_catalog: ModelCatalog | None = None,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
@@ -363,8 +366,31 @@ async def list_agent_roster(
             state = AgentAvailability.AVAILABLE
             reason = None
 
+        self_hosted_models: AgentModelCatalogRead | None = None
+        if (
+            definition.error is None
+            and platform_gateway_available
+            and registry_row.self_hosted_smoke_proven
+            and self_hosted_catalog is not None
+            and self_hosted_catalog.models
+        ):
+            self_hosted_models = AgentModelCatalogRead(
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                choices=[m.provider_model_id for m in self_hosted_catalog.models],
+                freshness=self_hosted_catalog.freshness,
+                models=[_catalog_model(m) for m in self_hosted_catalog.models],
+                observed_at=self_hosted_catalog.observed_at,
+                fresh_until=self_hosted_catalog.fresh_until,
+                stale_until=self_hosted_catalog.stale_until,
+                provider_total=self_hosted_catalog.provider_total,
+            )
+            if state is AgentAvailability.UNAVAILABLE:
+                state = AgentAvailability.AVAILABLE
+                reason = None
+
         rows.append(
             AgentRosterRead(
+                self_hosted_models=self_hosted_models,
                 name=definition.name,
                 state=state,
                 credential_provider=provider,

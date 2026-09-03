@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
+  EndpointDraft,
   Transcript,
   TranscriptStep,
 } from "@/contracts";
@@ -69,6 +70,7 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: (devUserId: string) => ["credentials", devUserId] as const,
+  endpoints: (devUserId: string) => ["endpoints", devUserId] as const,
   judgeCatalog: (devUserId: string) => ["judge-catalog", devUserId] as const,
   agents: (devUserId: string) => ["agents", devUserId] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
@@ -1811,6 +1813,10 @@ function boundedLivePreview(
 export interface Vault {
   isLoading: boolean;
   error: Error | null;
+  /** The self-hosted server list, reported apart from the credentials so a
+   *  relay outage cannot read as "your credentials failed to load". */
+  endpointsLoading: boolean;
+  endpointsError: Error | null;
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
 }
@@ -1839,13 +1845,46 @@ export function useVault(devUserId: string): Vault {
     queryFn: ({ signal }) => api.fetchCredentials(devUserId, signal),
   });
 
+  const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
+
+  /**
+   * Self-hosted servers (ticket 144). The list polls while any endpoint is
+   * `pending`, which is how its status chip reaches "connected".
+   */
+  const endpoints = useQuery({
+    queryKey: endpointKey,
+    queryFn: ({ signal }) => api.fetchEndpoints(devUserId, signal),
+    refetchInterval: (query) => {
+      const rows = query.state.data ?? [];
+      if (
+        rows.some(
+          (endpoint) =>
+            endpoint.status === "pending" || endpoint.status === "disconnected",
+        )
+      ) {
+        return 5_000;
+      }
+      // A connected relay's status is its heartbeat; the API reports it
+      // disconnected after a 3-minute window, six 30 s heartbeats.
+      return rows.some(
+        (endpoint) => endpoint.status === "connected" && endpoint.access === "relay",
+      )
+        ? 60_000
+        : false;
+    },
+  });
+
   const invalidatePrivateMetadata = useCallback(
     () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: credentialKey }),
+        queryClient.invalidateQueries({ queryKey: endpointKey }),
         queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.judgeCatalog(devUserId),
+        }),
       ]),
-    [credentialKey, devUserId, queryClient],
+    [credentialKey, devUserId, endpointKey, queryClient],
   );
 
   // Deliberately no useMutation: TanStack retains mutation variables, which
@@ -1862,6 +1901,25 @@ export function useVault(devUserId: string): Vault {
       },
       "credentials.setDefault": async (credentialId: string) => {
         await api.setDefaultCredential(credentialId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      // The upstream key in a draft is write-only, so no useMutation here
+      // either — see the credential note above.
+      "endpoints.create": async (draft: EndpointDraft) => {
+        const created = await api.createEndpoint(draft, devUserId);
+        await invalidatePrivateMetadata();
+        return created;
+      },
+      "endpoints.revoke": async (endpointId: string) => {
+        await api.revokeEndpoint(endpointId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      "endpoints.refresh": async (endpointId: string) => {
+        await api.refreshEndpoint(endpointId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      "endpoints.certifyJudge": async (endpointId: string, gatewayAlias: string) => {
+        await api.certifyEndpointJudge(endpointId, gatewayAlias, devUserId);
         await invalidatePrivateMetadata();
       },
     }),
@@ -1886,13 +1944,16 @@ export function useVault(devUserId: string): Vault {
     () => ({
       credentials: credentials.data,
       agentRoster: roster.data ?? [],
+      endpoints: endpoints.data,
     }),
-    [credentials.data, roster.data],
+    [credentials.data, endpoints.data, roster.data],
   );
 
   return {
     isLoading: credentials.isPending && credentials.fetchStatus !== "idle",
     error: (credentials.error as Error | null) ?? null,
+    endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
+    endpointsError: (endpoints.error as Error | null) ?? null,
     resources,
     actions,
   };

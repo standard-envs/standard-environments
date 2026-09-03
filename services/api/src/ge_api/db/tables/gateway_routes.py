@@ -35,6 +35,10 @@ class JobGatewayRoute(Base):
         ),
         sa.CheckConstraint("length(model) BETWEEN 1 AND 500", name="model_bounded"),
         sa.CheckConstraint(
+            "judge_model IS NULL OR length(judge_model) BETWEEN 1 AND 500",
+            name="judge_model_bounded",
+        ),
+        sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name="protocol_supported",
         ),
@@ -64,6 +68,8 @@ class JobGatewayRoute(Base):
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: A self-hosted judge alias the same key must also reach (ticket 144).
+    judge_model: Mapped[str | None] = mapped_column(sa.Text)
     protocol: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
     )

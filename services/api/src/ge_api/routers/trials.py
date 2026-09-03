@@ -569,6 +569,7 @@ async def retry_trial_grading(
             storage=services.storage,
             bundle_root=services.settings.bundle_root,
             judge_credential_id=request.judge_credential_id,
+            gateway_route_lifecycle=services.gateway_route_lifecycle,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc

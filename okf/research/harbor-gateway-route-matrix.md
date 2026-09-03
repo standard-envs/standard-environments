@@ -1,3 +1,29 @@
+---
+type: research
+title: "Harbor gateway route matrix (Ticket 152)"
+description: "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason."
+resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
+tags:
+  - research
+  - harbor
+  - gateway
+  - harness-registry
+timestamp: "2026-09-02T20:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/harbor/provider_support.py"
+  - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-09-02T20:00:00Z"
+stale_after: "2027-09-02"
+related:
+  - "okf/architectures/harbor-harness-matrix.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
 # Harbor gateway route matrix (Ticket 152)
 
 Pinned Harbor `https://github.com/davidbzyk/harbor-patches@d18be1ce740308cb3a6dbd6098b78ecef029988c`. One row per installed CLI adapter. Every route below is either

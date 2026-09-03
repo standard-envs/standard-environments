@@ -1,0 +1,175 @@
+import { describe, expect, it } from "vitest";
+
+import type { AgentRosterEntry } from "@/contracts";
+import {
+  judgeEnvironment,
+  judgeConfigurationRefusal,
+  judgeRouteRefusal,
+  targetsUseGateway,
+} from "@/data/run-setup";
+
+import {
+  agentOffersModel,
+  agentOffersSelfHostedModel,
+  agentUsesGatewayRoute,
+  harnessOptionLabel,
+  modelDiscoveryOptions,
+} from "./harness-routing";
+
+const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+
+function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
+  return {
+    name: "goose",
+    state: "available",
+    credentialKinds: [],
+    modelCatalog: { state: "gateway_proven", choices: [] },
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: [],
+      credentialChannel: "harbor_env",
+      gatewaySmokeProven: false,
+      selfHostedSmokeProven: true,
+      selfHostedSmokeModel: "sh-00000000-proof",
+      evidenceFreshness: "fresh",
+    },
+    selfHostedModels: {
+      state: "gateway_proven",
+      choices: [ALIAS],
+      models: [
+        {
+          providerModelId: ALIAS,
+          harborModelName: `openai/${ALIAS}`,
+          displayName: "Qwen 3.8 27B · workstation",
+          contextLength: 40553,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: ["tools"],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+describe("self-hosted aliases on the roster", () => {
+  it("are offered only where the server listed them", () => {
+    expect(agentOffersSelfHostedModel(agent(), ALIAS)).toBe(true);
+    expect(agentOffersSelfHostedModel(agent(), "sh-deadbeef-other")).toBe(false);
+    expect(
+      agentOffersSelfHostedModel(agent({ selfHostedModels: undefined }), ALIAS),
+    ).toBe(false);
+    expect(agentOffersSelfHostedModel(agent({ state: "unavailable" }), ALIAS)).toBe(
+      false,
+    );
+    expect(agentOffersSelfHostedModel(undefined, ALIAS)).toBe(false);
+  });
+
+  it("count as a gateway route whatever the caller passed for gateway", () => {
+    expect(agentUsesGatewayRoute(agent(), ALIAS)).toBe(true);
+    expect(agentUsesGatewayRoute(agent(), ALIAS, "litellm")).toBe(true);
+    expect(agentOffersModel(agent(), ALIAS)).toBe(true);
+    // Without a self-hosted list the alias is not a route at all.
+    expect(agentUsesGatewayRoute(agent({ selfHostedModels: undefined }), ALIAS)).toBe(
+      false,
+    );
+  });
+
+  it("appear in model discovery under their own group with the display name", () => {
+    const options = modelDiscoveryOptions([agent()]);
+    expect(options).toEqual([
+      {
+        id: ALIAS,
+        available: true,
+        group: "self-hosted",
+        label: "Qwen 3.8 27B · workstation",
+      },
+    ]);
+  });
+
+  it("mention the self-hosted proof in the harness label", () => {
+    expect(harnessOptionLabel(agent())).toContain("self-hosted proven");
+    expect(
+      harnessOptionLabel(
+        agent({ routing: { ...agent().routing, selfHostedSmokeProven: false } }),
+      ),
+    ).not.toContain("self-hosted proven");
+  });
+});
+
+describe("gateway targets", () => {
+  it("recognise a self-hosted target as a gateway run", () => {
+    expect(
+      targetsUseGateway([agent()], [{ harness: "goose", providerModelId: ALIAS }]),
+    ).toBe(true);
+    expect(
+      targetsUseGateway(
+        [agent({ selfHostedModels: undefined })],
+        [{ harness: "goose", providerModelId: ALIAS }],
+      ),
+    ).toBe(false);
+    expect(targetsUseGateway([agent()], [])).toBe(false);
+  });
+});
+
+const SELF_HOSTED_JUDGE = {
+  id: "self-hosted",
+  state: "live" as const,
+  models: [{ slug: "sh-1a2b3c4d-gemma-4-2b", efforts: [] }],
+  label: "self-hosted",
+  credentialProvider: "self_hosted",
+  judgeSelector: "provider_route" as const,
+  credentialRequired: false,
+  judgeRoutePrefix: "openai",
+};
+
+describe("a self-hosted judge", () => {
+  it("needs no credential and routes through the provider row's prefix", () => {
+    expect(
+      judgeConfigurationRefusal(
+        [SELF_HOSTED_JUDGE],
+        "self-hosted",
+        "sh-1a2b3c4d-gemma-4-2b",
+        "",
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      judgeEnvironment("self-hosted", "sh-1a2b3c4d-gemma-4-2b", undefined, "", "openai"),
+    ).toEqual({ REWARDKIT_JUDGE: "openai/sh-1a2b3c4d-gemma-4-2b" });
+    // The pre-144 OpenRouter shape survives without a prefix on the wire.
+    expect(judgeEnvironment("openrouter", "openai/gpt-5")).toEqual({
+      REWARDKIT_JUDGE: "openrouter/openai/gpt-5",
+    });
+  });
+
+  it("is refused for a run that does not ride the gateway", () => {
+    const byo = agent({
+      name: "codex",
+      selfHostedModels: undefined,
+      satisfyingCredentialId: "cred",
+      modelCatalog: { state: "runtime_default", choices: ["gpt-5"] },
+    });
+    expect(
+      judgeRouteRefusal(
+        [SELF_HOSTED_JUDGE],
+        "self-hosted",
+        [byo],
+        [{ harness: "codex", providerModelId: "gpt-5", credentialId: "cred" }],
+      ),
+    ).toMatch(/platform-gateway target/);
+    expect(
+      judgeRouteRefusal(
+        [SELF_HOSTED_JUDGE],
+        "self-hosted",
+        [agent()],
+        [{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }],
+      ),
+    ).toBeNull();
+    expect(judgeRouteRefusal([SELF_HOSTED_JUDGE], "", [byo], [])).toBeNull();
+  });
+});

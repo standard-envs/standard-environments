@@ -22,6 +22,9 @@ stale_after: "2027-08-29"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  - "okf/architectures/self-hosted-model-relay.md"
+  - "okf/research/local-model-server-facts.md"
 depends_on: []
 implements: []
 supersedes:
@@ -29,6 +32,15 @@ supersedes:
 ---
 
 # Research: Local Model Endpoints and Hugging Face Probes
+
+> **Superseded framing (2026-09-02).** The ticket's original premise — "the
+> user pastes their LM Link URL" — does not hold: LM Link is a private
+> Tailscale mesh that keeps consumers on `localhost:1234` and cannot reach
+> the platform's workers. The build decision is ADR-0006: a platform-owned
+> relay with allocated ports (plus public-HTTPS-only pasted URLs), every
+> harness routed through the platform LiteLLM. Server facts now live in
+> `local-model-server-facts.md`; the SSRF boundaries below are the ones the
+> public-URL mode implements.
 
 ## Probe Objectives
 

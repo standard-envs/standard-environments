@@ -1,0 +1,46 @@
+# Platform relay
+
+The relay is how a user's own model server (LM Studio, Ollama, vLLM, a LiteLLM
+proxy) becomes reachable by the platform without the user exposing anything.
+The user runs `frpc` with a config the app rendered; the connector dials out to
+`frps` here; the platform LiteLLM reaches the model on the port we assigned.
+
+Pieces, all pinned to frp `0.71.0` (`frp-release.toml`):
+
+- `frps.toml` — the server. Public TLS bind on 7000; assigned ports bound on
+  loopback; every login and proxy decided by the GE plugin.
+- `ge-relay.service` — systemd unit running `/opt/ge-relay/frps`.
+- The plugin is the API route `POST /relay/plugin/<token>`
+  (`ge_api.routers.relay_plugin`). frps sends no auth header to plugins, so
+  set `GE_RELAY__PLUGIN_TOKEN` and put the same value as the last path segment
+  in `frps.toml`'s `[[httpPlugins]]` block. Keep frps and the API on one host
+  over loopback as shipped, or put TLS between them.
+
+Install:
+
+```bash
+sudo useradd --system --home /opt/ge-relay --shell /usr/sbin/nologin ge-relay
+sudo mkdir -p /opt/ge-relay /etc/ge-relay/tls /var/log/ge-relay
+curl -sSL -o /tmp/frp.tar.gz \
+  https://github.com/fatedier/frp/releases/download/v0.71.0/frp_0.71.0_linux_amd64.tar.gz
+echo "84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716  /tmp/frp.tar.gz" | sha256sum -c
+tar -xzf /tmp/frp.tar.gz -C /tmp && sudo install -m 0755 /tmp/frp_0.71.0_linux_amd64/frps /opt/ge-relay/frps
+sudo install -m 0644 infra/relay/frps.toml /etc/ge-relay/frps.toml
+sudo install -m 0644 infra/relay/ge-relay.service /etc/systemd/system/ge-relay.service
+sudo chown -R ge-relay:ge-relay /var/log/ge-relay
+sudo systemctl daemon-reload && sudo systemctl enable --now ge-relay
+```
+
+Platform settings that must agree with `frps.toml`:
+
+```
+GE_RELAY__PUBLIC_HOST=relay.example.com   # what users' connectors dial
+GE_RELAY__PUBLIC_PORT=7000
+GE_RELAY__INTERNAL_HOST=127.0.0.1         # where LiteLLM/API reach assigned ports
+GE_RELAY__PORT_RANGE=20000-20999          # == allowPorts
+GE_RELAY__PLUGIN_TOKEN=<random>           # last path segment of the plugin route
+```
+
+Security posture (ADR-0006): one token authorises one endpoint and exactly its
+assigned port; unknown users, wrong ports, and non-TCP proxies are rejected at
+the plugin; assigned ports are never public; the user never types a URL.

@@ -9,19 +9,31 @@ import type {
 } from "@/contracts";
 import {
   agentOffersModel,
+  agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   gatewayModelId,
   harnessOptionLabel,
+  selfHostedCatalogFresh,
 } from "@/lib/harness-routing";
+
+function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
+  if (!selfHostedCatalogFresh(agent)) return undefined;
+  return agent.selfHostedModels?.models?.find((model) => model.available)
+    ?.providerModelId;
+}
 
 function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   const live = agent.modelCatalog.models;
   if (live) {
-    if (agent.modelCatalog.freshness !== "fresh") return undefined;
-    return live.find((model) => model.available)?.providerModelId;
+    if (agent.modelCatalog.freshness !== "fresh")
+      return firstSelfHostedModel(agent);
+    return (
+      live.find((model) => model.available)?.providerModelId ??
+      firstSelfHostedModel(agent)
+    );
   }
-  return agent.modelCatalog.choices[0];
+  return agent.modelCatalog.choices[0] ?? firstSelfHostedModel(agent);
 }
 
 function targetFor(
@@ -138,6 +150,29 @@ function modelLabel(model: AgentCatalogModel): string {
   return `${model.displayName} (${model.providerModelId}) — ${tier} · ${price}${reason}`;
 }
 
+/** The caller's self-hosted models this harness may run, grouped. */
+function SelfHostedOptions({ agent }: { agent: AgentRosterEntry }) {
+  const models = agent.selfHostedModels?.models ?? [];
+  if (models.length === 0) return null;
+  const fresh = selfHostedCatalogFresh(agent);
+  const reason = agent.selfHostedModels?.reason;
+  return (
+    <optgroup label="Self-hosted servers">
+      {models.map((model) => (
+        <option
+          key={model.providerModelId}
+          value={model.providerModelId}
+          disabled={!fresh || !model.available}
+          title={fresh ? model.availabilityReason : reason}
+        >
+          {model.displayName} ({model.providerModelId})
+          {fresh ? "" : ` — ${reason ?? "stale"}`}
+        </option>
+      ))}
+    </optgroup>
+  );
+}
+
 function targetForModel(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
@@ -150,8 +185,9 @@ function targetForModel(
       )
     : agent.modelCatalog.choices.includes(providerModelId);
   const gatewayRouted =
-    gatewayModel === providerModelId &&
-    (!nativeOffers || target.gateway === "litellm");
+    agentOffersSelfHostedModel(agent, providerModelId) ||
+    (gatewayModel === providerModelId &&
+      (!nativeOffers || target.gateway === "litellm"));
   return {
     harness: agent.name,
     providerModelId,
@@ -212,7 +248,10 @@ export function AgentSelector({
     >
       <legend className="sr-only">Ordered run targets</legend>
       <div data-launch-step="harness" className="grid gap-1">
-        <label htmlFor="add-harness" className="font-mono text-[10.5px] text-faint">
+        <label
+          htmlFor="add-harness"
+          className="font-mono text-[10.5px] text-faint"
+        >
           Harness
         </label>
         <select
@@ -241,12 +280,11 @@ export function AgentSelector({
           ))}
         </select>
       </div>
-      <ol
-        aria-label="Selected run targets"
-        className="grid min-w-0 gap-2"
-      >
+      <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
-          const agent = agents.find((candidate) => candidate.name === target.harness);
+          const agent = agents.find(
+            (candidate) => candidate.name === target.harness,
+          );
           if (!agent) return null;
           const gatewayModel = gatewayModelId(agent);
           const offersNativeRoute = Boolean(agent.satisfyingCredentialId);
@@ -257,25 +295,40 @@ export function AgentSelector({
           const selectedModel = models?.find(
             (model) => model.providerModelId === target.providerModelId,
           );
-          const unavailableReason =
-            selectedModel && !selectedModel.available
+          const selfHostedTarget = agentOffersSelfHostedModel(
+            agent,
+            target.providerModelId,
+          );
+          const unavailableReason = selfHostedTarget
+            ? undefined
+            : selectedModel && !selectedModel.available
               ? selectedModel.availabilityReason
               : agent.modelCatalog.freshness &&
                   agent.modelCatalog.freshness !== "fresh"
                 ? agent.modelCatalog.reason
                 : undefined;
+          const nothingSelectable =
+            agent.modelCatalog.freshness !== "fresh" &&
+            !firstSelfHostedModel(agent);
           return (
             <li
               key={`${target.harness}-${index}`}
               className="grid min-w-0 justify-items-start gap-1.5 rounded-sm border border-border-soft p-2"
             >
               <span className="sr-only">Target {index + 1}</span>
-              <span className="font-mono text-[11px] text-muted">{target.harness}</span>
+              <span className="font-mono text-[11px] text-muted">
+                {target.harness}
+              </span>
               <div data-launch-step="model" className="grid min-w-0 gap-1">
-                <span className="font-mono text-[10.5px] text-faint">Model</span>
+                <span className="font-mono text-[10.5px] text-faint">
+                  Model
+                </span>
                 {models ? (
                   <>
-                    <label htmlFor={`target-${index}-model`} className="sr-only">
+                    <label
+                      htmlFor={`target-${index}-model`}
+                      className="sr-only"
+                    >
                       {target.harness} model
                     </label>
                     <select
@@ -283,7 +336,7 @@ export function AgentSelector({
                       aria-label={`${target.harness} model`}
                       className="h-7 max-w-[430px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
                       value={target.providerModelId ?? ""}
-                      disabled={agent.modelCatalog.freshness !== "fresh"}
+                      disabled={nothingSelectable}
                       onChange={(event) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
@@ -309,13 +362,16 @@ export function AgentSelector({
                           {gatewayModel} — Platform LiteLLM
                         </option>
                       ) : null}
+                      <SelfHostedOptions agent={agent} />
                     </select>
                     {selectedModel ? (
                       <details className="font-mono text-[10px] text-faint">
-                        <summary className="cursor-pointer">Model capabilities</summary>
+                        <summary className="cursor-pointer">
+                          Model capabilities
+                        </summary>
                         <span>
-                          {(selectedModel.contextLength ?? 0).toLocaleString()} context ·{" "}
-                          {selectedModel.inputModalities.join(", ")} →{" "}
+                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
+                          context · {selectedModel.inputModalities.join(", ")} →{" "}
                           {selectedModel.outputModalities.join(", ")}
                           {selectedModel.supportedParameters.length
                             ? ` · ${selectedModel.supportedParameters.join(", ")}`
@@ -324,9 +380,14 @@ export function AgentSelector({
                       </details>
                     ) : null}
                   </>
-                ) : agent.modelCatalog.choices.length > 0 || gatewayModel ? (
+                ) : agent.modelCatalog.choices.length > 0 ||
+                  gatewayModel ||
+                  agent.selfHostedModels ? (
                   <>
-                    <label htmlFor={`target-${index}-model`} className="sr-only">
+                    <label
+                      htmlFor={`target-${index}-model`}
+                      className="sr-only"
+                    >
                       {target.harness} model
                     </label>
                     <select
@@ -354,6 +415,7 @@ export function AgentSelector({
                           {gatewayModel} — Platform LiteLLM
                         </option>
                       ) : null}
+                      <SelfHostedOptions agent={agent} />
                     </select>
                   </>
                 ) : null}
@@ -364,44 +426,50 @@ export function AgentSelector({
                 </span>
                 {gatewayModel && offersNativeRoute ? (
                   <>
-                  <label htmlFor={`target-${index}-route`} className="sr-only">
-                    {target.harness} route
-                  </label>
-                  <select
-                    id={`target-${index}-route`}
-                    aria-label={`${target.harness} route`}
-                    className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
-                    value={target.gateway ?? "credential"}
-                    onChange={(event) =>
-                      onTargetsChange(
-                        targets.map((item, itemIndex) => {
-                          if (itemIndex !== index) return item;
-                          if (event.target.value === "litellm") {
+                    <label
+                      htmlFor={`target-${index}-route`}
+                      className="sr-only"
+                    >
+                      {target.harness} route
+                    </label>
+                    <select
+                      id={`target-${index}-route`}
+                      aria-label={`${target.harness} route`}
+                      className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+                      value={target.gateway ?? "credential"}
+                      onChange={(event) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) => {
+                            if (itemIndex !== index) return item;
+                            if (event.target.value === "litellm") {
+                              return {
+                                harness: agent.name,
+                                providerModelId: gatewayModel,
+                                gateway: "litellm" as const,
+                              };
+                            }
+                            const nativeModel = agentOffersModel(
+                              agent,
+                              item.providerModelId ?? "",
+                            )
+                              ? item.providerModelId
+                              : firstSelectableModel(agent);
                             return {
                               harness: agent.name,
-                              providerModelId: gatewayModel,
-                              gateway: "litellm" as const,
+                              ...(nativeModel
+                                ? { providerModelId: nativeModel }
+                                : {}),
+                              credentialId: agent.satisfyingCredentialId,
+                              credentialSource:
+                                agent.satisfyingCredentialSource,
                             };
-                          }
-                          const nativeModel = agentOffersModel(
-                            agent,
-                            item.providerModelId ?? "",
-                          )
-                            ? item.providerModelId
-                            : firstSelectableModel(agent);
-                          return {
-                            harness: agent.name,
-                            ...(nativeModel ? { providerModelId: nativeModel } : {}),
-                            credentialId: agent.satisfyingCredentialId,
-                            credentialSource: agent.satisfyingCredentialSource,
-                          };
-                        }),
-                      )
-                    }
-                  >
-                    <option value="credential">Anthropic credential</option>
-                    <option value="litellm">Platform LiteLLM</option>
-                  </select>
+                          }),
+                        )
+                      }
+                    >
+                      <option value="credential">Anthropic credential</option>
+                      <option value="litellm">Platform LiteLLM</option>
+                    </select>
                   </>
                 ) : null}
                 {target.credentialId ? (

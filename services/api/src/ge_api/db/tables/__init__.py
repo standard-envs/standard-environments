@@ -71,6 +71,7 @@ from ge_api.db.tables.diagnostics import (
     HintCurveRun,
     HintCurveSummary,
 )
+from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.grading import (
     CalibrationPoint,
@@ -189,6 +190,7 @@ __all__ = [
     "DiscriminationEvidence",
     "DiscriminationResult",
     "DiscriminationRun",
+    "EndpointModel",
     "EnvironmentImage",
     "EnvironmentImageContractCheck",
     "FailureAttribution",
@@ -220,7 +222,9 @@ __all__ = [
     "ListingSampleTask",
     "McpIntake",
     "Model",
+    "ModelEndpoint",
     "RegistryComponent",
+    "RelaySlot",
     "Review",
     "ReviewComment",
     "RunGroup",

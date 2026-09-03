@@ -1,0 +1,740 @@
+"use client";
+
+/**
+ * Self-hosted model servers (ticket 144, ADR-0006). Renders no secret but the
+ * create call's connector config; status and judge state are the server's word.
+ */
+
+import { useEffect, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Chip, Glyph } from "@/components/ui/chip";
+import type {
+  AgentRosterEntry,
+  EndpointAccess,
+  EndpointConnector,
+  EndpointDraft,
+  EndpointModel,
+  ModelEndpoint,
+} from "@/contracts";
+import {
+  ACCESS_LABEL,
+  LOCAL_PORT_PRESETS,
+  SERVER_KIND_LABEL,
+  capabilityChips,
+  copyText,
+  lastSeenNote,
+  probeReasonLabel,
+  serverKindLabel,
+  statusPresentation,
+} from "@/lib/self-hosted";
+import { cn } from "@/lib/utils";
+
+import type { ModuleProps } from "../types";
+import type { SelfHostedServersConfig } from "./manifest";
+
+type Props = ModuleProps<
+  SelfHostedServersConfig,
+  "endpoints" | "agentRoster",
+  | "endpoints.create"
+  | "endpoints.revoke"
+  | "endpoints.refresh"
+  | "endpoints.certifyJudge"
+>;
+
+const FIELD =
+  "h-7 w-full rounded-[var(--radius)] border border-border bg-elev px-2 text-[12.5px] text-text outline-none focus:border-accent";
+
+/** How long a copy result stays on the button before it reads "copy" again. */
+const COPY_NOTICE_MS = 6_000;
+
+export default function SelfHostedServers({
+  instanceId,
+  config,
+  data,
+  actions,
+}: Props) {
+  const [adding, setAdding] = useState(false);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [error, setError] = useState<{ key: string; message: string } | null>(null);
+
+  const live = data.endpoints.filter((endpoint) => !endpoint.revokedAt);
+  const revoked = data.endpoints.filter((endpoint) => endpoint.revokedAt);
+  const shown = showRevoked ? data.endpoints : live;
+  const provenHarnesses = data.agentRoster
+    .filter((agent) => agent.routing.selfHostedSmokeProven)
+    .map((agent) => agent.name);
+
+  // One set of in-flight keys: two rows' actions never re-enable or clear
+  // each other, and a repeated click on the same key is a no-op.
+  async function act(key: string, work: () => Promise<void>) {
+    if (busy.has(key)) return;
+    setBusy((keys) => new Set(keys).add(key));
+    setError((current) => (current?.key === key ? null : current));
+    try {
+      await work();
+    } catch (caught) {
+      setError({
+        key,
+        message: caught instanceof Error ? caught.message : "The request failed.",
+      });
+    } finally {
+      setBusy((keys) => {
+        const next = new Set(keys);
+        next.delete(key);
+        return next;
+      });
+    }
+  }
+
+  return (
+    <div>
+      <header className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
+        <span className="section-label">Self-hosted servers</span>
+        <Chip>{live.length}</Chip>
+        <div className="flex-1" />
+        {revoked.length > 0 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={showRevoked}
+            onClick={() => setShowRevoked((v) => !v)}
+          >
+            {showRevoked ? "Hide revoked" : `Show revoked (${revoked.length})`}
+          </Button>
+        ) : null}
+        {config.allowAdd ? (
+          <Button
+            variant={adding ? "ghost" : "primary"}
+            size="sm"
+            onClick={() => setAdding((v) => !v)}
+          >
+            {adding ? "Close" : "+ Add server"}
+          </Button>
+        ) : null}
+      </header>
+
+      <p className="border-b border-border-soft bg-elev px-3 py-2 text-[11.5px] leading-relaxed text-muted">
+        Run trials against models served from your own hardware — LM Studio,
+        Ollama, vLLM, or a LiteLLM proxy. The platform gateway routes every
+        harness to your server; model calls cost{" "}
+        <b className="font-medium text-text">$0</b> and compute is metered as
+        usual.{" "}
+        <ProvenHarnessesNote harnesses={provenHarnesses} roster={data.agentRoster} />
+      </p>
+
+      {adding && config.allowAdd ? (
+        <AddServerDrawer
+          instanceId={instanceId}
+          onCancel={() => setAdding(false)}
+          onCreate={(draft) => actions["endpoints.create"](draft)}
+          onRefresh={(endpointId) => actions["endpoints.refresh"](endpointId)}
+        />
+      ) : null}
+
+      {error ? (
+        <p
+          role="alert"
+          className="mx-3 mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
+        >
+          {error.message}
+        </p>
+      ) : null}
+
+      {shown.map((endpoint) => (
+        <EndpointRow
+          key={endpoint.id}
+          endpoint={endpoint}
+          allowRevoke={config.allowRevoke}
+          busy={busy}
+          onRefresh={() =>
+            void act(`refresh:${endpoint.id}`, () =>
+              actions["endpoints.refresh"](endpoint.id),
+            )
+          }
+          onRevoke={() =>
+            void act(`revoke:${endpoint.id}`, () =>
+              actions["endpoints.revoke"](endpoint.id),
+            )
+          }
+          onCertify={(alias) =>
+            void act(`certify:${alias}`, () =>
+              actions["endpoints.certifyJudge"](endpoint.id, alias),
+            )
+          }
+        />
+      ))}
+
+      {shown.length === 0 && !adding ? (
+        <div className="grid place-items-center gap-2 px-3 py-10 text-center">
+          <div className="text-[24px] opacity-35">⌂</div>
+          <p className="max-w-[360px] text-[12.5px] leading-relaxed text-faint">
+            No servers registered. Add one to run benchmarks against the open
+            models on your own machine and track how close they are getting.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ProvenHarnessesNote({
+  harnesses,
+  roster,
+}: {
+  harnesses: readonly string[];
+  roster: readonly AgentRosterEntry[];
+}) {
+  if (roster.length === 0) return null;
+  if (harnesses.length === 0) {
+    return (
+      <span>
+        No harness has a retained self-hosted proof on this deployment yet, so
+        these models cannot be selected for a run until the operator records
+        one.
+      </span>
+    );
+  }
+  return (
+    <span>
+      Runnable with{" "}
+      <span className="font-mono text-text">{harnesses.join(", ")}</span>.
+    </span>
+  );
+}
+
+/* ── one server ───────────────────────────────────────────────────────── */
+
+function EndpointRow({
+  endpoint,
+  allowRevoke,
+  busy,
+  onRefresh,
+  onRevoke,
+  onCertify,
+}: {
+  endpoint: ModelEndpoint;
+  allowRevoke: boolean;
+  busy: ReadonlySet<string>;
+  onRefresh: () => void;
+  onRevoke: () => void;
+  onCertify: (alias: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const revoked = Boolean(endpoint.revokedAt);
+  const status = statusPresentation(endpoint.status);
+  const seen = lastSeenNote(endpoint.lastSeenAt);
+  const kindGlyph = (endpoint.serverKind ?? "??").slice(0, 2).toUpperCase();
+
+  return (
+    <div
+      className={cn(
+        "border-b border-border-soft px-3 py-2.5",
+        revoked && "opacity-60",
+      )}
+    >
+      <div className="flex items-center gap-2.5">
+        <Glyph tone={endpoint.status === "connected" ? "accent" : "faint"} size="lg">
+          {kindGlyph}
+        </Glyph>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-[12.5px]">{endpoint.label}</span>
+            <span className="shrink-0 font-mono text-[10.5px] text-faint">
+              {endpoint.access === "relay"
+                ? `relay port ${endpoint.relayPort ?? "?"}`
+                : endpoint.publicUrl}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Chip tone="neutral">{serverKindLabel(endpoint.serverKind)}</Chip>
+            <Chip tone="neutral">{ACCESS_LABEL[endpoint.access]}</Chip>
+            <Chip tone={status.tone}>{status.label}</Chip>
+            {endpoint.anthropicDialect ? <Chip tone="model">/v1/messages</Chip> : null}
+            {endpoint.hasUpstreamKey ? <Chip tone="neutral">server token</Chip> : null}
+            <span className="font-mono text-[10.5px] text-faint">
+              {endpoint.models.length}{" "}
+              {endpoint.models.length === 1 ? "model" : "models"}
+              {seen ? ` · ${seen}` : ""}
+            </span>
+          </div>
+          {endpoint.probeReason ? (
+            <p className="mt-1 text-[11px] text-warn">
+              last probe failed: {probeReasonLabel(endpoint.probeReason)}
+            </p>
+          ) : null}
+        </div>
+        {!revoked ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onRefresh}
+            disabled={busy.has(`refresh:${endpoint.id}`)}
+          >
+            {busy.has(`refresh:${endpoint.id}`) ? "Probing…" : "Refresh models"}
+          </Button>
+        ) : null}
+        {endpoint.models.length > 0 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? "Hide models" : "Models"}
+          </Button>
+        ) : null}
+        {allowRevoke && !revoked ? (
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={onRevoke}
+            disabled={busy.has(`revoke:${endpoint.id}`)}
+          >
+            Revoke
+          </Button>
+        ) : null}
+      </div>
+
+      {open ? (
+        <ul className="mt-2 grid gap-1.5" aria-label={`${endpoint.label} models`}>
+          {endpoint.models.map((model) => (
+            <ModelRow
+              key={model.gatewayAlias}
+              model={model}
+              revoked={revoked}
+              busy={busy.has(`certify:${model.gatewayAlias}`)}
+              onCertify={() => onCertify(model.gatewayAlias)}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function ModelRow({
+  model,
+  revoked,
+  busy,
+  onCertify,
+}: {
+  model: EndpointModel;
+  revoked: boolean;
+  busy: boolean;
+  onCertify: () => void;
+}) {
+  return (
+    <li className="flex items-center gap-2 rounded-[var(--radius)] bg-elev px-2 py-1.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate text-[12px]">{model.displayName}</span>
+          <span className="shrink-0 font-mono text-[10.5px] text-faint">
+            {model.gatewayAlias}
+          </span>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {capabilityChips(model).map((chip) => (
+            <Chip key={chip.label} tone={chip.tone}>
+              {chip.label}
+            </Chip>
+          ))}
+          {model.judgeCertified ? (
+            <Chip tone="ok">judge certified</Chip>
+          ) : model.judgeCertificationReason ? (
+            <Chip tone="err" title={model.judgeCertificationReason}>
+              judge failed
+            </Chip>
+          ) : null}
+        </div>
+        {!model.judgeCertified && model.judgeCertificationReason ? (
+          <p className="mt-1 font-mono text-[10.5px] text-warn">
+            {model.judgeCertificationReason}
+          </p>
+        ) : null}
+      </div>
+      {!revoked && !model.judgeCertified ? (
+        <Button variant="ghost" size="sm" onClick={onCertify} disabled={busy}>
+          {busy ? "Certifying…" : "Certify as judge"}
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
+/* ── the add drawer ───────────────────────────────────────────────────── */
+
+function AddServerDrawer({
+  instanceId,
+  onCancel,
+  onCreate,
+  onRefresh,
+}: {
+  instanceId: string;
+  onCancel: () => void;
+  onCreate: (
+    draft: EndpointDraft,
+  ) => Promise<{ endpoint: ModelEndpoint; connector?: EndpointConnector } | undefined>;
+  onRefresh: (endpointId: string) => Promise<void>;
+}) {
+  const [access, setAccess] = useState<EndpointAccess>("relay");
+  const [label, setLabel] = useState("");
+  const [port, setPort] = useState("1234");
+  const [publicUrl, setPublicUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<{
+    endpoint: ModelEndpoint;
+    connector?: EndpointConnector;
+  } | null>(null);
+
+  async function submit() {
+    const localPort = Number(port);
+    if (access === "relay" && !(Number.isInteger(localPort) && localPort > 0 && localPort < 65536)) {
+      setError("The local port must be a number between 1 and 65535.");
+      return;
+    }
+    if (access === "public_url" && !publicUrl.startsWith("https://")) {
+      setError("A public server must be reachable over https://.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const submittedToken = token;
+    // Clear the write-only token before the network await, as the credential
+    // form does: the request closure is its last reference.
+    setToken("");
+    try {
+      const result = await onCreate({
+        access,
+        ...(label.trim() ? { label: label.trim() } : {}),
+        ...(access === "relay" ? { localPort } : { publicUrl: publicUrl.trim() }),
+        ...(submittedToken ? { upstreamApiKey: submittedToken } : {}),
+      });
+      if (!result) {
+        setError("Adding a server is not available for this viewer.");
+        return;
+      }
+      setCreated(result);
+      // A public server can be probed right away; a relay one only once the
+      // connector dials in.
+      if (access === "public_url") await onRefresh(result.endpoint.id);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Could not add it.";
+      setError(
+        submittedToken ? message.split(submittedToken).join("[redacted]") : message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (created) {
+    return (
+      <div className="border-b border-border-soft bg-panel px-3 py-3">
+        {created.connector ? (
+          <ConnectorPanel
+            instanceId={instanceId}
+            endpoint={created.endpoint}
+            connector={created.connector}
+          />
+        ) : (
+          <p className="text-[12.5px] leading-relaxed text-muted">
+            <b className="font-medium text-text">{created.endpoint.label}</b>{" "}
+            registered. The platform probed it once; use{" "}
+            <i>Refresh models</i> after loading new models.
+          </p>
+        )}
+        <Button className="mt-2.5" variant="ghost" size="sm" onClick={onCancel}>
+          Done
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-b border-border-soft bg-panel px-3 py-3">
+      <div role="tablist" aria-label="How the platform reaches the server" className="flex gap-0.5">
+        {(["relay", "public_url"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            aria-selected={access === option}
+            onClick={() => {
+              setAccess(option);
+              setError(null);
+            }}
+            className={cn(
+              "rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors duration-100",
+              access === option
+                ? "bg-elev2 text-text"
+                : "text-muted hover:bg-elev hover:text-text",
+            )}
+          >
+            {option === "relay" ? "Connect through the relay" : "Public HTTPS URL"}
+          </button>
+        ))}
+      </div>
+
+      <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
+        {access === "relay"
+          ? "Keep the server on your machine. You download a small connector, run it with the config shown next, and the platform assigns the port it dials in on. Nothing on your network is exposed."
+          : "You already publish the server at an https:// address (a reverse proxy, a tunnel). The platform fetches that address directly; private and local addresses are refused."}
+      </p>
+
+      <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+        <label className="grid gap-1">
+          <span className="font-mono text-[10.5px] text-faint">label</span>
+          <input
+            id={`${instanceId}-label`}
+            className={FIELD}
+            value={label}
+            placeholder="workstation LM Studio"
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+        {access === "relay" ? (
+          <label className="grid gap-1">
+            <span className="font-mono text-[10.5px] text-faint">
+              local port the server listens on
+            </span>
+            <div className="flex items-center gap-1.5">
+              <input
+                id={`${instanceId}-port`}
+                aria-label="local port"
+                className={FIELD}
+                inputMode="numeric"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+              />
+              <select
+                aria-label="port preset"
+                className={cn(FIELD, "w-auto")}
+                value=""
+                onChange={(e) => e.target.value && setPort(e.target.value)}
+              >
+                <option value="">preset…</option>
+                {LOCAL_PORT_PRESETS.map((preset) => (
+                  <option key={preset.kind} value={String(preset.port)}>
+                    {SERVER_KIND_LABEL[preset.kind]} ({preset.port})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </label>
+        ) : (
+          <label className="grid gap-1">
+            <span className="font-mono text-[10.5px] text-faint">https:// address</span>
+            <input
+              id={`${instanceId}-url`}
+              aria-label="public URL"
+              className={FIELD}
+              value={publicUrl}
+              placeholder="https://models.example.net"
+              onChange={(e) => setPublicUrl(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
+
+      <label className="mt-2.5 grid gap-1">
+        <span className="font-mono text-[10.5px] text-faint">
+          server token (optional — LM Studio auth token, vLLM --api-key, LiteLLM key)
+        </span>
+        <input
+          id={`${instanceId}-token`}
+          aria-label="server token"
+          type="password"
+          autoComplete="off"
+          className={FIELD}
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+        />
+      </label>
+
+      {error ? (
+        <p
+          role="alert"
+          className="mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      <p className="mt-2 text-[11px] leading-relaxed text-faint">
+        The token is stored behind a reference and sent only from the platform
+        gateway to your server. It is never shown again.
+      </p>
+
+      <div className="mt-2.5 flex items-center gap-2">
+        <Button variant="primary" size="sm" onClick={() => void submit()} disabled={busy}>
+          {busy ? "Registering…" : access === "relay" ? "Get connector config" : "Register and probe"}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ── the connector hand-off (shown once) ──────────────────────────────── */
+
+function ConnectorPanel({
+  instanceId,
+  endpoint,
+  connector,
+}: {
+  instanceId: string;
+  endpoint: ModelEndpoint;
+  connector: EndpointConnector;
+}) {
+  const [copied, setCopied] = useState<{ key: string; ok: boolean } | null>(null);
+  const status = statusPresentation(endpoint.status);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(null), COPY_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  async function copy(key: string, text: string) {
+    setCopied({ key, ok: await copyText(text) });
+  }
+
+  // A refused clipboard write must never read as an unclicked button: the
+  // token is rendered once.
+  function copyLabel(key: string, idle: string, done: string) {
+    if (copied?.key !== key) return idle;
+    return copied.ok ? done : "copy failed";
+  }
+
+  return (
+    <div className="grid gap-2.5">
+      <div className="flex items-center gap-2">
+        <span className="text-[12.5px]">
+          <b className="font-medium text-text">{endpoint.label}</b> — relay port{" "}
+          <span className="font-mono">{connector.assignedPort}</span> assigned
+        </span>
+        <Chip tone={status.tone}>{status.label}</Chip>
+      </div>
+      <p className="rounded-[var(--radius)] border border-warn bg-warn-dim px-3 py-2 text-[11.5px] leading-relaxed text-warn">
+        This configuration contains your connector token and is shown once.
+        Save it before closing; a lost token means revoking the server and
+        adding it again.
+      </p>
+      {copied && !copied.ok ? (
+        <p
+          role="alert"
+          className="rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2 text-[11.5px] leading-relaxed text-err"
+        >
+          Copy failed — this browser refused the clipboard. Select the text
+          below and copy it by hand.
+        </p>
+      ) : null}
+
+      <ol className="grid gap-2 text-[12px] leading-relaxed text-muted">
+        <li>
+          <b className="font-medium text-text">1. Download the connector</b>{" "}
+          (frp {connector.frpVersion}; verify the digest):
+          <ul className="mt-1 grid gap-0.5">
+            {connector.downloads.map((download) => (
+              <li key={download.platform} className="font-mono text-[10.5px]">
+                <a
+                  className="text-accent underline-offset-2 hover:underline"
+                  href={download.url}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {download.platform}
+                </a>{" "}
+                · sha256 {download.sha256.slice(0, 12)}…{" "}
+                <button
+                  type="button"
+                  className="text-faint hover:text-text"
+                  onClick={() => void copy(`sha:${download.platform}`, download.sha256)}
+                >
+                  {copyLabel(`sha:${download.platform}`, "copy digest", "copied")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </li>
+        <li>
+          <b className="font-medium text-text">2. Save this as frpc.toml</b>{" "}
+          next to the binary:
+          <div className="mt-1 flex items-start gap-2">
+            <textarea
+              id={`${instanceId}-frpc`}
+              aria-label="connector configuration"
+              readOnly
+              rows={Math.min(14, connector.frpcToml.split("\n").length + 1)}
+              className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11px] text-text"
+              value={connector.frpcToml}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void copy("toml", connector.frpcToml)}
+            >
+              {copyLabel("toml", "Copy", "Copied")}
+            </Button>
+          </div>
+        </li>
+        <li>
+          <b className="font-medium text-text">
+            3. Save this as {connector.caFileName}
+          </b>{" "}
+          next to frpc.toml — the connector verifies the relay against it and
+          will not start without it:
+          <div className="mt-1 flex items-start gap-2">
+            <textarea
+              id={`${instanceId}-ca`}
+              aria-label="relay CA certificate"
+              readOnly
+              rows={6}
+              className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11px] text-text"
+              value={connector.caPem}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void copy("ca", connector.caPem)}
+            >
+              {copyLabel("ca", "Copy", "Copied")}
+            </Button>
+          </div>
+        </li>
+        <li>
+          <b className="font-medium text-text">4. Run it</b> while the server is
+          up:
+          <ul className="mt-1 grid gap-0.5">
+            {Object.entries(connector.runCommands).map(([platform, command]) => (
+              <li key={platform} className="flex items-center gap-2 font-mono text-[10.5px]">
+                <span className="w-16 shrink-0 text-faint">{platform}</span>
+                <code className="truncate">{command}</code>
+                <button
+                  type="button"
+                  className="shrink-0 text-faint hover:text-text"
+                  onClick={() => void copy(`cmd:${platform}`, command)}
+                >
+                  {copyLabel(`cmd:${platform}`, "copy", "copied")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </li>
+      </ol>
+      <p className="text-[11px] leading-relaxed text-faint">
+        The status above flips to <i>connected</i> when the connector dials in.
+        Then use <i>Refresh models</i> to read the models your server offers.
+        For LM Studio: enable <i>Serve on Local Network</i> is not needed — the
+        connector talks to localhost — but turn off <i>Auto-Evict</i> if you
+        want several models available to one run.
+      </p>
+    </div>
+  );
+}

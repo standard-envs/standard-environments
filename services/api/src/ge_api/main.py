@@ -15,6 +15,7 @@ predictable rather than accidental.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -44,6 +45,12 @@ from ge_api.routers import (
     runs,
     tasks,
     trials,
+)
+from ge_api.routers import (
+    endpoints as endpoints_router,
+)
+from ge_api.routers import (
+    relay_plugin as relay_plugin_router,
 )
 from ge_api.routers import (
     settings as settings_router,
@@ -228,6 +235,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # one of them.
         or path == "/datasets"
         or path.startswith("/datasets/")
+        # One user's servers and certified judges (ticket 144).
+        or path.startswith("/settings/endpoints")
+        or path == "/judges/models"
     )
     if (
         existing_private_read
@@ -266,7 +276,38 @@ async def _unhandled_error_response(request: Request, exc: Exception) -> Respons
     return _apply_private_cache_boundary(request, response)
 
 
+class RedactRelayPluginPath(logging.Filter):
+    """frps can only carry its secret in the path; keep it out of access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_redact(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: _redact(value) for key, value in record.args.items()}
+        if isinstance(record.msg, str):
+            record.msg = _redact(record.msg)
+        return True
+
+    @classmethod
+    def install(cls, *names: str) -> None:
+        """Attach once per named logger; a repeat call adds nothing."""
+        for name in names:
+            target = logging.getLogger(name)
+            if not any(isinstance(f, cls) for f in target.filters):
+                target.addFilter(cls())
+
+
+def _redact(value: object) -> object:
+    if isinstance(value, str) and "/relay/plugin/" in value:
+        return _RELAY_PLUGIN_PATH.sub(r"\1[redacted]", value)
+    return value
+
+
+_RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
+
+
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
+    RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = FastAPI(
         title=settings.title,
@@ -318,6 +359,8 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(review.router)
     app.include_router(catalog.router)
     app.include_router(settings_router.router)
+    app.include_router(endpoints_router.router)
+    app.include_router(relay_plugin_router.router)
     return app
 
 

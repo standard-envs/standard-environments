@@ -20,11 +20,13 @@ import {
 } from "@/data/hooks";
 import {
   judgeConfigurationRefusal,
+  judgeRouteRefusal,
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
 import {
   agentOffersModel,
+  agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   gatewayModelId,
@@ -86,6 +88,7 @@ function targetIsCurrent(
   ) {
     return false;
   }
+  if (agentOffersSelfHostedModel(agent, target.providerModelId)) return true;
   const liveModels = agent.modelCatalog.models;
   if (liveModels) {
     return (
@@ -207,6 +210,7 @@ export function runTargetRefusal(
     ) {
       return "All ordered targets must use one credential.";
     }
+    if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
     if (agent.modelCatalog.models) {
       if (agent.modelCatalog.freshness !== "fresh") {
         return agent.modelCatalog.reason ?? "unavailable";
@@ -269,9 +273,11 @@ export function useRunSetupController(
         judgeModel,
         judgeEffort,
         judgeCredentialId,
-      ),
+      ) ??
+      judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets),
     [
       chosenTargets,
+      selectedTargets,
       judgeBackend,
       judgeCatalogRefusal,
       judgeCredentialId,
@@ -609,8 +615,13 @@ export function JudgeControls({
               </option>
             ))}
           </select>
-          {judgeSource?.state === "live" ? (
+          {judgeSource?.state === "live" && judgeSource.credentialRequired ? (
             <span className="text-[10px] text-faint">live from the account catalog</span>
+          ) : null}
+          {judgeSource?.state === "live" && !judgeSource.credentialRequired ? (
+            <span className="text-[10px] text-faint">
+              certified models from your servers, via the platform gateway
+            </span>
           ) : null}
           {judgeSource?.state === "unavailable" ? (
             <span className="text-[10px] text-warn">
@@ -693,6 +704,7 @@ export function JudgeControls({
         </div>
       ) : null}
       {judgeBackend &&
+      judgeSource?.credentialRequired !== false &&
       !judgeCredentialsLoading &&
       !judgeCredentialsError &&
       judgeCredentialChoices.length === 0 ? (
@@ -808,17 +820,35 @@ export function EmptyRun({
                 }}
               >
                 <option value="">choose a model…</option>
-                {modelChoices.map((model) => (
-                  <option
-                    key={model.id}
-                    value={model.id}
-                    disabled={!model.available}
-                  >
-                    {model.available
-                      ? model.id
-                      : `${model.id} — ${model.reason ?? "unavailable"}`}
-                  </option>
-                ))}
+                {modelChoices
+                  .filter((model) => !model.group)
+                  .map((model) => (
+                    <option
+                      key={model.id}
+                      value={model.id}
+                      disabled={!model.available}
+                    >
+                      {model.available
+                        ? model.id
+                        : `${model.id} — ${model.reason ?? "unavailable"}`}
+                    </option>
+                  ))}
+                {modelChoices.some((model) => model.group === "self-hosted") ? (
+                  <optgroup label="Self-hosted servers">
+                    {modelChoices
+                      .filter((model) => model.group === "self-hosted")
+                      .map((model) => (
+                        <option
+                          key={model.id}
+                          value={model.id}
+                          disabled={!model.available}
+                        >
+                          {model.label ?? model.id} ({model.id})
+                          {model.available ? "" : ` — ${model.reason ?? "unavailable"}`}
+                        </option>
+                      ))}
+                  </optgroup>
+                ) : null}
               </select>
             </label>
           ) : null}

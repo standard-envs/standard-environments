@@ -363,6 +363,105 @@ async def test_submit_cancellation_waits_for_handle_then_terminates(
 
 
 @pytest.mark.asyncio
+async def test_operator_smoke_routes_a_self_hosted_judge_through_the_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+
+    with pytest.raises(ValueError, match="self-hosted gateway alias"):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+            judge="openrouter/anything",
+        )
+    await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=tmp_path / "gateway-smokes.json",
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+        judge="sh-0123abcd-qwen",
+    )
+    assert runner.spec.extra_env == {"REWARDKIT_JUDGE": "openai/sh-0123abcd-qwen"}
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    key = "sk-test-gateway-secret"
+    channels = output / "secrets"
+    channels.mkdir()
+    (channels / "agent-channel.json").write_text(json.dumps({"OPENAI_API_KEY": key}))
+    (trial / "agent").mkdir()
+    (trial / "agent" / "log.txt").write_text(f"Authorization: Bearer {key}\nok\n")
+    (trial / "agent" / "state.db").write_bytes(b"\x00\xff" + key.encode() + b"\x00")
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    jobs = tmp_path / "jobs" / "bench"
+
+    proof = await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=tmp_path / "gateway-smokes.json",
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+        record_dir=jobs,
+        record_tag="real-goose-canary",
+    )
+    payload = _trial_result()
+    started = str(payload.get("started_at") or payload["finished_at"])[:10]
+    (day_dir,) = list(jobs.iterdir())
+    assert day_dir.name == f"{started}__real-goose-canary"
+    (recorded,) = list(day_dir.iterdir())
+    assert (recorded / "trial" / "result.json").exists()
+    provenance = (recorded / "PROVENANCE.md").read_text()
+    assert proof.trial_id in provenance and "goose" in provenance
+    # The record never carries the gateway key: channels skipped, text
+    # redacted, a binary holding it dropped and named in the provenance.
+    assert not (recorded / "secrets").exists()
+    log = (recorded / "trial" / "agent" / "log.txt").read_text()
+    assert key not in log and "[redacted-gateway-key]" in log
+    assert not (recorded / "trial" / "agent" / "state.db").exists()
+    assert "Dropped (held gateway key material): `trial/agent/state.db`" in provenance
+    assert not any(
+        key.encode() in p.read_bytes() for p in recorded.rglob("*") if p.is_file()
+    )
+
+
+@pytest.mark.asyncio
 async def test_operator_smoke_normalizes_the_container_facing_address(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

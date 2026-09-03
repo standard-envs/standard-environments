@@ -130,7 +130,16 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     assert observed["harness"] == "goose"
     assert observed["gateway_model"] == proof.gateway_model
     assert observed["proof_path"] == tmp_path / "data/registry/gateway-smokes.json"
+    assert observed["judge"] is None
     assert "proven goose" in result.output
+
+    judged = CliRunner().invoke(
+        app,
+        ["registry", "smoke-gateway", "--task", str(task), "--judge", "sh-0123abcd-q"],
+        env={"GE_DATA_DIR": str(tmp_path / "data")},
+    )
+    assert judged.exit_code == 0, judged.output
+    assert observed["judge"] == "sh-0123abcd-q"
 
 
 def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(

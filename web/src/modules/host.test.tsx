@@ -211,6 +211,22 @@ describe("ModuleInstance failure cards", () => {
       screen.queryByText('Unsatisfied data requirement in "grade-panel"'),
     ).not.toBeInTheDocument();
   });
+
+  it("still reports the gap when the surface declines to claim the absence", () => {
+    render(
+      <ModuleInstance
+        instance={{ instanceId: "i4", moduleId: "grade-panel", config: {} }}
+        resources={{ criteria: fixtures.criteria }}
+        actions={{}}
+        capabilities={CAPS.admin}
+        missingResourceFallback={() => undefined}
+      />,
+    );
+
+    expect(
+      screen.getByText('Unsatisfied data requirement in "grade-panel"'),
+    ).toBeInTheDocument();
+  });
 });
 
 /* ── the whole path ───────────────────────────────────────────────────── */

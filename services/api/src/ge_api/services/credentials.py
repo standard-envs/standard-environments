@@ -35,7 +35,7 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     native_agent_definitions,
 )
-from ge_api.db.tables import JobGatewayRoute, UserCredential
+from ge_api.db.tables import JobGatewayRoute, ModelEndpoint, UserCredential
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -61,6 +61,7 @@ from ge_core.scrubber import (
 
 __all__ = [
     "collect_orphaned_secrets",
+    "lock_secret_registry",
     "SPENDLESS_AGENTS",
     "assert_usable_for_run",
     "CredentialConflict",
@@ -100,14 +101,17 @@ __all__ = [
 #: identify whose credential that should be.
 SPENDLESS_AGENTS = credentialless_harnesses()
 
+#: Every durable column that may hold a secret ref; GC keeps what these name.
 _SECRET_REFERENCE_COLUMNS = (
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
+    ModelEndpoint.connector_secret_ref,
+    ModelEndpoint.upstream_key_secret_ref,
 )
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 
 
-async def _lock_secret_registry(session: AsyncSession) -> None:
+async def lock_secret_registry(session: AsyncSession) -> None:
     """Serialize material creation and orphan scans until refs commit."""
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
@@ -467,7 +471,7 @@ async def register_credential(
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
 
-    await _lock_secret_registry(session)
+    await lock_secret_registry(session)
     printed = fingerprint(secret, salt=salt)
     existing = await session.scalar(
         sa.select(UserCredential).where(
@@ -638,7 +642,7 @@ async def collect_orphaned_secrets(
 
     Returns opaque refs; dry-run reports without deleting.
     """
-    await _lock_secret_registry(session)
+    await lock_secret_registry(session)
     referenced: set[str] = set()
     for column in _SECRET_REFERENCE_COLUMNS:
         referenced.update(await session.scalars(sa.select(column)))

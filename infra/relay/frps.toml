@@ -1,0 +1,30 @@
+# frps for the platform relay (ticket 144, ADR-0006). Pinned frp 0.71.0.
+#
+# Public: only bindPort, TLS-only. Assigned ports are bound on the private
+# interface (proxyBindAddr) and reached by the platform LiteLLM and API.
+# Every login and proxy is decided by the GE plugin, never by a shared token.
+
+bindAddr = "0.0.0.0"
+bindPort = 7000
+proxyBindAddr = "127.0.0.1"
+
+transport.tls.force = true
+transport.tls.certFile = "/etc/ge-relay/tls/fullchain.pem"
+transport.tls.keyFile = "/etc/ge-relay/tls/privkey.pem"
+
+# Only the configured range may ever be assigned; the plugin enforces the
+# exact per-endpoint port inside it. Keep in step with GE_RELAY__PORT_RANGE.
+allowPorts = [{ start = 20000, end = 20999 }]
+maxPortsPerClient = 1
+
+log.to = "/var/log/ge-relay/frps.log"
+log.level = "info"
+log.maxDays = 14
+
+# frps sends no auth header to plugins, so the operator secret is the last
+# path segment. Replace PLUGIN_TOKEN with the value of GE_RELAY__PLUGIN_TOKEN.
+[[httpPlugins]]
+name = "ge"
+addr = "http://127.0.0.1:8000"
+path = "/relay/plugin/PLUGIN_TOKEN"
+ops = ["Login", "NewProxy", "CloseProxy", "Ping"]

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import shutil
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,6 +23,7 @@ from ge_core.harbor.harness_registry import (
     record_gateway_smoke_proof,
     refresh_harness_registry,
 )
+from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec, RunStatus
 
@@ -53,6 +58,85 @@ async def _submit_despite_cancellation(runner, spec):
     return handle, cancelled
 
 
+#: Never copied into a record: the runner's credential channels.
+_CHANNEL_NAMES = ("secrets", "agent-channel.json", "verifier-channel.json")
+_REDACTED = "[redacted-gateway-key]"
+
+
+def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
+    """Redact each secret in text files; drop a binary file that holds one."""
+    needles = [secret.encode("utf-8") for secret in secrets if secret]
+    dropped: list[str] = []
+    if not needles:
+        return dropped
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        data = path.read_bytes()
+        if not any(needle in data for needle in needles):
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            path.unlink()
+            dropped.append(str(path.relative_to(root)))
+            continue
+        for secret in secrets:
+            text = text.replace(secret, _REDACTED)
+        path.write_text(text, encoding="utf-8")
+    for path in root.rglob("*"):
+        if path.is_file() and any(n in path.read_bytes() for n in needles):
+            shutil.rmtree(root)
+            raise ValueError("gateway smoke record still held key material")
+    return dropped
+
+
+def record_job(
+    job_dir: Path,
+    *,
+    record_dir: Path,
+    tag: str,
+    proof_note: str,
+    secrets: Sequence[str] = (),
+) -> Path:
+    """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``
+    without the credential channels and with every *secret* redacted."""
+    trials = resolve_trial_dirs(job_dir)
+    starts = []
+    for trial in trials:
+        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        stamp = payload.get("started_at") or payload.get("finished_at")
+        if stamp:
+            starts.append(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")))
+    started = min(starts) if starts else datetime.now(UTC)
+    dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
+    if dest.exists():
+        raise ValueError(f"gateway smoke record already exists: {dest}")
+    shutil.copytree(job_dir, dest, ignore=shutil.ignore_patterns(*_CHANNEL_NAMES))
+    dropped = _scrub_secrets(dest, secrets)
+    lines = [
+        "# Provenance",
+        "",
+        f"- Recorded: {datetime.now(UTC).isoformat(timespec='seconds')}",
+        f"- Source: `ge registry smoke-gateway`, Harbor job `{job_dir.name}`",
+        f"- {proof_note}",
+        "",
+    ]
+    for trial in sorted(trials):
+        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        agent = payload.get("agent_info") or {}
+        model = (agent.get("model_info") or {}).get("name")
+        rewards = (payload.get("verifier_result") or {}).get("rewards")
+        lines.append(
+            f"- Trial `{payload.get('id')}` ({trial.name}): "
+            f"{agent.get('name')} {agent.get('version')}, model `{model}`, "
+            f"started {payload.get('started_at')}, "
+            f"finished {payload.get('finished_at')}, "
+            f"rewards {rewards}, exception {payload.get('exception_info')}"
+        )
+    lines.extend(f"- Dropped (held gateway key material): `{name}`" for name in dropped)
+    (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dest
+
+
 async def run_gateway_smoke(
     *,
     settings: Settings,
@@ -62,9 +146,19 @@ async def run_gateway_smoke(
     proof_path: Path,
     registry_path: Path,
     timeout_seconds: float,
+    judge: str | None = None,
+    record_dir: Path | None = None,
+    record_tag: str | None = None,
 ) -> GatewaySmokeProof:
     """Run one sanitized Harbor trial and retain proof only after success."""
     task = task.resolve()
+    extra_env: dict[str, str] = {}
+    if judge is not None:
+        # A judged smoke task grades through the same gateway alias shape.
+        # The selector shape the job_env CHECK admits (no `sk-` in a judge).
+        if not is_self_hosted_judge_route(f"openai/{judge}"):
+            raise ValueError("gateway smoke judge must be a self-hosted gateway alias")
+        extra_env["REWARDKIT_JUDGE"] = f"openai/{judge}"
     if not (task / "task.toml").is_file():
         raise ValueError(f"gateway smoke task has no task.toml: {task}")
     control_plane = settings.meter.litellm_base_url
@@ -104,6 +198,7 @@ async def run_gateway_smoke(
             "tasks": [{"path": str(task)}],
         },
         environment=settings.runner.environment.value,
+        extra_env=extra_env,
         gateway_runtime=GatewayRuntime(
             key=key,
             base_url=base_url,
@@ -138,6 +233,18 @@ async def run_gateway_smoke(
             gateway_model=gateway_model,
             protocol=GatewayProtocol(plan.protocol),
         )
+        if record_dir is not None:
+            # The runner's evidence GC removes the run dir; the benchmark's
+            # dated jobs folder is the durable record.
+            recorded = record_job(
+                trials[0].parent,
+                record_dir=record_dir,
+                tag=record_tag or f"real-{harness}-self-hosted",
+                proof_note=f"Proof: {proof.provider} {proof.gateway_model}, "
+                f"trial `{proof.trial_id}`, {proof.trial_result_sha256}",
+                secrets=[key],
+            )
+            logger.info("gateway smoke recorded at %s", recorded)
     except BaseException as exc:
         failure = exc
         try:

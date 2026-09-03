@@ -14,7 +14,11 @@ from types import MappingProxyType
 
 from ge_core.harbor.agy_models import AGY_MODELS, ANTIGRAVITY_ROUTE_PREFIX
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_shapes import is_codex_judge_model, is_openrouter_judge_route
+from ge_core.models.model_shapes import (
+    is_codex_judge_model,
+    is_openrouter_judge_route,
+    is_self_hosted_judge_route,
+)
 
 __all__ = [
     "MODEL_PROVIDERS",
@@ -38,6 +42,8 @@ class AccessMode(StrEnum):
 
     SUBSCRIPTION_CLI = "subscription_cli"
     API_KEY = "api_key"
+    #: The user's own model server, registered as an endpoint (ticket 144).
+    USER_ENDPOINT = "user_endpoint"
 
 
 class CatalogSource(StrEnum):
@@ -218,6 +224,20 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     effort for model in AGY_MODELS for effort in model.efforts
                 ),
                 effort_required=True,
+            ),
+            ModelProvider(
+                id="self-hosted",
+                label="self-hosted — LM Studio / Ollama / vLLM / LiteLLM",
+                access_mode=AccessMode.USER_ENDPOINT,
+                credential_provider=CredentialProvider.SELF_HOSTED,
+                credential_kinds=(),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_ALL_SURFACES,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                # Every self-hosted model is served by the platform LiteLLM
+                # gateway's OpenAI-compatible route under a slash-free alias.
+                harbor_model_prefix="openai",
+                admits=is_self_hosted_judge_route,
             ),
         )
     }

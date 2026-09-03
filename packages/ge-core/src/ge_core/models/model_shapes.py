@@ -10,8 +10,12 @@ import re
 __all__ = [
     "CODEX_JUDGE_MODEL_PATTERN",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
+    "SELF_HOSTED_ALIAS_PATTERN",
+    "SELF_HOSTED_JUDGE_ROUTE_PATTERN",
     "is_codex_judge_model",
     "is_openrouter_judge_route",
+    "is_self_hosted_alias",
+    "is_self_hosted_judge_route",
 ]
 
 #: One bounded lowercase slug, the shape the account catalog returns
@@ -25,8 +29,17 @@ OPENROUTER_JUDGE_ROUTE_PATTERN = (
     r"^openrouter/[a-z0-9][a-z0-9._-]{0,48}/[a-z0-9][a-z0-9._:-]{0,48}$"
 )
 
+#: A self-hosted model as the platform gateway names it (ticket 144): a
+#: slash-free alias so every pinned Harbor adapter keeps it intact.
+SELF_HOSTED_ALIAS_PATTERN = r"^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
+
+#: The same alias behind LiteLLM's OpenAI-compatible route, as a judge value.
+SELF_HOSTED_JUDGE_ROUTE_PATTERN = r"^openai/sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
+
 _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
 _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
+_SELF_HOSTED_ALIAS = re.compile(SELF_HOSTED_ALIAS_PATTERN)
+_SELF_HOSTED_JUDGE_ROUTE = re.compile(SELF_HOSTED_JUDGE_ROUTE_PATTERN)
 
 
 def is_codex_judge_model(value: str) -> bool:
@@ -39,3 +52,15 @@ def is_openrouter_judge_route(value: str) -> bool:
     """OpenRouter LLM-judge route by reviewed shape. ``fullmatch`` for DB
     CHECK parity on trailing newlines (see ``is_codex_judge_model``)."""
     return bool(_OPENROUTER_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
+
+
+def is_self_hosted_alias(value: str) -> bool:
+    """Shape only, equal to the exported pattern the DB CHECK and the TS mirror
+    carry: a derived alias may legitimately contain ``sk-`` (``task-router-7b``)."""
+    return bool(_SELF_HOSTED_ALIAS.fullmatch(value))
+
+
+def is_self_hosted_judge_route(value: str) -> bool:
+    """Self-hosted LLM-judge route by reviewed shape (``fullmatch``, as above);
+    the ``sk-`` ban is here, on the admitted selector, matching ``job_env_sql``."""
+    return bool(_SELF_HOSTED_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
