@@ -7,6 +7,7 @@ import { useState } from "react";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { stageTone } from "./stage-tone";
 import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   RUN_STATUSES,
@@ -50,10 +51,9 @@ const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
   cancelled: "warn",
 };
 
-/** A live job that is still placing or waiting on a VM is not "running" yet. */
+/** A live job shows its sandbox stage tier; terminal jobs keep the status tone. */
 function runStageTone(run: Run): ChipProps["tone"] {
-  if (run.stage === "placing" || run.stage === "scheduled") return "neutral";
-  return STATUS_TONE[run.status];
+  return stageTone(run.stage, STATUS_TONE[run.status]);
 }
 
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {

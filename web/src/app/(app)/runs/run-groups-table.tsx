@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { STAGE_TONE, stageTone } from "./stage-tone";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -19,7 +20,7 @@ import {
   useRunGroupRetryState,
   useRunGroups,
 } from "@/data/run-groups-hooks";
-import { isActiveRunStatus } from "@/data/runs-client";
+import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
   devUserId,
@@ -468,7 +469,9 @@ function GroupRow({
                 >
                   job {child.jobId.slice(0, 8)}
                 </Link>
-                <span>{child.stage ?? child.status}</span>
+                <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
+                  {child.stage ?? child.status}
+                </Chip>
                 {child.error == null ? null : (
                   <p
                     role="alert"
@@ -635,14 +638,14 @@ function GroupRow({
         <div className="flex flex-wrap gap-1">
           <Chip>{group.progress.queuedCount} queued</Chip>
           {group.progress.placingCount > 0 ? (
-            <Chip>{group.progress.placingCount} placing</Chip>
+            <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
           ) : null}
           {group.progress.scheduledCount > 0 ? (
-            <Chip>{group.progress.scheduledCount} scheduled</Chip>
+            <Chip tone={STAGE_TONE.scheduled}>{group.progress.scheduledCount} scheduled</Chip>
           ) : null}
-          <Chip tone="accent">{activeAgentCount(group)} running</Chip>
+          <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
           {group.progress.gradingCount > 0 ? (
-            <Chip tone="accent">{group.progress.gradingCount} grading</Chip>
+            <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
           ) : null}
           <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
           {group.progress.failedCount > 0 ? (
@@ -688,15 +691,24 @@ function activeAgentCount(group: RunGroup): number {
   return Math.max(0, runningCount - placingCount - scheduledCount - gradingCount);
 }
 
+const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
+  pending: "neutral",
+  running: "accent",
+  succeeded: "ok",
+  failed: "err",
+  cancelled: "warn",
+};
+
 function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
   if (group.progress.runningCount > 0) {
-    if (activeAgentCount(group) > 0) return { label: "running", tone: "accent" };
-    if (group.progress.gradingCount > 0) return { label: "grading", tone: "accent" };
-    if (group.progress.scheduledCount > 0) return { label: "scheduled", tone: "neutral" };
-    return { label: "placing", tone: "neutral" };
+    if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
+    if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };
+    if (group.progress.scheduledCount > 0)
+      return { label: "scheduled", tone: STAGE_TONE.scheduled };
+    return { label: "placing", tone: STAGE_TONE.placing };
   }
   if (group.progress.queuedCount > 0) return { label: "queued", tone: "neutral" };
   if (group.progress.failedCount > 0) return { label: "failed", tone: "err" };
