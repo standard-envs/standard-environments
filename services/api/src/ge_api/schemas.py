@@ -1354,7 +1354,7 @@ class TrialAnalysisRead(BaseModel):
 class AttemptFailureRead(BaseModel):
     """Structured failure of an attempt: phase, stable code, bounded detail (166)."""
 
-    phase: Literal["agent"]
+    phase: Literal["agent", "verifier"]
     code: str
     message: str | None = None
     retryable: bool

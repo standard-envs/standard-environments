@@ -120,3 +120,45 @@ async def test_a_raw_attempt_outcome_in_the_harbor_document_is_not_authority(
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert ATTEMPT_FAILURE_KEY not in trial.harbor_payload
     assert await _rows(session, trial_id) == [("reward", 1.0, "scored", None)]
+
+
+NOT_SCORED_CODEX = (
+    "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
+    "  | ValueError: Agent CLI 'codex' exited with code 1: Reading additional input\n"
+    "  | ERROR: Your access token could not be refreshed. "
+    "Please log out and sign in again.\n"
+    "[verifier] NOT SCORED: rewardkit exited 1\n"
+)
+
+
+async def test_a_judge_that_could_not_grade_ingests_as_a_verifier_failure(
+    session, users
+) -> None:
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+    result["exception_info"] = {
+        "exception_type": "RewardFileNotFoundError",
+        "exception_message": "No reward file found at .../verifier/reward.txt",
+        "occurred_at": "2026-09-03T21:04:16Z",
+    }
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(verifier_stdout=NOT_SCORED_CODEX),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 0
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "judge_credential_unusable"
+    assert failure["retryable"] is False
+    assert "access token could not be refreshed" in failure["message"]

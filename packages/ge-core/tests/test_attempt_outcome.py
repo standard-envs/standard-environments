@@ -93,3 +93,65 @@ def test_final_message_is_the_last_step_text_bounded(tmp_path: Path) -> None:
     (tmp_path / "agent" / "trajectory.json").write_text(json.dumps(document))
     assert collect_agent_final_message(tmp_path) == "Network error: could not connect"
     assert collect_agent_final_message(tmp_path / "missing") is None
+
+
+NOT_SCORED_CODEX = (
+    "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
+    "  | ValueError: Agent CLI 'codex' exited with code 1: Reading stdin...\n"
+    "  | 2026-09-03T21:04:02Z ERROR codex_login::auth::manager: "
+    "Failed to refresh token: 401 Unauthorized: {\n"
+    "  | ERROR: Your access token could not be refreshed. "
+    "Please log out and sign in again.\n"
+    "  +------------------------------------\n"
+    "[verifier] NOT SCORED: rewardkit exited 1\n"
+)
+
+
+def test_a_judge_refused_for_credentials_fails_the_verifier_phase() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        JUDGE_CREDENTIAL_UNUSABLE,
+        classify_verifier_phase,
+    )
+
+    failure = classify_verifier_phase({"verifier_result": None}, NOT_SCORED_CODEX)
+    assert failure is not None
+    assert failure.phase == "verifier"
+    assert failure.code == JUDGE_CREDENTIAL_UNUSABLE
+    assert failure.retryable is False
+    assert "access token could not be refreshed" in (failure.message or "")
+
+
+def test_not_scored_without_a_judge_auth_error_is_a_retryable_verifier_failure() -> (
+    None
+):
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_verifier_phase,
+    )
+
+    stdout = (
+        "[verifier] building evidence set\n[verifier] NOT SCORED: rewardkit exited 1\n"
+    )
+    failure = classify_verifier_phase({"verifier_result": None}, stdout)
+    assert failure is not None
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert failure.retryable is True
+    assert failure.message == "[verifier] NOT SCORED: rewardkit exited 1"
+
+
+def test_a_scored_verifier_or_a_clean_stdout_is_not_a_failure() -> None:
+    from ge_core.harbor.attempt_outcome import classify_verifier_phase
+
+    scored = {"verifier_result": {"rewards": {"reward": 0.0}}}
+    assert classify_verifier_phase(scored, NOT_SCORED_CODEX) is None
+    assert classify_verifier_phase({"verifier_result": None}, "mean_score 0.0") is None
+    assert classify_verifier_phase({"verifier_result": None}, None) is None
+
+
+def test_verifier_stdout_is_read_from_the_trial_directory(tmp_path) -> None:
+    from ge_core.harbor.attempt_outcome import collect_verifier_stdout
+
+    assert collect_verifier_stdout(tmp_path) is None
+    (tmp_path / "verifier").mkdir()
+    (tmp_path / "verifier" / "test-stdout.txt").write_text(NOT_SCORED_CODEX)
+    assert (collect_verifier_stdout(tmp_path) or "").endswith("rewardkit exited 1\n")

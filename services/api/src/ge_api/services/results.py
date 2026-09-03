@@ -77,7 +77,9 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     AttemptFailure,
     classify_agent_phase,
+    classify_verifier_phase,
     collect_agent_final_message,
+    collect_verifier_stdout,
 )
 from ge_core.harbor.batch_evidence import (
     agent_phase_window,
@@ -204,6 +206,8 @@ class _TrialEvidence:
     atif_final_metrics: Mapping[str, Any] | None = None
     #: Last trajectory step text, bounded; detail for a failed attempt (166).
     agent_final_message: str | None = None
+    #: Tail of the verifier's stdout; names a judge that could not grade (166).
+    verifier_stdout: str | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
@@ -358,6 +362,7 @@ def _read_trial_results(
         reward_details = None
         atif_final_metrics = None
         agent_final_message = None
+        verifier_stdout = None
         if evidence.sidecars_allowed:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -370,6 +375,7 @@ def _read_trial_results(
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
             agent_final_message = collect_agent_final_message(result_path.parent)
+            verifier_stdout = collect_verifier_stdout(result_path.parent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -381,6 +387,7 @@ def _read_trial_results(
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     agent_final_message=agent_final_message,
+                    verifier_stdout=verifier_stdout,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     replay_payload_hmac=(
@@ -931,6 +938,9 @@ async def ingest_trial_result(
             if evidence.agent_final_message
             else None
         ),
+    ) or classify_verifier_phase(
+        scrubbed_trial,
+        scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
     )
 
     agent_id = await _intern_agent(session, agent_info)

@@ -136,7 +136,7 @@ export const trialWireSchema = z.object({
   attempt_outcome: z.enum(["failed"]).nullable().optional().default(null),
   attempt_failure: z
     .object({
-      phase: z.enum(["agent"]),
+      phase: z.enum(["agent", "verifier"]),
       code: z.string(),
       message: z.string().nullable().optional().default(null),
       retryable: z.boolean(),

@@ -794,7 +794,7 @@ export interface GradeReport {
 
 /** Structured failure of an attempt: phase, stable code, bounded detail (166). */
 export interface AttemptFailure {
-  readonly phase: "agent";
+  readonly phase: "agent" | "verifier";
   readonly code: string;
   readonly message: string | null;
   readonly retryable: boolean;

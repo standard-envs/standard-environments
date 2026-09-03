@@ -2081,3 +2081,81 @@ async def test_docker_gateway_job_keeps_the_docker_host_address(
 
     assert runtime is not None
     assert runtime.base_url == "http://host.docker.internal:4000"
+
+
+async def _harbor_job_with_trials(session, ingested_task, service, payloads):
+    from ge_api.db.tables import Job
+    from ge_core.models.market import CredentialSource as _CredentialSource
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=len(payloads)))
+    for index, payload in enumerate(payloads):
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name=f"t{index}",
+                task_name="acme/widget",
+                agent_name="goose",
+                credential_source=_CredentialSource.UNKNOWN,
+                harbor_payload=payload,
+            )
+        )
+    await session.flush()
+    return job
+
+
+JUDGE_FAILURE = {
+    "_ge_attempt_outcome": "failed",
+    "_ge_attempt_failure": {
+        "phase": "verifier",
+        "code": "judge_credential_unusable",
+        "message": "ERROR: Your access token could not be refreshed.",
+        "retryable": False,
+    },
+}
+
+
+async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "demote", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE, JUDGE_FAILURE]
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    demoted = await service._demote_failed_attempts(session, job, handle)
+
+    assert demoted.status is RunStatus.FAILED
+    assert demoted.failure_stage == "grader"
+    assert demoted.failure_reason == "judge_credential_unusable"
+    assert demoted.failure_retryable is False
+    assert demoted.error == "ERROR: Your access token could not be refreshed."
+
+
+async def test_a_job_with_one_graded_trial_keeps_harbor_success(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "keep", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session,
+        ingested_task,
+        service,
+        [JUDGE_FAILURE, {"verifier_result": {"rewards": {"reward": 1.0}}}],
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    assert await service._demote_failed_attempts(session, job, handle) is handle

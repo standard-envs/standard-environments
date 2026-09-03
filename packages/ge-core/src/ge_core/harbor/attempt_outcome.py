@@ -14,8 +14,13 @@ from typing import Any, Literal, NamedTuple
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
 ATTEMPT_OUTCOME_KEY = "_ge_attempt_outcome"
 ATTEMPT_FAILURE_KEY = "_ge_attempt_failure"
-#: The one failed outcome this module can prove today.
+#: Failure codes this module can prove.
 AGENT_NO_MODEL_CALLS = "agent_no_model_calls"
+VERIFIER_NOT_SCORED = "verifier_not_scored"
+JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
+#: The verifier's own verdict line when RewardKit could not grade.
+NOT_SCORED_MARK = "[verifier] NOT SCORED"
+_MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
 #: Harbor's usage counters; every one must be present and zero to conclude.
 USAGE_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
 #: Detail shown inline to the operator; bounded before it is persisted.
@@ -28,7 +33,7 @@ AttemptOutcome = Literal["failed"]
 class AttemptFailure(NamedTuple):
     """Structured failure of one attempt: where, what, detail, and retryability."""
 
-    phase: Literal["agent"]
+    phase: Literal["agent", "verifier"]
     code: str
     message: str | None
     retryable: bool
@@ -65,6 +70,66 @@ def classify_agent_phase(
     if any(count != 0 for count in counts):
         return None
     return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
+
+
+_JUDGE_AUTH_MARKS = (
+    "401",
+    "unauthorized",
+    "token is expired",
+    "refresh token",
+    "access token",
+    "could not be refreshed",
+    "authentication token",
+    "sign in again",
+)
+
+
+def classify_verifier_phase(
+    trial_result: Mapping[str, Any], verifier_stdout: str | None
+) -> AttemptFailure | None:
+    """A verifier that reported NOT SCORED graded nothing: the attempt failed in
+    the verifier phase. A judge CLI refused for credentials is named as such."""
+    if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
+        return None
+    if trial_result.get("verifier_result") is not None:
+        return None
+    lowered = verifier_stdout.lower()
+    judge_cli = "agent cli '" in lowered and "exited with code" in lowered
+    if judge_cli and any(mark in lowered for mark in _JUDGE_AUTH_MARKS):
+        code, retryable = JUDGE_CREDENTIAL_UNUSABLE, False
+    else:
+        code, retryable = VERIFIER_NOT_SCORED, True
+    return AttemptFailure(
+        "verifier", code, _verifier_detail(verifier_stdout), retryable
+    )
+
+
+def _verifier_detail(stdout: str) -> str:
+    """The judge's last ERROR line when there is one, else the NOT SCORED line."""
+    lines = [line.strip(" |+-") for line in stdout.splitlines()]
+    errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
+    if not errors:
+        errors = [line for line in lines if "ERROR" in line]
+    chosen = (
+        errors[-1]
+        if errors
+        else next((line for line in lines if NOT_SCORED_MARK in line), NOT_SCORED_MARK)
+    )
+    return " ".join(chosen.split())[:MAX_MESSAGE_CHARS]
+
+
+def collect_verifier_stdout(trial_dir: Path) -> str | None:
+    """The tail of `verifier/test-stdout.txt` under a trial dir; absent is None."""
+    path = trial_dir / "verifier" / "test-stdout.txt"
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            size = handle.seek(0, 2)
+            handle.seek(max(0, size - _MAX_VERIFIER_STDOUT_BYTES))
+            return handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def trajectory_final_message(document: Mapping[str, Any]) -> str | None:

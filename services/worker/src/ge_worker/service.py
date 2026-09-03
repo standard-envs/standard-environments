@@ -92,6 +92,7 @@ from ge_core.gcp_batch.placement import (
     group_eligible_candidates,
     try_list,
 )
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.layer_manifest import LayerManifestError
@@ -206,6 +207,10 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "failure_retryable": job.failure_retryable,
         }
     )
+
+
+#: Attempt phases (166) in the job's failure-stage vocabulary.
+_ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
@@ -2046,6 +2051,7 @@ class JobService:
                 cause=exc,
             )
 
+        current = await self._demote_failed_attempts(session, job, current)
         await self._reconcile_terminal_previews(
             session,
             job,
@@ -2102,6 +2108,35 @@ class JobService:
                 logger.warning(
                     "could not retain evidence digest for trial %s", trial.trial_id
                 )
+
+    async def _demote_failed_attempts(
+        self, session: AsyncSession, job: JobSubmission, current: RunHandle
+    ) -> RunHandle:
+        """Harbor calls a job succeeded when its pipeline ran; a job whose every
+        trial failed its attempt (166) is failed at that attempt's stage."""
+        if current.status is not RunStatus.SUCCEEDED or job.kind != HARBOR_RUN_KIND:
+            return current
+        failures = list(
+            await session.scalars(
+                sa.select(Trial.harbor_payload[ATTEMPT_FAILURE_KEY]).where(
+                    Trial.job_id == job.job_id
+                )
+            )
+        )
+        if not failures or not all(isinstance(item, dict) for item in failures):
+            return current
+        first = failures[0]
+        return current.model_copy(
+            update={
+                "status": RunStatus.FAILED,
+                "error": first.get("message") or first.get("code"),
+                "failure_stage": _ATTEMPT_PHASE_STAGE.get(
+                    str(first.get("phase")), "agent"
+                ),
+                "failure_reason": str(first.get("code") or "attempt_failed"),
+                "failure_retryable": bool(first.get("retryable", False)),
+            }
+        )
 
     async def _record_terminal_failure(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
