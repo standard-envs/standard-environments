@@ -85,6 +85,62 @@ async def test_stream_authorization_cache_discards_expired_entries(monkeypatch) 
     assert current_key in cache._entries
 
 
+async def test_cache_rechecks_when_invalidated_during_check() -> None:
+    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
+    key = ("dev-reviewer", uuid4())
+    first_check_started = asyncio.Event()
+    release_first_check = asyncio.Event()
+    checks = 0
+
+    async def check() -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            first_check_started.set()
+            await release_first_check.wait()
+            return True
+        return False
+
+    authorization = asyncio.create_task(cache.authorize(key, check))
+    await first_check_started.wait()
+    cache.invalidate_key(key)
+    release_first_check.set()
+
+    assert not await authorization
+    assert checks == 2
+    assert not await cache.authorize(key, check)
+    assert checks == 2
+
+
+async def test_key_invalidation_does_not_restart_unrelated_check() -> None:
+    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
+    pending_key = ("dev-reviewer", uuid4())
+    invalidated_key = ("dev-reviewer", uuid4())
+    check_started = asyncio.Event()
+    release_check = asyncio.Event()
+    unexpected_recheck = asyncio.Event()
+    checks = 0
+
+    async def check() -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            check_started.set()
+            await release_check.wait()
+        else:
+            await unexpected_recheck.wait()
+        return True
+
+    authorization = asyncio.create_task(cache.authorize(pending_key, check))
+    await check_started.wait()
+    cache.invalidate_key(invalidated_key)
+    release_check.set()
+
+    assert await asyncio.wait_for(authorization, timeout=1)
+    assert checks == 1
+    assert cache._in_flight == {}
+
+
 @pytest.fixture
 async def stream_task(session, users, bundle_storage, tmp_path) -> Task:
     result = await ingest_bundle(

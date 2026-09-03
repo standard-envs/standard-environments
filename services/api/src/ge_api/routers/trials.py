@@ -177,11 +177,16 @@ async def stream_trial(
             files_changed = True
             yield _sse("state", _public_meta(previous_meta))
             while True:
-                if (
-                    resolved.draft_id is not None
-                    and not await trial_stream_authorization_cache.authorize(
-                        (principal.user_id, resolved.draft_id), reauthorize
-                    )
+                if resolved.draft_id is not None and not await getattr(
+                    request.app.state,
+                    "trial_stream_authorization_cache",
+                    trial_stream_authorization_cache,
+                ).authorize(
+                    (
+                        principal.user_id,
+                        resolved.task_id or resolved.draft_id,
+                    ),
+                    reauthorize,
                 ):
                     return
                 if files_changed:
