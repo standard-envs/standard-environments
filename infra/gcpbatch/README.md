@@ -163,3 +163,50 @@ us-east1, `ge-batch-subnet-<region>` elsewhere):
 
 Adding a region is one map entry plus `terraform apply`; the runtime picks it up when its
 candidate is added to `GE_GCPBATCH__PLACEMENTS`.
+
+## Platform gateway: the route every VM dials (ticket 166)
+
+Agents and judges inside a Batch VM spend against the platform LiteLLM gateway
+through a per-job virtual key. The gateway is its own Terraform root,
+`infra/litellm/gcp` (ADR-0007), because it must be reachable from every lane,
+and a laptop gateway at `host.docker.internal:4000` is reachable from none of
+the VMs. Fourteen trials on 2026-09-03 made zero model calls that way and were
+scored 0 as "complete" before this section existed.
+
+Addresses and names in the POC estate:
+
+| What | Value |
+|---|---|
+| Gateway origin (control plane and runtime) | `https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app` (`terraform -chdir=infra/litellm/gcp output -raw gateway_url`) |
+| Cloud Run service | `ge-litellm-poc`, `us-east1`, min 1 instance, 2 GiB, public ingress, auth by LiteLLM keys |
+| Key store | Cloud SQL `ge-litellm-poc-pg`, Postgres 16, `db-f1-micro`, Enterprise edition, connector socket only |
+| Secrets (Secret Manager) | `ge-litellm-poc-master-key`, `-database-url`, `-openrouter-api-key`, `-config` |
+| Service account | `ge-litellm-poc@<project>.iam.gserviceaccount.com` (cloudsql.client + accessor on those four) |
+| Image | `us-east1-docker.pkg.dev/<project>/ge/litellm-database@sha256:0433844d…` (mirror of ghcr `litellm-database:v1.97.0`) |
+| Health | `GET /health/liveliness` → `"I'm alive!"`; `GET /v1/models` without a key → 401 |
+
+How a VM reaches it: `ge-batch-vpc` has deny-all ingress and allow-all egress
+through Cloud NAT (`ge-batch-nat`, one per region in `var.regions`), so the VM
+dials the public Cloud Run origin over NAT. Nothing in this root needs to
+change for the gateway; a new placement region only needs its NAT, which the
+`regions` map already creates.
+
+Settings the API and every worker carry (the runtime address equals the
+control plane, so the runtime keys stay unset):
+
+```
+GE_METER__LITELLM_BASE_URL=https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app
+GE_METER__LITELLM_MASTER_KEY=<gcloud secrets versions access latest --secret=ge-litellm-poc-master-key>
+# unset: GE_METER__LITELLM_RUNTIME_BASE_URL, GE_METER__LITELLM_RUNTIME_BASE_URLS
+```
+
+The address travels worker → `SecretPayload.gateway_runtime` (Secret Manager,
+per job) → VM runner → `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` in the agent
+container. A laptop gateway can still serve this lane through a tunnel with the
+per-lane map `GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<tunnel>"}'`.
+Without a routable address the platform refuses: at submit
+(`gcpbatch refused at submit: gateway address host.docker.internal is not
+reachable from GCP Batch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for
+gcpbatch`) and again at claim (`environment_configuration`, not retryable),
+because retries bypass submit. Operating the gateway itself, including the
+three first-apply failures and their fixes: `okf/runbooks/platform-gateway-cloud-run.md`.
