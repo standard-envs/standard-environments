@@ -169,7 +169,7 @@ BEGIN
 
         IF judge_value = 'agy' AND model_value IS NOT NULL THEN
             SELECT effort INTO required_effort
-                FROM (VALUES {""}
+                FROM (VALUES
 {_effort_values()}
 ) AS agy(slug, effort)
                 WHERE slug = model_value;
