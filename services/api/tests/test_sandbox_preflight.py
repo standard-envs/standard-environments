@@ -414,8 +414,7 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     )
 
     assert mapped_refs == [["apex-accounting-env:0.1.0"]]
-    assert resolved[0][1]["images"] == {
-        "apex-accounting-env:0.1.0": f"registry.example/apex-accounting-env:0.1.0@sha256:{'b' * 64}"
-    }
+    expected = f"registry.example/apex-accounting-env:0.1.0@sha256:{'b' * 64}"
+    assert resolved[0][1]["images"] == {"apex-accounting-env:0.1.0": expected}
     assert task.runtime_image_references == ["apex-accounting-env:0.1.0"]
     assert task.runtime_verifier_environment_mode == "separate"
