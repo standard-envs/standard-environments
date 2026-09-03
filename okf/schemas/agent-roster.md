@@ -94,16 +94,16 @@ stale evidence, or a moved source proof keeps the harness unavailable.
 {
   "routing": {
     "self_hosted_smoke_proven": true,
-    "self_hosted_smoke_model": "sh-1a2b3c4d-qwen-qwen3.8-27b"
+    "self_hosted_smoke_model": "sh-1a2b3c4d-qwen-qwen3.8-27b-401ffb2c"
   },
   "self_hosted_models": {
     "state": "gateway_proven",
-    "choices": ["sh-1a2b3c4d-qwen-qwen3.8-27b", "sh-1a2b3c4d-gemma-4-2b"],
+    "choices": ["sh-1a2b3c4d-qwen-qwen3.8-27b-401ffb2c", "sh-1a2b3c4d-gemma-4-2b-b6d59dc2"],
     "freshness": "fresh",
     "models": [
       {
-        "provider_model_id": "sh-1a2b3c4d-qwen-qwen3.8-27b",
-        "harbor_model_name": "openai/sh-1a2b3c4d-qwen-qwen3.8-27b",
+        "provider_model_id": "sh-1a2b3c4d-qwen-qwen3.8-27b-401ffb2c",
+        "harbor_model_name": "openai/sh-1a2b3c4d-qwen-qwen3.8-27b-401ffb2c",
         "display_name": "Qwen 3.8 27B · workstation",
         "context_length": 262144,
         "supported_parameters": ["tools", "reasoning"],

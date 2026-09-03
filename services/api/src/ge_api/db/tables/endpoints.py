@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 
 
@@ -72,6 +73,8 @@ class ModelEndpoint(Base):
     #: frp run id of the connector holding the proxy; a replaced one is ignored.
     relay_run_id: Mapped[str | None] = mapped_column(sa.Text)
     last_probe_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Why the last probe failed; null after a success.
+    probe_reason: Mapped[str | None] = mapped_column(sa.Text)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     slot: Mapped[RelaySlot | None] = relationship(
@@ -124,7 +127,7 @@ class EndpointModel(Base):
             "length(model_id) BETWEEN 1 AND 500", name="model_id_bounded"
         ),
         sa.CheckConstraint(
-            "gateway_alias ~ '^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$'",
+            f"gateway_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}'",
             name="gateway_alias_shape",
         ),
         sa.CheckConstraint(

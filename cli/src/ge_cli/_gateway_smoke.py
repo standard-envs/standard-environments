@@ -23,7 +23,7 @@ from ge_core.harbor.harness_registry import (
     record_gateway_smoke_proof,
     refresh_harness_registry,
 )
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec, RunStatus
 
@@ -155,7 +155,8 @@ async def run_gateway_smoke(
     extra_env: dict[str, str] = {}
     if judge is not None:
         # A judged smoke task grades through the same gateway alias shape.
-        if not is_self_hosted_alias(judge):
+        # The selector shape the job_env CHECK admits (no `sk-` in a judge).
+        if not is_self_hosted_judge_route(f"openai/{judge}"):
             raise ValueError("gateway smoke judge must be a self-hosted gateway alias")
         extra_env["REWARDKIT_JUDGE"] = f"openai/{judge}"
     if not (task / "task.toml").is_file():

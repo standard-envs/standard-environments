@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ComparisonGateRunError,
+  type ModelEndpoint,
   type Page,
   type TaskSummary,
 } from "@/contracts";
@@ -1035,6 +1036,49 @@ describe("useVault", () => {
 
     expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(secret);
     expect(JSON.stringify(client.getMutationCache().getAll())).not.toContain(secret);
+  });
+
+  it("re-reads the servers after a refresh, so a failed probe states its reason", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const endpoint = (probeReason?: string): ModelEndpoint => ({
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: false,
+      anthropicDialect: false,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      ...(probeReason ? { probeReason } : {}),
+      models: [],
+    });
+    const list = vi
+      .spyOn(api, "fetchEndpoints")
+      .mockResolvedValueOnce([endpoint()])
+      .mockResolvedValue([endpoint("provider_unavailable")]);
+    vi.spyOn(api, "refreshEndpoint").mockResolvedValue(
+      endpoint("provider_unavailable"),
+    );
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints).toHaveLength(1),
+    );
+    expect(mounted.result.current.resources.endpoints?.[0]?.probeReason).toBeUndefined();
+
+    await act(async () => {
+      await mounted.result.current.actions["endpoints.refresh"]?.(
+        "1a2b3c4d-0000-4000-8000-000000000001",
+      );
+    });
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints?.[0]?.probeReason).toBe(
+        "provider_unavailable",
+      ),
+    );
+    expect(list.mock.calls.length).toBeGreaterThan(1);
   });
 });
 

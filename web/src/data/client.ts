@@ -202,6 +202,7 @@ const catalogReasonWireSchema = z.enum([
   "provider_unavailable",
   "invalid_response",
   "response_too_large",
+  "connector_replaced",
   "cache_expired",
 ]);
 const nullableDecimal = z.string().nullable();
@@ -1262,7 +1263,11 @@ const endpointWireSchema = z.object({
   relay_port: z.number().int().positive().nullable(),
   has_upstream_key: z.boolean(),
   anthropic_dialect: z.boolean(),
-  status: z.enum(["pending", "connected", "disconnected", "revoked"]),
+  // `.catch`, as with `credential.health`: a status added server-side must
+  // not fail the whole list.
+  status: z
+    .enum(["pending", "connected", "disconnected", "revoked", "unknown"])
+    .catch("unknown"),
   created_at: z.string(),
   last_seen_at: z.string().nullable(),
   last_probe_at: z.string().nullable(),
@@ -1272,6 +1277,10 @@ const endpointWireSchema = z.object({
 });
 const connectorWireSchema = z.object({
   frpc_toml: z.string().min(1),
+  // The connector verifies the relay against this CA; `frpc.toml` names the
+  // file, so both travel together or the tunnel refuses to start.
+  ca_pem: z.string().min(1),
+  ca_file_name: z.string().min(1),
   run_commands: z.record(z.string(), z.string()),
   relay_host: z.string().min(1),
   relay_port: z.number().int().positive(),
@@ -1389,6 +1398,8 @@ export async function createEndpoint(
       ? {
           connector: {
             frpcToml: wire.connector.frpc_toml,
+            caPem: wire.connector.ca_pem,
+            caFileName: wire.connector.ca_file_name,
             runCommands: wire.connector.run_commands,
             relayHost: wire.connector.relay_host,
             relayPort: wire.connector.relay_port,

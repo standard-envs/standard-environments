@@ -75,9 +75,14 @@ function endpoint(overrides: Partial<ModelEndpoint> = {}): ModelEndpoint {
   };
 }
 
+const CA_PEM =
+  "-----BEGIN CERTIFICATE-----\nMIIBrelayCAtestfixture\n-----END CERTIFICATE-----\n";
+
 const CONNECTOR: EndpointConnector = {
   frpcToml:
     'serverAddr = "relay.example.com"\nserverPort = 7000\n\n[[proxies]]\nname = "1a2b3c4d.models"\nremotePort = 20000\nmetadatas.token = "tok-shown-once"\n',
+  caPem: CA_PEM,
+  caFileName: "ge-relay-ca.pem",
   runCommands: { linux: "./frpc -c frpc.toml", windows: "frpc.exe -c frpc.toml" },
   relayHost: "relay.example.com",
   relayPort: 7000,
@@ -152,6 +157,23 @@ describe("what the servers panel shows", () => {
     expect(within(list).getByText("empty content from a thinking model")).toBeInTheDocument();
   });
 
+  it("shows why the last probe failed, in words, from the list row", () => {
+    renderModule([endpoint({ probeReason: "provider_unavailable" })]);
+    expect(
+      screen.getByText(/last probe failed: the server could not be reached/),
+    ).toBeInTheDocument();
+  });
+
+  it("reads a reason this build does not know under its own id", () => {
+    renderModule([endpoint({ probeReason: "solar_flare" })]);
+    expect(screen.getByText(/last probe failed: solar_flare/)).toBeInTheDocument();
+  });
+
+  it("says nothing about a probe that did not fail", () => {
+    renderModule([endpoint()]);
+    expect(screen.queryByText(/last probe failed/)).toBeNull();
+  });
+
   it("hides revoked servers until asked", async () => {
     const user = userEvent.setup();
     renderModule([
@@ -175,6 +197,33 @@ describe("what the servers panel does", () => {
     expect(certify).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001", ALIAS);
     await user.click(screen.getByRole("button", { name: "Revoke" }));
     expect(revoke).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
+  });
+
+  it("keeps a row's refresh disabled while another action starts and ends", async () => {
+    const user = userEvent.setup();
+    let finishRefresh: () => void = () => {};
+    const refresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve;
+        }),
+    );
+    const revoke = vi.fn(async () => {});
+    renderModule([endpoint()], {
+      "endpoints.refresh": refresh,
+      "endpoints.revoke": revoke,
+    });
+    const refreshButton = screen.getByRole("button", { name: "Refresh models" });
+    await user.click(refreshButton);
+    expect(screen.getByRole("button", { name: "Probing…" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(revoke).toHaveBeenCalledTimes(1);
+    // The revoke finishing must not re-enable the refresh still in flight.
+    expect(screen.getByRole("button", { name: "Probing…" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Probing…" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    finishRefresh();
+    expect(await screen.findByRole("button", { name: "Refresh models" })).toBeEnabled();
   });
 
   it("surfaces a failed action's message verbatim", async () => {
@@ -224,6 +273,54 @@ describe("adding a relay server", () => {
     // The typed token is cleared before the request resolves and never
     // rendered anywhere on the page.
     expect(document.body.textContent).not.toContain("lm-token-1234");
+  });
+
+  it("hands over the relay CA the connector has to pin", async () => {
+    const user = userEvent.setup();
+    renderModule([]);
+    await user.click(screen.getByRole("button", { name: "+ Add server" }));
+    await user.click(screen.getByRole("button", { name: "Get connector config" }));
+    expect(await screen.findByLabelText("relay CA certificate")).toHaveValue(CA_PEM);
+    expect(
+      screen.getByText(/Save this as ge-relay-ca\.pem/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a refused clipboard write instead of an unclicked button", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+    renderModule([]);
+    await user.click(screen.getByRole("button", { name: "+ Add server" }));
+    await user.click(screen.getByRole("button", { name: "Get connector config" }));
+    const toml = await screen.findByLabelText("connector configuration");
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[0]!);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Copy failed");
+    expect(screen.getByRole("button", { name: "copy failed" })).toBeInTheDocument();
+    // The token stays selectable so it can be copied by hand.
+    expect(toml).toHaveAttribute("readonly");
+    expect(toml).toHaveValue(CONNECTOR.frpcToml);
+  });
+
+  it("confirms a clipboard write that succeeded", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderModule([]);
+    await user.click(screen.getByRole("button", { name: "+ Add server" }));
+    await user.click(screen.getByRole("button", { name: "Get connector config" }));
+    await screen.findByLabelText("connector configuration");
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[0]!);
+
+    expect(writeText).toHaveBeenCalledWith(CONNECTOR.frpcToml);
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("refuses a non-numeric port locally", async () => {

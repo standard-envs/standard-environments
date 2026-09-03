@@ -55,10 +55,12 @@ def is_openrouter_judge_route(value: str) -> bool:
 
 
 def is_self_hosted_alias(value: str) -> bool:
-    """A self-hosted gateway alias by reviewed shape (``fullmatch``, as above)."""
-    return bool(_SELF_HOSTED_ALIAS.fullmatch(value)) and "sk-" not in value
+    """Shape only, equal to the exported pattern the DB CHECK and the TS mirror
+    carry: a derived alias may legitimately contain ``sk-`` (``task-router-7b``)."""
+    return bool(_SELF_HOSTED_ALIAS.fullmatch(value))
 
 
 def is_self_hosted_judge_route(value: str) -> bool:
-    """Self-hosted LLM-judge route by reviewed shape (``fullmatch``, as above)."""
+    """Self-hosted LLM-judge route by reviewed shape (``fullmatch``, as above);
+    the ``sk-`` ban is here, on the admitted selector, matching ``job_env_sql``."""
     return bool(_SELF_HOSTED_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value

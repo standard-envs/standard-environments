@@ -3,15 +3,31 @@ address, per-endpoint token, and the allocated port (ticket 144)."""
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from types import MappingProxyType
 
-__all__ = ["ConnectorTarget", "render_frpc_toml", "run_commands"]
+__all__ = [
+    "CONNECTOR_CA_FILE_NAME",
+    "RELAY_HOST_PATTERN",
+    "ConnectorTarget",
+    "render_frpc_toml",
+    "run_commands",
+    "run_notes",
+]
 
-_HOST = re.compile(
-    r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)*$"
+#: One bare DNS name (or literal address), 253 chars over 63-char labels. The
+#: single rule for ``relay.public_host``; ``ge_core.config`` imports it.
+RELAY_HOST_PATTERN = (
+    r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+    r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
+
+#: The relay CA the connector pins; the file sits beside ``frpc.toml``.
+CONNECTOR_CA_FILE_NAME = "ge-relay-ca.pem"
+
+_HOST = re.compile(RELAY_HOST_PATTERN)
 
 
 @dataclass(frozen=True, repr=False)
@@ -36,15 +52,19 @@ class ConnectorTarget:
             raise ValueError("connector token must be nonempty plain ASCII")
         if not re.fullmatch(r"[a-z0-9]{4,32}", self.user):
             raise ValueError("connector user must be a short lowercase id")
-        if not re.fullmatch(r"[0-9.]+|localhost", self.local_ip):
-            raise ValueError("local ip must be a literal address")
+        if self.local_ip != "localhost":
+            try:
+                ipaddress.ip_address(self.local_ip)
+            except ValueError:
+                raise ValueError("local ip must be a literal address") from None
 
     def __repr__(self) -> str:
         return f"ConnectorTarget(server_addr={self.server_addr!r}, token=set)"
 
 
 def render_frpc_toml(target: ConnectorTarget) -> str:
-    """The complete ``frpc.toml`` (frp v0.6x TOML schema)."""
+    """The complete ``frpc.toml`` (frp 0.71.0 TOML schema). TLS pins the relay
+    CA and its name: without both, frpc accepts any certificate (review B2)."""
     return (
         f'serverAddr = "{target.server_addr}"\n'
         f"serverPort = {target.server_port}\n"
@@ -52,6 +72,8 @@ def render_frpc_toml(target: ConnectorTarget) -> str:
         "loginFailExit = true\n"
         "\n"
         "transport.tls.enable = true\n"
+        f'transport.tls.trustedCaFile = "{CONNECTOR_CA_FILE_NAME}"\n'
+        f'transport.tls.serverName = "{target.server_addr}"\n'
         "\n"
         "[metadatas]\n"
         f'token = "{target.token}"\n'
@@ -69,7 +91,8 @@ _CONFIG_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def run_commands(config_path: str = "frpc.toml") -> MappingProxyType[str, str]:
-    """One-line run command per OS; the path is a bare name, never shell text."""
+    """One-line run command per OS; the path is a bare name, never shell text.
+    ``run_notes`` carries the CA placement the rendered TOML depends on."""
     if not _CONFIG_NAME.fullmatch(config_path):
         raise ValueError("connector config path must be a bare file name")
     return MappingProxyType(
@@ -79,3 +102,19 @@ def run_commands(config_path: str = "frpc.toml") -> MappingProxyType[str, str]:
             "windows": f".\\frpc.exe -c {config_path}",
         }
     )
+
+
+def run_notes(config_path: str = "frpc.toml") -> MappingProxyType[str, str]:
+    """The per-OS prerequisite for the matching ``run_commands`` entry: the
+    rendered TOML names the CA by bare file name, so it is resolved from cwd."""
+    if not _CONFIG_NAME.fullmatch(config_path):
+        raise ValueError("connector config path must be a bare file name")
+    unix = (
+        f"Save {CONNECTOR_CA_FILE_NAME} next to {config_path} and run frpc from "
+        f"that directory; {config_path} pins it as transport.tls.trustedCaFile."
+    )
+    windows = (
+        f"Save {CONNECTOR_CA_FILE_NAME} in the same folder as {config_path} and "
+        f"run frpc.exe there; {config_path} pins it as transport.tls.trustedCaFile."
+    )
+    return MappingProxyType({"linux": unix, "macos": unix, "windows": windows})

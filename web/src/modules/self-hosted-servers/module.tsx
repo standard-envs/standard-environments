@@ -5,7 +5,7 @@
  * create call's connector config; status and judge state are the server's word.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
@@ -24,6 +24,7 @@ import {
   capabilityChips,
   copyText,
   lastSeenNote,
+  probeReasonLabel,
   serverKindLabel,
   statusPresentation,
 } from "@/lib/self-hosted";
@@ -44,6 +45,9 @@ type Props = ModuleProps<
 const FIELD =
   "h-7 w-full rounded-[var(--radius)] border border-border bg-elev px-2 text-[12.5px] text-text outline-none focus:border-accent";
 
+/** How long a copy result stays on the button before it reads "copy" again. */
+const COPY_NOTICE_MS = 6_000;
+
 export default function SelfHostedServers({
   instanceId,
   config,
@@ -52,8 +56,8 @@ export default function SelfHostedServers({
 }: Props) {
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [error, setError] = useState<{ key: string; message: string } | null>(null);
 
   const live = data.endpoints.filter((endpoint) => !endpoint.revokedAt);
   const revoked = data.endpoints.filter((endpoint) => endpoint.revokedAt);
@@ -62,15 +66,25 @@ export default function SelfHostedServers({
     .filter((agent) => agent.routing.selfHostedSmokeProven)
     .map((agent) => agent.name);
 
+  // One set of in-flight keys: two rows' actions never re-enable or clear
+  // each other, and a repeated click on the same key is a no-op.
   async function act(key: string, work: () => Promise<void>) {
-    setBusy(key);
-    setError(null);
+    if (busy.has(key)) return;
+    setBusy((keys) => new Set(keys).add(key));
+    setError((current) => (current?.key === key ? null : current));
     try {
       await work();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The request failed.");
+      setError({
+        key,
+        message: caught instanceof Error ? caught.message : "The request failed.",
+      });
     } finally {
-      setBusy(null);
+      setBusy((keys) => {
+        const next = new Set(keys);
+        next.delete(key);
+        return next;
+      });
     }
   }
 
@@ -124,7 +138,7 @@ export default function SelfHostedServers({
           role="alert"
           className="mx-3 mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
         >
-          {error}
+          {error.message}
         </p>
       ) : null}
 
@@ -202,7 +216,7 @@ function EndpointRow({
 }: {
   endpoint: ModelEndpoint;
   allowRevoke: boolean;
-  busy: string | null;
+  busy: ReadonlySet<string>;
   onRefresh: () => void;
   onRevoke: () => void;
   onCertify: (alias: string) => void;
@@ -246,8 +260,8 @@ function EndpointRow({
             </span>
           </div>
           {endpoint.probeReason ? (
-            <p className="mt-1 font-mono text-[10.5px] text-warn">
-              last probe failed: {endpoint.probeReason}
+            <p className="mt-1 text-[11px] text-warn">
+              last probe failed: {probeReasonLabel(endpoint.probeReason)}
             </p>
           ) : null}
         </div>
@@ -256,9 +270,9 @@ function EndpointRow({
             variant="ghost"
             size="sm"
             onClick={onRefresh}
-            disabled={busy === `refresh:${endpoint.id}`}
+            disabled={busy.has(`refresh:${endpoint.id}`)}
           >
-            {busy === `refresh:${endpoint.id}` ? "Probing…" : "Refresh models"}
+            {busy.has(`refresh:${endpoint.id}`) ? "Probing…" : "Refresh models"}
           </Button>
         ) : null}
         {endpoint.models.length > 0 ? (
@@ -276,7 +290,7 @@ function EndpointRow({
             variant="danger"
             size="sm"
             onClick={onRevoke}
-            disabled={busy === `revoke:${endpoint.id}`}
+            disabled={busy.has(`revoke:${endpoint.id}`)}
           >
             Revoke
           </Button>
@@ -290,7 +304,7 @@ function EndpointRow({
               key={model.gatewayAlias}
               model={model}
               revoked={revoked}
-              busy={busy === `certify:${model.gatewayAlias}`}
+              busy={busy.has(`certify:${model.gatewayAlias}`)}
               onCertify={() => onCertify(model.gatewayAlias)}
             />
           ))}
@@ -578,11 +592,24 @@ function ConnectorPanel({
   endpoint: ModelEndpoint;
   connector: EndpointConnector;
 }) {
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState<{ key: string; ok: boolean } | null>(null);
   const status = statusPresentation(endpoint.status);
 
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(null), COPY_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   async function copy(key: string, text: string) {
-    setCopied((await copyText(text)) ? key : null);
+    setCopied({ key, ok: await copyText(text) });
+  }
+
+  // A refused clipboard write must never read as an unclicked button: the
+  // token is rendered once.
+  function copyLabel(key: string, idle: string, done: string) {
+    if (copied?.key !== key) return idle;
+    return copied.ok ? done : "copy failed";
   }
 
   return (
@@ -599,6 +626,15 @@ function ConnectorPanel({
         Save it before closing; a lost token means revoking the server and
         adding it again.
       </p>
+      {copied && !copied.ok ? (
+        <p
+          role="alert"
+          className="rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2 text-[11.5px] leading-relaxed text-err"
+        >
+          Copy failed — this browser refused the clipboard. Select the text
+          below and copy it by hand.
+        </p>
+      ) : null}
 
       <ol className="grid gap-2 text-[12px] leading-relaxed text-muted">
         <li>
@@ -621,7 +657,7 @@ function ConnectorPanel({
                   className="text-faint hover:text-text"
                   onClick={() => void copy(`sha:${download.platform}`, download.sha256)}
                 >
-                  {copied === `sha:${download.platform}` ? "copied" : "copy digest"}
+                  {copyLabel(`sha:${download.platform}`, "copy digest", "copied")}
                 </button>
               </li>
             ))}
@@ -644,12 +680,36 @@ function ConnectorPanel({
               size="sm"
               onClick={() => void copy("toml", connector.frpcToml)}
             >
-              {copied === "toml" ? "Copied" : "Copy"}
+              {copyLabel("toml", "Copy", "Copied")}
             </Button>
           </div>
         </li>
         <li>
-          <b className="font-medium text-text">3. Run it</b> while the server is
+          <b className="font-medium text-text">
+            3. Save this as {connector.caFileName}
+          </b>{" "}
+          next to frpc.toml — the connector verifies the relay against it and
+          will not start without it:
+          <div className="mt-1 flex items-start gap-2">
+            <textarea
+              id={`${instanceId}-ca`}
+              aria-label="relay CA certificate"
+              readOnly
+              rows={6}
+              className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11px] text-text"
+              value={connector.caPem}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void copy("ca", connector.caPem)}
+            >
+              {copyLabel("ca", "Copy", "Copied")}
+            </Button>
+          </div>
+        </li>
+        <li>
+          <b className="font-medium text-text">4. Run it</b> while the server is
           up:
           <ul className="mt-1 grid gap-0.5">
             {Object.entries(connector.runCommands).map(([platform, command]) => (
@@ -661,7 +721,7 @@ function ConnectorPanel({
                   className="shrink-0 text-faint hover:text-text"
                   onClick={() => void copy(`cmd:${platform}`, command)}
                 >
-                  {copied === `cmd:${platform}` ? "copied" : "copy"}
+                  {copyLabel(`cmd:${platform}`, "copy", "copied")}
                 </button>
               </li>
             ))}

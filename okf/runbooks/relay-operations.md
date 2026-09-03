@@ -56,7 +56,13 @@ Edit `frps.toml`:
   authentication header to plugins, so the operator secret is the last path
   segment. Keep frps and the API on one host over loopback (`addr =
   "http://127.0.0.1:8000"`) or put TLS between them.
-- `allowPorts` must equal `GE_RELAY__PORT_RANGE`.
+- `transport.tls.certFile` and `transport.tls.keyFile` must point at the
+  certificate and key for `GE_RELAY__PUBLIC_HOST`. Connectors verify this
+  certificate, so a hostname mismatch fails every login.
+- `allowPorts` must equal `GE_RELAY__PORT_RANGE`. Check it on every install
+  and on every range change: on drift the API allocates a port frps rejects
+  at `NewProxy`, and the user's server sits at *waiting for connector*
+  forever with nothing wrong on their side.
 - `proxyBindAddr = "127.0.0.1"` stays: assigned ports are never public.
 - **The relay and gateway hosts run platform services only.** Assigned
   ports carry raw TCP with no authentication, and the API and LiteLLM talk
@@ -72,12 +78,18 @@ GE_RELAY__PUBLIC_PORT=7000
 GE_RELAY__INTERNAL_HOST=127.0.0.1         # where LiteLLM/API reach assigned ports
 GE_RELAY__PORT_RANGE=20000-20999          # == allowPorts
 GE_RELAY__PLUGIN_TOKEN=<random>           # last path segment of the plugin route
+GE_RELAY__TLS_CA_FILE=/etc/ge-relay/tls/ca.pem   # CA frps' certificate chains to
 GE_METER__LITELLM_BASE_URL=http://127.0.0.1:4000
 GE_METER__LITELLM_MASTER_KEY=<master key>
 ```
 
 `GE_RELAY__PUBLIC_HOST` unset disables relay-mode registration (public-URL
-endpoints still work). The gateway settings are required for model
+endpoints still work). `GE_RELAY__TLS_CA_FILE` unset refuses relay
+registration outright: the API serves this file to users as
+`ge-relay-ca.pem` and the connector pins it, so without it every connector
+would accept any certificate on the relay address and leak its token to an
+on-path attacker. It is the public CA's root for a real certificate, or the
+self-signed certificate itself for local development. The gateway settings are required for model
 registration and judge certification; without them refresh lists models
 but registers nothing and the run surface offers none.
 
@@ -94,7 +106,9 @@ but registers nothing and the run surface offers none.
 - Each registered model is a deployment named by its alias with
   `model_info.ge_user_id` and `ge_endpoint_id`; `GET /model/info` with the
   master key lists them for an audit.
-- `/model/new` adds the deployment to the live router immediately when the
+- Registration is an upsert: `POST /model/update`, then `/model/new` only if
+  the proxy reports the model missing (a second `/model/new` on one id is a
+  500 on 1.97.0). Either call reaches the live router immediately when the
   proxy already has a router (any configured model); a proxy started with an
   empty `model_list` routes new deployments only after its periodic DB sync.
   Keep the platform wildcard route configured.
@@ -121,10 +135,10 @@ A rejected login logs the plugin's reason. Common ones:
 
 | Reason | Meaning | Action |
 |--------|---------|--------|
-| unknown user | first 8 hex of the user field match no endpoint | user's `frpc.toml` is for a revoked or foreign endpoint |
-| token mismatch | connector token differs from the stored reference | user must revoke and re-add (tokens are shown once) |
-| port not assigned | `remote_port` is not the endpoint's slot | tampered or stale `frpc.toml` |
-| proxy type | non-TCP proxy requested | tampered `frpc.toml` |
+| unknown relay user or token | the user field matches no live endpoint, **or** it does and the token differs from the stored reference; the plugin emits one string for both so a probe cannot tell which | `frpc.toml` is for a revoked or foreign endpoint, or its token is stale — the user revokes and re-adds (tokens are shown once) |
+| remote port does not match the assigned relay port | `remote_port` is not the endpoint's slot | tampered or stale `frpc.toml` |
+| only a tcp proxy is allowed | non-TCP proxy requested | tampered `frpc.toml` |
+| proxy name must be 'models' | proxy name is neither `<user>.models` nor bare `models` | tampered `frpc.toml` |
 
 Endpoint rows (`model_endpoints.status`, `last_seen_at`) and slots
 (`relay_slots`) are the state of record; `Login` and `Ping` refresh
@@ -132,10 +146,13 @@ Endpoint rows (`model_endpoints.status`, `last_seen_at`) and slots
 
 ## Slot exhaustion
 
-`create_endpoint` raises `RelayExhausted` (HTTP 422 to the user) when the
-range has no free port. Widen `GE_RELAY__PORT_RANGE` and `allowPorts`
-together and restart both frps and the API; `ensure_slots` adds the new
-rows on the next allocation.
+`create_endpoint` catches `RelayExhausted` and re-raises it as
+`EndpointRefused`, which the router answers as HTTP 422. Widen
+`GE_RELAY__PORT_RANGE` and `allowPorts` together and restart both frps and
+the API; `ensure_slots` adds the new rows on the next allocation. A revoked
+endpoint's port is not immediately free: it is held for the heartbeat window
+(`RELAY_LIVE`, 3 minutes) so a torn-down tunnel cannot be reused by the next
+registration, which briefly shrinks the pool after a burst of revocations.
 
 ## Leaked or stuck connector
 
@@ -145,13 +162,34 @@ slot, and deletes its secrets; the next `Login` from the old connector is
 rejected. If frps still shows the proxy, restart `ge-relay`; the plugin
 refuses the re-login.
 
+Revocation does not depend on a healthy gateway. If LiteLLM is unreachable
+the endpoint is still revoked, the slot released and the secrets destroyed;
+the deployments stay marked undetached (`endpoint_models.gateway_detached_at
+IS NULL`) and the delete is retried on the user's next endpoint mutation.
+Audit with `GET /model/info` after an outage and expect stragglers. It does
+still refuse when no gateway is configured at all, because nothing would
+ever run the retry.
+
 ## Local development
 
-The whole chain runs on one machine without TLS certificates: frps with
-`transport.tls.force = true` and no cert files uses a generated
-certificate; point `GE_RELAY__PUBLIC_HOST` at `127.0.0.1` and the plugin
-`addr` at the local API port. LM Studio on `127.0.0.1:1234` with `frpc`
-against that frps is the reference setup used on 2026-09-02.
+The whole chain runs on one machine, but not without certificates: the
+connector pins the CA, so frps' generated self-signed certificate is not
+usable and relay registration is refused while `GE_RELAY__TLS_CA_FILE` is
+unset. Generate a certificate for the loopback host and point both frps and
+the API at it:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout /etc/ge-relay/tls/dev-key.pem \
+  -out /etc/ge-relay/tls/dev-cert.pem \
+  -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1"
+```
+
+Set `transport.tls.certFile` and `transport.tls.keyFile` in `frps.toml` to
+that pair, `GE_RELAY__TLS_CA_FILE=/etc/ge-relay/tls/dev-cert.pem` (a
+self-signed certificate is its own CA), `GE_RELAY__PUBLIC_HOST=127.0.0.1`,
+and the plugin `addr` at the local API port. LM Studio on `127.0.0.1:1234`
+with `frpc` against that frps is the reference setup used on 2026-09-02.
 
 ## Prove an agent on a self-hosted model (canary)
 
@@ -163,8 +201,8 @@ run directory after cleanup, so `--record-dir` is the durable record.
 ge registry smoke-gateway \
   --task /path/to/harbor-datasets/<benchmark>/tasks/<id> \
   --harness goose \
-  --model sh-<8hex>-<slug> \
-  --judge sh-<8hex>-<slug> \
+  --model sh-<endpoint8hex>-<slug>-<model8hex> \
+  --judge sh-<endpoint8hex>-<slug>-<model8hex> \
   --record-dir /path/to/jobs/<benchmark> \
   --record-tag real-goose-lmstudio-qwen-relay
 ```

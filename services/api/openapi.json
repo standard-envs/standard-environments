@@ -1914,6 +1914,7 @@
           "provider_unavailable",
           "invalid_response",
           "response_too_large",
+          "connector_replaced",
           "cache_expired"
         ],
         "title": "CatalogUnavailableReason",
@@ -2253,6 +2254,14 @@
             "title": "Assigned Port",
             "type": "integer"
           },
+          "ca_file_name": {
+            "title": "Ca File Name",
+            "type": "string"
+          },
+          "ca_pem": {
+            "title": "Ca Pem",
+            "type": "string"
+          },
           "downloads": {
             "items": {
               "$ref": "#/components/schemas/ConnectorDownload"
@@ -2290,6 +2299,8 @@
           "relay_host",
           "relay_port",
           "assigned_port",
+          "ca_pem",
+          "ca_file_name",
           "frp_version",
           "downloads"
         ],

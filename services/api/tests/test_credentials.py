@@ -1547,9 +1547,13 @@ async def test_endpoint_registration_and_gc_serialize_the_reference_registry(
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user_id = f"endpoint-gc-race-{uuid4()}"
     store = BlockingStore(tmp_path / f"endpoint-gc-race-{_run}")
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
     settings = Settings(
         data_dir=tmp_path / "data",
-        relay=RelaySettings(public_host="relay.example.com", port_range="26000-26001"),
+        relay=RelaySettings(
+            public_host="relay.example.com", port_range="26000-26001", tls_ca_file=ca
+        ),
     )
     async with factory() as setup:
         setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))

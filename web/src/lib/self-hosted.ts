@@ -60,10 +60,34 @@ const STATUS: Record<EndpointStatus, StatusPresentation> = {
   connected: { label: "connected", tone: "ok" },
   disconnected: { label: "disconnected", tone: "err" },
   revoked: { label: "revoked", tone: "neutral" },
+  unknown: { label: "unknown", tone: "neutral" },
 };
 
+/** A status this build does not know reads as "unknown", never as one of the
+ *  states it happens to resemble. */
 export function statusPresentation(status: EndpointStatus): StatusPresentation {
-  return STATUS[status] ?? STATUS.pending;
+  return STATUS[status] ?? STATUS.unknown;
+}
+
+/**
+ * Mirrors `CatalogUnavailableReason` in `ge_core.ports.model_gateway`; an
+ * unlisted reason renders under its own id rather than disappearing.
+ */
+export const PROBE_REASON_LABEL: Record<string, string> = {
+  credential_unusable: "the stored server token was refused",
+  harbor_unavailable: "the platform could not reach Harbor",
+  provider_timeout: "the server did not answer in time",
+  provider_rate_limited: "the server rate-limited the probe",
+  provider_unavailable: "the server could not be reached",
+  invalid_response: "the server answered in an unexpected shape",
+  response_too_large: "the model list was too large to read",
+  connector_replaced:
+    "the connector was replaced during the probe; refresh again",
+  cache_expired: "the recorded model list expired",
+};
+
+export function probeReasonLabel(reason: string): string {
+  return PROBE_REASON_LABEL[reason] ?? reason;
 }
 
 /** "seen 3 min ago"-style note; null when the server never dialled in. */
@@ -105,7 +129,8 @@ export function capabilityChips(model: EndpointModel): readonly CapabilityChip[]
   return chips;
 }
 
-/** Copy the connector configuration; false when the browser refuses. */
+/** Copy the connector configuration; false when the browser refuses, which
+ *  the caller must show — the token is rendered once. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);

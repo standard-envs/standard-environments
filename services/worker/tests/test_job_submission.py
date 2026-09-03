@@ -1869,3 +1869,64 @@ def test_route_target_matching_is_provider_wide_not_openrouter_specific() -> Non
         )
         is bare
     )
+
+
+async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The run key reaches the judge alias too, and only when there is one."""
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+
+    class DistinctTokens(RecordingGatewayRoutes):
+        # `uq_job_gateway_routes_token_id`: two live routes cannot share one.
+        async def prepare(self, request):
+            route = await super().prepare(request)
+            return replace(route, token_id=f"hashed-token-{len(self.prepared)}")
+
+    lifecycle = DistinctTokens()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-judge-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+
+    async def submit(user_id: str) -> JobSubmission:
+        return await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=[],
+            targets=[ModelTarget("goose", "openai/gpt-4.1")],
+            submitted_by=user_id,
+            platform_gateway=lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+        )
+
+    judged = await submit("dev-contributor")
+    # What the API writes when a certified self-hosted judge is selected (144).
+    judged.gateway_route.judge_model = "sh-1a2b3c4d-gemma"
+    await session.commit()
+    await service.tick()
+
+    assert [request.job_id for request in lifecycle.prepared] == [judged.job_id]
+    assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
+    assert lifecycle.prepared[0].extra_models == ("sh-1a2b3c4d-gemma",)
+
+    plain = await submit("dev-reviewer")
+    await session.commit()
+    await service.tick()
+
+    assert [request.job_id for request in lifecycle.prepared] == [
+        judged.job_id,
+        plain.job_id,
+    ]
+    assert lifecycle.prepared[1].extra_models == ()

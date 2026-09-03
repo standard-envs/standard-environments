@@ -102,8 +102,9 @@ Other harnesses targeting OpenRouter virtual models remain fail-closed until the
 A second gateway route, proven per harness exactly like the OpenRouter one
 and never inherited from it. A user's own server (LM Studio, Ollama, vLLM,
 LiteLLM) is registered as platform-LiteLLM deployments under slash-free
-aliases `sh-<endpoint8hex>-<slug>`; the alias shape sidesteps Codex's
-model-name truncation. `ge registry smoke-gateway --harness <name> --model
+aliases `sh-<endpoint8hex>-<slug>-<8hex>`, where the trailing digest is
+`sha256(model_id)[:8]` and is present whenever the slug differs from the
+model id; the alias shape sidesteps Codex's model-name truncation. `ge registry smoke-gateway --harness <name> --model
 sh-…` retains a proof with `provider = "self-hosted"`, which sets
 `routing.self_hosted_smoke_proven` on the roster row; any connected alias of
 the caller is then admitted for that harness through
@@ -111,7 +112,7 @@ the caller is then admitted for that harness through
 
 | Harness | Protocol through the gateway | Self-hosted proof |
 |---------|------------------------------|-------------------|
-| goose | OpenAI-compatible | retained 2026-09-02: ace-diy task 4 on `sh-695e164a-qwen-qwen3.8-27b-401f`, three runs (`912ffa89…` 0.375, `c8d13f4e…` 0.625, `e1230fb4…` 0.875), judge through the same alias, jobs recorded with dates |
+| goose | OpenAI-compatible | retained 2026-09-02: ace-diy task 4 on `sh-695e164a-qwen-qwen3.8-27b-401f` (recorded under the 4-hex digest then in force; the same model resolves to `…-401ffb2c` today), three runs (`912ffa89…` 0.375, `c8d13f4e…` 0.625, `e1230fb4…` 0.875), judge through the same alias, jobs recorded with dates |
 | claude-code | Anthropic-compatible (`/v1/messages`, translated by LiteLLM) | not yet retained |
 | codex | OpenAI Responses (`/v1/responses`) with the slash-free alias | not yet retained |
 | qwen-coder, aider, trae-agent, pi | OpenAI-compatible | not yet retained |

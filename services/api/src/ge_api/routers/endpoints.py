@@ -58,7 +58,7 @@ def _model_read(model: EndpointModel) -> EndpointModelRead:
     )
 
 
-def _read(endpoint: ModelEndpoint, *, probe_reason: str | None = None) -> EndpointRead:
+def _read(endpoint: ModelEndpoint) -> EndpointRead:
     return EndpointRead(
         endpoint_id=endpoint.endpoint_id,
         label=endpoint.label,
@@ -73,7 +73,7 @@ def _read(endpoint: ModelEndpoint, *, probe_reason: str | None = None) -> Endpoi
         last_seen_at=endpoint.last_seen_at,
         last_probe_at=endpoint.last_probe_at,
         revoked_at=endpoint.revoked_at,
-        probe_reason=probe_reason,
+        probe_reason=endpoint.probe_reason,
         models=[
             _model_read(model)
             for model in sorted(endpoint.models, key=lambda item: item.model_id)
@@ -134,6 +134,7 @@ async def create_user_endpoint(
             session,
             services.secrets,
             services.settings,
+            proxy=services.litellm_proxy,
             user_id=principal.user_id,
             label=body.label,
             access=body.access,
@@ -152,6 +153,8 @@ async def create_user_endpoint(
             relay_host=bundle.relay_host,
             relay_port=bundle.relay_port,
             assigned_port=bundle.assigned_port,
+            ca_pem=bundle.ca_pem,
+            ca_file_name=bundle.ca_file_name,
             frp_version=release.version,
             downloads=[
                 ConnectorDownload(
@@ -246,7 +249,7 @@ async def refresh_user_endpoint(
     except EndpointRefused as exc:
         await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    return _read(refreshed, probe_reason=result.reason.value if result.reason else None)
+    return _read(refreshed)
 
 
 @router.post(

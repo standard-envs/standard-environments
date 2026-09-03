@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { EndpointModel } from "@/contracts";
+import type { EndpointModel, EndpointStatus } from "@/contracts";
 
 import {
   capabilityChips,
   isSelfHostedAlias,
   lastSeenNote,
+  probeReasonLabel,
   serverKindLabel,
   statusPresentation,
 } from "./self-hosted";
@@ -68,6 +69,24 @@ describe("presentation tables", () => {
     expect(statusPresentation("pending").tone).toBe("warn");
     expect(statusPresentation("disconnected").tone).toBe("err");
     expect(statusPresentation("connected").tone).toBe("ok");
+  });
+
+  it("calls an unrecognised status unknown rather than pending", () => {
+    expect(statusPresentation("quarantined" as EndpointStatus)).toEqual({
+      label: "unknown",
+      tone: "neutral",
+    });
+    expect(statusPresentation("unknown").label).toBe("unknown");
+  });
+
+  it("puts a probe failure reason in words and passes an unknown one through", () => {
+    expect(probeReasonLabel("provider_unavailable")).toBe(
+      "the server could not be reached",
+    );
+    expect(probeReasonLabel("connector_replaced")).toBe(
+      "the connector was replaced during the probe; refresh again",
+    );
+    expect(probeReasonLabel("solar_flare")).toBe("solar_flare");
   });
 
   it("floors the last-seen note and stays silent when never seen", () => {

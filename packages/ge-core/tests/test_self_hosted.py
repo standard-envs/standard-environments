@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tomllib
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -35,9 +37,12 @@ from ge_core.models.self_hosted import (
     validate_public_base_url,
 )
 from ge_core.relay.connector_config import (
+    CONNECTOR_CA_FILE_NAME,
+    RELAY_HOST_PATTERN,
     ConnectorTarget,
     render_frpc_toml,
     run_commands,
+    run_notes,
 )
 
 ENDPOINT = UUID("1a2b3c4d-1111-2222-3333-444444444444")
@@ -78,11 +83,29 @@ def test_alias_stays_within_the_reviewed_shape_for_long_ids() -> None:
     assert is_self_hosted_alias(alias)
 
 
-def test_shape_refuses_prefixed_or_secret_looking_values() -> None:
+def test_shape_refuses_prefixed_or_malformed_values() -> None:
     assert not is_self_hosted_alias("openrouter/sh-1a2b3c4d-x")
-    assert not is_self_hosted_alias("sh-1a2b3c4d-sk-abc")
+    assert not is_self_hosted_alias("sh-1a2b3c-x")
+    assert not is_self_hosted_alias("sh-1a2b3c4d-x\n")
     assert not is_self_hosted_judge_route("sh-1a2b3c4d-x")
     assert not is_self_hosted_judge_route("openai/sh-1a2b3c4d-x\n")
+
+
+@pytest.mark.parametrize("model_id", ["task-router-7b", "risk-model", "whisk", "ask"])
+def test_alias_admits_model_ids_that_merely_contain_sk(model_id: str) -> None:
+    # Review B1: the predicate answers shape, so a derived alias round-trips.
+    alias = gateway_alias(ENDPOINT, model_id)
+    assert is_self_hosted_alias(alias)
+    assert alias == f"sh-1a2b3c4d-{model_id}"
+
+
+def test_the_sk_ban_lives_on_the_admitted_judge_selector() -> None:
+    # Matches the `value NOT LIKE '%sk-%'` the job_env selector CHECK carries.
+    assert not is_self_hosted_judge_route("openai/sh-deadbeef-sk-leak")
+    assert not job_env.is_approved_job_env_selector(
+        "REWARDKIT_JUDGE", "openai/sh-deadbeef-sk-leak"
+    )
+    assert is_self_hosted_judge_route("openai/sh-deadbeef-qwen2.5-coder")
 
 
 # -- port range --------------------------------------------------------------
@@ -180,6 +203,8 @@ def test_frpc_toml_carries_exactly_the_assigned_route() -> None:
         "loginFailExit = true\n"
         "\n"
         "transport.tls.enable = true\n"
+        'transport.tls.trustedCaFile = "ge-relay-ca.pem"\n'
+        'transport.tls.serverName = "relay.example.com"\n'
         "\n"
         "[metadatas]\n"
         'token = "tok-abc123"\n'
@@ -191,6 +216,20 @@ def test_frpc_toml_carries_exactly_the_assigned_route() -> None:
         "localPort = 1234\n"
         "remotePort = 20001\n"
     )
+
+
+def test_frpc_tls_pins_the_relay_ca_and_name_never_bare_enable() -> None:
+    # Review B2: `enable` alone makes frpc accept any certificate.
+    rendered = render_frpc_toml(_target(server_addr="relay.two.example.net"))
+    assert f'transport.tls.trustedCaFile = "{CONNECTOR_CA_FILE_NAME}"' in rendered
+    assert 'transport.tls.serverName = "relay.two.example.net"' in rendered
+    assert CONNECTOR_CA_FILE_NAME == "ge-relay-ca.pem"
+    parsed = tomllib.loads(rendered)
+    assert parsed["transport"]["tls"] == {
+        "enable": True,
+        "trustedCaFile": "ge-relay-ca.pem",
+        "serverName": "relay.two.example.net",
+    }
 
 
 def test_connector_target_refuses_unsafe_values() -> None:
@@ -205,10 +244,44 @@ def test_connector_target_refuses_unsafe_values() -> None:
     assert "token=set" in repr(_target()) and "tok-abc123" not in repr(_target())
 
 
+def test_local_ip_is_parsed_as_an_address_not_a_digit_soup() -> None:
+    assert _target(local_ip="::1").local_ip == "::1"
+    assert _target(local_ip="localhost").local_ip == "localhost"
+    for bad in ("....", "127.0.0.256", "1.2.3", "", "127.0.0.1;x"):
+        with pytest.raises(ValueError):
+            _target(local_ip=bad)
+
+
+def test_relay_host_rule_is_one_constant_shared_with_the_settings() -> None:
+    from ge_core import config
+
+    assert config._HOSTNAME.pattern == RELAY_HOST_PATTERN
+    too_long = ("a" * 63 + ".") * 4 + "com"
+    assert not config._HOSTNAME.fullmatch(too_long)
+    with pytest.raises(ValueError):
+        _target(server_addr=too_long)
+
+
 def test_run_commands_name_the_config_per_os() -> None:
     commands = run_commands("frpc.toml")
     assert set(commands) == {"linux", "macos", "windows"}
     assert commands["windows"].startswith(".\\frpc.exe")
+
+
+def test_run_notes_state_the_ca_placement_for_every_run_command() -> None:
+    notes = run_notes("frpc.toml")
+    assert set(notes) == set(run_commands("frpc.toml"))
+    for note in notes.values():
+        assert CONNECTOR_CA_FILE_NAME in note and "frpc.toml" in note
+    with pytest.raises(ValueError):
+        run_notes("../frpc.toml")
+
+
+def test_relay_settings_carry_the_pinned_ca_bundle_path() -> None:
+    assert RelaySettings().tls_ca_file is None
+    assert RelaySettings(tls_ca_file="/etc/ge/ca.pem").tls_ca_file == Path(
+        "/etc/ge/ca.pem"
+    )
 
 
 def test_alias_separates_ids_that_differ_only_by_case() -> None:

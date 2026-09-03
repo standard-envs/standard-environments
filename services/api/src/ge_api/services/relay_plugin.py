@@ -57,7 +57,7 @@ async def _authenticated(
             expected = await store.get(endpoint.connector_secret_ref)
         except SecretNotFound:
             continue
-        if hmac.compare_digest(expected, request.token):
+        if hmac.compare_digest(expected.encode("utf-8"), request.token.encode("utf-8")):
             return endpoint
     return None
 
@@ -116,9 +116,8 @@ async def decide(
             endpoint.last_seen_at = now
             await session.flush()
         return accept()
-    if request.op is PluginOp.PING:
-        if _owns_proxy(endpoint, request):
-            endpoint.last_seen_at = now
-            await session.flush()
-        return accept()
-    return reject(f"unsupported operation {request.op.value}")
+    # PING: the proxy owner's heartbeat.
+    if _owns_proxy(endpoint, request):
+        endpoint.last_seen_at = now
+        await session.flush()
+    return accept()

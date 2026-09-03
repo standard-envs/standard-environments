@@ -66,8 +66,10 @@ together.
 | `reasoning_effort` | Rejected by some models through the OpenAI route; a thinking model returned empty `content` to a strict JSON-schema request. The judge certification probe exists because of this. | ticket-144 probes |
 
 The probe treats `loaded_instances` as the tri-state `loaded` fact and maps
-`capabilities.vision`, `capabilities.trained_for_tool_use`, and the presence
-of `capabilities.reasoning` to the capability flags.
+`capabilities.vision` and `capabilities.trained_for_tool_use` to their flags.
+`supports_reasoning` is `bool(capabilities.reasoning.allowed_options)`, so a
+`reasoning` object offering no options reads as no reasoning support, and a
+missing `reasoning` object leaves the flag unknown.
 
 ## Ollama
 

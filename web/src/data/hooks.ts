@@ -1865,7 +1865,7 @@ export function useVault(devUserId: string): Vault {
         return 5_000;
       }
       // A connected relay's status is its heartbeat; the API reports it
-      // disconnected once three heartbeats are missed, so keep looking.
+      // disconnected after a 3-minute window, six 30 s heartbeats.
       return rows.some(
         (endpoint) => endpoint.status === "connected" && endpoint.access === "relay",
       )

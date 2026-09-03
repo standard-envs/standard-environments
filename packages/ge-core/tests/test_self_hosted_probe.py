@@ -11,6 +11,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from ge_core.adapters import self_hosted_probe
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyClient,
     LiteLlmProxyError,
@@ -22,7 +23,10 @@ from ge_core.adapters.self_hosted_judge import (
 )
 from ge_core.adapters.self_hosted_probe import (
     HttpResponse,
+    HttpxEndpointTransport,
     ProbeTarget,
+    parse_ollama,
+    parse_openai_models,
     probe_endpoint,
 )
 from ge_core.models.self_hosted import (
@@ -175,6 +179,157 @@ async def test_malformed_lists_fall_through_to_an_honest_reason() -> None:
     )
     result = await probe_endpoint(TARGET, server)
     assert not result.ok and result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+# -- the real transport: the SSRF and DoS controls ------------------------------
+
+PINNED = ProbeTarget(
+    base_url="https://models.example.com/v1", resolved_ip="93.184.216.34"
+)
+#: Captured before any patch, so a second patch in one test still nests.
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+
+
+def _mock_httpx(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Any,
+    seen: list[httpx.Request],
+) -> None:
+    """Give the transport's own `AsyncClient` a MockTransport, keeping the
+    `follow_redirects` and timeout arguments the adapter passes."""
+
+    def recording(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    def factory(**kwargs: Any) -> httpx.AsyncClient:
+        return _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(recording), **kwargs)
+
+    monkeypatch.setattr(self_hosted_probe.httpx, "AsyncClient", factory)
+
+
+async def test_transport_returns_a_redirect_instead_of_following_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # follow_redirects=False is the control stopping a 302 to 169.254.169.254.
+    seen: list[httpx.Request] = []
+    _mock_httpx(
+        monkeypatch,
+        lambda request: httpx.Response(
+            302, headers={"Location": "http://169.254.169.254/latest/meta-data/"}
+        ),
+        seen,
+    )
+    response = await HttpxEndpointTransport().request(
+        "GET",
+        f"{PINNED.base_url}/models",
+        headers=PINNED.headers(),
+        resolved_ip=PINNED.resolved_ip,
+        server_hostname=PINNED.server_hostname,
+    )
+    assert response.status_code == 302
+    assert [str(request.url) for request in seen] == ["https://93.184.216.34/v1/models"]
+
+
+async def test_transport_dials_the_checked_ip_and_keeps_host_and_sni(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[httpx.Request] = []
+    _mock_httpx(
+        monkeypatch, lambda request: httpx.Response(200, json={"data": []}), seen
+    )
+    keyed = ProbeTarget(
+        base_url=PINNED.base_url, resolved_ip=PINNED.resolved_ip, api_key="tok"
+    )
+    response = await HttpxEndpointTransport().request(
+        "GET",
+        f"{keyed.base_url}/models",
+        headers=keyed.headers(),
+        resolved_ip=keyed.resolved_ip,
+        server_hostname=keyed.server_hostname,
+    )
+    assert response.status_code == 200
+    (request,) = seen
+    assert request.url.host == "93.184.216.34"
+    assert request.headers["Host"] == "models.example.com"
+    assert request.extensions["sni_hostname"] == "models.example.com"
+    assert request.headers["Authorization"] == "Bearer tok"
+
+
+async def test_transport_refuses_a_body_over_the_two_megabyte_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[httpx.Request] = []
+    oversized = b"x" * (2 * 1024 * 1024 + 1)
+    _mock_httpx(
+        monkeypatch, lambda request: httpx.Response(200, content=oversized), seen
+    )
+    with pytest.raises(Exception) as refused:
+        await HttpxEndpointTransport().request(
+            "GET",
+            f"{PINNED.base_url}/models",
+            headers=PINNED.headers(),
+            resolved_ip=PINNED.resolved_ip,
+            server_hostname=PINNED.server_hostname,
+        )
+    assert refused.value.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    at_cap = b"y" * (2 * 1024 * 1024)
+    _mock_httpx(monkeypatch, lambda request: httpx.Response(200, content=at_cap), seen)
+    allowed = await HttpxEndpointTransport().request(
+        "GET",
+        f"{PINNED.base_url}/models",
+        headers=PINNED.headers(),
+        resolved_ip=PINNED.resolved_ip,
+        server_hostname=PINNED.server_hostname,
+    )
+    assert len(allowed.body) == 2 * 1024 * 1024
+
+
+async def test_transport_brackets_an_ipv6_literal_and_keeps_the_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[httpx.Request] = []
+    _mock_httpx(monkeypatch, lambda request: httpx.Response(200, json={}), seen)
+    await HttpxEndpointTransport().request(
+        "GET",
+        "https://models.example.com:8443/v1/models",
+        headers={"Accept": "application/json"},
+        resolved_ip="2606:4700::1111",
+        server_hostname="models.example.com",
+    )
+    (request,) = seen
+    assert str(request.url) == "https://[2606:4700::1111]:8443/v1/models"
+    assert request.headers["Host"] == "models.example.com:8443"
+
+
+# -- parser boundaries: duplicates and the model cap ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("parse", "payload"),
+    (
+        (parse_ollama, {"models": [{"model": "a"}, {"model": "a"}]}),
+        (parse_openai_models, {"data": [{"id": "a"}, {"id": "a"}]}),
+    ),
+)
+def test_duplicate_model_ids_are_an_invalid_response(parse: Any, payload: Any) -> None:
+    # Neither parser dedupes; a duplicate would hit the alias UNIQUE as a 500.
+    with pytest.raises(Exception) as refused:
+        parse(json.dumps(payload).encode())
+    assert refused.value.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+@pytest.mark.parametrize("count", (511, 512, 513))
+def test_model_lists_are_truncated_at_five_hundred_and_twelve(count: int) -> None:
+    ids = [f"m{index:04d}" for index in range(count)]
+    ollama = parse_ollama(
+        json.dumps({"models": [{"model": value} for value in ids]}).encode()
+    )
+    openai = parse_openai_models(
+        json.dumps({"data": [{"id": value} for value in ids]}).encode()
+    )
+    assert len(ollama) == len(openai) == min(count, 512)
+    assert [model.model_id for model in ollama] == sorted(ids)[: min(count, 512)]
 
 
 # -- URL policy ----------------------------------------------------------------

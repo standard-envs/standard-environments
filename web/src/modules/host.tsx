@@ -179,7 +179,10 @@ export function ModuleInstance({
 
   const projected = projectData(manifest.requires, resources);
   if (!projected.ok) {
-    if (missingResourceFallback) return missingResourceFallback(projected.missing);
+    // `undefined` means the surface did not claim this absence; falling
+    // through to ModuleError keeps it from rendering as empty space.
+    const fallback = missingResourceFallback?.(projected.missing);
+    if (fallback !== undefined) return fallback;
     return (
       <ModuleError
         title={`Unsatisfied data requirement in "${manifest.id}"`}

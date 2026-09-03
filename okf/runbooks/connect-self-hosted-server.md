@@ -75,6 +75,12 @@ the server token.
      sha256 to verify;
    - a `frpc.toml` to save next to the binary (it contains your connector
      token — keep it private);
+   - `ge-relay-ca.pem`, the relay's certificate authority. Save it in the
+     same folder as `frpc.toml`, which names it, and run `frpc` from that
+     folder — the path is read relative to the working directory, and the
+     connector refuses to start without the file. It refuses to connect to a
+     relay that cannot present a certificate from this CA, so a
+     machine-in-the-middle cannot read your connector token or your prompts;
    - the run command per platform.
 4. Run the connector while your server is up, for example on Linux or
    macOS:
@@ -84,8 +90,10 @@ the server token.
    ```
 
    The status chip flips from *waiting for connector* to *connected* within
-   a few seconds. If the connector exits with a login failure, the token in
-   `frpc.toml` no longer matches (revoke the server and add it again).
+   a few seconds. A connector that exits immediately with a certificate error
+   is missing `ge-relay-ca.pem` or was started from another folder. One that
+   exits with a login failure has a token that no longer matches: revoke the
+   server and add it again.
 5. Press **Refresh models**. The platform detects the server kind, lists
    its models with capability chips (tools, vision, reasoning, context,
    loaded), and registers each one with the gateway.
@@ -94,9 +102,14 @@ the server token.
 
 1. **+ Add server** → *Public HTTPS URL*. Enter the `https://` origin (a
    reverse proxy or a tunnel you already run) and the server token if any.
-2. Press **Register and probe**. Private, loopback, link-local, and
-   metadata addresses are refused, at registration and again before every
-   fetch; redirects are not followed.
+2. Press **Register and probe**. Registration refuses a literal IP address
+   that is not globally routable and hostnames that look local
+   (`localhost`, `.local`, `.internal`, `.localhost`). A hostname that
+   *resolves* to a private, loopback, link-local, or metadata address is
+   caught later, at probe time, and again before every fetch; the connection
+   is pinned to the address that was checked and redirects are not followed.
+   So a name that only turns private after registration fails on the next
+   probe, not on the form.
 
 ## Run against a model
 

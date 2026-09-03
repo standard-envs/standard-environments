@@ -13,7 +13,13 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobGatewayRoute, JobSubmission, ModelEndpoint
+from ge_api.db.tables import (
+    Job,
+    JobGatewayRoute,
+    JobSubmission,
+    ModelEndpoint,
+    Trial,
+)
 from ge_api.deps import get_harness_registry
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
@@ -24,6 +30,8 @@ from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import MeterSettings, RelaySettings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.models.market import CredentialSource
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -129,6 +137,12 @@ def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
     api_app.dependency_overrides[get_harness_registry] = registry
 
 
+def _fake_ca(tmp_path) -> str:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
+    return str(ca)
+
+
 @pytest.fixture(autouse=True)
 def wired(api_app, tmp_path):
     seen: list[tuple[str, dict[str, Any]]] = []
@@ -172,7 +186,9 @@ def wired(api_app, tmp_path):
     settings = services.settings.model_copy(
         update={
             "relay": RelaySettings(
-                public_host="relay.example.com", port_range="25000-25001"
+                public_host="relay.example.com",
+                port_range="25000-25001",
+                tls_ca_file=_fake_ca(tmp_path),
             ),
             "meter": MeterSettings(default_max_job_usd=10.0),
         }
@@ -232,12 +248,13 @@ async def test_roster_offers_self_hosted_models_only_where_proven(
     assert goose["state"] == "available"
     assert goose["self_hosted_models"]["choices"] == aliases
     assert goose["self_hosted_models"]["state"] == "gateway_proven"
-    assert rows["aider"].get("self_hosted_models") is None
+    # Subscripted, not `.get`: a renamed field must read as a break, not a pass.
+    assert rows["aider"]["self_hosted_models"] is None
     assert rows["aider"]["routing"]["self_hosted_smoke_proven"] is False
 
     other = await client.get("/agents", headers=as_user("dev-lab"))
     items = other.json()["items"]
-    assert items and all(row.get("self_hosted_models") is None for row in items)
+    assert items and all(row["self_hosted_models"] is None for row in items)
 
 
 async def test_judges_list_only_certified_self_hosted_models(
@@ -427,7 +444,7 @@ async def test_a_silent_connector_takes_its_models_off_the_run_surface(
     await session.commit()
     roster = await client.get("/agents", headers=headers)
     goose = next(r for r in roster.json()["items"] if r["name"] == "goose")
-    assert goose.get("self_hosted_models") is None
+    assert goose["self_hosted_models"] is None
     refused = await client.post(
         "/jobs",
         json={
@@ -619,3 +636,206 @@ def test_liveness_is_heartbeat_for_relay_and_probe_age_for_public() -> None:
     )
     # Connected again but not yet probed since: the old catalog is not offered.
     assert not endpoint_is_live(row(last_probe_at=None), now)
+
+
+async def test_another_users_live_alias_is_neither_runnable_nor_offered(
+    client: httpx.AsyncClient, session, task, api_app, users: dict[str, str]
+) -> None:
+    """`owned_alias_facts` scopes by user, so A's live alias is B's stranger."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-lab"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "connected endpoints" in refused.text
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.submitted_by == "dev-lab")
+        )
+        == 0
+    )
+
+    stranger = await client.get("/agents", headers=as_user("dev-lab"))
+    rows = stranger.json()["items"]
+    assert rows and all(row["self_hosted_models"] is None for row in rows)
+
+    # The alias really is live right now; only its owner may name it.
+    owner = await client.get("/agents", headers=as_user("dev-contributor"))
+    goose = next(r for r in owner.json()["items"] if r["name"] == "goose")
+    assert alias in goose["self_hosted_models"]["choices"]
+
+
+async def test_a_self_hosted_judge_without_the_gateway_is_refused(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A self-hosted judge grades through the platform key or not at all."""
+    endpoint = await _connected_endpoint(client, api_app)
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "a self-hosted judge requires the platform gateway route" in refused.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """`_readmit_self_hosted_route` guards the regrade path, not only retry-agent."""
+    from ge_api.db.tables import EndpointModel
+
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+    headers = as_user("dev-contributor")
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}"
+        f"/models/{judge_alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.status_code == 200, certified.text
+
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=headers,
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert source is not None and source.gateway_route.judge_model == judge_alias
+
+    # Retained agent evidence whose verifier timed out: the regrade candidate.
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source_dir = tmp_path / "self-hosted-grading-source"
+    trial_name = "widget__self-hosted"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="goose",
+        credential_source=CredentialSource.PLATFORM,
+        exception_type="VerifierTimeoutError",
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(trial)
+    await session.flush()
+    stored = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "regrade key",
+            "secret": "sk-or-v1-regrade-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
+        },
+        headers=headers,
+    )
+    assert stored.status_code == 201, stored.text
+    combined = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": stored.json()["credential_id"]},
+        headers=headers,
+    )
+    assert combined.status_code == 409, combined.text
+    assert "cannot be combined with a judge credential" in combined.text
+    # A re-probe withdrew the judge certification while the evidence sat.
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=None)
+    )
+    await session.flush()
+
+    refused = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=headers
+    )
+    assert refused.status_code == 409, refused.text
+    assert "no longer certified" in refused.text
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_the_roster_drops_self_hosted_models_without_the_platform_gateway(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """`platform_gateway_available` gates the offer: no route, no aliases."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    roster = await client.get("/agents", headers=headers)
+    goose = next(r for r in roster.json()["items"] if r["name"] == "goose")
+    assert alias in goose["self_hosted_models"]["choices"]
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
+    roster = await client.get("/agents", headers=headers)
+    rows = roster.json()["items"]
+    assert rows and all(row["self_hosted_models"] is None for row in rows)

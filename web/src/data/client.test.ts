@@ -2071,6 +2071,28 @@ describe("self-hosted endpoints (ticket 144)", () => {
     );
   });
 
+  it("degrades a status added server-side instead of failing the list", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            endpointWire(),
+            endpointWire({
+              endpoint_id: "1a2b3c4d-0000-4000-8000-000000000002",
+              status: "quarantined",
+            }),
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const endpoints = await client.fetchEndpoints("dev-contributor");
+
+    expect(endpoints.map((row) => row.status)).toEqual(["connected", "unknown"]);
+  });
+
   it("creates a relay endpoint and hands back the once-only connector", async () => {
     const fetch = vi.fn().mockResolvedValue(
       new Response(
@@ -2078,6 +2100,8 @@ describe("self-hosted endpoints (ticket 144)", () => {
           endpoint: endpointWire({ status: "pending", last_seen_at: null }),
           connector: {
             frpc_toml: 'serverAddr = "relay.example.com"\n',
+            ca_pem: "-----BEGIN CERTIFICATE-----\nrelay\n-----END CERTIFICATE-----\n",
+            ca_file_name: "ge-relay-ca.pem",
             run_commands: { linux: "./frpc -c frpc.toml" },
             relay_host: "relay.example.com",
             relay_port: 7000,
@@ -2119,6 +2143,8 @@ describe("self-hosted endpoints (ticket 144)", () => {
     expect(created.endpoint.status).toBe("pending");
     expect(created.connector).toEqual({
       frpcToml: 'serverAddr = "relay.example.com"\n',
+      caPem: "-----BEGIN CERTIFICATE-----\nrelay\n-----END CERTIFICATE-----\n",
+      caFileName: "ge-relay-ca.pem",
       runCommands: { linux: "./frpc -c frpc.toml" },
       relayHost: "relay.example.com",
       relayPort: 7000,

@@ -271,22 +271,33 @@ class RedactRelayPluginPath(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
-            record.args = tuple(
-                _RELAY_PLUGIN_PATH.sub(r"\1[redacted]", arg)
-                if isinstance(arg, str)
-                else arg
-                for arg in record.args
-            )
-        if isinstance(record.msg, str) and "/relay/plugin/" in record.msg:
-            record.msg = _RELAY_PLUGIN_PATH.sub(r"\1[redacted]", record.msg)
+            record.args = tuple(_redact(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: _redact(value) for key, value in record.args.items()}
+        if isinstance(record.msg, str):
+            record.msg = _redact(record.msg)
         return True
+
+    @classmethod
+    def install(cls, *names: str) -> None:
+        """Attach once per named logger; a repeat call adds nothing."""
+        for name in names:
+            target = logging.getLogger(name)
+            if not any(isinstance(f, cls) for f in target.filters):
+                target.addFilter(cls())
+
+
+def _redact(value: object) -> object:
+    if isinstance(value, str) and "/relay/plugin/" in value:
+        return _RELAY_PLUGIN_PATH.sub(r"\1[redacted]", value)
+    return value
 
 
 _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
-    logging.getLogger("uvicorn.access").addFilter(RedactRelayPluginPath())
+    RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = FastAPI(
         title=settings.title,

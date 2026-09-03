@@ -811,6 +811,16 @@ async def retry_grading_job(
     else:
         raise JobSubmissionRefused("retained agent outputs are unavailable")
     source_judge = source.credential_for(CredentialRole.JUDGE)
+    if (
+        judge_credential_id is not None
+        and source.gateway_route is not None
+        and source.gateway_route.judge_model is not None
+    ):
+        # The credential would replace the gateway verifier channel (submit rule).
+        raise JobSubmissionRefused(
+            "a self-hosted judge grades through the platform gateway; "
+            "it cannot be combined with a judge credential"
+        )
     selected_judge_id = judge_credential_id or source_judge
     credentials: list[JobCredential] = []
     if selected_judge_id is not None:

@@ -172,11 +172,14 @@ export type KnownServerKind =
   | "openai_compatible";
 export type ServerKind = KnownServerKind | (string & {});
 
+/** `unknown` is the client's own degradation for a status added server-side,
+ *  so one new state cannot fail the whole list. */
 export type EndpointStatus =
   | "pending"
   | "connected"
   | "disconnected"
-  | "revoked";
+  | "revoked"
+  | "unknown";
 
 /** One model the server reported, with the gateway alias that names it on
  *  the run surface. Capability tri-state: `null` is "the server did not say". */
@@ -234,6 +237,9 @@ export interface ConnectorDownload {
  *  config carries the endpoint's token and is not readable again. */
 export interface EndpointConnector {
   readonly frpcToml: string;
+  /** The relay CA the connector pins; saved next to `frpc.toml`. */
+  readonly caPem: string;
+  readonly caFileName: string;
   readonly runCommands: Readonly<Record<string, string>>;
   readonly relayHost: string;
   readonly relayPort: number;
@@ -270,6 +276,7 @@ export type CatalogUnavailableReason =
   | "provider_unavailable"
   | "invalid_response"
   | "response_too_large"
+  | "connector_replaced"
   | "cache_expired";
 
 export interface AgentModelPrice {

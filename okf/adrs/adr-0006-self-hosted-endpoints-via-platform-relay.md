@@ -88,12 +88,15 @@ reach that gateway over the OpenAI and Anthropic protocols.
    (`AccessMode.USER_ENDPOINT`, live-enumerated catalog, provider-route judge
    with prefix `openai`), an ordered `KIND_PROBES` table for server
    detection, and a per-model `gateway_alias` of the slash-free shape
-   `sh-<endpoint8hex>-<slug>[-<4hex>]` that survives Codex's model-name
-   truncation.
-4. **Every model is a LiteLLM deployment.** Refresh registers each reported
-   model through `/model/new` with `drop_params: true` and zero cost; revoke
-   or disappearance deletes it. A job's virtual key is scoped to exactly the
-   agent alias and the judge alias.
+   `sh-<endpoint8hex>-<slug>[-<8hex>]` that survives Codex's model-name
+   truncation. The `<8hex>` suffix is `sha256(model_id)[:8]` and is appended
+   whenever the slug differs from the model id, which every `publisher/slug`
+   id does.
+4. **Every model is a LiteLLM deployment.** Refresh upserts each reported
+   model with `drop_params: true` and zero cost: `POST /model/update` first,
+   falling back to `/model/new` only when the gateway reports the model
+   missing. Revoke or disappearance deletes it. A job's virtual key is
+   scoped to exactly the agent alias and the judge alias.
 5. **Harness admission by retained proof, per route.** A harness runs
    self-hosted aliases only after one real gateway smoke against a
    self-hosted alias is retained for it (`self_hosted_smoke_proven`); any
@@ -111,6 +114,17 @@ reach that gateway over the OpenAI and Anthropic protocols.
   endpoint and exactly its allocated port; `proxyBindAddr` keeps assigned
   ports off the public interface; TLS on the public bind; the connector
   token is shown once and stored behind a secret reference.
+- Relay TLS is verified, not merely enabled (PR 201 review B2). The rendered
+  `frpc.toml` carries `transport.tls.trustedCaFile = "ge-relay-ca.pem"` and
+  `transport.tls.serverName = <GE_RELAY__PUBLIC_HOST>`, and the API serves
+  that PEM with the connector bundle for the user to save next to
+  `frpc.toml`. Without it an on-path attacker answers the relay address with
+  any certificate, completes the frp handshake, and reads the connector
+  token out of the login frame — that token is the endpoint's sole
+  authenticator. Relay registration is therefore refused unless the operator
+  has set `GE_RELAY__TLS_CA_FILE` to the bundle frps' certificate chains to:
+  the public CA root for a real certificate, or the self-signed certificate
+  itself for local development.
 - Public URL: `https` only; no userinfo, query, fragment, or path traversal;
   literal hosts must be global addresses; hostnames are re-resolved and every
   address must be public before each fetch; transport pinned to the checked
@@ -128,9 +142,10 @@ whose name turns private is a follow-up.
 ## Consequences
 
 - LiteLLM must run with `store_model_in_db: true` and its own database.
-- An `frps` host with the plugin route and a matching
-  `GE_RELAY__PLUGIN_TOKEN` becomes part of the deployment (see
-  `relay-operations.md`).
+- An `frps` host with the plugin route, a matching `GE_RELAY__PLUGIN_TOKEN`,
+  a TLS certificate on the public bind, and `GE_RELAY__TLS_CA_FILE` pointing
+  at the CA bundle that certificate chains to becomes part of the deployment
+  (see `relay-operations.md`).
 - Cost provenance for self-hosted spend is derived today from the route's
   alias shape (`job_gateway_routes.model LIKE 'sh-%'`); a dedicated
   provenance column is recorded as debt in ticket 144.

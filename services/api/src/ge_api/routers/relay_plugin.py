@@ -22,6 +22,8 @@ async def relay_plugin(
     services: CoreServices,
 ) -> PluginResponse:
     expected = services.settings.relay.plugin_token
-    if not expected or not hmac.compare_digest(expected, plugin_token):
+    if not expected or not hmac.compare_digest(
+        expected.encode("utf-8"), plugin_token.encode("utf-8")
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return await decide(session, services.secrets, body)

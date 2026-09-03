@@ -18,6 +18,12 @@ pytestmark = pytest.mark.anyio
 PLUGIN = "plugin-secret-xyz"
 
 
+def _fake_ca(tmp_path) -> str:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
+    return str(ca)
+
+
 @pytest.fixture(autouse=True)
 def relay_services(api_app, tmp_path):
     services = api_app.state.services
@@ -27,6 +33,7 @@ def relay_services(api_app, tmp_path):
                 public_host="relay.example.com",
                 port_range="24000-24001",
                 plugin_token=PLUGIN,
+                tls_ca_file=_fake_ca(tmp_path),
             )
         }
     )
@@ -392,6 +399,35 @@ async def test_a_fast_reconnect_with_a_new_session_drops_the_old_catalog(
         api_app.state.endpoint_transport = None
 
 
+async def test_a_revoked_endpoints_connector_is_refused_at_login_and_bind(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    login = _op("Login", user=user, metas={"token": token})
+    assert (await client.post(plugin, json=login)).json()["reject"] is False
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    revoked = await client.delete(
+        f"/settings/endpoints/{row['endpoint_id']}", headers=headers
+    )
+    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
+
+    # The same token, replayed: the row is revoked and its secret destroyed.
+    assert (await client.post(plugin, json=login)).json()["reject"] is True
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(plugin, json=bind)).json()["reject"] is True
+    ping = _proxy_op("Ping", user, token)
+    assert (await client.post(plugin, json=ping)).json()["reject"] is True
+
+
 def test_access_log_never_carries_the_plugin_secret() -> None:
     import logging
 
@@ -424,3 +460,67 @@ async def test_work_and_user_connections_need_the_endpoint_token(
         plugin, json=_proxy_op("NewUserConn", user, token + "x", proxy_name="m")
     )
     assert bad.json()["reject"] is True
+
+
+async def test_a_proxy_name_that_is_not_models_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The assigned port carries one named proxy; anything else binds nothing."""
+    user, token, port = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    extra = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="extra",
+            proxy_type="tcp",
+            remote_port=port,
+        ),
+    )
+    assert extra.json()["reject"] is True
+    assert "proxy name" in extra.json()["reject_reason"]
+    (row,) = (
+        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+    ).json()
+    assert row["status"] != "connected"
+    assert row["last_seen_at"] is None
+
+    # The bare name is the other accepted spelling, and it does connect.
+    bound = await client.post(
+        plugin,
+        json=_proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="models",
+            proxy_type="tcp",
+            remote_port=port,
+        ),
+    )
+    assert bound.json()["reject"] is False
+    (row,) = (
+        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+    ).json()
+    assert row["status"] == "connected"
+
+
+async def test_a_relay_user_that_is_not_eight_hex_never_reaches_a_row(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The short-id shape is checked before the LIKE: a wildcard matches nobody."""
+    user, token, _ = await _registered(client, users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+
+    for wildcard in ("%" * 7, "_" * 8):
+        answer = await client.post(
+            plugin, json=_op("Login", user=wildcard, metas={"token": token})
+        )
+        assert answer.json()["reject"] is True, wildcard
+        assert answer.json()["reject_reason"] == "unknown relay user or token"
+
+    # The same token under the endpoint's real short id is accepted.
+    ok = await client.post(plugin, json=_op("Login", user=user, metas={"token": token}))
+    assert ok.json()["reject"] is False

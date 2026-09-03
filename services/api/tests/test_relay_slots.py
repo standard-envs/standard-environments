@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.services.relay_slots import (
+    RELAY_LIVE,
     RelayExhausted,
     allocate_slot,
     ensure_slots,
@@ -44,7 +46,9 @@ async def test_ensure_slots_is_idempotent_over_the_range(session: AsyncSession) 
     ports = (
         await session.scalars(sa.select(RelaySlot.port).order_by(RelaySlot.port))
     ).all()
-    assert [p for p in ports if p in RANGE] == [20000, 20001, 20002, 20003]
+    # Other suites share this database, so assert the rows this range owns.
+    assert [p for p in ports if 20000 <= p <= 20003] == [20000, 20001, 20002, 20003]
+    assert not [p for p in ports if 20004 <= p <= 20010]
 
 
 async def test_allocation_hands_out_the_lowest_free_port_then_releases(
@@ -65,11 +69,28 @@ async def test_allocation_hands_out_the_lowest_free_port_then_releases(
 
     assert await release_slot(session, endpoint_id=first.endpoint_id) == 20000
     assert await release_slot(session, endpoint_id=first.endpoint_id) is None
-    third = _endpoint(users["contributor"])
-    session.add(third)
+    # A just-released port cools down for RELAY_LIVE (its tunnel may still be
+    # up); never-used ports go first, then the least recently released.
+    third, fourth, fifth = (_endpoint(users["contributor"]) for _ in range(3))
+    session.add_all([third, fourth, fifth])
     await session.flush()
     assert (
         await allocate_slot(session, endpoint_id=third.endpoint_id, port_range=RANGE)
+        == 20002
+    )
+    assert (
+        await allocate_slot(session, endpoint_id=fourth.endpoint_id, port_range=RANGE)
+        == 20003
+    )
+    with pytest.raises(RelayExhausted, match="cooling down"):
+        await allocate_slot(session, endpoint_id=fifth.endpoint_id, port_range=RANGE)
+    await session.execute(
+        sa.update(RelaySlot)
+        .where(RelaySlot.port == 20000)
+        .values(released_at=datetime.now(UTC) - RELAY_LIVE - timedelta(seconds=1))
+    )
+    assert (
+        await allocate_slot(session, endpoint_id=fifth.endpoint_id, port_range=RANGE)
         == 20000
     )
 

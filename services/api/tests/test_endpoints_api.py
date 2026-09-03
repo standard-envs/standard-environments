@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -34,6 +35,12 @@ LMSTUDIO_V1 = {
 
 
 PLUGIN = "plugin-secret-endpoints"
+
+
+def _fake_ca(tmp_path: Path) -> Path:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
+    return ca
 
 
 def _relay_identity(created: dict[str, Any]) -> tuple[str, str, int]:
@@ -130,6 +137,7 @@ def relay_services(api_app, tmp_path):
                 public_host="relay.example.com",
                 port_range="23000-23001",
                 plugin_token=PLUGIN,
+                tls_ca_file=_fake_ca(tmp_path),
             )
         }
     )
@@ -304,6 +312,9 @@ async def test_refresh_probes_registers_models_and_revoke_releases_everything(
     )
     assert certified.status_code == 200, certified.text
     assert certified.json()["judge_certified"] is True
+    (key_request,) = [body for path, body in relay_services if path == "/key/generate"]
+    assert key_request["models"] == [model["gateway_alias"]]
+    assert key_request["max_budget"] == 0.01 and key_request["duration"] == "10m"
     assert any(path == "/key/delete" for path, _ in relay_services)
 
     revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
@@ -312,13 +323,14 @@ async def test_refresh_probes_registers_models_and_revoke_releases_everything(
     deletes = [body for path, body in relay_services if path == "/model/delete"]
     assert any(body.get("id") == model["gateway_alias"] for body in deletes)
 
-    # The port is free again for the next registration.
+    # The released port cools down for one heartbeat window (the tunnel may
+    # still be up), so the next registration takes the other one.
     again = await client.post(
         "/settings/endpoints",
         json={"access": "relay", "local_port": 1234},
         headers=headers,
     )
-    assert again.json()["endpoint"]["relay_port"] == 23000
+    assert again.json()["endpoint"]["relay_port"] == 23001
     listed = await client.get("/settings/endpoints", headers=headers)
     assert [row["endpoint_id"] for row in listed.json()] == [
         again.json()["endpoint"]["endpoint_id"]
@@ -418,40 +430,6 @@ async def test_a_changed_or_revived_model_must_be_certified_again(
     assert row["judge_certified"] is False
 
 
-async def test_revocation_is_refused_while_the_gateway_keeps_a_deployment(
-    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
-) -> None:
-    headers = as_user(users["contributor"])
-    created = await client.post(
-        "/settings/endpoints",
-        json={"access": "relay", "local_port": 1234},
-        headers=headers,
-    )
-    endpoint_id = created.json()["endpoint"]["endpoint_id"]
-    await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
-
-    def failing(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/model/delete":
-            return httpx.Response(500, json={"error": "db"})
-        return httpx.Response(200, json={})
-
-    services = api_app.state.services
-    broken = LiteLlmProxyClient(
-        base_url="http://localhost:4000",
-        master_key="sk-master",
-        http=httpx.AsyncClient(transport=httpx.MockTransport(failing)),
-    )
-    api_app.state.services = dataclasses.replace(services, litellm_proxy=broken)
-    refused = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
-    assert refused.status_code == 409, refused.text
-    still = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
-    assert still.json()["status"] == "connected" and still.json()["relay_port"] == 23000
-
-    api_app.state.services = services
-    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
-    assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
-
-
 async def test_public_ipv6_literal_is_probed_at_its_own_address(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
@@ -501,7 +479,8 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
 ) -> None:
     headers = as_user(users["contributor"])
     two = json.loads(json.dumps(LMSTUDIO_V1))
-    two["models"].append({"type": "llm", "key": "zeta", "display_name": "Zeta"})
+    # The refused model sorts first, so the sibling after it must still register.
+    two["models"].append({"type": "llm", "key": "alpha", "display_name": "Alpha"})
     api_app.state.endpoint_transport.routes[("GET", "/api/v1/models")] = (200, two)
     registered: list[str] = []
 
@@ -513,7 +492,7 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
                 json={"error": {"message": "Authentication Error, model not found"}},
             )
         if request.url.path == "/model/new":
-            if body["model_name"].endswith("-zeta"):
+            if body["model_name"].endswith("-alpha"):
                 return httpx.Response(500, json={"error": "db"})
             registered.append(body["model_name"])
         return httpx.Response(200, json={})
@@ -537,10 +516,11 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
         refused = await client.post(
             f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
         )
-        assert refused.status_code == 409 and "zeta" in refused.text
+        assert refused.status_code == 409 and "alpha" in refused.text
         listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
         # The deployment that did register has its row; the refused one does not.
         assert [m["gateway_alias"] for m in listed.json()["models"]] == registered
+        assert registered and "-qwen-qwen3.8-27b-" in registered[0]
     finally:
         api_app.state.services = services
 
@@ -820,6 +800,267 @@ async def test_a_failed_probe_under_a_live_heartbeat_unpublishes_the_catalog(
         await owned_alias_facts(session, user_id=users["contributor"], aliases=[alias])
         == {}
     )
+
+
+async def test_the_connector_bundle_carries_the_relay_ca_to_pin(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    connector = created.json()["connector"]
+    assert connector["ca_file_name"] == "ge-relay-ca.pem"
+    assert "BEGIN CERTIFICATE" in connector["ca_pem"]
+    assert 'transport.tls.trustedCaFile = "ge-relay-ca.pem"' in connector["frpc_toml"]
+    assert 'transport.tls.serverName = "relay.example.com"' in connector["frpc_toml"]
+
+    services = api_app.state.services
+    settings = services.settings.model_copy(
+        update={
+            "relay": services.settings.relay.model_copy(update={"tls_ca_file": None})
+        }
+    )
+    api_app.state.services = dataclasses.replace(services, settings=settings)
+    try:
+        refused = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1235},
+            headers=headers,
+        )
+        assert refused.status_code == 422 and "TLS CA" in refused.text
+    finally:
+        api_app.state.services = services
+
+
+async def test_a_released_relay_port_cools_down_before_reuse(
+    client: httpx.AsyncClient, users: dict[str, str], session
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.endpoints import RelaySlot
+
+    headers = as_user(users["contributor"])
+
+    async def register(local_port: int) -> httpx.Response:
+        return await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": local_port},
+            headers=headers,
+        )
+
+    first = await register(1234)
+    assert first.status_code == 201, first.text
+    port = first.json()["connector"]["assigned_port"]
+    endpoint_id = first.json()["endpoint"]["endpoint_id"]
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200
+    # The tunnel may still be up for one heartbeat window: the port is skipped.
+    second = await register(1235)
+    assert (
+        second.status_code == 201
+        and second.json()["connector"]["assigned_port"] != port
+    )
+    third = await register(1236)
+    assert third.status_code == 422 and "cooling down" in third.text
+
+    await session.execute(
+        sa.update(RelaySlot)
+        .where(RelaySlot.port == port)
+        .values(released_at=datetime.now(UTC) - timedelta(minutes=4))
+    )
+    await session.commit()
+    fourth = await register(1236)
+    assert fourth.status_code == 201, fourth.text
+    assert fourth.json()["connector"]["assigned_port"] == port
+
+
+async def test_revocation_proceeds_when_the_gateway_is_unreachable(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session, relay_services
+) -> None:
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200 and refreshed.json()["models"]
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"error": "gateway down"})
+
+    services = api_app.state.services
+    broken = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(down)),
+    )
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=broken)
+    try:
+        revoked = await client.delete(
+            f"/settings/endpoints/{endpoint_id}", headers=headers
+        )
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["status"] == "revoked"
+    finally:
+        api_app.state.services = services
+    pending = list(
+        await session.scalars(
+            sa.select(EndpointModel.gateway_detached_at).where(
+                EndpointModel.endpoint_id == UUID(endpoint_id)
+            )
+        )
+    )
+    assert pending and all(stamp is None for stamp in pending)
+
+    # The user's next endpoint mutation retries the deletes on the live gateway.
+    deletes_before = sum(1 for path, _ in relay_services if path == "/model/delete")
+    again = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1235},
+        headers=headers,
+    )
+    assert again.status_code == 201, again.text
+    deletes_after = sum(1 for path, _ in relay_services if path == "/model/delete")
+    assert deletes_after == deletes_before + len(pending)
+    detached = list(
+        await session.scalars(
+            sa.select(EndpointModel.gateway_detached_at).where(
+                EndpointModel.endpoint_id == UUID(endpoint_id)
+            )
+        )
+    )
+    assert all(stamp is not None for stamp in detached)
+
+
+async def test_the_probe_reason_is_persisted_for_every_read(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer({})
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://[2606:4700::1111]:8443"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    failed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert failed.status_code == 200 and failed.json()["probe_reason"] is not None
+    listed = await client.get("/settings/endpoints", headers=headers)
+    (row,) = listed.json()
+    assert row["probe_reason"] == failed.json()["probe_reason"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/api/v1/models"): (200, LMSTUDIO_V1),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    good = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert good.status_code == 200 and good.json()["probe_reason"] is None
+    one = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert one.json()["probe_reason"] is None
+
+
+async def test_a_connector_replaced_mid_probe_discards_that_probe(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    user, token, port = _relay_identity(created.json())
+
+    def bind(run_id: str) -> dict[str, Any]:
+        return {
+            "version": "0.1.0",
+            "op": "NewProxy",
+            "content": {
+                "user": {"user": user, "metas": {"token": token}, "run_id": run_id},
+                "proxy_name": f"{user}.models",
+                "proxy_type": "tcp",
+                "remote_port": port,
+            },
+        }
+
+    plugin = f"/relay/plugin/{PLUGIN}"
+    assert (await client.post(plugin, json=bind("laptop"))).json()["reject"] is False
+    api_app.state.endpoint_transport = _TransitionDuringProbe(
+        {("GET", "/api/v1/models"): (200, LMSTUDIO_V1)}, client, bind("desktop")
+    )
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert body["status"] == "connected"
+    assert body["probe_reason"] == "connector_replaced"
+    assert body["last_probe_at"] is None and body["models"] == []
+
+
+def test_the_alias_check_constraint_is_rendered_from_the_one_pattern() -> None:
+    from ge_api.db.tables import EndpointModel
+    from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
+
+    constraint = next(
+        c
+        for c in EndpointModel.__table__.constraints
+        if c.name is not None and "gateway_alias_shape" in str(c.name)
+    )
+    assert str(constraint.sqltext) == f"gateway_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}'"
+    migration = Path(
+        "services/api/migrations/versions/20260902_1200_144_self_hosted_endpoints.py"
+    )
+    assert migration.read_text().count(f"'{SELF_HOSTED_ALIAS_PATTERN}'") == 1
+
+
+async def test_a_vanished_model_is_hidden_even_without_a_gateway(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=None)
+    try:
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1234},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        first = await client.post(
+            f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+        )
+        assert first.status_code == 200 and len(first.json()["models"]) == 1
+        api_app.state.endpoint_transport = FakeServer(
+            {("GET", "/api/v1/models"): (200, {"models": []})}
+        )
+        second = await client.post(
+            f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+        )
+        assert second.status_code == 200, second.text
+        assert second.json()["models"] == []
+    finally:
+        api_app.state.services = services
 
 
 async def test_the_catalog_is_dated_by_its_oldest_contributing_probe(

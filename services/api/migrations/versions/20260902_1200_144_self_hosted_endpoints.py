@@ -113,6 +113,7 @@ def upgrade() -> None:
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("relay_run_id", sa.Text(), nullable=True),
         sa.Column("last_probe_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("probe_reason", sa.Text(), nullable=True),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
             "length(label) > 0", name=op.f("ck_model_endpoints_label_not_empty")

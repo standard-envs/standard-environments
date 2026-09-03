@@ -31,6 +31,8 @@ from urllib.parse import unquote, urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.relay.connector_config import RELAY_HOST_PATTERN
+
 
 def _default_data_dir() -> Path:
     """Local state lives under the working directory by default.
@@ -322,9 +324,9 @@ class GcpBatchSettings(BaseModel):
         return value
 
 
-_HOSTNAME = re.compile(
-    r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
-)
+#: One rule for the relay host, shared with the connector renderer that has to
+#: agree with it; `ge_core.relay` imports nothing from the models (cycle-free).
+_HOSTNAME = re.compile(RELAY_HOST_PATTERN)
 
 
 class RelaySettings(BaseModel):
@@ -338,8 +340,12 @@ class RelaySettings(BaseModel):
     internal_host: str = "127.0.0.1"
     #: Inclusive TCP range the allocator hands out, `first-last`.
     port_range: str = "20000-20999"
-    #: Bearer the frps HTTP plugin must present to the plugin endpoint.
+    #: Operator secret frps carries as the LAST PATH SEGMENT of the plugin URL
+    #: (`/relay/plugin/<token>`); frps sends no auth header, so there is none.
     plugin_token: str | None = None
+    #: CA bundle the connector pins as `transport.tls.trustedCaFile`; the API
+    #: refuses relay registration while it is unset (review B2).
+    tls_ca_file: Path | None = None
 
     @field_validator("public_host")
     @classmethod

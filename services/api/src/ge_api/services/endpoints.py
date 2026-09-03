@@ -11,6 +11,7 @@ import socket
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -21,7 +22,12 @@ from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint
 from ge_api.services.credentials import lock_secret_registry
-from ge_api.services.relay_slots import RelayExhausted, allocate_slot, release_slot
+from ge_api.services.relay_slots import (
+    RELAY_LIVE,
+    RelayExhausted,
+    allocate_slot,
+    release_slot,
+)
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyClient,
     LiteLlmProxyError,
@@ -56,7 +62,11 @@ from ge_core.ports.model_gateway import (
     ModelCatalog,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
-from ge_core.relay.connector_config import ConnectorTarget, render_frpc_toml
+from ge_core.relay.connector_config import (
+    CONNECTOR_CA_FILE_NAME,
+    ConnectorTarget,
+    render_frpc_toml,
+)
 from ge_core.scrubber import require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -77,13 +87,12 @@ __all__ = [
     "refresh_endpoint",
     "revoke_endpoint",
     "self_hosted_route_refusal",
+    "sweep_pending_gateway_detaches",
 ]
 
 #: How long a probe result is considered fresh for the run surface.
 CATALOG_FRESH = timedelta(minutes=30)
 CATALOG_STALE = timedelta(hours=24)
-#: A relay connector heartbeats every 30s (frpc default); three misses is gone.
-RELAY_LIVE = timedelta(minutes=3)
 #: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
 MAX_LIVE_ENDPOINTS = 16
 
@@ -115,6 +124,8 @@ def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
 
 
 _CERTIFY_BUDGET_USD = 0.01
+#: Pending cleanups retried per mutation; a backlog drains over several calls.
+_SWEEP_BATCH = 20
 
 
 class EndpointNotFound(Exception):
@@ -133,12 +144,37 @@ class ConnectorBundle:
     """What the user takes away exactly once: the rendered ``frpc.toml``."""
 
     def __init__(
-        self, *, frpc_toml: str, relay_host: str, relay_port: int, assigned_port: int
+        self,
+        *,
+        frpc_toml: str,
+        relay_host: str,
+        relay_port: int,
+        assigned_port: int,
+        ca_pem: str,
     ) -> None:
         self.frpc_toml = frpc_toml
         self.relay_host = relay_host
         self.relay_port = relay_port
         self.assigned_port = assigned_port
+        self.ca_pem = ca_pem
+        self.ca_file_name = CONNECTOR_CA_FILE_NAME
+
+
+def _relay_ca_pem(settings: Settings) -> str:
+    """The CA bundle the connector pins; relay registration needs one."""
+    path = settings.relay.tls_ca_file
+    if path is None:
+        raise EndpointRefused(
+            "the platform relay has no TLS CA configured (GE_RELAY__TLS_CA_FILE); "
+            "register a public URL"
+        )
+    try:
+        pem = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise EndpointRefused("the platform relay's TLS CA file is unreadable") from exc
+    if "BEGIN CERTIFICATE" not in pem:
+        raise EndpointRefused("the platform relay's TLS CA file is not a PEM bundle")
+    return pem
 
 
 def _port_range(settings: Settings) -> PortRange:
@@ -150,6 +186,7 @@ async def create_endpoint(
     store: SecretStore,
     settings: Settings,
     *,
+    proxy: LiteLlmProxyClient | None = None,
     user_id: str,
     label: str | None,
     access: EndpointAccess,
@@ -160,6 +197,7 @@ async def create_endpoint(
     """Register one endpoint. Relay mode allocates a port and mints a token."""
     # Material is written before its refs commit; the registry lock keeps the
     # orphan sweep from running in that window (same lock as credentials).
+    await sweep_pending_gateway_detaches(session, proxy, user_id=user_id)
     await lock_secret_registry(session)
     await sweep_pending_secret_deletions(session, store, user_id=user_id)
     upstream_ref: str | None = None
@@ -249,6 +287,7 @@ async def _insert_endpoint(
             )
         if local_port is None or not 0 < local_port <= 65535:
             raise EndpointRefused("a relay endpoint needs the server's local port")
+        ca_pem = _relay_ca_pem(settings)
         token = _secrets.token_urlsafe(32)
         endpoint.connector_secret_ref = await store.put(token)
         session.add(endpoint)
@@ -275,6 +314,7 @@ async def _insert_endpoint(
             relay_host=settings.relay.public_host,
             relay_port=settings.relay.public_port,
             assigned_port=port,
+            ca_pem=ca_pem,
         )
     return endpoint, bundle
 
@@ -341,13 +381,15 @@ async def sweep_pending_secret_deletions(
 ) -> int:
     """Retry cleanup for the user's revoked endpoints that still hold refs."""
     pending = await session.scalars(
-        _scoped(user_id).where(
+        _scoped(user_id)
+        .where(
             ModelEndpoint.revoked_at.is_not(None),
             sa.or_(
                 ModelEndpoint.connector_secret_ref.is_not(None),
                 ModelEndpoint.upstream_key_secret_ref.is_not(None),
             ),
         )
+        .limit(_SWEEP_BATCH)
     )
     swept = 0
     for endpoint in pending:
@@ -363,13 +405,44 @@ async def sweep_pending_secret_deletions(
     return swept
 
 
+async def sweep_pending_gateway_detaches(
+    session: AsyncSession, proxy: LiteLlmProxyClient | None, *, user_id: str
+) -> int:
+    """Retry the gateway deletes a revocation could not complete."""
+    if proxy is None:
+        return 0
+    pending = await session.scalars(
+        sa.select(EndpointModel)
+        .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
+        .where(
+            ModelEndpoint.user_id == user_id,
+            ModelEndpoint.revoked_at.is_not(None),
+            EndpointModel.gateway_detached_at.is_(None),
+        )
+        .limit(_SWEEP_BATCH)
+    )
+    swept = 0
+    for row in pending:
+        try:
+            await _detach(proxy, row, datetime.now(UTC))
+        except LiteLlmProxyError:
+            logger.warning(
+                "gateway deployment %s still pending removal", row.gateway_alias
+            )
+            continue
+        swept += 1
+    await session.flush()
+    return swept
+
+
 async def revoke_endpoint(
     session: AsyncSession,
     store: SecretStore,
     proxy: LiteLlmProxyClient | None,
     endpoint: ModelEndpoint,
 ) -> ModelEndpoint:
-    """Release the port, destroy the material, drop the gateway deployments."""
+    """Release the port, destroy the material, drop the gateway deployments.
+    A configured but unreachable gateway never blocks revocation."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         return endpoint
@@ -381,13 +454,12 @@ async def revoke_endpoint(
         except EndpointRefused:
             await session.flush()
             raise
-        except LiteLlmProxyError as exc:
-            # Detached ones are already marked (the caller commits); the port
-            # stays held until a retry clears the rest.
-            await session.flush()
-            raise EndpointRefused(
-                "the gateway kept a deployment; revocation not applied, retry"
-            ) from exc
+        except LiteLlmProxyError:
+            # Marked undetached; the next mutation by this user retries it.
+            logger.warning(
+                "gateway kept %s during revocation; removal pending",
+                model.gateway_alias,
+            )
     await release_slot(session, endpoint_id=endpoint.endpoint_id)
     # Secret material is destroyed by the caller after the row commits, so a
     # failed commit never leaves a live endpoint without its connector.
@@ -474,20 +546,28 @@ async def refresh_endpoint(
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
     now = datetime.now(UTC)
+    run_before = endpoint.relay_run_id
     target = await _probe_target(endpoint, store, settings, resolver or Resolver())
     if isinstance(target, CatalogUnavailableReason):
         result = ProbeResult(None, (), False, target)
     else:
         result = await probe_endpoint(target, transport)
-    # `last_probe_at` dates the catalog: a failed probe observed nothing, so
-    # the previous catalog leaves the run surface until a probe succeeds.
-    endpoint.last_probe_at = now if result.ok else None
     # The relay plugin owns a relay endpoint's connection state; a transition
     # that committed while the probe ran is newer than the probe and wins.
     settled = False
     if endpoint.access is EndpointAccess.RELAY:
-        await session.refresh(endpoint, ["status", "last_seen_at"])
+        await session.refresh(endpoint, ["status", "last_seen_at", "relay_run_id"])
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
+        if endpoint.relay_run_id != run_before:
+            # Another connector took over mid-probe; what we read was its
+            # predecessor's catalog.
+            result = ProbeResult(
+                None, (), False, CatalogUnavailableReason.CONNECTOR_REPLACED
+            )
+    # `last_probe_at` dates the catalog: a failed probe observed nothing, so
+    # the previous catalog leaves the run surface until a probe succeeds.
+    endpoint.last_probe_at = now if result.ok else None
+    endpoint.probe_reason = result.reason.value if result.reason else None
     if not result.ok:
         if not settled and (
             endpoint.access is EndpointAccess.PUBLIC_URL
@@ -505,6 +585,7 @@ async def refresh_endpoint(
     existing = {model.model_id: model for model in endpoint.models}
     seen: set[str] = set()
     upstream_key = target.api_key if isinstance(target, ProbeTarget) else None
+    rows: list[EndpointModel] = []
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
@@ -547,40 +628,76 @@ async def refresh_endpoint(
         row.disappeared_at = None
         # Without a gateway there is no deployment to detach later.
         row.gateway_detached_at = None if proxy is not None else now
-        if proxy is not None and isinstance(target, ProbeTarget):
-            try:
-                await proxy.add_model(
-                    ModelRegistration(
-                        alias=row.gateway_alias,
-                        upstream_model=f"openai/{probed.model_id}",
-                        api_base=f"{target.base_url}/v1",
-                        api_key=SecretStr(upstream_key) if upstream_key else None,
-                        user_id=endpoint.user_id,
-                        endpoint_id=endpoint.endpoint_id,
-                    )
-                )
-            except LiteLlmProxyError as exc:
-                # Registered deployments keep their rows (the caller commits);
-                # the refused one is dropped if new, hidden if it existed.
-                if probed.model_id in existing:
-                    row.disappeared_at = now
-                else:
-                    endpoint.models.remove(row)
-                await session.flush()
-                raise EndpointRefused(
-                    f"the gateway refused {row.gateway_alias}; refresh again"
-                ) from exc
+        rows.append(row)
+    # Alias uniqueness is enforced here, before the gateway is written.
+    await session.flush()
+    refused: list[EndpointModel] = []
+    if proxy is not None and isinstance(target, ProbeTarget):
+        refused = await _register_models(proxy, endpoint, target, upstream_key, rows)
+        for row in refused:
+            # Registered deployments keep their rows (the caller commits);
+            # a refused one is dropped if new, hidden if it existed.
+            if row.model_id in existing:
+                row.disappeared_at = now
+            else:
+                endpoint.models.remove(row)
     for model_id, row in existing.items():
-        if model_id in seen or row.gateway_detached_at is not None:
+        if model_id in seen:
             continue
         if row.disappeared_at is None:
             row.disappeared_at = now
+        if row.gateway_detached_at is not None:
+            continue
         # A failed delete leaves the row undetached; the next refresh or the
         # revoke retries it.
-        with contextlib.suppress(LiteLlmProxyError, EndpointRefused):
+        try:
             await _detach(proxy, row, now)
+        except (LiteLlmProxyError, EndpointRefused) as exc:
+            logger.warning(
+                "gateway kept %s after it disappeared: %s", row.gateway_alias, exc
+            )
     await session.flush()
+    if refused:
+        names = ", ".join(sorted(row.gateway_alias for row in refused))
+        raise EndpointRefused(f"the gateway refused {names}; refresh again")
     return endpoint, result
+
+
+#: Gateway registrations in flight per refresh; each targets a distinct alias.
+_GATEWAY_CONCURRENCY = 8
+
+
+async def _register_models(
+    proxy: LiteLlmProxyClient,
+    endpoint: ModelEndpoint,
+    target: ProbeTarget,
+    upstream_key: str | None,
+    rows: list[EndpointModel],
+) -> list[EndpointModel]:
+    """Register every row, a few at a time; returns the rows the gateway refused."""
+    gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
+
+    async def one(row: EndpointModel) -> None:
+        async with gate:
+            await proxy.add_model(
+                ModelRegistration(
+                    alias=row.gateway_alias,
+                    upstream_model=f"openai/{row.model_id}",
+                    api_base=f"{target.base_url}/v1",
+                    api_key=SecretStr(upstream_key) if upstream_key else None,
+                    user_id=endpoint.user_id,
+                    endpoint_id=endpoint.endpoint_id,
+                )
+            )
+
+    outcomes = await asyncio.gather(*(one(row) for row in rows), return_exceptions=True)
+    refused: list[EndpointModel] = []
+    for row, outcome in zip(rows, outcomes, strict=True):
+        if isinstance(outcome, LiteLlmProxyError):
+            refused.append(row)
+        elif isinstance(outcome, BaseException):
+            raise outcome
+    return refused
 
 
 async def certify_endpoint_judge(

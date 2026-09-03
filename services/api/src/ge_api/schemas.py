@@ -1725,6 +1725,9 @@ class ConnectorRead(BaseModel):
     relay_host: str
     relay_port: int
     assigned_port: int
+    #: The relay CA the connector pins, saved as `ca_file_name` beside frpc.toml.
+    ca_pem: str
+    ca_file_name: str
     frp_version: str
     downloads: list[ConnectorDownload]
 
