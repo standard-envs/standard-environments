@@ -318,7 +318,7 @@ describe("AgentSelector", () => {
     ]);
   });
 
-  it("allows a second dual-route harness on the selected gateway model", () => {
+  it("adds a second dual-route harness on the selected gateway model", async () => {
     const shared = "openai/gpt-oss-120b:free";
     const gatewayCatalog = {
       state: "gateway_proven" as const,
@@ -339,9 +339,23 @@ describe("AgentSelector", () => {
       gateway: "litellm",
     };
 
-    renderSelector([first, second], [selected]);
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([first, second], [selected], onTargetsChange);
 
     expect(enabledHarnessOptions()).toContain("goose");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      selected,
+      {
+        harness: "goose",
+        providerModelId: shared,
+        gateway: "litellm",
+      },
+    ]);
   });
 
   it("derives the first model from the harness-first choice", async () => {

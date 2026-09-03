@@ -231,7 +231,20 @@ export function AgentSelector({
       setPendingHarness("");
       return;
     }
-    const target = targetFor(agent);
+    const selected = targets[0];
+    const selectedAgent = agents.find(
+      (candidate) => candidate.name === selected?.harness,
+    );
+    const joiningGateway = agentUsesGatewayRoute(
+      selectedAgent,
+      selected?.providerModelId,
+      selected?.gateway,
+    );
+    const target = targetFor(
+      agent,
+      joiningGateway ? selected?.providerModelId : undefined,
+      joiningGateway ? "litellm" : undefined,
+    );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
     const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
