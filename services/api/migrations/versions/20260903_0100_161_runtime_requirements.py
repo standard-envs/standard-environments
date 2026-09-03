@@ -1,8 +1,5 @@
-"""Persist immutable task runtime requirements for remote admission.
-
-Revision ID: 161c1a2b3c4d
-Revises: 144b1c2d3e4f
-"""
+"""Persist runtime requirements for remote admission.
+Revision 161c1a2b3c4d revises 144b1c2d3e4f."""
 
 from collections.abc import Sequence
 

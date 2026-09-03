@@ -686,6 +686,89 @@ async def test_retained_gateway_transport_prefers_the_proxy_catalog(
     assert goose.model_catalog == goose.gateway_models
 
 
+async def test_retained_gateway_transport_ignores_stale_byo_catalog(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    canary = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    observed = datetime.now(UTC)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["anthropic", "openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": canary,
+                    }
+                ],
+            }
+        )
+
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    stale_catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=UUID(created.json()["credential_id"]),
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.STALE,
+        models=(
+            CatalogModel(
+                provider_model_id="openai/stale-model",
+                harbor_model_name="openrouter/openai/stale-model",
+                display_name="Stale model",
+            ),
+        ),
+        observed_at=observed,
+        fresh_until=observed,
+        stale_until=observed + timedelta(seconds=300),
+        provider_total=1,
+    )
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        model_gateway=_RosterGateway(stale_catalog),
+    )
+
+    response = await client.get(
+        "/agents?limit=200", headers=as_user(users["contributor"])
+    )
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert goose["state"] == "available"
+    assert goose["gateway_models"] == {
+        "state": "gateway_proven",
+        "choices": ["inclusionai/ling-3.0-flash-fin:free"],
+    }
+    assert goose["model_catalog"] == goose["gateway_models"]
+
+
 async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
     client: httpx.AsyncClient,
     api_app,

@@ -250,6 +250,12 @@ async def list_agent_roster(
             and platform_gateway_available
             and gateway_model is not None
         ):
+            fresh_openrouter_models = (
+                openrouter_catalog is not None
+                and openrouter_catalog.freshness is CatalogFreshness.FRESH
+                and bool(openrouter_catalog.models)
+                and not openrouter_catalog_revoked
+            )
             gateway_models = (
                 AgentModelCatalogRead(
                     state=ModelCatalogState.GATEWAY_PROVEN,
@@ -258,7 +264,7 @@ async def list_agent_roster(
                 )
                 if platform_gateway_models
                 else _live_catalog(openrouter_catalog, list(openrouter_catalog.models))
-                if openrouter_catalog is not None and not openrouter_catalog_revoked
+                if fresh_openrouter_models and openrouter_catalog is not None
                 else AgentModelCatalogRead(
                     state=ModelCatalogState.GATEWAY_PROVEN,
                     choices=[gateway_model.removeprefix("openrouter/")],

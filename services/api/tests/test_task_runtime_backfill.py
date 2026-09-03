@@ -21,6 +21,7 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         b'[task]\nname = "example/task"\n'
         b'[environment]\ndocker_image = "example:latest"\n'
         b'[verifier]\nenvironment_mode = "separate"\n'
+        b'[verifier.environment]\ndocker_image = "grader:latest"\n'
     )
     dockerfile = b"FROM verifier:latest\n"
     archive_digest = _digest("archive")
@@ -68,7 +69,11 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     assert report.failures == []
     assert task.runtime_verifier_environment_mode == "separate"
     assert task.runtime_has_explicit_steps is False
-    assert task.runtime_image_references == ["example:latest", "verifier:latest"]
+    assert task.runtime_image_references == [
+        "example:latest",
+        "grader:latest",
+        "verifier:latest",
+    ]
 
 
 def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:

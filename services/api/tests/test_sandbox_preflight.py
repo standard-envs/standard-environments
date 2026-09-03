@@ -46,7 +46,9 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
 
     (tmp_path / "tests").mkdir()
     (tmp_path / "task.toml").write_text(
-        BASE + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
+        BASE
+        + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
+        + '[verifier.environment]\ndocker_image = "ge-verifier-prebuilt:0.4.0"\n'
     )
     (tmp_path / "tests" / "Dockerfile").write_text(
         "FROM ge-verifier:0.4.0\nCOPY . /tests\n"
@@ -54,7 +56,11 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
         + "a" * 64
         + "\n"
     )
-    assert local_image_references(tmp_path) == ["ge-minimal:0.1.0", "ge-verifier:0.4.0"]
+    assert local_image_references(tmp_path) == [
+        "ge-minimal:0.1.0",
+        "ge-verifier-prebuilt:0.4.0",
+        "ge-verifier:0.4.0",
+    ]
 
 
 async def test_registry_image_map_reads_only_registry_digest_rows(session) -> None:
@@ -164,6 +170,47 @@ async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> No
         {"image-0:latest", "shared:latest"},
         {"image-1:latest", "shared:latest"},
     ]
+
+
+async def test_run_group_maps_prebuilt_verifier_image(monkeypatch) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_api.services.task_runtime import inspect_task_runtime_files
+    from ge_core.config import Settings
+
+    runtime = inspect_task_runtime_files(
+        BASE
+        + '[verifier]\nenvironment_mode = "separate"\n'
+        + '[verifier.environment]\ndocker_image = "grader:latest"\n',
+        [],
+    )
+
+    async def mapped(_session, references):
+        assert references == ["grader:latest"]
+        return {"grader:latest": "registry.example/grader@sha256:" + "a" * 64}, []
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    task = SimpleNamespace(
+        org="example",
+        archive_digest="sha256:archive",
+        runtime_verifier_environment_mode=runtime.verifier_environment_mode,
+        runtime_has_explicit_steps=runtime.has_explicit_steps,
+        runtime_image_references=list(runtime.image_references),
+    )
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(),
+    )
+
+    assert resolved[0][1]["images"] == {
+        "grader:latest": "registry.example/grader@sha256:" + "a" * 64
+    }
 
 
 async def test_run_group_refuses_unindexed_runtime_without_storage_reads(

@@ -49,9 +49,15 @@ def image_references(
 ) -> tuple[str, ...]:
     """Collect runtime image references from already-read task files."""
     references: list[str] = []
-    image = (raw.get("environment") or {}).get("docker_image")
-    if isinstance(image, str) and image:
-        references.append(image)
+    verifier = raw.get("verifier")
+    verifier_environment = (
+        verifier.get("environment") if isinstance(verifier, dict) else None
+    )
+    for environment in (raw.get("environment"), verifier_environment):
+        if isinstance(environment, dict):
+            image = environment.get("docker_image")
+            if isinstance(image, str) and image:
+                references.append(image)
     for dockerfile in dockerfiles:
         matches = list(_FROM.finditer(dockerfile))
         stages = {match.group(2).lower() for match in matches if match.group(2)}
