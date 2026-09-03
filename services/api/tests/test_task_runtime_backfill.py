@@ -6,7 +6,10 @@ import hashlib
 
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import inspect_task_runtime_files
-from ge_api.services.task_runtime_backfill import backfill_task_runtime
+from ge_api.services.task_runtime_backfill import (
+    _runtime_from_storage,
+    backfill_task_runtime,
+)
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 
 
@@ -44,6 +47,9 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     }
 
     class Storage:
+        async def get_prefix(self, digest, max_bytes):
+            return payloads[digest][:max_bytes]
+
         async def get_bytes(self, digest):
             return payloads[digest]
 
@@ -74,6 +80,35 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         "grader:latest",
         "verifier:latest",
     ]
+
+
+async def test_legacy_archive_is_materialised_without_a_whole_object_read(
+    tmp_path, monkeypatch
+) -> None:
+    archive_digest = _digest("legacy-archive")
+
+    class Storage:
+        async def get_prefix(self, digest, max_bytes):
+            assert digest == archive_digest
+            assert max_bytes == 1
+            return b"\x1f"
+
+        async def get_bytes(self, _digest):
+            raise AssertionError("legacy archive was read into memory")
+
+    async def materialise(_storage, digest, root):
+        assert digest == archive_digest
+        root.mkdir(parents=True)
+        (root / "task.toml").write_text('[task]\nname = "legacy/task"\n')
+        return root
+
+    monkeypatch.setattr(
+        "ge_api.services.task_runtime_backfill.materialise_bundle", materialise
+    )
+
+    runtime = await _runtime_from_storage(Storage(), archive_digest, tmp_path / "task")
+
+    assert runtime.has_explicit_steps is False
 
 
 def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:

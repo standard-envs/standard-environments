@@ -279,6 +279,45 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("renders gateway choices beside native model objects", async () => {
+    const native = "anthropic/claude-sonnet-4.6";
+    const gateway = "openai/gpt-oss-120b:free";
+    const agent: AgentRosterEntry = {
+      ...openRouterAgent("claude-code", [model(native)]),
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [gateway],
+        freshness: "fresh",
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: agent.name,
+      providerModelId: native,
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([agent], [target], onTargetsChange);
+    const selector = screen.getByRole("combobox", {
+      name: "claude-code model",
+    });
+
+    expect(
+      within(selector).getByRole("option", {
+        name: `${gateway} — Platform LiteLLM`,
+      }),
+    ).toBeVisible();
+    await user.selectOptions(selector, gateway);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: gateway,
+        gateway: "litellm",
+      },
+    ]);
+  });
+
   it("derives the first model from the harness-first choice", async () => {
     const user = userEvent.setup();
     const ling = "inclusionai/ling-3.0-flash-fin:free";

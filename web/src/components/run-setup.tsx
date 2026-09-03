@@ -25,6 +25,7 @@ import {
   startConfiguredRun,
 } from "@/data/run-setup";
 import {
+  agentOffersGatewayModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
@@ -89,6 +90,12 @@ function targetIsCurrent(
     return false;
   }
   if (agentOffersSelfHostedModel(agent, target.providerModelId)) return true;
+  if (gatewayRouted) {
+    return (
+      agentOffersGatewayModel(agent, target.providerModelId) ||
+      gatewayModelId(agent) === target.providerModelId
+    );
+  }
   const liveModels = agent.modelCatalog.models;
   if (liveModels) {
     return (

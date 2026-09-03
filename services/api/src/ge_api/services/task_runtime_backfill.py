@@ -17,7 +17,7 @@ from ge_api.services.task_runtime import (
     inspect_task_runtime_files,
 )
 from ge_core.bundle import materialise_bundle
-from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
+from ge_core.layer_manifest import decode_layer_manifest
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -30,12 +30,11 @@ class TaskRuntimeBackfillReport:
 async def _runtime_from_storage(
     storage: ObjectStorage, archive_digest: str, bundle_root: Path
 ) -> TaskRuntimeRequirements:
-    raw = await storage.get_bytes(archive_digest)
-    try:
-        entries = decode_layer_manifest(raw)
-    except LayerManifestError:
+    if await storage.get_prefix(archive_digest, 1) != b"{":
         root = await materialise_bundle(storage, archive_digest, bundle_root)
         return inspect_task_runtime(root)
+    raw = await storage.get_bytes(archive_digest)
+    entries = decode_layer_manifest(raw)
     selected = {
         entry.path: entry.digest
         for entry in entries

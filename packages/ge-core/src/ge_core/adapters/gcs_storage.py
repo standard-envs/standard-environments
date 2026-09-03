@@ -351,6 +351,28 @@ class GcsStorage:
             raise ValueError(f"object content does not match digest {digest}")
         return data
 
+    async def _read_prefix(self, digest: str, max_bytes: int) -> bytes:
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be positive")
+        blob = self._bucket.blob(_key_for(digest))
+        provider_size = await self._reload(blob, digest)
+        if provider_size == 0:
+            return b""
+        expected_size = min(provider_size, max_bytes)
+        try:
+            data = await self._call(
+                blob.download_as_bytes,
+                start=0,
+                end=expected_size - 1,
+                timeout=_TIMEOUT,
+                retry=None,
+            )
+        except (NotFound, FileNotFoundError) as exc:
+            raise FileNotFoundError(f"no object for {digest}") from exc
+        if len(data) != expected_size:
+            raise ValueError(f"object prefix size does not match for {digest}")
+        return data
+
     async def _download_file(
         self, digest: str, target: Path, *, expected_size: int | None = None
     ) -> int:
@@ -789,6 +811,9 @@ class GcsStorage:
 
     async def get_bytes(self, digest: str) -> bytes:
         return await self._read_bytes(digest)
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        return await self._read_prefix(digest, max_bytes)
 
     async def extract_dir(self, digest: str, target: Path) -> None:
         async with self._materialisations:

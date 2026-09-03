@@ -303,8 +303,12 @@ export function AgentSelector({
           const gatewayModels = agent.gatewayModels?.models?.filter(
             (model) => !nativeModelIds.has(model.providerModelId),
           );
+          const gatewayModelIds = new Set(
+            gatewayModels?.map((model) => model.providerModelId),
+          );
           const gatewayChoices = agent.gatewayModels?.choices.filter(
-            (choice) => !nativeModelIds.has(choice),
+            (choice) =>
+              !nativeModelIds.has(choice) && !gatewayModelIds.has(choice),
           );
           const gatewayModelIsListed = [...(models ?? []), ...(gatewayModels ?? [])]
             .some((model) => model.providerModelId === gatewayModel) ||
@@ -384,6 +388,11 @@ export function AgentSelector({
                           title={model.availabilityReason}
                         >
                           {modelLabel(model)} — Platform LiteLLM
+                        </option>
+                      ))}
+                      {gatewayChoices?.map((choice) => (
+                        <option key={`gateway-${choice}`} value={choice}>
+                          {choice} — Platform LiteLLM
                         </option>
                       ))}
                       {gatewayModel && !gatewayModelIsListed ? (

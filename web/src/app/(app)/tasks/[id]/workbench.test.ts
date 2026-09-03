@@ -603,6 +603,27 @@ describe("resolveRunTargets", () => {
     expect(resolveRunTargets(roster, [])).toEqual([]);
   });
 
+  it("retains a live gateway target outside the native model catalog", () => {
+    const agent = liveAgent("aider");
+    const gatewayTarget: RunTargetSelection = {
+      harness: "aider",
+      providerModelId: "provider/gateway-only",
+      gateway: "litellm",
+    };
+    const roster: readonly AgentRosterEntry[] = [
+      {
+        ...agent,
+        gatewayModels: {
+          state: "gateway_proven",
+          choices: ["provider/gateway-only"],
+          freshness: "fresh",
+        },
+      },
+    ];
+
+    expect(resolveRunTargets(roster, [gatewayTarget])).toEqual([gatewayTarget]);
+  });
+
   it("refuses to start on an emptied target list and says why", () => {
     const roster = [liveAgent("aider")];
 

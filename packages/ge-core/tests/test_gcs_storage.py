@@ -763,6 +763,15 @@ async def test_spec_review_extract_streams_verified_archive_file(
     assert bucket.download_to_filename_calls == 1
 
 
+async def test_get_prefix_uses_a_bounded_range_read() -> None:
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"leading and trailing bytes")
+
+    assert await storage.get_prefix(stored.digest, 7) == b"leading"
+    assert client.bucket(BUCKET).download_as_bytes_calls == 1
+
+
 async def test_spec_review_extract_cleans_corrupt_archive(tmp_path: Path) -> None:
     client = FakeStorageClient()
     storage = gcs_storage(client, BUCKET)

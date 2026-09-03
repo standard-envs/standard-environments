@@ -104,6 +104,7 @@ def validated_runtime_base_url(base_url: str) -> str:
 
 class LiteLlmProxyClient:
     MODEL_CATALOG_TTL_SECONDS = 60.0
+    MODEL_CATALOG_FAILURE_TTL_SECONDS = 15.0
     MAX_MODEL_CATALOG_BYTES = 4 * 1024 * 1024
 
     def __init__(
@@ -125,6 +126,9 @@ class LiteLlmProxyClient:
         self._http = http
         self._timeout = timeout_seconds
         self._model_catalog: tuple[float, tuple[str, ...]] | None = None
+        self._model_catalog_failure: (
+            tuple[float, type[LiteLlmProxyError], str, int | None] | None
+        ) = None
         self._model_catalog_lock = asyncio.Lock()
 
     async def is_ready(self) -> bool:
@@ -141,35 +145,54 @@ class LiteLlmProxyClient:
             now = time.monotonic()
             if cached is not None and now - cached[0] < self.MODEL_CATALOG_TTL_SECONDS:
                 return cached[1]
-            response = await self._request("GET", "/v1/models")
-            if len(response.content) > self.MAX_MODEL_CATALOG_BYTES:
-                raise LiteLlmProxyContractError(
-                    "LiteLLM /v1/models response exceeded the catalog limit"
-                )
-            payload = self._json_object(response, endpoint="/v1/models")
-            data = payload.get("data")
-            if not isinstance(data, list):
-                raise LiteLlmProxyContractError(
-                    "LiteLLM /v1/models returned no model list"
-                )
-            model_ids: list[str] = []
-            for item in data:
-                if not isinstance(item, dict):
+            failure = self._model_catalog_failure
+            if (
+                failure is not None
+                and now - failure[0] < self.MODEL_CATALOG_FAILURE_TTL_SECONDS
+            ):
+                raise failure[1](failure[2], status_code=failure[3])
+            try:
+                response = await self._request("GET", "/v1/models")
+                if len(response.content) > self.MAX_MODEL_CATALOG_BYTES:
                     raise LiteLlmProxyContractError(
-                        "LiteLLM /v1/models returned an invalid model entry"
+                        "LiteLLM /v1/models response exceeded the catalog limit"
                     )
-                model_id = self._nonempty_string(item.get("id"))
-                if model_id is None:
+                payload = self._json_object(response, endpoint="/v1/models")
+                data = payload.get("data")
+                if not isinstance(data, list):
                     raise LiteLlmProxyContractError(
-                        "LiteLLM /v1/models returned an unnamed model"
+                        "LiteLLM /v1/models returned no model list"
                     )
-                if model_id.startswith("openrouter/") and model_id != "openrouter/*":
-                    model_ids.append(model_id.removeprefix("openrouter/"))
-            result = tuple(sorted(set(model_ids)))
-            if not result:
-                raise LiteLlmProxyContractError(
-                    "LiteLLM /v1/models returned no selectable OpenRouter models"
+                model_ids: list[str] = []
+                for item in data:
+                    if not isinstance(item, dict):
+                        raise LiteLlmProxyContractError(
+                            "LiteLLM /v1/models returned an invalid model entry"
+                        )
+                    model_id = self._nonempty_string(item.get("id"))
+                    if model_id is None:
+                        raise LiteLlmProxyContractError(
+                            "LiteLLM /v1/models returned an unnamed model"
+                        )
+                    if (
+                        model_id.startswith("openrouter/")
+                        and model_id != "openrouter/*"
+                    ):
+                        model_ids.append(model_id.removeprefix("openrouter/"))
+                result = tuple(sorted(set(model_ids)))
+                if not result:
+                    raise LiteLlmProxyContractError(
+                        "LiteLLM /v1/models returned no selectable OpenRouter models"
+                    )
+            except LiteLlmProxyError as exc:
+                self._model_catalog_failure = (
+                    time.monotonic(),
+                    type(exc),
+                    str(exc),
+                    exc.status_code,
                 )
+                raise
+            self._model_catalog_failure = None
             self._model_catalog = (time.monotonic(), result)
             return result
 

@@ -109,6 +109,10 @@ class ObjectStorage(Protocol):
 
     async def get_bytes(self, digest: str) -> bytes: ...
 
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Read at most the leading bytes needed to identify an object format."""
+        ...
+
     async def extract_dir(self, digest: str, target: Path) -> None:
         """Unpack a stored archive into `target`."""
         ...

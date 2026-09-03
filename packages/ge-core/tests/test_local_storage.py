@@ -43,6 +43,14 @@ async def test_digest_is_a_real_sha256(storage: LocalFileStorage) -> None:
     assert stored.size_bytes == len(data)
 
 
+async def test_get_prefix_reads_only_the_requested_leading_bytes(
+    storage: LocalFileStorage,
+) -> None:
+    stored = await storage.put_bytes(b"leading and trailing bytes")
+
+    assert await storage.get_prefix(stored.digest, 7) == b"leading"
+
+
 async def test_identical_bytes_dedupe_to_one_blob(storage: LocalFileStorage) -> None:
     first = await storage.put_bytes(b"same content")
     second = await storage.put_bytes(b"same content")

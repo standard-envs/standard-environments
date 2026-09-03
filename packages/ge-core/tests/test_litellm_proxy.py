@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -191,6 +192,28 @@ async def test_proxy_refuses_an_unusable_model_catalog(payload: object) -> None:
         )
         with pytest.raises(LiteLlmProxyContractError, match="LiteLLM /v1/models"):
             await client.list_model_ids()
+
+
+async def test_proxy_collapses_concurrent_model_catalog_failures() -> None:
+    calls = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        return httpx.Response(503, text="gateway unavailable")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        failures = await asyncio.gather(
+            *(client.list_model_ids() for _ in range(4)),
+            return_exceptions=True,
+        )
+
+    assert calls == 1
+    assert all(isinstance(failure, LiteLlmProxyError) for failure in failures)
 
 
 async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
