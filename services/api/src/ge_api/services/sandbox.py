@@ -169,10 +169,16 @@ async def resolve_run_group_sandboxes(
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
         refs = getattr(task, "runtime_image_references", None)
         if mode is None or has_steps is None or refs is None:
-            raise JobSubmissionRefused(
-                "gcpbatch refused at submit: task runtime metadata is not indexed; "
-                "reingest the task before remote execution"
-            )
+            if settings.gcpbatch.require_task_runtime_metadata:
+                raise JobSubmissionRefused(
+                    "gcpbatch refused at submit: task runtime metadata is not indexed"
+                )
+            if task.archive_digest is None:
+                raise JobSubmissionRefused(
+                    "gcpbatch refused at submit: task has no stored bundle to run"
+                )
+            task_refs.append([])
+            continue
         task_reasons: list[str] = []
         if task.archive_digest is None:
             task_reasons.append("task has no stored bundle to run")
