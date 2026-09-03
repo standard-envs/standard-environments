@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-03T00:13:31.997349+00:00`
+**Extracted At:** `2026-09-03T01:53:28.365711+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 126 |
-| **Total Edges** | 390 |
-| **Graph Density** | 0.024762 |
+| **Total Nodes** | 145 |
+| **Total Edges** | 428 |
+| **Graph Density** | 0.020498 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 9 (`adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,16 +22,16 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `legacy` | 40 | 31.7% |
-| `codebase` | 38 | 30.2% |
-| `research` | 9 | 7.1% |
-| `architectures` | 8 | 6.3% |
-| `root` | 7 | 5.6% |
-| `runbooks` | 7 | 5.6% |
-| `adrs` | 6 | 4.8% |
-| `schemas` | 6 | 4.8% |
-| `datasets` | 4 | 3.2% |
-| `external` | 1 | 0.8% |
+| `codebase` | 51 | 35.2% |
+| `legacy` | 40 | 27.6% |
+| `architectures` | 9 | 6.2% |
+| `research` | 9 | 6.2% |
+| `root` | 7 | 4.8% |
+| `runbooks` | 7 | 4.8% |
+| `adrs` | 6 | 4.1% |
+| `schemas` | 6 | 4.1% |
+| `external` | 6 | 4.1% |
+| `datasets` | 4 | 2.8% |
 
 ---
 
@@ -39,13 +39,13 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `related_to` | 113 | 29.0% |
-| `sources_from` | 112 | 28.7% |
-| `references` | 47 | 12.1% |
-| `implements_resource` | 40 | 10.3% |
-| `supersedes` | 33 | 8.5% |
-| `depends_on` | 25 | 6.4% |
-| `implements` | 20 | 5.1% |
+| `sources_from` | 133 | 31.1% |
+| `related_to` | 120 | 28.0% |
+| `references` | 52 | 12.1% |
+| `implements_resource` | 41 | 9.6% |
+| `supersedes` | 33 | 7.7% |
+| `depends_on` | 28 | 6.5% |
+| `implements` | 21 | 4.9% |
 
 ---
 
@@ -53,11 +53,11 @@
 
 | Rank | Concept ID | Domain | In-Deg | Out-Deg | Total Deg |
 | :---: | :--- | :--- | :---: | :---: | :---: |
-| 1 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 12 | 10 | 22 |
-| 2 | `okf/adrs/adr-0001-conversion-import-boundary.md` | `adrs` | 11 | 5 | 16 |
-| 3 | `okf/architectures/conversion-import-boundary.md` | `architectures` | 10 | 12 | 22 |
-| 4 | `okf/schemas/task-toml.md` | `schemas` | 10 | 8 | 18 |
-| 5 | `okf/architectures/self-hosted-model-relay.md` | `architectures` | 9 | 18 | 27 |
+| 1 | `okf/adrs/adr-0001-conversion-import-boundary.md` | `adrs` | 13 | 5 | 18 |
+| 2 | `okf/architectures/conversion-import-boundary.md` | `architectures` | 12 | 12 | 24 |
+| 3 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 12 | 10 | 22 |
+| 4 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 10 | 11 | 21 |
+| 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 10 | 10 | 20 |
 
 ---
 
