@@ -211,6 +211,7 @@ export function runTargetRefusal(
       return "All ordered targets must use one credential.";
     }
     if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
+    if (gatewayRouted) continue;
     if (agent.modelCatalog.models) {
       if (agent.modelCatalog.freshness !== "fresh") {
         return agent.modelCatalog.reason ?? "unavailable";

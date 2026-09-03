@@ -74,6 +74,11 @@ class Task(Base):
             "source_draft_revision_id IS NULL OR archive_digest IS NOT NULL",
             name="source_draft_requires_archive",
         ),
+        sa.CheckConstraint(
+            "runtime_verifier_environment_mode IS NULL OR "
+            "runtime_verifier_environment_mode IN ('separate', 'shared')",
+            name="runtime_verifier_environment_mode",
+        ),
         sa.ForeignKeyConstraint(
             ("source_draft_revision_id", "digest", "archive_digest"),
             (
@@ -238,6 +243,9 @@ class Task(Base):
     app_slugs: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
+    runtime_verifier_environment_mode: Mapped[str | None] = mapped_column(sa.Text)
+    runtime_has_explicit_steps: Mapped[bool | None] = mapped_column(sa.Boolean)
+    runtime_image_references: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
 
     created_at: Mapped[datetime] = created_at()
     superseded_by_task_id: Mapped[UUID | None] = mapped_column(

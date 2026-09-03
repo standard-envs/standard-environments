@@ -551,6 +551,141 @@ async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_crede
     assert without_gateway["model_catalog"]["choices"] == []
 
 
+async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 8, 30, 12, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["anthropic", "openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": (
+                            "openrouter/inclusionai/ling-3.0-flash-fin:free"
+                        ),
+                    }
+                ],
+            }
+        )
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=headers,
+    )
+    models = tuple(
+        CatalogModel(
+            provider_model_id=model,
+            harbor_model_name=f"openrouter/{model}",
+            display_name=model,
+        )
+        for model in ("openai/gpt-4.1", "inclusionai/ling-3.0-flash-fin:free")
+    )
+    gateway = _RosterGateway(
+        ModelCatalog(
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=UUID(created.json()["credential_id"]),
+            endpoint="https://openrouter.example/api/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=len(models),
+        )
+    )
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        model_gateway=gateway,
+    )
+
+    response = await client.get("/agents?limit=200", headers=headers)
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert goose["model_catalog"]["choices"] == [
+        "openrouter/openai/gpt-4.1",
+        "openrouter/inclusionai/ling-3.0-flash-fin:free",
+    ]
+
+
+async def test_retained_gateway_transport_prefers_the_proxy_catalog(
+    session: AsyncSession,
+) -> None:
+    from ge_api.services.agents import list_agent_roster
+
+    registry = HarnessRegistryView.from_snapshot(
+        {
+            "freshness": "fresh",
+            "generated_at": datetime.now(UTC).isoformat(),
+            "harnesses": [
+                {
+                    "name": "goose",
+                    "classification": "shared-routing",
+                    "routing_mechanism": "resolved_model_connection",
+                    "accepted_providers": ["anthropic", "openai"],
+                    "model_name_separator": "/",
+                    "credential_channel": "model_connection",
+                    "source_sha256": "a" * 64,
+                    "gateway_protocol": "openai_compatible",
+                    "gateway_smoke_proven": True,
+                    "gateway_smoke_model": (
+                        "openrouter/inclusionai/ling-3.0-flash-fin:free"
+                    ),
+                }
+            ],
+        }
+    )
+
+    roster = await list_agent_roster(
+        session,
+        user_id="contributor-7",
+        catalogs=_service_with_fake_codex([]),
+        harness_registry=registry,
+        platform_gateway_available=True,
+        platform_gateway_models=("anthropic/claude-sonnet-4.6", "openai/gpt-5-mini"),
+    )
+
+    goose = next(row for row in roster if row.name == "goose")
+    assert goose.gateway_models is not None
+    assert goose.gateway_models.choices == [
+        "anthropic/claude-sonnet-4.6",
+        "openai/gpt-5-mini",
+    ]
+    assert goose.model_catalog == goose.gateway_models
+
+
 async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
     client: httpx.AsyncClient,
     api_app,

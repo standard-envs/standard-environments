@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from collections.abc import Mapping, Sequence
 from ipaddress import ip_address
 from typing import Any
@@ -101,6 +103,9 @@ def validated_runtime_base_url(base_url: str) -> str:
 
 
 class LiteLlmProxyClient:
+    MODEL_CATALOG_TTL_SECONDS = 60.0
+    MAX_MODEL_CATALOG_BYTES = 4 * 1024 * 1024
+
     def __init__(
         self,
         *,
@@ -119,6 +124,8 @@ class LiteLlmProxyClient:
         self._master_key = master_key
         self._http = http
         self._timeout = timeout_seconds
+        self._model_catalog: tuple[float, tuple[str, ...]] | None = None
+        self._model_catalog_lock = asyncio.Lock()
 
     async def is_ready(self) -> bool:
         try:
@@ -126,6 +133,45 @@ class LiteLlmProxyClient:
         except LiteLlmProxyError:
             return False
         return response.status_code == 200
+
+    async def list_model_ids(self) -> tuple[str, ...]:
+        """List the models the configured proxy can actually route."""
+        async with self._model_catalog_lock:
+            cached = self._model_catalog
+            now = time.monotonic()
+            if cached is not None and now - cached[0] < self.MODEL_CATALOG_TTL_SECONDS:
+                return cached[1]
+            response = await self._request("GET", "/v1/models")
+            if len(response.content) > self.MAX_MODEL_CATALOG_BYTES:
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /v1/models response exceeded the catalog limit"
+                )
+            payload = self._json_object(response, endpoint="/v1/models")
+            data = payload.get("data")
+            if not isinstance(data, list):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /v1/models returned no model list"
+                )
+            model_ids: list[str] = []
+            for item in data:
+                if not isinstance(item, dict):
+                    raise LiteLlmProxyContractError(
+                        "LiteLLM /v1/models returned an invalid model entry"
+                    )
+                model_id = self._nonempty_string(item.get("id"))
+                if model_id is None:
+                    raise LiteLlmProxyContractError(
+                        "LiteLLM /v1/models returned an unnamed model"
+                    )
+                if model_id.startswith("openrouter/") and model_id != "openrouter/*":
+                    model_ids.append(model_id.removeprefix("openrouter/"))
+            result = tuple(sorted(set(model_ids)))
+            if not result:
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /v1/models returned no selectable OpenRouter models"
+                )
+            self._model_catalog = (time.monotonic(), result)
+            return result
 
     async def mint_virtual_key(self, request: VirtualKeyRequest) -> VirtualKeyGrant:
         alias = f"ge-job-{request.job_id}"

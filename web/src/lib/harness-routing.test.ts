@@ -10,6 +10,7 @@ import {
 
 import {
   agentOffersModel,
+  agentOffersGatewayModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   harnessOptionLabel,
@@ -102,6 +103,25 @@ describe("self-hosted aliases on the roster", () => {
 });
 
 describe("gateway targets", () => {
+  it("offers every live OpenRouter model through a proven transport", () => {
+    const routed = agent({
+      gatewayModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: ["openai/gpt-4.1", "inclusionai/ling-3.0-flash-fin:free"],
+      },
+    });
+
+    expect(agentOffersGatewayModel(routed, "openai/gpt-4.1")).toBe(true);
+    expect(agentOffersModel(routed, "openai/gpt-4.1", "litellm")).toBe(true);
+    expect(agentUsesGatewayRoute(routed, "openai/gpt-4.1", "litellm")).toBe(
+      true,
+    );
+    expect(modelDiscoveryOptions([routed]).map((option) => option.id)).toContain(
+      "openai/gpt-4.1",
+    );
+  });
+
   it("recognise a self-hosted target as a gateway run", () => {
     expect(
       targetsUseGateway([agent()], [{ harness: "goose", providerModelId: ALIAS }]),

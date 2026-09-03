@@ -390,6 +390,16 @@
               }
             ]
           },
+          "gateway_models": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentModelCatalogRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_catalog": {
             "$ref": "#/components/schemas/AgentModelCatalogRead"
           },

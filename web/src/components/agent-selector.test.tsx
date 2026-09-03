@@ -242,6 +242,43 @@ describe("AgentSelector", () => {
     ).not.toBeNull();
   });
 
+  it("offers every live gateway model after one transport smoke", async () => {
+    const canary = "inclusionai/ling-3.0-flash-fin:free";
+    const second = "openai/gpt-oss-120b:free";
+    const goose: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      routing: {
+        ...openRouterAgent("goose").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${canary}`,
+      },
+      modelCatalog: { state: "gateway_proven", choices: [canary, second] },
+      gatewayModels: {
+        state: "credential_derived",
+        choices: [canary, second],
+        freshness: "fresh",
+        models: [model(canary, { free: true }), model(second, { free: true })],
+      },
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    renderSelector([goose], [], onTargetsChange);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "goose",
+        providerModelId: canary,
+        gateway: "litellm",
+      }),
+    ]);
+  });
+
   it("derives the first model from the harness-first choice", async () => {
     const user = userEvent.setup();
     const ling = "inclusionai/ling-3.0-flash-fin:free";

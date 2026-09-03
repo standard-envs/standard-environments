@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
 
 from ge_api.services.regrade import task_regrade_reasons
 
@@ -117,3 +121,74 @@ def test_gcpbatch_selection_needs_only_the_provider() -> None:
         "machine_type": "n2-standard-4",
         "provisioning_model": "SPOT",
     }
+
+
+async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    calls: list[list[str]] = []
+
+    async def mapped(_session, references):
+        calls.append(references)
+        return (
+            {ref: f"registry.example/{ref}@sha256:{'a' * 64}" for ref in references},
+            [],
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    tasks = [
+        SimpleNamespace(
+            org="example",
+            archive_digest=f"sha256:{ordinal}",
+            runtime_verifier_environment_mode="separate",
+            runtime_has_explicit_steps=False,
+            runtime_image_references=[f"image-{ordinal}:latest", "shared:latest"],
+        )
+        for ordinal in range(2)
+    ]
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=tasks,
+        session=AsyncMock(),
+    )
+
+    assert calls == [["image-0:latest", "shared:latest", "image-1:latest"]]
+    assert [set(kwargs["images"]) for _environment, kwargs in resolved] == [
+        {"image-0:latest", "shared:latest"},
+        {"image-1:latest", "shared:latest"},
+    ]
+
+
+async def test_run_group_refuses_unindexed_runtime_without_storage_reads(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    task = SimpleNamespace(
+        org="example",
+        archive_digest="sha256:archive",
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="runtime metadata is not indexed"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=Settings(),
+            tasks=[task],
+            session=AsyncMock(),
+        )

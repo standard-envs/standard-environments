@@ -526,8 +526,8 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
         ).gateway_model
         == "openrouter/inclusionai/ling-3.0-flash-fin:free"
     )
-    with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
-        view.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
+    expanded = view.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
+    assert expanded.gateway_model == "openrouter/openai/gpt-4.1"
     other_proven = {
         row["name"]
         for row in result.snapshot["harnesses"]

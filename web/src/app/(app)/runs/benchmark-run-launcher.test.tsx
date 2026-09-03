@@ -207,6 +207,59 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("BenchmarkRunLauncher", () => {
+  it("keeps the retained gateway canary launchable outside the live proxy list", async () => {
+    const gateway = {
+      ...rosterEntry(),
+      name: "grok-build",
+      credentialProvider: undefined,
+      credentialKinds: [],
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      routing: {
+        ...rosterEntry().routing,
+        classification: "adapter-routing" as const,
+        routingMechanism: "agent_env" as const,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      },
+      modelCatalog: {
+        state: "gateway_proven" as const,
+        choices: ["openai/gpt-5-mini"],
+      },
+      gatewayModels: {
+        state: "gateway_proven" as const,
+        choices: ["openai/gpt-5-mini"],
+      },
+    } satisfies AgentRosterEntry;
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [gateway],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /grok-build/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "grok-build",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "grok-build model" }),
+      "inclusionai/ling-3.0-flash-fin:free",
+    );
+
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
+  });
+
   it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

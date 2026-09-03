@@ -8,8 +8,6 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 
 from __future__ import annotations
 
-import re
-import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -21,6 +19,7 @@ from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
+from ge_api.services.task_runtime import inspect_image_references
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.bundle import materialise_bundle
 from ge_core.config import RunnerEnvironment, Settings, StorageBackend
@@ -41,44 +40,9 @@ class StoredRunSubject(Protocol):
     def org(self) -> str: ...
 
 
-_FROM = re.compile(
-    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
 def local_image_references(root: Path) -> list[str]:
-    """Every image the bundle names that a VM cannot pull as written.
-
-    `[environment].docker_image` plus each `FROM` in the Dockerfiles Harbor
-    builds (`tests/`, `environment/`). Registry references pinned by digest are
-    left alone; everything else needs a mapping from `environment_images`.
-    """
-    refs: list[str] = []
-    try:
-        config = tomllib.loads((root / "task.toml").read_text())
-    except (OSError, tomllib.TOMLDecodeError):
-        config = {}
-    image = (config.get("environment") or {}).get("docker_image")
-    if isinstance(image, str) and image:
-        refs.append(image)
-    for dockerfile in (
-        root / "tests" / "Dockerfile",
-        root / "environment" / "Dockerfile",
-    ):
-        if dockerfile.is_file():
-            matches = list(_FROM.finditer(dockerfile.read_text()))
-            # `FROM <stage>` names an earlier build stage, not an image.
-            stages = {m.group(2).lower() for m in matches if m.group(2)}
-            for match in matches:
-                ref = match.group(1)
-                if (
-                    ref.lower() not in stages
-                    and ref.lower() != "scratch"
-                    and not ref.startswith("$")
-                ):
-                    refs.append(ref)
-    return [r for r in dict.fromkeys(refs) if not _registry_digest_reference(r)]
+    """Every bundle image that a VM cannot pull as written."""
+    return list(inspect_image_references(root))
 
 
 async def registry_image_map(
@@ -105,13 +69,6 @@ async def registry_image_map(
     for row in rows:
         mapping.setdefault(row.reference, f"{row.repository}@{row.resolved_digest}")
     return mapping, [r for r in references if r not in mapping]
-
-
-def _registry_digest_reference(reference: str) -> bool:
-    """`host/path@sha256:<hex>` -- what a VM with no build context can pull."""
-    head = reference.split("/", 1)[0]
-    has_registry = "/" in reference and ("." in head or ":" in head)
-    return has_registry and "@sha256:" in reference
 
 
 async def resolve_sandbox(
@@ -172,6 +129,85 @@ async def resolve_sandbox(
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
     return GCPBATCH, kwargs
+
+
+async def resolve_run_group_sandboxes(
+    selection: SandboxSelection,
+    *,
+    settings: Settings,
+    tasks: list[StoredRunSubject],
+    session: AsyncSession,
+    image_publisher: ImagePublishStarter | None = None,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Resolve a group from indexed facts without opening stored bundles."""
+    if selection.provider == "docker":
+        return [(RunnerEnvironment.DOCKER.value, {}) for _task in tasks]
+
+    kwargs: dict[str, Any] = dict(selection.kwargs())
+    for key, value in (
+        ("project_id", settings.gcpbatch.project),
+        ("region", settings.gcpbatch.region),
+    ):
+        if not kwargs.get(key) and value:
+            kwargs[key] = value
+    task_cas = (
+        CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
+        if settings.storage.backend is StorageBackend.GCS
+        and settings.storage.bucket
+        and settings.storage.project
+        else None
+    )
+    reasons = preflight_reasons(
+        settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
+    )
+    if reasons:
+        raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
+
+    task_refs: list[list[str]] = []
+    for task in tasks:
+        mode = getattr(task, "runtime_verifier_environment_mode", None)
+        has_steps = getattr(task, "runtime_has_explicit_steps", None)
+        refs = getattr(task, "runtime_image_references", None)
+        if mode is None or has_steps is None or refs is None:
+            raise JobSubmissionRefused(
+                "gcpbatch refused at submit: task runtime metadata is not indexed; "
+                "reingest the task before remote execution"
+            )
+        task_reasons: list[str] = []
+        if task.archive_digest is None:
+            task_reasons.append("task has no stored bundle to run")
+        if has_steps:
+            task_reasons.append(
+                "task has [[steps]]; Harbor regrade does not support multi-step tasks"
+            )
+        if mode != "separate":
+            task_reasons.append(
+                "task verifier resolves to shared mode; the grader phase needs "
+                '[verifier] environment_mode = "separate" so it can grade from '
+                "recorded artifacts"
+            )
+        if task_reasons:
+            raise JobSubmissionRefused(
+                "gcpbatch refused at submit: " + "; ".join(task_reasons)
+            )
+        task_refs.append(list(refs))
+
+    all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
+    mapping, _unmapped = await registry_image_map(session, all_refs)
+    resolved: list[tuple[str, dict[str, Any]]] = []
+    for task, refs in zip(tasks, task_refs, strict=True):
+        unmapped = [ref for ref in refs if ref not in mapping]
+        if unmapped:
+            refusal = await _unmapped_reasons(unmapped, task.org, image_publisher)
+            raise JobSubmissionRefused(
+                "gcpbatch refused at submit: " + "; ".join(refusal)
+            )
+        child_kwargs = dict(kwargs)
+        child_images = {ref: mapping[ref] for ref in refs}
+        if child_images:
+            child_kwargs["images"] = child_images
+        resolved.append((GCPBATCH, child_kwargs))
+    return resolved
 
 
 async def _unmapped_reasons(
