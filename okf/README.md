@@ -81,6 +81,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Archipelago Skills and Tools Checksum Validation](runbooks/archipelago-checksum-validation.md)
 - [Runbook: Connect a Self-Hosted Model Server](runbooks/connect-self-hosted-server.md)
 - [Runbook: Relay Operations](runbooks/relay-operations.md)
+- [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

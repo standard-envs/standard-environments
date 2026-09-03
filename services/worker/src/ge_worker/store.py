@@ -30,13 +30,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobEnv, JobSubmission, Task
+from ge_api.db.tables import (
+    JobCredential,
+    JobEnv,
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupPlacementDecision,
+    Task,
+)
 from ge_api.services.job_env import build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -662,3 +672,136 @@ async def task_org(session: AsyncSession, job: JobSubmission) -> str | None:
     if job.task_id is None:
         return None
     return await session.scalar(sa.select(Task.org).where(Task.task_id == job.task_id))
+
+
+async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:
+    """Distinct current sibling jobs still needing a VM (pending or running); finished
+    siblings no longer count against headroom (Devin r11). Never below one."""
+    count = await session.scalar(
+        sa.select(sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)))
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        )
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .where(
+            RunGroupAttemptSlot.group_id == group_id,
+            JobSubmission.status.in_([RunStatus.PENDING, RunStatus.RUNNING]),
+            JobSubmission.cancel_requested_at.is_(None),
+        )
+    )
+    return max(1, int(count or 0))
+
+
+async def run_group_membership(
+    session: AsyncSession, job_id: UUID
+) -> tuple[UUID, int] | None:
+    """`(group_id, distinct current sibling jobs)` for a run-group child, else None.
+
+    Distinct jobs, not slots: headroom sizes VMs, and one job can own several."""
+    group_id = await session.scalar(
+        sa.select(RunGroupAttemptExecution.group_id)
+        .where(RunGroupAttemptExecution.job_id == job_id)
+        .distinct()
+    )
+    if group_id is None:
+        return None
+    return group_id, await run_group_vm_count(session, group_id)
+
+
+class PlacementDecision(NamedTuple):
+    candidate_index: int
+    region: str
+    #: The shape the group's headroom was sized on; every sibling submits it.
+    machine_type: str | None
+
+
+async def placement_decision(
+    session: AsyncSession, group_id: UUID, *, for_update: bool = True
+) -> PlacementDecision | None:
+    """The group's current decision (locked `FOR UPDATE` by default), or None."""
+    query = sa.select(
+        RunGroupPlacementDecision.candidate_index,
+        RunGroupPlacementDecision.region,
+        RunGroupPlacementDecision.machine_type,
+    ).where(RunGroupPlacementDecision.group_id == group_id)
+    if for_update:
+        query = query.with_for_update()
+    row = (await session.execute(query)).first()
+    if row is None:
+        return None
+    return PlacementDecision(int(row[0]), str(row[1]), row[2])
+
+
+async def realign_placement_decision(
+    session: AsyncSession, *, group_id: UUID, candidate_index: int
+) -> None:
+    """Point the decision at the index its region now holds (Devin r11)."""
+    await session.execute(
+        sa.update(RunGroupPlacementDecision)
+        .where(RunGroupPlacementDecision.group_id == group_id)
+        .values(candidate_index=candidate_index)
+    )
+
+
+async def seed_placement_decision(
+    session: AsyncSession,
+    *,
+    group_id: UUID,
+    candidate_index: int,
+    region: str,
+    zone: str | None,
+    machine_type: str | None = None,
+) -> PlacementDecision:
+    """Create the group's decision if absent and read it under `FOR UPDATE`; the
+    winner's row comes back, not the caller's proposal (Macroscope r3).
+
+    No decider and no `run_groups` lock: either FK lock deadlocks `cancel_run_group`."""
+    await session.execute(
+        pg_insert(RunGroupPlacementDecision)
+        .values(
+            group_id=group_id,
+            candidate_index=candidate_index,
+            region=region,
+            zone=zone,
+            machine_type=machine_type,
+        )
+        .on_conflict_do_nothing(index_elements=["group_id"])
+    )
+    decided = await placement_decision(session, group_id)
+    assert decided is not None
+    return decided
+
+
+async def advance_placement_decision(
+    session: AsyncSession,
+    *,
+    group_id: UUID,
+    candidate_index: int,
+    region: str,
+    zone: str | None,
+    decided_by_job_id: UUID,
+    machine_type: str | None = None,
+) -> bool:
+    """Move the group forward only; a stale or older report changes nothing (R4)."""
+    moved = await session.scalar(
+        sa.update(RunGroupPlacementDecision)
+        .where(
+            RunGroupPlacementDecision.group_id == group_id,
+            RunGroupPlacementDecision.candidate_index < candidate_index,
+        )
+        .values(
+            candidate_index=candidate_index,
+            region=region,
+            zone=zone,
+            decided_by_job_id=decided_by_job_id,
+            machine_type=machine_type,
+            decided_at=sa.func.now(),
+        )
+        .returning(RunGroupPlacementDecision.group_id)
+    )
+    return moved is not None

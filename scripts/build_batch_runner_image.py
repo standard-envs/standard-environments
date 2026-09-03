@@ -54,7 +54,7 @@ class BuildInputs:
             "HARBOR_COMMIT": self.harbor_commit,
         }
 
-    def docker_command(self, *, push: bool) -> list[str]:
+    def docker_command(self, *, push: bool, context: Path) -> list[str]:
         command = [
             "docker",
             "buildx",
@@ -69,7 +69,7 @@ class BuildInputs:
         for name, value in self.build_args().items():
             command += ["--build-arg", f"{name}={value}"]
         command.append("--push" if push else "--load")
-        command.append(str(REPO_ROOT))
+        command.append(str(context))
         return command
 
 
@@ -206,9 +206,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     inputs = stage()
     inputs = BuildInputs(**{**inputs.__dict__, "tag": tag})
-    command = inputs.docker_command(push=not args.no_push)
-    print(shlex.join(command), flush=True)
-    status = subprocess.call(command)
+    # The context holds only the stage: a symlinked `.ge-data` (worktree stacks)
+    # cannot be followed by Docker, and the repo's blobs must never be sent.
+    with tempfile.TemporaryDirectory(prefix="batch-runner-ctx-") as tmp:
+        context = Path(tmp)
+        shutil.copytree(STAGE_DIR, context / ".ge-data" / "batch-runner-stage")
+        command = inputs.docker_command(push=not args.no_push, context=context)
+        print(shlex.join(command), flush=True)
+        status = subprocess.call(command)
     if status != 0:
         return status
     if not args.no_push:

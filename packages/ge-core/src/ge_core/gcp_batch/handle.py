@@ -8,19 +8,52 @@ is a model so every reader has to parse it.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase
+
+#: What this code writes and the newest it reads (KTD13); newer is refused.
+HANDLE_SCHEMA_VERSION = 2
+
+#: A v1 handle counted attempts only in the job name's `-rN` suffix.
+_JOB_ATTEMPT = re.compile(r"-r(\d+)$")
+
+
+class AdvanceTarget(BaseModel):
+    """The candidate a phase moves to next; persisted before its hold is released."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    candidate_index: int
+    region: str
+    zone: str | None = None
+    machine_type: str
+    #: Same candidate again with `goog-batch-skip-quota-check`, hold kept (KTD10).
+    skip_quota_check: bool = False
+
+
+class TerminalFailure(BaseModel):
+    """The settled failure of a handle, so every later poll re-reports it verbatim."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    stage: str
+    reason: str
+    retryable: bool
+    error: str | None = None
 
 
 class PhaseRecord(BaseModel):
     # Same forward tolerance as the handle: older workers ignore newer fields.
     model_config = ConfigDict(extra="ignore")
 
-    job_name: str
+    #: None while the phase is Deciding: a handle exists before a Batch job does.
+    job_name: str | None = None
     uid: str | None = None
     state: str | None = None
     created_at: datetime | None = None
@@ -38,32 +71,78 @@ class PhaseRecord(BaseModel):
     #: Reserve-then-run: the one-VM reservation this phase consumes, and where.
     reservation: str | None = None
     zone: str | None = None
+    #: Where this attempt was placed: the Batch location and declared candidate.
+    region: str | None = None
+    candidate_index: int | None = None
+    attempt: int = 0
+    #: `held` | `consumed` | `released` (R8); None when no reservation was made.
+    reservation_state: str | None = None
+    capacity_wait_started_at: datetime | None = None
+    #: This attempt was created with the skip-quota-check label (KTD10).
+    skip_quota_check: bool = False
 
 
 class GcpBatchHandle(BaseModel):
     # Newer workers add fields; an older worker must degrade, not refuse the job.
     model_config = ConfigDict(extra="ignore")
 
-    schema_version: int = 1
+    schema_version: int = HANDLE_SCHEMA_VERSION
     job_id: UUID
     project: str
     region: str
     bucket: str
     machine_type: str | None = None
+    #: The job named a machine type; otherwise each candidate's own order is tried.
+    machine_type_requested: bool = False
     boot_image: str | None = None
     provisioning_model: str | None = None
-    #: Fallback recreations of the *live* phase; reset when the grader starts.
-    placement_attempts: int = 0
-    #: Cancellation of a stalled phase requested; recreate once it is CANCELLED.
-    fallback_pending: bool = False
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
     secret_deleted: bool = False
     cancel_requested: bool = False
+    #: v1 only: a stalled phase whose cancel is in flight, to be recreated on the
+    #: fallback machine type. Consumed by the upgrade the runner completes.
+    fallback_pending: bool = False
     agent: PhaseRecord
     grader: PhaseRecord | None = None
     #: Set once both phase trees are materialised on the worker.
     materialised: bool = False
+    #: The next candidate, written before the current hold is released (KTD13).
+    advance_pending: AdvanceTarget | None = None
+    #: First reserve attempt of the live phase: the hard budget's clock (KTD5).
+    placement_started_at: datetime | None = None
+    #: Budget spent while a job was live: cancel first, terminalize once Batch agrees.
+    budget_expired: bool = False
+    #: `RunStatus` value once settled; a settled Deciding handle is never re-placed.
+    terminal_status: str | None = None
+    #: Additive in v2: how it settled, so a re-poll rebuilds the same `RunHandle`.
+    terminal_failure: TerminalFailure | None = None
+
+    @model_validator(mode="after")
+    def upgrade_version_1(self) -> GcpBatchHandle:
+        """A v1 handle placed every phase in the estate region and carried its
+        attempt count only in the Batch job name."""
+        if self.schema_version >= HANDLE_SCHEMA_VERSION:
+            return self
+        for record in (self.agent, self.grader):
+            if record is None:
+                continue
+            if record.region is None:
+                record.region = self.region
+            if record.job_name is not None:
+                found = _JOB_ATTEMPT.search(record.job_name)
+                record.attempt = int(found.group(1)) if found else 0
+        live = self.live()
+        if (
+            self.placement_started_at is None
+            and live.job_name is not None
+            and live.ended_at is None
+            and live.state not in TERMINAL_STATES
+        ):
+            # v1 kept no placement clock; the live phase's own timing is the start.
+            self.placement_started_at = live.created_at or live.scheduled_at
+        self.schema_version = HANDLE_SCHEMA_VERSION
+        return self
 
     def live(self) -> PhaseRecord:
         return (

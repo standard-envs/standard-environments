@@ -31,6 +31,7 @@ from urllib.parse import unquote, urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 
 
@@ -264,13 +265,25 @@ class GcpBatchSettings(BaseModel):
     #: Tried when a phase sits SCHEDULED past `placement_timeout_seconds`
     #: (zone capacity exhausted); None disables the fallback.
     fallback_machine_type: str | None = None
-    placement_timeout_seconds: int = 600
+    placement_timeout_seconds: int = Field(default=600, gt=0)
     #: Reserve-then-run: probe capacity with a one-VM reservation (~15 s) across
     #: `zones` x [machine_type, fallback] before creating the Batch job.
     reserve_first: bool = False
     zones: list[str] = []
     #: Temporary compatibility gate for catalogs whose runtime facts were indexed.
     require_task_runtime_metadata: bool = False
+    #: Ordered candidates (164 R1). Empty derives the single home-region
+    #: candidate from `region`/`zones`. The documented multi-region shape
+    #: (`DEFAULT_US_PLACEMENTS`, the nine US regions) is opt-in only, built
+    #: into `GE_GCPBATCH__PLACEMENTS` JSON once that estate's per-region
+    #: Terraform subnets exist -- never a silent default (R4/R5).
+    placements: list[PlacementCandidate] = []
+    #: Hard per-phase placement ceiling across every candidate; never reset (R6).
+    placement_total_seconds: int = Field(default=1800, gt=0)
+    #: Reserved for U15; parsed only in Phase A (R22).
+    capacity_retry_delay_seconds: int = Field(default=900, gt=0)
+    #: Reserved for U14; parsed only in Phase A (R23).
+    cancel_stuck_seconds: int = Field(default=3600, gt=0)
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None
@@ -318,12 +331,64 @@ class GcpBatchSettings(BaseModel):
             if not (getattr(self, name) or "").strip()
         ]
 
+    @field_validator("provisioning_model")
+    @classmethod
+    def provisioning_model_is_known(cls, value: str) -> str:
+        """Normalised once here; Batch and the quota metric both read the upper form."""
+        upper = value.strip().upper()
+        if upper not in {"STANDARD", "SPOT"}:
+            raise ValueError("gcpbatch provisioning_model must be STANDARD or SPOT")
+        return upper
+
     @field_validator("runner_image")
     @classmethod
     def runner_image_is_digest_pinned(cls, value: str | None) -> str | None:
         if value is not None and "@sha256:" not in value:
             raise ValueError("gcpbatch runner_image must be pinned by @sha256 digest")
         return value
+
+    @model_validator(mode="after")
+    def derive_placements(self) -> GcpBatchSettings:
+        if self.placements:
+            return self._remote_candidates_name_their_subnetwork()
+        if self.region is None:
+            # `missing()` refuses submission without a region; nothing to derive yet.
+            return self
+        machine_types = self.machine_type_candidates(self.machine_type)
+        zones = self.zones or list(DEFAULT_US_ZONES.get(self.region, ()))
+        self.placements = [
+            PlacementCandidate(
+                region=self.region,
+                zones=zones,
+                subnetwork=self.subnetwork,
+                machine_types=machine_types,
+            )
+        ]
+        return self
+
+    def _remote_candidates_name_their_subnetwork(self) -> GcpBatchSettings:
+        """The home subnetwork exists in the home region only (Devin r10); a region
+        appears once so a stored decision's region names exactly one candidate."""
+        regions = [c.region for c in self.placements]
+        duplicates = sorted({r for r in regions if regions.count(r) > 1})
+        if duplicates:
+            raise ValueError(
+                "gcpbatch placement candidates must name each region once: "
+                f"{duplicates}"
+            )
+        if not self.subnetwork:
+            return self
+        missing = [
+            c.region
+            for c in self.placements
+            if c.region != self.region and not c.subnetwork
+        ]
+        if missing:
+            raise ValueError(
+                "gcpbatch placement candidates outside the home region must name "
+                f"their subnetwork when GE_GCPBATCH__SUBNETWORK is set: {missing}"
+            )
+        return self
 
 
 #: One rule for the relay host, shared with the connector renderer that has to

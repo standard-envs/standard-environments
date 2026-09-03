@@ -1,21 +1,13 @@
 """`JobRunner` for the GCP Batch lane (ticket 121).
 
-State machine per GE job, all of it recoverable from `GcpBatchHandle`:
-
-    submit  -> agent Batch job created (manifest staged, one secret minted)
-    status  -> agent SUCCEEDED + done.json -> grader Batch job created
-            -> grader SUCCEEDED + done.json -> both trees materialised -> terminal
-    cancel  -> Batch cancel of the live phase; CANCELLED only when Batch says so
-
-Batch job ids are deterministic (`ge-<job>-<phase>`), so a retried submit or
-an adopted job can only ever find the job it already made. Secrets are
-deleted at every terminal path; Batch jobs are kept for evidence until the
-reconciler's retention window passes.
+Every state the per-job machine can be in is recoverable from `GcpBatchHandle`;
+Batch job ids are deterministic, so a retried submit finds the job it already made.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import errno
 import json
@@ -54,8 +46,11 @@ from ge_core.gcp_batch.client import (
     SecretClient,
 )
 from ge_core.gcp_batch.handle import (
+    HANDLE_SCHEMA_VERSION,
+    AdvanceTarget,
     GcpBatchHandle,
     PhaseRecord,
+    TerminalFailure,
     batch_job_id,
     secret_id_for,
 )
@@ -73,9 +68,27 @@ from ge_core.gcp_batch.manifest import (
     manifest_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
+from ge_core.gcp_batch.placement import (
+    CapacityClient,
+    EligibleCandidate,
+    PlacementCandidate,
+    PlacementConfigError,
+    as_eligible,
+    eligible_candidates,
+    machine_vcpus,
+    quota_metric_for,
+    try_list,
+)
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import (
+    JobSpec,
+    PlacementObserver,
+    RunHandle,
+    RunStatus,
+    RuntimeState,
+    SettledPlacement,
+)
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -86,6 +99,10 @@ _PHASES_FILE = "batch-phases.json"
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
+#: Batch's opt-out of its own quota pre-check for a same-candidate recreate (KTD10).
+SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
+#: The retryable terminal reason for a spent placement budget (R21, KTD11).
+CAPACITY_UNAVAILABLE = "capacity_unavailable"
 _T = TypeVar("_T")
 _JITTER = random.SystemRandom()
 
@@ -101,6 +118,7 @@ class GcpBatchClients:
     named: NamedObjectStore
     batch_cas: ObjectStorage
     reservations: ReservationClient | None = None
+    capacity: CapacityClient | None = None
     close: Callable[[], Awaitable[None]] | None = None
 
 
@@ -134,11 +152,44 @@ def preflight_reasons(
         )
     if not region:
         reasons.append("sandbox kwargs lack region")
-    elif settings.region and region != settings.region:
+    elif region not in candidate_regions(settings):
         reasons.append(
-            f"region {region!r} is not the declared estate {settings.region!r}"
+            f"region {region!r} is not a declared placement candidate "
+            f"{candidate_regions(settings)!r}"
         )
+    reasons.extend(_machine_type_reasons(settings, environment_kwargs))
     return reasons
+
+
+def _machine_type_reasons(
+    settings: GcpBatchSettings, environment_kwargs: dict[str, Any]
+) -> list[str]:
+    """KTD10: an unmapped family is refused at submit, never mid-poll with a live
+    secret."""
+    requested = str(environment_kwargs.get("machine_type") or settings.machine_type)
+    reasons: list[str] = []
+    candidates = [
+        *settings.machine_type_candidates(requested),
+        *(m for candidate in settings.placements for m in candidate.machine_types),
+    ]
+    for machine_type in dict.fromkeys(candidates):
+        try:
+            quota_metric_for(machine_type)
+            machine_vcpus(machine_type)
+        except PlacementConfigError as exc:
+            reasons.append(str(exc))
+    return reasons
+
+
+def candidate_regions(settings: GcpBatchSettings) -> list[str]:
+    """Declared candidate regions in order, deduplicated; the estate region counts."""
+    regions = [c.region for c in settings.placements] + [settings.region]
+    return [r for r in dict.fromkeys(regions) if r]
+
+
+def _next_attempt(record: PhaseRecord) -> int:
+    """A phase that already named a Batch job is on its next attempt."""
+    return record.attempt + 1 if record.job_name is not None else record.attempt
 
 
 #: Surfaced by the worker when a Batch job sits in QUEUED past its patience.
@@ -149,6 +200,9 @@ QUOTA_HINT = (
 
 
 class GcpBatchRunner:
+    #: KTD6: the worker passes a `PlacementObserver` only to runners saying so.
+    accepts_placement_observer = True
+
     def __init__(
         self,
         work_dir: Path,
@@ -175,6 +229,7 @@ class GcpBatchRunner:
         self._clock = clock
         self._retry_sleep = retry_sleep
         self._retry_delay = retry_delay
+        self._waiting_logged: set[tuple[UUID, str, int]] = set()
 
     # -- plumbing --------------------------------------------------------
 
@@ -215,6 +270,7 @@ class GcpBatchRunner:
         operation_name: str,
         operation: Callable[[GcpBatchClients], Awaitable[_T]],
     ) -> _T:
+        """A read is replayed once on a fresh bundle after a transport fault."""
         clients = await self._c()
         first_error: Exception | None = None
         try:
@@ -251,6 +307,7 @@ class GcpBatchRunner:
         operation_name: str,
         operation: Callable[[GcpBatchClients], Awaitable[_T]],
     ) -> _T:
+        """An action is never replayed; a transport fault only rebuilds the bundle."""
         clients = await self._c()
         try:
             return await operation(clients)
@@ -264,6 +321,8 @@ class GcpBatchRunner:
                 )
                 await self._discard_clients(clients)
             raise
+
+    # -- provider calls, every one through the recovery layer ---------------
 
     async def _reserve_capacity(
         self, name: str, *, zone: str, machine_type: str
@@ -300,15 +359,30 @@ class GcpBatchRunner:
 
         await self._provider_action("reservations.release", release)
 
-    async def _write_named(self, name: str, data: bytes) -> None:
-        await self._provider_action(
-            "objects.write", lambda clients: clients.named.write(name, data)
+    async def _in_use_count(self, name: str, *, zone: str) -> int:
+        async def in_use(clients: GcpBatchClients) -> int:
+            if clients.reservations is None:
+                return 0
+            return await clients.reservations.in_use_count(name, zone=zone)
+
+        return await self._provider_read("reservations.in_use", in_use)
+
+    async def _create_job(self, request: BatchJobRequest) -> BatchJobView:
+        return await self._provider_action(
+            "batch.create", lambda clients: clients.batch.create_job(request)
         )
 
-    async def _materialise_digest(self, digest: str, target: Path) -> None:
-        await self._provider_read(
-            "cas.materialise",
-            lambda clients: clients.batch_cas.materialise_dir(digest, target),
+    async def _get_job(self, name: str) -> BatchJobView:
+        return await self._provider_read(
+            "batch.get", lambda clients: clients.batch.get_job(name)
+        )
+
+    async def _list_jobs(
+        self, label_filter: str, *, regions: list[str]
+    ) -> list[BatchJobView]:
+        return await self._provider_read(
+            "batch.list",
+            lambda clients: clients.batch.list_jobs(label_filter, regions=regions),
         )
 
     async def _cancel_job(self, name: str) -> None:
@@ -321,6 +395,37 @@ class GcpBatchRunner:
             "batch.delete", lambda clients: clients.batch.delete_job(name)
         )
 
+    async def _read_named(self, name: str) -> bytes:
+        return await self._provider_read(
+            "objects.read", lambda clients: clients.named.read(name)
+        )
+
+    async def _write_named(self, name: str, data: bytes) -> None:
+        await self._provider_action(
+            "objects.write", lambda clients: clients.named.write(name, data)
+        )
+
+    async def _materialise_digest(self, digest: str, target: Path) -> None:
+        await self._provider_read(
+            "cas.materialise",
+            lambda clients: clients.batch_cas.materialise_dir(digest, target),
+        )
+
+    async def _ensure_secret(
+        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+    ) -> str:
+        return await self._provider_action(
+            "secrets.ensure",
+            lambda clients: clients.secrets.ensure_secret(
+                secret_id, payload, accessor=accessor, labels=labels
+            ),
+        )
+
+    async def _list_secret_ids(self, prefix: str) -> list[str]:
+        return await self._provider_read(
+            "secrets.list", lambda clients: clients.secrets.list_secret_ids(prefix)
+        )
+
     async def _delete_secret_id(self, secret_id: str) -> None:
         await self._provider_action(
             "secrets.delete", lambda clients: clients.secrets.delete_secret(secret_id)
@@ -330,6 +435,10 @@ class GcpBatchRunner:
         if self._settings.missing():
             return  # refused per job at submit, with the names spelled out
         await self._c()
+
+    async def capacity_client(self) -> CapacityClient | None:
+        """KTD3: the worker sizes a group's shared decision against live headroom."""
+        return (await self._c()).capacity
 
     def job_dir(self, job_id: UUID) -> Path:
         return self._work_dir / str(job_id)
@@ -349,14 +458,38 @@ class GcpBatchRunner:
         tmp.replace(path)
 
     def read_typed_handle(self, job_id: UUID) -> GcpBatchHandle | None:
+        """None for no or unreadable handle; `GcpBatchRefused` for a newer schema."""
         path = self._handle_path(job_id)
         if not path.is_file():
             return None
-        try:
-            return GcpBatchHandle.model_validate_json(path.read_text())
-        except ValueError:
-            logger.warning("unreadable gcpbatch handle for %s", job_id)
-            return None
+        return self._adopt_fallback_pending(_parse_handle(path.read_text(), str(path)))
+
+    def _adopt_fallback_pending(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """v1's `fallback_pending` needs settings to name a target; finish it here."""
+        if not typed.fallback_pending:
+            return typed
+        record = typed.live()
+        region = record.region or typed.region
+        live_type = record.machine_type or self._machine_type_of(typed)
+        fallbacks = self._settings.machine_type_candidates(live_type)[1:]
+        target = AdvanceTarget(
+            candidate_index=next(
+                (
+                    i
+                    for i, c in enumerate(self._settings.placements)
+                    if c.region == region
+                ),
+                0,
+            ),
+            region=region,
+            zone=record.zone,
+            machine_type=fallbacks[0] if fallbacks else live_type,
+        )
+        typed = typed.model_copy(
+            update={"advance_pending": target, "fallback_pending": False}
+        )
+        self._write_handle(typed)
+        return typed
 
     def read_handle(self, job_id: UUID) -> RunHandle | None:
         typed = self.read_typed_handle(job_id)
@@ -367,10 +500,9 @@ class GcpBatchRunner:
         if typed is not None:
             return typed
         if handle.external_ref:
-            try:
-                return GcpBatchHandle.model_validate_json(handle.external_ref)
-            except ValueError as exc:
-                raise GcpBatchRefused("external_ref is not a gcpbatch handle") from exc
+            return self._adopt_fallback_pending(
+                _parse_handle(handle.external_ref, "external_ref")
+            )
         raise GcpBatchRefused(f"no gcpbatch handle for job {handle.job_id}")
 
     def _run_handle(
@@ -380,7 +512,9 @@ class GcpBatchRunner:
         *,
         error: str | None = None,
         finished: bool = False,
+        failure: tuple[str, str, bool] | None = None,
     ) -> RunHandle:
+        stage, reason, retryable = failure or (None, None, None)
         return RunHandle(
             job_id=typed.job_id,
             status=status,
@@ -389,6 +523,9 @@ class GcpBatchRunner:
             started_at=typed.agent.created_at,
             finished_at=self._clock() if finished else None,
             error=error,
+            failure_stage=stage,
+            failure_reason=reason,
+            failure_retryable=retryable,
         )
 
     # -- submit ----------------------------------------------------------
@@ -443,10 +580,14 @@ class GcpBatchRunner:
         boot_image: str,
         provisioning_model: str,
         attempt: int = 0,
+        region: str | None = None,
+        subnetwork: str | None = None,
+        skip_quota_check: bool = False,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
         assert s.runner_service_account
+        region = region or s.region
         args = [
             "--phase",
             phase.value,
@@ -459,6 +600,13 @@ class GcpBatchRunner:
         ]
         if s.registry_host:
             args.extend(["--registry-host", s.registry_host])
+        labels = {
+            MANAGED_LABEL: "true",
+            JOB_LABEL: str(job_id),
+            PHASE_LABEL: phase.value,
+        }
+        if skip_quota_check:
+            labels[SKIP_QUOTA_LABEL] = "true"
         return BatchJobRequest(
             job_id=batch_job_id(job_id, phase, attempt),
             image=s.runner_image,
@@ -471,109 +619,577 @@ class GcpBatchRunner:
             service_account=s.runner_service_account,
             machine_type=machine_type,
             max_run_seconds=s.max_run_seconds,
-            labels={
-                MANAGED_LABEL: "true",
-                JOB_LABEL: str(job_id),
-                PHASE_LABEL: phase.value,
-            },
+            labels=labels,
+            region=region,
             network=_network_path(s.network),
-            subnetwork=_subnetwork_path(s.subnetwork, s.region),
+            # The home subnetwork exists in the home region only (Devin r10).
+            subnetwork=_subnetwork_path(
+                subnetwork or (s.subnetwork if region == s.region else None), region
+            ),
         )
 
-    async def _create_phase(
+    # -- placement (164 U4) -----------------------------------------------
+
+    def _reserving(self, clients: GcpBatchClients, typed: GcpBatchHandle) -> bool:
+        """Spot VMs cannot consume on-demand reservations; STANDARD reserves first."""
+        return bool(
+            self._settings.reserve_first
+            and clients.reservations is not None
+            and self._provisioning_of(typed) == "STANDARD"
+        )
+
+    def _budget_expired(self, typed: GcpBatchHandle) -> bool:
+        started = typed.placement_started_at
+        if started is None:
+            return False
+        limit = self._settings.placement_total_seconds
+        return (self._clock() - started).total_seconds() >= limit
+
+    def _try_list(
+        self, candidate: PlacementCandidate, requested: str, *, override: bool = True
+    ) -> list[str]:
+        """One rule with the worker's group sizing: `placement.try_list`."""
+        return try_list(candidate, requested if override else None)
+
+    async def _eligible(
         self,
-        job_id: UUID,
-        phase: BatchPhase,
+        clients: GcpBatchClients,
+        machine_types: Iterable[str],
         *,
-        secret_version: str,
-        machine_type: str,
-        boot_image: str,
-        provisioning_model: str,
-        attempt: int = 0,
-    ) -> PhaseRecord:
-        reserved = await self._reserve(
-            job_id, phase, machine_type, provisioning_model, attempt
+        provisioning_model: str = "STANDARD",
+    ) -> dict[str, dict[int, EligibleCandidate]]:
+        s = self._settings
+        out: dict[str, dict[int, EligibleCandidate]] = {}
+        for machine_type in dict.fromkeys(machine_types):
+            if clients.capacity is None:
+                out[machine_type] = {
+                    index: as_eligible(index, c, machine_type)
+                    for index, c in enumerate(s.placements)
+                }
+                continue
+            found = await eligible_candidates(
+                s,
+                clients.capacity,
+                machine_type=machine_type,
+                vm_count=1,
+                provisioning_model=provisioning_model,
+            )
+            out[machine_type] = {e.index: e for e in found}
+        return out
+
+    async def _positions(
+        self, clients: GcpBatchClients, typed: GcpBatchHandle, *, reserving: bool
+    ) -> list[_Position]:
+        """Every place the live phase may try, in declared order (R2, KTD10)."""
+        s = self._settings
+        requested = self._machine_type_of(typed)
+        eligible = await self._eligible(
+            clients,
+            [requested, *(m for c in s.placements for m in c.machine_types)],
+            provisioning_model=self._provisioning_of(typed),
         )
-        if reserved is not None:
-            machine_type = reserved.machine_type
-        request = self._job_request(
-            job_id,
-            phase,
-            secret_version=secret_version,
-            machine_type=machine_type,
-            boot_image=boot_image,
-            provisioning_model=provisioning_model,
-            attempt=attempt,
+        out: list[_Position] = []
+        for index, candidate in enumerate(s.placements):
+            for machine_type in self._try_list(
+                candidate, requested, override=typed.machine_type_requested
+            ):
+                match = eligible[machine_type].get(index)
+                if match is None:
+                    continue
+                zones: list[str | None] = (
+                    list(match.zones) or [None] if reserving else [None]
+                )
+                for zone in zones:
+                    out.append(
+                        _Position(
+                            candidate_index=index,
+                            region=candidate.region,
+                            subnetwork=candidate.subnetwork,
+                            machine_type=machine_type,
+                            zone=zone,
+                        )
+                    )
+        return out
+
+    def _position_of_hold(self, hold: ReservationHold) -> _Position:
+        for index, candidate in enumerate(self._settings.placements):
+            if hold.zone in candidate.zones or hold.zone.startswith(candidate.region):
+                return _Position(
+                    candidate_index=index,
+                    region=candidate.region,
+                    subnetwork=candidate.subnetwork,
+                    machine_type=hold.machine_type,
+                    zone=hold.zone,
+                )
+        return _Position(
+            candidate_index=0,
+            region=hold.zone.rsplit("-", 1)[0],
+            subnetwork=None,
+            machine_type=hold.machine_type,
+            zone=hold.zone,
         )
-        if reserved is not None:
-            request = replace(request, zone=reserved.zone)
+
+    async def _probe(
+        self, clients: GcpBatchClients, name: str, position: _Position
+    ) -> tuple[ReservationHold | None, str, str | None]:
+        """One reservation insert: (hold, outcome, reason_code)."""
+        assert clients.reservations is not None and position.zone is not None
         try:
-            view = await self._provider_action(
-                "batch.create", lambda clients: clients.batch.create_job(request)
+            hold = await self._reserve_capacity(
+                name, zone=position.zone, machine_type=position.machine_type
             )
+        except Exception as exc:  # noqa: BLE001 -- not-offered is an answer (KTD10)
+            if not any(mark in str(exc) for mark in _NOT_OFFERED_MARKS):
+                raise
+            logger.warning(
+                "%s not offered in %s: %s", position.machine_type, position.zone, exc
+            )
+            return None, "not_offered", "MACHINE_TYPE_NOT_OFFERED"
+        if hold is None:
+            return None, "stockout", "ZONE_RESOURCE_POOL_EXHAUSTED"
+        return hold, "held", None
+
+    async def _place(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> RunHandle:
+        """Reserving -> Creating for the live phase; every insert is budget-checked."""
+        clients = await self._c()
+        s = self._settings
+        record = typed.live()
+        attempt = _next_attempt(record)
+        phase = typed.phase.value
+        # Every branch below creates a Batch job or a hold, so both gates run first.
+        if typed.cancel_requested or await _cancel_wanted(observer):
+            await self._release_left_behind(typed)
+            return await self._terminal(typed, RunStatus.CANCELLED, None)
+        if self._budget_expired(typed):
+            await self._release_left_behind(typed)
+            return await self._expire_budget(typed, observer)
+        reserving = self._reserving(clients, typed)
+        if not reserving:
+            # reserve_first switched off, or SPOT now: a predecessor's hold would
+            # otherwise never be recorded nor released (Macroscope r2).
+            await self._release_left_behind(typed)
+        target = typed.advance_pending
+        requested = self._machine_type_of(typed)
+        #: Where the group's shared decision already sits when it is ahead of us.
+        follow: SettledPlacement | None = None
+
+        if target is not None:
+            adopted = await self._adopt_intended(
+                clients, typed, target, attempt, reserving=reserving
+            )
+            if adopted is not None:
+                return adopted
+        if target is not None and target.skip_quota_check:
+            kept = (
+                ReservationHold(
+                    record.reservation, record.zone, record.machine_type or requested
+                )
+                if record.reservation and record.zone
+                else None
+            )
+            position = _Position(
+                candidate_index=target.candidate_index,
+                region=target.region,
+                subnetwork=self._subnetwork_of(target.candidate_index, target.region),
+                machine_type=target.machine_type,
+                zone=target.zone,
+            )
+            gated = await self._gate_before_create(typed, observer, kept)
+            if gated is not None:
+                return gated
+            settled = await _notify_started(observer, position, attempt, phase=phase)
+            if settled is None or settled.candidate_index <= position.candidate_index:
+                return await self._create(
+                    typed, position, attempt, hold=kept, skip_quota_check=True
+                )
+            follow = self._follow_group(typed, phase, position, settled)
+            if kept is not None:  # a hold behind the group is only a bill
+                await self._release_reservation(kept.name, zone=kept.zone)
+
+        name = _reservation_name(typed.job_id, typed.phase, attempt)
+        if reserving:
+            assert clients.reservations is not None
+            left_behind = await self._find_reservation(name)
+            if left_behind is not None:  # a crash between reserve and create
+                if follow is None:
+                    position = self._position_of_hold(left_behind)
+                    gated = await self._gate_before_create(typed, observer, left_behind)
+                    if gated is not None:
+                        return gated
+                    settled = await _notify_started(
+                        observer, position, attempt, phase=phase
+                    )
+                    if (
+                        settled is None
+                        or settled.candidate_index <= position.candidate_index
+                    ):
+                        return await self._create(
+                            typed, position, attempt, hold=left_behind
+                        )
+                    follow = self._follow_group(typed, phase, position, settled)
+                await self._release_reservation(left_behind.name, zone=left_behind.zone)
+
+        try:
+            positions = await self._positions(clients, typed, reserving=reserving)
+        except PlacementConfigError as exc:
+            return await self._refuse_placement(typed, exc)
+        if follow is not None:
+            todo = _from_settled(positions, follow)
+        elif target is not None:
+            todo = _from(
+                positions, target.candidate_index, target.machine_type, target.zone
+            )
+        else:
+            # A fresh phase with no job-chosen machine type starts at the candidate's
+            # own first type; only a resumed attempt seeks its exact position.
+            seek = (
+                requested
+                if typed.machine_type_requested or record.job_name is not None
+                else None
+            )
+            todo = _from(positions, record.candidate_index or 0, seek, record.zone)
+
+        queue = list(todo)
+        while queue:
+            position = queue.pop(0)
+            if await _cancel_wanted(observer):
+                return await self._terminal(typed, RunStatus.CANCELLED, None)
+            if self._budget_expired(typed):
+                return await self._expire_budget(typed, observer)
+            settled = await _notify_started(observer, position, attempt, phase=phase)
+            if (
+                settled is not None
+                and settled.candidate_index > position.candidate_index
+            ):
+                follow = self._follow_group(typed, phase, position, settled)
+                queue = _from_settled(positions, follow)
+                continue
+            if position.zone is None:
+                return await self._create(typed, position, attempt, hold=None)
+            hold, outcome, reason = await self._probe(clients, name, position)
+            if hold is None:
+                await _notify_ended(
+                    observer,
+                    position.candidate_index,
+                    attempt,
+                    outcome,
+                    reason,
+                    phase=phase,
+                )
+                continue
+            gated = await self._gate_before_create(typed, observer, hold)
+            if gated is not None:
+                if gated.status is RunStatus.CANCELLED:
+                    await _notify_ended(
+                        observer,
+                        position.candidate_index,
+                        attempt,
+                        "cancelled",
+                        None,
+                        phase=phase,
+                    )
+                return gated
+            # The probe awaited; the group may have moved on meanwhile (Macroscope r7).
+            settled = await _current_placement(observer)
+            if (
+                settled is not None
+                and settled.candidate_index > position.candidate_index
+            ):
+                await self._release_reservation(hold.name, zone=hold.zone)
+                await _notify_ended(
+                    observer,
+                    position.candidate_index,
+                    attempt,
+                    "superseded",
+                    None,
+                    phase=phase,
+                )
+                follow = self._follow_group(typed, phase, position, settled)
+                queue = _from_settled(positions, follow)
+                continue
+            return await self._create(typed, position, attempt, hold=hold)
+
+        if await _cancel_wanted(observer):
+            return await self._terminal(typed, RunStatus.CANCELLED, None)
+        if self._budget_expired(typed):
+            return await self._expire_budget(typed, observer)
+        # Unbound queueing stays at the candidate this job was placed for, so a
+        # temporary eligibility failure never drags the group's decision to the
+        # last region (Macroscope r5).
+        seeded = (
+            follow.candidate_index
+            if follow is not None
+            else target.candidate_index
+            if target is not None
+            else record.candidate_index or 0
+        )
+        index = min(max(seeded, 0), len(s.placements) - 1)
+        machine_type = (follow.machine_type if follow else None) or requested
+        # The group may move again while we report the start; follow it, bounded
+        # by the declared order (Macroscope r6, Greptile r7).
+        for _ in range(len(s.placements)):
+            position = self._unbound_position(index, machine_type)
+            settled = await _notify_started(observer, position, attempt, phase=phase)
+            if settled is None or settled.candidate_index <= index:
+                break
+            follow = self._follow_group(typed, phase, position, settled)
+            index = min(follow.candidate_index, len(s.placements) - 1)
+            machine_type = follow.machine_type or machine_type
+        logger.warning(
+            "no eligible capacity for %s %s; queueing unbound in %s",
+            typed.job_id,
+            typed.phase.value,
+            position.region,
+        )
+        return await self._create(typed, position, attempt, hold=None)
+
+    def _unbound_position(self, index: int, machine_type: str) -> _Position:
+        candidate = self._settings.placements[index]
+        return _Position(
+            candidate_index=index,
+            region=candidate.region,
+            subnetwork=candidate.subnetwork,
+            machine_type=machine_type,
+            zone=None,
+        )
+
+    async def _gate_before_create(
+        self,
+        typed: GcpBatchHandle,
+        observer: PlacementObserver | None,
+        hold: ReservationHold | None,
+    ) -> RunHandle | None:
+        """Cancel and budget, re-read after the awaits that precede a paid create;
+        a hold taken for that create is released before the terminal answer."""
+        if typed.cancel_requested or await _cancel_wanted(observer):
+            if hold is not None:
+                await self._release_reservation(hold.name, zone=hold.zone)
+            return await self._terminal(typed, RunStatus.CANCELLED, None)
+        if self._budget_expired(typed):
+            if hold is not None:
+                await self._release_reservation(hold.name, zone=hold.zone)
+            return await self._expire_budget(typed, observer)
+        return None
+
+    @staticmethod
+    def _follow_group(
+        typed: GcpBatchHandle,
+        phase: str,
+        position: _Position,
+        settled: SettledPlacement,
+    ) -> SettledPlacement:
+        """The group's decision moved on while this sibling was placing; follow it
+        before spending a probe or a create (Macroscope r4, Greptile r5)."""
+        logger.info(
+            "batch %s %s: group decision is at candidate %s (%s); skipping %s",
+            typed.job_id,
+            phase,
+            settled.candidate_index,
+            settled.machine_type or "any shape",
+            position.candidate_index,
+        )
+        return settled
+
+    async def _refuse_placement(
+        self, typed: GcpBatchHandle, exc: PlacementConfigError
+    ) -> RunHandle:
+        """KTD10: an unmapped machine type is a config fault, not a transient poll."""
+        logger.error("gcpbatch placement config fault for %s: %s", typed.job_id, exc)
+        await self._release_left_behind(typed)
+        return await self._terminal(
+            typed,
+            RunStatus.FAILED,
+            f"gcpbatch placement configuration is invalid: {exc}",
+            failure=(typed.phase.value, str(exc), False),
+        )
+
+    def _subnetwork_of(self, candidate_index: int, region: str) -> str | None:
+        placements = self._settings.placements
+        if 0 <= candidate_index < len(placements):
+            candidate = placements[candidate_index]
+            if candidate.region == region:
+                return candidate.subnetwork
+        return None
+
+    async def _create(
+        self,
+        typed: GcpBatchHandle,
+        position: _Position,
+        attempt: int,
+        *,
+        hold: ReservationHold | None,
+        skip_quota_check: bool = False,
+    ) -> RunHandle:
+        request = self._job_request(
+            typed.job_id,
+            typed.phase,
+            secret_version=await self._secret_version(typed),
+            machine_type=hold.machine_type if hold else position.machine_type,
+            boot_image=self._boot_image_of(typed),
+            provisioning_model=self._provisioning_of(typed),
+            attempt=attempt,
+            region=position.region,
+            subnetwork=position.subnetwork,
+            skip_quota_check=skip_quota_check,
+        )
+        if hold is not None:
+            request = replace(request, zone=hold.zone, reservation=hold.name)
+        # Durable intent before the external create: a crash in between must
+        # adopt this exact job on the next poll, never create a twin elsewhere.
+        intent = AdvanceTarget(
+            candidate_index=position.candidate_index,
+            region=position.region,
+            zone=hold.zone if hold else position.zone,
+            machine_type=request.machine_type,
+            skip_quota_check=skip_quota_check,
+        )
+        typed = typed.model_copy(update={"advance_pending": intent})
+        self._write_handle(typed)
+        try:
+            view = await self._create_job(request)
         except BatchJobExists as exc:
-            existing_name = exc.name
-            view = await self._provider_read(
-                "batch.get", lambda clients: clients.batch.get_job(existing_name)
-            )
+            view = await self._get_job(exc.name)
+        return self._adopt(typed, position, attempt, view, hold=hold, intent=intent)
+
+    def _adopt(
+        self,
+        typed: GcpBatchHandle,
+        position: _Position,
+        attempt: int,
+        view: BatchJobView,
+        *,
+        hold: ReservationHold | None,
+        intent: AdvanceTarget,
+    ) -> RunHandle:
+        """Bind the live phase to an existing Batch job (just created or found)."""
         record = PhaseRecord(
             job_name=view.name,
             uid=view.uid,
             created_at=view.create_time,
-            machine_type=machine_type,
-            reservation=reserved.name if reserved else None,
-            zone=reserved.zone if reserved else None,
+            machine_type=intent.machine_type,
+            reservation=hold.name if hold else None,
+            zone=hold.zone if hold else None,
+            reservation_state="held" if hold else None,
+            region=position.region,
+            candidate_index=position.candidate_index,
+            attempt=attempt,
+            skip_quota_check=intent.skip_quota_check,
         )
-        return _merge_view(record, view)
+        typed = _with_record(typed, _merge_view(record, view))
+        typed = typed.model_copy(update={"advance_pending": None})
+        self._write_handle(typed)
+        self._write_phases(typed)
+        # The live-preview watcher opens the output dir every poll; an empty
+        # directory reads as "no trials yet" where a missing one raises.
+        self._output_dir(typed.job_id).mkdir(parents=True, exist_ok=True)
+        return self._run_handle(typed, RunStatus.RUNNING)
 
-    async def _reserve(
+    async def _adopt_intended(
         self,
-        job_id: UUID,
-        phase: BatchPhase,
-        machine_type: str,
-        provisioning_model: str,
+        clients: GcpBatchClients,
+        typed: GcpBatchHandle,
+        target: AdvanceTarget,
         attempt: int,
-    ) -> ReservationHold | None:
-        """Capacity held for this phase, else None (queue unpinned)."""
+        *,
+        reserving: bool,
+    ) -> RunHandle | None:
+        """A job the previous poll may have created under `target` is adopted first."""
         s = self._settings
-        if not s.reserve_first or not s.zones:
-            return None
-        if provisioning_model != "STANDARD":
-            return None  # Spot VMs cannot consume on-demand reservations
-        name = f"{batch_job_id(job_id, phase, attempt)}-res"
-        existing = await self._find_reservation(name)
-        if existing is not None:
-            return existing  # a crash between reserve and create left it for us
-        for candidate in s.machine_type_candidates(machine_type):
-            for zone in s.zones:
-                hold = await self._reserve_capacity(
-                    name, zone=zone, machine_type=candidate
-                )
-                if hold is not None:
-                    return hold
-        logger.warning(
-            "no capacity to reserve for %s %s in %s; queueing on Batch unpinned",
-            job_id,
-            phase.value,
-            s.zones,
+        name = (
+            f"projects/{s.project}/locations/{target.region}/jobs/"
+            f"{batch_job_id(typed.job_id, typed.phase, attempt)}"
         )
-        return None
+        try:
+            view = await self._get_job(name)
+        except BatchJobMissing:
+            return None
+        hold = None
+        if reserving and clients.reservations is not None:
+            hold = await self._find_reservation(
+                _reservation_name(typed.job_id, typed.phase, attempt)
+            )
+        record = typed.live()
+        if hold is None and target.skip_quota_check and record.reservation:
+            # A same-candidate recreate runs under the prior attempt's hold (KTD10);
+            # dropping it here would leave that reservation billing forever.
+            hold = ReservationHold(
+                record.reservation,
+                record.zone or target.zone or "",
+                record.machine_type or target.machine_type,
+            )
+        position = _Position(
+            candidate_index=target.candidate_index,
+            region=target.region,
+            subnetwork=self._subnetwork_of(target.candidate_index, target.region),
+            machine_type=target.machine_type,
+            zone=target.zone,
+        )
+        logger.warning("adopting batch job %s created before the last write", name)
+        return self._adopt(typed, position, attempt, view, hold=hold, intent=target)
 
     async def _release(
         self, typed: GcpBatchHandle, *phases: BatchPhase
     ) -> GcpBatchHandle:
+        clients = await self._c()
         for phase in phases:
             record = typed.agent if phase is BatchPhase.AGENT else typed.grader
             if record is None or not record.reservation or not record.zone:
                 continue
-            await self._release_reservation(record.reservation, zone=record.zone)
+            if clients.reservations is not None:
+                await self._release_reservation(record.reservation, zone=record.zone)
             typed = _with_record_for(
-                typed, phase, record.model_copy(update={"reservation": None})
+                typed,
+                phase,
+                record.model_copy(
+                    update={"reservation": None, "reservation_state": "released"}
+                ),
             )
         return typed
 
-    async def submit(self, spec: JobSpec) -> RunHandle:
+    async def _release_left_behind(self, typed: GcpBatchHandle) -> None:
+        """A hold a crashed reserve loop left for the attempt it was placing."""
+        clients = await self._c()
+        record = typed.live()
+        if clients.reservations is None or record.reservation:
+            return
+        attempt = _next_attempt(record)
+        hold = await self._find_reservation(
+            _reservation_name(typed.job_id, typed.phase, attempt)
+        )
+        if hold is not None:
+            await self._release_reservation(hold.name, zone=hold.zone)
+
+    async def _note_consumed(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """held -> consumed once: the job is RUNNING and the hold is in use (KTD1)."""
+        clients = await self._c()
+        record = typed.live()
+        if (
+            clients.reservations is None
+            or record.reservation_state != "held"
+            or not record.reservation
+            or not record.zone
+        ):
+            return typed
+        in_use = await self._in_use_count(record.reservation, zone=record.zone)
+        if in_use <= 0:
+            return typed
+        return _with_record(
+            typed, record.model_copy(update={"reservation_state": "consumed"})
+        )
+
+    async def submit(
+        self, spec: JobSpec, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
         kwargs = dict(spec.environment_kwargs)
+        raw_index = kwargs.get("placement_candidate_index") or 0
+        try:
+            candidate_index = int(raw_index)
+        except (TypeError, ValueError):
+            raise GcpBatchRefused(
+                f"placement_candidate_index must be an integer, got {raw_index!r}"
+            ) from None
         reasons = preflight_reasons(
             self._settings, task_cas=self._task_cas, environment_kwargs=kwargs
         )
@@ -628,46 +1244,39 @@ class GcpBatchRunner:
         )
         secret_id = secret_id_for(spec.job_id)
         assert s.runner_service_account
-        runner_service_account = s.runner_service_account
-        version = await self._provider_action(
-            "secrets.ensure",
-            lambda clients: clients.secrets.ensure_secret(
-                secret_id,
-                payload.model_dump_json().encode(),
-                accessor=runner_service_account,
-                labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
-            ),
+        await self._ensure_secret(
+            secret_id,
+            payload.model_dump_json().encode(),
+            accessor=s.runner_service_account,
+            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
         machine_type = str(kwargs.get("machine_type") or s.machine_type)
+        machine_type_requested = bool(kwargs.get("machine_type"))
         dataset = kwargs.get("dataset")
         boot_image = s.boot_image_for(str(dataset) if dataset else None)
         provisioning_model = str(
             kwargs.get("provisioning_model") or s.provisioning_model
         ).upper()
-        agent = await self._create_phase(
-            spec.job_id,
-            BatchPhase.AGENT,
-            secret_version=version,
-            machine_type=machine_type,
-            boot_image=boot_image,
-            provisioning_model=provisioning_model,
-        )
+        # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
             bucket=s.bucket,
             machine_type=machine_type,
+            machine_type_requested=machine_type_requested,
             boot_image=boot_image,
             provisioning_model=provisioning_model,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
-            agent=agent,
+            agent=PhaseRecord(
+                machine_type=machine_type,
+                candidate_index=candidate_index,
+            ),
+            placement_started_at=self._clock(),
         )
         self._write_handle(typed)
         self._write_phases(typed)
-        # The live-preview watcher opens the output dir every poll; an empty
-        # directory reads as "no trials yet" where a missing one raises.
         self._output_dir(spec.job_id).mkdir(parents=True, exist_ok=True)
         return self._run_handle(typed, RunStatus.RUNNING)
 
@@ -675,10 +1284,7 @@ class GcpBatchRunner:
 
     async def _done(self, typed: GcpBatchHandle, phase: BatchPhase) -> PhaseDone | None:
         try:
-            raw = await self._provider_read(
-                "objects.read.done",
-                lambda clients: clients.named.read(done_object(typed.job_id, phase)),
-            )
+            raw = await self._read_named(done_object(typed.job_id, phase))
         except NamedObjectMissing:
             return None
         return PhaseDone.model_validate_json(raw)
@@ -686,54 +1292,36 @@ class GcpBatchRunner:
     async def _error_detail(self, typed: GcpBatchHandle) -> str | None:
         """The runner's own last words, when it managed to write them."""
         try:
-            raw = await self._provider_read(
-                "objects.read.error",
-                lambda clients: clients.named.read(
-                    error_object(typed.job_id, typed.phase)
-                ),
-            )
+            raw = await self._read_named(error_object(typed.job_id, typed.phase))
         except NamedObjectMissing:
             return None
         return raw.decode(errors="replace")[-600:]
 
     async def _advance_to_grader(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """The grader's Deciding handle: the agent's final candidate, a fresh clock."""
         manifest = PhaseManifest.model_validate_json(
-            await self._provider_read(
-                "objects.read.manifest",
-                lambda clients: clients.named.read(
-                    manifest_object(typed.job_id, BatchPhase.GRADER)
-                ),
-            )
+            await self._read_named(manifest_object(typed.job_id, BatchPhase.GRADER))
         )
         manifest = manifest.model_copy(
             update={"source_output_digest": typed.agent.output_digest}
         )
-        await self._provider_action(
-            "objects.write.manifest",
-            lambda clients: clients.named.write(
-                manifest_object(typed.job_id, BatchPhase.GRADER),
-                manifest.model_dump_json().encode(),
-            ),
+        await self._write_named(
+            manifest_object(typed.job_id, BatchPhase.GRADER),
+            manifest.model_dump_json().encode(),
         )
         assert typed.secret_id is not None
-        # The version name is stable for the secret's lifetime: re-resolve by
-        # re-adding is unnecessary; the agent request carried it already.
-        secret_version = await self._secret_version(typed)
-        grader = await self._create_phase(
-            typed.job_id,
-            BatchPhase.GRADER,
-            secret_version=secret_version,
+        grader = PhaseRecord(
             machine_type=self._machine_type_of(typed),
-            boot_image=self._boot_image_of(typed),
-            provisioning_model=self._provisioning_of(typed),
+            region=typed.agent.region,
+            zone=typed.agent.zone,
+            candidate_index=typed.agent.candidate_index,
         )
-        # Fallback state is per phase: the grader gets its own attempt.
         return typed.model_copy(
             update={
                 "phase": BatchPhase.GRADER,
                 "grader": grader,
-                "placement_attempts": 0,
-                "fallback_pending": False,
+                "advance_pending": None,
+                "placement_started_at": self._clock(),
             }
         )
 
@@ -752,64 +1340,240 @@ class GcpBatchRunner:
     def _provisioning_of(self, typed: GcpBatchHandle) -> str:
         return typed.provisioning_model or self._settings.provisioning_model
 
-    def _placement_stalled(self, typed: GcpBatchHandle, view: BatchJobView) -> bool:
-        """Zone capacity exhausted (Batch says so) or SCHEDULED past the timeout."""
-        s = self._settings
+    def _stall_reason(
+        self, typed: GcpBatchHandle, view: BatchJobView
+    ) -> tuple[str, str] | None:
+        """(outcome, reason_code) when the waiting attempt should move (KTD10)."""
+        if view.state not in (QUEUED, SCHEDULED):
+            return None
         record = typed.live()
+        texts = [e.description for e in view.events]
+        if any(QUOTA_MARK in t.lower() for t in texts):
+            if not record.skip_quota_check:
+                return "quota_recreate", "QUOTA_CHECK"
+            return "stalled", "QUOTA_CHECK"
+        if any(RESOURCE_EXHAUSTED_MARK in t for t in texts):
+            return "stalled", "RESOURCE_POOL_EXHAUSTED"
         since = record.scheduled_at or record.created_at
-        if not (
-            s.fallback_machine_type
-            and typed.placement_attempts == 0
-            and not typed.fallback_pending
-            and record.state == SCHEDULED
-            and self._machine_type_of(typed) != s.fallback_machine_type
+        if (
+            view.state == SCHEDULED
+            and since is not None
+            and (self._clock() - since).total_seconds()
+            >= self._settings.placement_timeout_seconds
         ):
-            return False
-        if any(RESOURCE_EXHAUSTED_MARK in e.description for e in view.events):
-            return True
-        return (
-            since is not None
-            and (self._clock() - since).total_seconds() >= s.placement_timeout_seconds
+            return "stalled", "placement_timeout"
+        return None
+
+    async def _next_target(self, typed: GcpBatchHandle) -> AdvanceTarget | None:
+        """The position after the live attempt's, or None when the order is spent."""
+        clients = await self._c()
+        record = typed.live()
+        reserving = self._reserving(clients, typed)
+        if reserving and record.zone is None:
+            return None  # the unbound last resort: nothing after it but the budget
+        positions = await self._positions(clients, typed, reserving=reserving)
+        current = (record.candidate_index, record.machine_type, record.zone)
+        # Absent from a refreshed eligibility (its zone dropped): the candidate's
+        # other zones still come before the next candidate.
+        rest = [
+            p for p in positions if p.candidate_index >= (record.candidate_index or 0)
+        ]
+        for i, position in enumerate(positions):
+            if (
+                position.candidate_index,
+                position.machine_type,
+                position.zone,
+            ) == current:
+                rest = positions[i + 1 :]
+                break
+        if not rest:
+            return None
+        nxt = rest[0]
+        return AdvanceTarget(
+            candidate_index=nxt.candidate_index,
+            region=nxt.region,
+            zone=nxt.zone,
+            machine_type=nxt.machine_type,
         )
 
-    async def _request_fallback(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        """Step 1: ask Batch to cancel the stalled phase; durable intent first."""
-        typed = typed.model_copy(update={"fallback_pending": True})
-        self._write_handle(typed)
-        await self._provider_action(
-            "batch.cancel.fallback",
-            lambda clients: clients.batch.cancel_job(typed.live().job_name),
+    async def _target_from_candidate(
+        self, typed: GcpBatchHandle, settled: SettledPlacement
+    ) -> AdvanceTarget | None:
+        """The first position of the settled candidate in the live order, leading
+        with the shape the group was sized on when that candidate offers it."""
+        clients = await self._c()
+        positions = await self._positions(
+            clients, typed, reserving=self._reserving(clients, typed)
         )
+        nxt = next(iter(_from_settled(positions, settled)), None)
+        if nxt is None:
+            return None
+        return AdvanceTarget(
+            candidate_index=nxt.candidate_index,
+            region=nxt.region,
+            zone=nxt.zone,
+            machine_type=nxt.machine_type,
+        )
+
+    async def _group_ahead(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> SettledPlacement | None:
+        """The group's decision when it sits past this agent job's candidate."""
+        if typed.phase is not BatchPhase.AGENT:
+            return None
+        settled = await _current_placement(observer)
+        if settled is None:
+            return None
+        if settled.candidate_index <= (typed.live().candidate_index or 0):
+            return None
+        return settled
+
+    async def _follow_settled(
+        self,
+        typed: GcpBatchHandle,
+        settled: SettledPlacement,
+        observer: PlacementObserver | None,
+    ) -> GcpBatchHandle:
+        """Durable target at the group's candidate, then cancel the queued job; the
+        CANCELLED poll releases the hold and places there (Macroscope r8)."""
+        target = await self._target_from_candidate(typed, settled)
+        if target is None:
+            return typed
+        record = typed.live()
+        await _notify_ended(
+            observer,
+            record.candidate_index or 0,
+            record.attempt,
+            "superseded",
+            "GROUP_MOVED",
+            phase=typed.phase.value,
+        )
+        typed = typed.model_copy(update={"advance_pending": target})
+        self._write_handle(typed)
+        await self._cancel_job(_live_job_name(typed))
         logger.warning(
-            "batch %s %s stalled on %s; cancelling for fallback %s",
+            "batch %s %s: group decision moved to candidate %s; cancelling to follow",
             typed.job_id,
             typed.phase.value,
-            self._machine_type_of(typed),
-            self._settings.fallback_machine_type,
+            target.candidate_index,
         )
         return typed
 
-    async def _complete_fallback(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        """Step 2: the stalled phase is CANCELLED; recreate on the fallback type."""
-        fallback = self._settings.fallback_machine_type
-        assert fallback
-        typed = await self._release(typed, typed.phase)
-        attempt = typed.placement_attempts + 1
-        replacement = await self._create_phase(
-            typed.job_id,
-            typed.phase,
-            secret_version=await self._secret_version(typed),
-            machine_type=fallback,
-            boot_image=self._boot_image_of(typed),
-            provisioning_model=self._provisioning_of(typed),
-            attempt=attempt,
+    async def _request_advance(
+        self,
+        typed: GcpBatchHandle,
+        outcome: str,
+        reason: str,
+        observer: PlacementObserver | None,
+    ) -> GcpBatchHandle:
+        """Step 1: durable target first, then ask Batch to cancel the stalled job."""
+        record = typed.live()
+        if outcome == "quota_recreate":
+            target = AdvanceTarget(
+                candidate_index=record.candidate_index or 0,
+                region=record.region or self._settings.region or "",
+                zone=record.zone,
+                machine_type=record.machine_type or self._machine_type_of(typed),
+                skip_quota_check=True,
+            )
+        else:
+            found = await self._next_target(typed)
+            if found is None:
+                key = (typed.job_id, typed.phase.value, record.attempt)
+                if key not in self._waiting_logged:
+                    self._waiting_logged.add(key)
+                    logger.warning(
+                        "batch %s %s stalled (%s), nothing left; waiting on budget",
+                        typed.job_id,
+                        typed.phase.value,
+                        reason,
+                    )
+                return typed
+            target = found
+            # Only leaving the candidate spends it; another zone is a zone outcome.
+            if target.candidate_index <= (record.candidate_index or 0):
+                outcome = "stalled_zone"
+        chosen = await _notify_ended(
+            observer,
+            record.candidate_index or 0,
+            record.attempt,
+            outcome,
+            reason,
+            phase=typed.phase.value,
+            # Eligibility can skip candidates: the observer is told the real one.
+            next_candidate_index=target.candidate_index,
         )
-        typed = _with_record(typed, replacement)
-        return typed.model_copy(
-            update={
-                "placement_attempts": attempt,
-                "fallback_pending": False,
-            }
+        if chosen is not None and (
+            chosen.candidate_index != target.candidate_index
+            or (chosen.machine_type or target.machine_type) != target.machine_type
+        ):
+            # The group sized the move for every sibling: this runner follows it too,
+            # index and machine type alike (Macroscope r6).
+            retargeted = await self._target_from_candidate(typed, chosen)
+            if retargeted is not None:
+                target = retargeted
+        typed = typed.model_copy(update={"advance_pending": target})
+        self._write_handle(typed)
+        await self._cancel_job(_live_job_name(typed))
+        logger.warning(
+            "batch %s %s stalled (%s); cancelling to move to %s/%s on %s",
+            typed.job_id,
+            typed.phase.value,
+            reason,
+            target.region,
+            target.zone,
+            target.machine_type,
+        )
+        return typed
+
+    async def _complete_advance(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> RunHandle:
+        """Step 2: the stalled job is CANCELLED; release, then place the target."""
+        target = typed.advance_pending
+        assert target is not None
+        if not target.skip_quota_check:
+            typed = await self._release(typed, typed.phase)
+            self._write_handle(typed)
+        return await self._place(typed, observer)
+
+    async def _expire_budget(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> RunHandle:
+        """R21: cancel any live job, release, delete the secret, fail retryably."""
+        record = typed.live()
+        if record.job_name is not None and record.state in LIVE_STATES:
+            # A live job is cancelled first and terminalized only once Batch
+            # reports it stopped; releasing under a running VM would strand it.
+            if record.state != CANCELLATION_IN_PROGRESS:
+                with contextlib.suppress(BatchJobMissing):
+                    await self._cancel_job(record.job_name)
+            if not typed.budget_expired:
+                typed = typed.model_copy(update={"budget_expired": True})
+                logger.warning(
+                    "batch %s %s: placement budget spent; cancelling before failing",
+                    typed.job_id,
+                    typed.phase.value,
+                )
+            self._write_handle(typed)
+            return self._run_handle(typed, RunStatus.RUNNING)
+        if typed.cancel_requested or await _cancel_wanted(observer):
+            # An explicit cancel that arrived while Batch was stopping wins.
+            return await self._terminal(typed, RunStatus.CANCELLED, None)
+        await _notify_ended(
+            observer,
+            record.candidate_index or 0,
+            record.attempt,
+            "budget_expired",
+            CAPACITY_UNAVAILABLE,
+            phase=typed.phase.value,
+        )
+        return await self._terminal(
+            typed,
+            RunStatus.FAILED,
+            f"no capacity for the {typed.phase.value} phase within "
+            f"{self._settings.placement_total_seconds}s across the declared candidates",
+            failure=(typed.phase.value, CAPACITY_UNAVAILABLE, True),
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
@@ -836,12 +1600,19 @@ class GcpBatchRunner:
 
     def _write_phases(self, typed: GcpBatchHandle) -> None:
         """Cost-basis sidecar for 226: per-phase Batch timings and states."""
+        started = typed.placement_started_at
         payload = {
             "job_id": str(typed.job_id),
             "machine_type": typed.machine_type or self._settings.machine_type,
             "boot_image": self._boot_image_of(typed),
             "provisioning_model": self._provisioning_of(typed),
-            "placement_attempts": typed.placement_attempts,
+            "placement_attempts": typed.live().attempt,
+            "placement_started_at": started.isoformat() if started else None,
+            "advance_pending": (
+                typed.advance_pending.model_dump(mode="json")
+                if typed.advance_pending
+                else None
+            ),
             "phases": {
                 phase: record.model_dump(mode="json")
                 for phase, record in (("agent", typed.agent), ("grader", typed.grader))
@@ -853,7 +1624,12 @@ class GcpBatchRunner:
         path.write_text(json.dumps(payload, indent=2, sort_keys=True))
 
     async def _terminal(
-        self, typed: GcpBatchHandle, status: RunStatus, error: str | None
+        self,
+        typed: GcpBatchHandle,
+        status: RunStatus,
+        error: str | None,
+        *,
+        failure: tuple[str, str, bool] | None = None,
     ) -> RunHandle:
         typed = await self._delete_secret(typed)
         typed = await self._release(typed, BatchPhase.AGENT, BatchPhase.GRADER)
@@ -862,45 +1638,95 @@ class GcpBatchRunner:
         except Exception as exc:  # noqa: BLE001 -- report, keep the terminal state
             logger.exception("materialising batch output for %s failed", typed.job_id)
             error = f"{error + '; ' if error else ''}output not materialised: {exc}"
+        update: dict[str, Any] = {
+            "advance_pending": None,
+            "terminal_status": status.value,
+        }
+        if failure is not None:
+            update["terminal_failure"] = TerminalFailure(
+                stage=failure[0], reason=failure[1], retryable=failure[2], error=error
+            )
+        typed = typed.model_copy(update=update)
         self._write_handle(typed)
         self._write_phases(typed)
-        return self._run_handle(typed, status, error=error, finished=True)
+        return self._run_handle(
+            typed, status, error=error, finished=True, failure=failure
+        )
 
-    async def status(self, handle: RunHandle) -> RunHandle:
-        typed = self._rehydrate(handle)
-        record = typed.live()
-        try:
-            view = await self._provider_read(
-                "batch.get.status",
-                lambda clients: clients.batch.get_job(record.job_name),
+    def _settled(self, typed: GcpBatchHandle) -> RunHandle:
+        """A Deciding handle that already terminalized: re-read, never re-placed."""
+        assert typed.terminal_status is not None
+        status = RunStatus(typed.terminal_status)
+        settled = typed.terminal_failure
+        if settled is not None:
+            return self._run_handle(
+                typed,
+                status,
+                error=settled.error,
+                finished=True,
+                failure=(settled.stage, settled.reason, settled.retryable),
             )
+        # No record means unclassified: the worker classifies, never "capacity".
+        return self._run_handle(typed, status, finished=True)
+
+    async def status(
+        self, handle: RunHandle, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
+        return await self._status(self._rehydrate(handle), observer)
+
+    async def _status(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> RunHandle:
+        record = typed.live()
+        if record.job_name is None:
+            if typed.terminal_status is not None:
+                return self._settled(typed)
+            return await self._place(typed, observer)
+        job_name = record.job_name
+        try:
+            view = await self._get_job(job_name)
         except BatchJobMissing:
             return await self._terminal(
-                typed, RunStatus.FAILED, f"batch job {record.job_name} no longer exists"
+                typed, RunStatus.FAILED, f"batch job {job_name} no longer exists"
             )
         record = _merge_view(record, view)
         typed = _with_record(typed, record)
 
+        if typed.budget_expired:
+            # The persisted intent outranks every later Batch state (Devin r8).
+            return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
-            if self._placement_stalled(typed, view):
-                typed = await self._request_fallback(typed)
-            elif typed.fallback_pending and view.state != CANCELLATION_IN_PROGRESS:
-                # Intent is durable; a cancel that never reached Batch is retried.
-                await self._provider_action(
-                    "batch.cancel.fallback",
-                    lambda clients: clients.batch.cancel_job(record.job_name),
-                )
+            if typed.advance_pending is not None:
+                # Intent is durable; a cancel that never reached Batch is retried,
+                # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
+                if view.state != CANCELLATION_IN_PROGRESS:
+                    await self._cancel_job(job_name)
+            elif view.state == RUNNING:
+                typed = await self._note_consumed(typed)
+            elif self._budget_expired(typed):
+                return await self._expire_budget(typed, observer)
+            elif (moved := await self._group_ahead(typed, observer)) is not None:
+                # Created or adopted behind a decision that moved meanwhile: the
+                # queued job is cancelled and follows before it holds a VM.
+                typed = await self._follow_settled(typed, moved, observer)
+            else:
+                stall = self._stall_reason(typed, view)
+                if stall is not None:
+                    try:
+                        typed = await self._request_advance(typed, *stall, observer)
+                    except PlacementConfigError as exc:
+                        # A stalled SCHEDULED job holds no VM: cancel it, then refuse.
+                        with contextlib.suppress(BatchJobMissing):
+                            await self._cancel_job(job_name)
+                        return await self._refuse_placement(typed, exc)
             self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
-        if (
-            view.state == CANCELLED
-            and typed.fallback_pending
-            and not typed.cancel_requested
-        ):
-            typed = await self._complete_fallback(typed)
-            self._write_handle(typed)
-            self._write_phases(typed)
-            return self._run_handle(typed, RunStatus.RUNNING)
+        if view.state == CANCELLED and typed.advance_pending is not None:
+            if typed.cancel_requested or await _cancel_wanted(observer):
+                return await self._terminal(typed, RunStatus.CANCELLED, None)
+            if self._budget_expired(typed):
+                return await self._expire_budget(typed, observer)
+            return await self._complete_advance(typed, observer)
         if view.state == CANCELLED:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if view.state == FAILED:
@@ -942,19 +1768,36 @@ class GcpBatchRunner:
             typed = await self._release(typed, BatchPhase.AGENT)
             typed = await self._advance_to_grader(typed)
             self._write_handle(typed)
-            self._write_phases(typed)
-            return self._run_handle(typed, RunStatus.RUNNING)
+            return await self._place(typed, observer)
         return await self._terminal(typed, RunStatus.SUCCEEDED, None)
 
-    async def runtime_state(self, job_id: UUID) -> RuntimeState:
-        typed = self.read_typed_handle(job_id)
+    async def runtime_state(
+        self, job_id: UUID, *, external_ref: str | None = None
+    ) -> RuntimeState:
+        try:
+            typed = self.read_typed_handle(job_id)
+            if typed is None and external_ref:
+                typed = self._adopt_fallback_pending(
+                    _refuse_newer(GcpBatchHandle.model_validate_json(external_ref))
+                )
+        except GcpBatchRefused:
+            logger.warning("gcpbatch handle for %s cannot be probed", job_id)
+            return RuntimeState.UNKNOWN  # a newer schema than this worker's
+        except ValueError as exc:
+            # A malformed handle is never "absent": relaunching over a live job
+            # would be worse than an unknown probe.
+            logger.warning("gcpbatch handle for %s is malformed: %s", job_id, exc)
+            return RuntimeState.UNKNOWN
         if typed is None:
             return RuntimeState.INACTIVE
+        if typed.advance_pending is not None:
+            return RuntimeState.ACTIVE  # KTD6: `cancel()` must win over `status()`
+        job_name = typed.live().job_name
+        if job_name is None:
+            deciding = typed.terminal_status is None
+            return RuntimeState.ACTIVE if deciding else RuntimeState.INACTIVE
         try:
-            view = await self._provider_read(
-                "batch.get.runtime-state",
-                lambda clients: clients.batch.get_job(typed.live().job_name),
-            )
+            view = await self._get_job(job_name)
         except BatchJobMissing:
             return RuntimeState.INACTIVE
         except Exception:  # noqa: BLE001 -- unprovable is not inactive
@@ -966,29 +1809,29 @@ class GcpBatchRunner:
 
     # -- cancel ----------------------------------------------------------
 
-    async def cancel(self, handle: RunHandle) -> RunHandle:
+    async def cancel(
+        self, handle: RunHandle, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
         typed = self._rehydrate(handle)
         typed = typed.model_copy(update={"cancel_requested": True})
         self._write_handle(typed)
         record = typed.live()
+        if record.job_name is None:
+            if typed.terminal_status is not None:
+                return self._settled(typed)
+            await self._release_left_behind(typed)
+            return await self._terminal(typed, RunStatus.CANCELLED, None)
+        job_name = record.job_name
         try:
-            view = await self._provider_read(
-                "batch.get.cancel",
-                lambda clients: clients.batch.get_job(record.job_name),
-            )
+            view = await self._get_job(job_name)
         except BatchJobMissing:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if view.state in TERMINAL_STATES:
-            return await self.status(handle)
+            # The intent travels on `typed`: a pending advance ends, never completes.
+            return await self._status(typed, observer)
         if view.state != CANCELLATION_IN_PROGRESS:
-            await self._provider_action(
-                "batch.cancel",
-                lambda clients: clients.batch.cancel_job(record.job_name),
-            )
-            view = await self._provider_read(
-                "batch.get.cancel",
-                lambda clients: clients.batch.get_job(record.job_name),
-            )
+            await self._cancel_job(job_name)
+            view = await self._get_job(job_name)
         typed = _with_record(typed, _merge_view(record, view))
         if view.state == CANCELLED:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
@@ -1051,15 +1894,15 @@ class GcpBatchRunner:
         the project; it is reported, never cancelled (two workers on two
         databases cancelled each other's runs on 2026-08-28).
         """
+        clients = await self._c()
         active = {str(job_id) for job_id in active_job_ids}
         known = {str(job_id) for job_id in known_job_ids} | active
         now = self._clock()
         retention = timedelta(seconds=self._settings.job_retention_seconds)
         report = ReconcileReport()
         # Batch's list grammar wants the value quoted; `=true` is rejected.
-        jobs = await self._provider_read(
-            "batch.list.reconcile",
-            lambda clients: clients.batch.list_jobs(f'labels.{MANAGED_LABEL}="true"'),
+        jobs = await self._list_jobs(
+            f'labels.{MANAGED_LABEL}="true"', regions=candidate_regions(self._settings)
         )
         for view in jobs:
             job_id = view.labels.get(JOB_LABEL)
@@ -1078,17 +1921,14 @@ class GcpBatchRunner:
                 continue
             await self._delete_job(view.name)
             report.deleted_jobs.append(view.name)
-        for name, zone in await self._list_reservations():
-            owner = name[3:39]  # ge-<uuid>-...
-            if owner in active or owner not in known:
-                continue
-            await self._release_reservation(name, zone=zone)
-            report.released_reservations.append(name)
-        secret_ids = await self._provider_read(
-            "secrets.list.reconcile",
-            lambda current: current.secrets.list_secret_ids("ge-job-"),
-        )
-        for secret_id in secret_ids:
+        if clients.reservations is not None:
+            for name, zone in await self._list_reservations():
+                owner = name[3:39]  # ge-<uuid>-...
+                if owner in active or owner not in known:
+                    continue
+                await self._release_reservation(name, zone=zone)
+                report.released_reservations.append(name)
+        for secret_id in await self._list_secret_ids("ge-job-"):
             job_id = secret_id.removeprefix("ge-job-")
             if job_id in active or job_id not in known:
                 continue
@@ -1099,6 +1939,130 @@ class GcpBatchRunner:
 
 #: Batch's placement error for a zone with no capacity for the machine type.
 RESOURCE_EXHAUSTED_MARK = "RESOURCE_POOL_EXHAUSTED"
+#: An event naming quota is Batch's own pre-check stalling, not a stockout (KTD10).
+QUOTA_MARK = "quota"
+#: Compute's refusal of a machine type the zone does not offer; an advance signal.
+_NOT_OFFERED_MARKS = ("machineType", "machine type", "Machine type")
+
+
+@dataclass(frozen=True, slots=True)
+class _Position:
+    """One place in the declared order a phase can try; `zone` None is region-level."""
+
+    candidate_index: int
+    region: str
+    subnetwork: str | None
+    machine_type: str
+    zone: str | None
+
+
+def _from(
+    positions: list[_Position], index: int, machine_type: str | None, zone: str | None
+) -> list[_Position]:
+    """Positions from the exact one named, else every position of that index on;
+    a fresh phase with a recorded zone (the grader after its agent) leads there."""
+    if machine_type is None:
+        tail = [p for p in positions if p.candidate_index >= index]
+        if zone is None:
+            return tail
+        lead = [p for p in tail if p.candidate_index == index and p.zone == zone]
+        return lead + [p for p in tail if p not in lead]
+    for i, position in enumerate(positions):
+        if (position.candidate_index, position.machine_type, position.zone) == (
+            index,
+            machine_type,
+            zone,
+        ):
+            return positions[i:]
+    return [p for p in positions if p.candidate_index >= index]
+
+
+def _from_settled(
+    positions: list[_Position], settled: SettledPlacement
+) -> list[_Position]:
+    """Positions from the settled candidate on; its sized machine type leads when
+    that candidate offers it, so the follower lands on the group's shape."""
+    tail = [p for p in positions if p.candidate_index >= settled.candidate_index]
+    if settled.machine_type is None:
+        return tail
+    lead = [
+        p
+        for p in tail
+        if p.candidate_index == settled.candidate_index
+        and p.machine_type == settled.machine_type
+    ]
+    return lead + [p for p in tail if p not in lead]
+
+
+def _reservation_name(job_id: UUID, phase: BatchPhase, attempt: int) -> str:
+    return f"{batch_job_id(job_id, phase, attempt)}-res"
+
+
+async def _cancel_wanted(observer: PlacementObserver | None) -> bool:
+    return observer is not None and await observer.cancel_requested()
+
+
+#: Outcome vocabulary: held, not_offered, stockout, cancelled, quota_recreate,
+#: stalled (the next candidate), stalled_zone (same candidate), budget_expired.
+async def _notify_started(
+    observer: PlacementObserver | None,
+    position: _Position,
+    attempt: int,
+    *,
+    phase: str,
+) -> SettledPlacement | None:
+    if observer is None:
+        return None
+    answer = await observer.attempt_started(
+        position.candidate_index,
+        position.region,
+        position.zone,
+        position.machine_type,
+        attempt,
+        phase=phase,
+    )
+    return _settled_or_none(answer)
+
+
+async def _current_placement(
+    observer: PlacementObserver | None,
+) -> SettledPlacement | None:
+    if observer is None:
+        return None
+    return _settled_or_none(await observer.current_placement())
+
+
+def _settled_or_none(answer: object) -> SettledPlacement | None:
+    """A bare index is accepted; anything else than a placement is no answer."""
+    if isinstance(answer, SettledPlacement):
+        return answer
+    if isinstance(answer, int) and not isinstance(answer, bool):
+        return SettledPlacement(answer)
+    return None
+
+
+async def _notify_ended(
+    observer: PlacementObserver | None,
+    candidate_index: int,
+    attempt: int,
+    outcome: str,
+    reason_code: str | None,
+    *,
+    phase: str,
+    next_candidate_index: int | None = None,
+) -> SettledPlacement | None:
+    """The observer's answer: where a shared decision settled, if anywhere."""
+    if observer is None:
+        return None
+    chosen = await observer.attempt_ended(
+        candidate_index,
+        attempt,
+        outcome,
+        reason_code,
+        phase=phase,
+        next_candidate_index=next_candidate_index,
+    )
+    return _settled_or_none(chosen)
 
 
 def _network_path(name: str | None) -> str | None:
@@ -1129,6 +2093,7 @@ _RECOVERABLE_MESSAGES = (
 
 
 def _network_transport_class(exc: BaseException) -> str | None:
+    """The exception class name when `exc` (or a cause) is a dead-transport fault."""
     seen: set[int] = set()
     pending: list[BaseException] = [exc]
     while pending:
@@ -1166,6 +2131,42 @@ def _subnetwork_path(name: str | None, region: str) -> str | None:
     return f"regions/{region}/subnetworks/{name}"
 
 
+def _parse_handle(raw: str, source: str) -> GcpBatchHandle:
+    """Refuse a newer schema before validation; a malformed handle is never 'absent'."""
+    try:
+        version = json.loads(raw).get("schema_version", 1)
+    except (ValueError, AttributeError) as exc:
+        raise GcpBatchRefused(f"{source} is not a gcpbatch handle") from exc
+    if isinstance(version, int) and version > HANDLE_SCHEMA_VERSION:
+        raise GcpBatchRefused(
+            f"gcpbatch handle schema_version {version} is newer than this "
+            f"worker's {HANDLE_SCHEMA_VERSION}; upgrade the worker"
+        )
+    try:
+        return _refuse_newer(GcpBatchHandle.model_validate_json(raw))
+    except ValueError as exc:
+        raise GcpBatchRefused(f"{source} is not a readable gcpbatch handle") from exc
+
+
+def _refuse_newer(typed: GcpBatchHandle) -> GcpBatchHandle:
+    """KTD13: a handle this code does not understand is refused, never rewritten."""
+    if typed.schema_version > HANDLE_SCHEMA_VERSION:
+        raise GcpBatchRefused(
+            f"gcpbatch handle schema_version {typed.schema_version} is newer than "
+            f"this worker's {HANDLE_SCHEMA_VERSION}; upgrade the worker"
+        )
+    return typed
+
+
+def _live_job_name(typed: GcpBatchHandle) -> str:
+    name = typed.live().job_name
+    if name is None:
+        raise GcpBatchRefused(
+            f"gcpbatch {typed.phase.value} phase of {typed.job_id} has no Batch job yet"
+        )
+    return name
+
+
 def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
     update: dict[str, Any] = {"state": view.state, "uid": view.uid or record.uid}
     if record.created_at is None and view.create_time is not None:
@@ -1198,9 +2199,11 @@ def _with_record(typed: GcpBatchHandle, record: PhaseRecord) -> GcpBatchHandle:
 
 
 __all__ = [
+    "CAPACITY_UNAVAILABLE",
     "JOB_LABEL",
     "MANAGED_LABEL",
     "PHASE_LABEL",
+    "SKIP_QUOTA_LABEL",
     "QUEUED",
     "RUNNING",
     "SCHEDULED",
@@ -1208,5 +2211,6 @@ __all__ = [
     "GcpBatchRefused",
     "GcpBatchRunner",
     "ReconcileReport",
+    "candidate_regions",
     "preflight_reasons",
 ]

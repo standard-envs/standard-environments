@@ -1572,6 +1572,55 @@ async def test_a_running_job_is_adopted_not_relaunched(
     assert launched.lease_token is not None
 
 
+class _CapacityClassifyingRunner(FakeRunner):
+    """A runner that classifies its own terminal failure, as GCP Batch does."""
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        return handle.model_copy(
+            update={
+                "status": RunStatus.FAILED,
+                "error": "no capacity in any candidate zone",
+                "failure_stage": "agent",
+                "failure_reason": "capacity_unavailable",
+                "failure_retryable": True,
+            }
+        )
+
+
+async def test_a_checkpointed_capacity_failure_survives_a_restart(
+    session, users, worker_settings
+) -> None:
+    """The terminal checkpoint carries the runner's classification (PR 210 r2).
+
+    Without it the resumed job reports `run_result_missing` and loses the
+    provider's reason, which is what the delayed capacity retry keys on.
+    """
+    crashing = _CapacityClassifyingRunner()
+    service = make_service(session, crashing, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+
+    # Terminal is observed and checkpointed; the process dies during collect.
+    crashing.collect_error = RuntimeError("worker died before bookkeeping")
+    outcome = await service.poll(session, job)
+    assert outcome.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.FAILED
+    assert job.failure_reason == "capacity_unavailable"
+
+    # A brand-new service: the handle exists only as columns from here on.
+    fresh_runner = FakeRunner(result=job_result([]))
+    fresh = make_service(session, fresh_runner, worker_settings)
+    await fresh.resume()
+    outcome = await fresh.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    assert fresh_runner.submissions == []
+    assert job.failure_reason == "capacity_unavailable"
+    assert job.failure_stage == "agent"
+    assert job.failure_retryable is False
+
+
 async def test_resume_finds_the_handle_in_the_database_not_in_memory(
     session, users, runner, worker_settings
 ) -> None:

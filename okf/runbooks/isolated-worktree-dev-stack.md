@@ -1,0 +1,179 @@
+---
+type: runbook
+title: "Runbook: Isolated Worktree Dev Stack for Real Trials"
+description: "Bring up a second API, web, and worker from a git worktree against the shared local database without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken."
+resource: "web/next.config.ts"
+tags:
+  - runbook
+  - dev-stack
+  - worktree
+  - cors
+  - dev-identity
+  - litellm-gateway
+  - worker-lanes
+timestamp: "2026-09-03T06:00:00Z"
+---
+
+# Runbook: Isolated Worktree Dev Stack for Real Trials
+
+Use this when a branch needs real trials (not fakes) while the main checkout's
+stack keeps running. Everything below was learned on ticket 164 (PR #210) on
+2026-09-02, where each gap in turn made the launcher look like a code
+regression when it was runtime wiring.
+
+## 1. Pick ports that do not collide
+
+| Stack | API | Web | Worker |
+| --- | --- | --- | --- |
+| main checkout (`mise run api/web/worker`) | 8001 | 3000 | one |
+| ticket-152 worktree | 8010 | 3010 | one |
+| ticket-164 worktree | 8020 | 3020 | one |
+
+Sharing the main database (`ge` on 5432) is a deliberate trade, not
+isolation: it is what makes real benchmarks, credentials, and harness registry
+rows available to the branch. The cost is schema coupling. The worker's
+`assert_database_schema_current` raises `DatabaseSchemaMismatch` before polling
+when `alembic_version` differs from its own `ALEMBIC_HEAD`, so the moment a
+branch applies its migration, every other worktree's worker refuses that
+database until it carries the same head. Either accept that only one branch's
+worker runs at a time, or give a schema-changing branch its own database
+(`createdb ge_dev_<ticket>`, `GE_API_DATABASE_URL` on API and worker) and
+copy the rows it needs. Symlink the worktree's `.env` and `.ge-data` to the
+main checkout's copies either way; the worker refuses to start without the
+secret store.
+
+## 2. CORS: the API allowlist names each web origin
+
+`ge_api.settings.cors_origins` defaults to `http://localhost:3000` only. A web
+dev server on any other port gets a 400 preflight with no allow-origin header,
+and every browser fetch is dropped silently. The page renders with empty lists
+and no error. Start the isolated API with:
+
+```
+GE_API_CORS_ORIGINS='["http://localhost:3020","http://127.0.0.1:3020"]'
+```
+
+Open the web at `localhost`, not `127.0.0.1`: Next 16 blocks its own dev
+chunks from an origin it was not started on, which also leaves the page
+unhydrated. The `/__ge_api` rewrite in `next.config.ts` would make reads
+same-origin, but no client code uses it today.
+
+## 3. Dev identity is per browser origin
+
+The web stores the chosen dev identity in `localStorage` under
+`ge.dev-identity`, keyed by origin. A fresh origin starts as `dev-contributor`.
+Credentials in `user_credentials` belong to a `user_id`, normally `dev-admin`,
+and the API filters `/settings/credentials` by the `X-Dev-User` header. So a
+new port shows zero credentials until the header identity switcher is flipped
+to admin. Verify from the shell:
+
+```
+curl -s -H 'X-Dev-User: dev-admin' http://127.0.0.1:8020/settings/credentials
+```
+
+## 4. Gateway harnesses need the meter settings on the API and the worker
+
+Harnesses whose only credential channel is the platform gateway (opencode is
+one) report `unavailable` with "the platform LiteLLM gateway is not
+configured" unless the API process carries:
+
+```
+GE_METER__LITELLM_BASE_URL=http://127.0.0.1:4000
+GE_METER__LITELLM_MASTER_KEY=<the key the litellm task was started with>
+GE_METER__LITELLM_RUNTIME_BASE_URL=http://host.docker.internal:4000
+```
+
+The worker needs the same three so it can build gateway routes for the jobs it
+claims. `mise run litellm` reads the key from `LITELLM_MASTER_KEY`; the value
+lives in the shell that started it, not in `.env`. Copy it from a running
+process's environment rather than retyping it. Never log or commit it.
+
+The runtime base URL is one value for every lane. `host.docker.internal:4000`
+is reachable from local Docker only, so a gateway-only harness on the
+`gcpbatch` lane cannot reach a laptop gateway. For GCP Batch trials use a
+harness with a direct credential channel (`model_connection`), or expose the
+gateway on an address the VM can dial.
+
+## 5. Every worker serves every registered lane
+
+`_served_environments()` returns the worker's own lane plus every runner the
+factory registered. The factory registers the gcpbatch runner whenever the
+shared `.env` names the estate, so every worker on the machine competes to
+claim gcpbatch jobs, including workers running older runner code from other
+worktrees. Before a lifecycle test, stop the workers you do not want claiming,
+and confirm with:
+
+```
+pgrep -f 'bin/python3 -m ge_worker.main' | while read p; do lsof -p $p | awk '$4=="cwd"{print $9}'; done
+```
+
+Jobs record only a lease token, not the claiming worker, so this cannot be
+reconstructed after the fact.
+
+## 6. Contract drift shows up as a spinning launcher
+
+The web validates `/agents` with a zod enum for `credential_channel`. When the
+API gains a new enum member (main's `41f885e5` added `scoped_env`) and the web
+contract is not widened, the whole list fails to parse and the launcher sits
+on "loading harnesses…" with the zod error above it. Check
+`web/src/data/client.ts` and `web/src/contracts/index.ts` together whenever
+`KeyResolution` changes.
+
+## 7. Three gcpbatch gaps that read as "the launcher is broken"
+
+**Task runtime metadata not indexed.** Only when the worker runs with
+`GE_GCPBATCH__REQUIRE_TASK_RUNTIME_METADATA=true` (default `false`) does the
+gcpbatch submit path refuse a task whose runtime requirements were never
+indexed (`gcpbatch refused at submit: task runtime metadata is not indexed`).
+With the default, a task with a stored archive is admitted and nothing needs
+to run. In strict mode, index the dataset from an artifact-capable
+environment with `uv run ge-ingest task-runtime-backfill --dataset-id <uuid>`;
+480 tasks took about 20 s.
+
+**Worker service account cannot read capacity.** Placement eligibility reads
+regional quotas, machine types, and project quotas, so the reserver role
+needs `compute.regions.get/list`, `compute.machineTypes.get/list`, and
+`compute.projects.get` (committed in `infra/gcpbatch/main.tf`). A 403 on
+that read is now a `PlacementConfigError`: the job fails as
+`environment_configuration` instead of queueing unbound. Apply the role
+change live only when it matches the committed Terraform.
+
+**Home-region-only placement.** With `GE_GCPBATCH__PLACEMENTS` unset the only
+candidate is the home region. A zone pool exhaustion then has nowhere to
+advance to; the runner logs "no candidate left; waiting on budget" once and
+fails the job as `capacity_unavailable` when `placement_total_seconds`
+(1800 s) expires. Five n2-standard-4 jobs in us-east1 did exactly that on
+2026-09-03. Declare remote candidates, each naming its own subnetwork when
+the home one is set, before a multi-region trial.
+
+## 8. Disk quota, not CPU quota, was the first wall
+
+`SSD_TOTAL_GB` is 500 GB per region on this project and pd-balanced boot
+disks count against it, so 100 GB boot disks cap a region at five concurrent
+VMs while every CPU row still shows headroom. Batch reports it as a quota
+check; the runner's quota-recreate keeps the hold and the job clears once a
+VM releases. Eligibility now reads that row alongside the CPU family and
+`INSTANCES` rows. Any quota request should list `SSD_TOTAL_GB` and
+`INSTANCES` per region next to `CPUS_ALL_REGIONS` and the CPU family.
+
+## 9. The batch-runner image must match the worker's secret contract
+
+Every VM task in the 2026-09-03 trial exited 1 before doing any work: the
+pinned `batch-runner` image (built 2026-08-28) predated the `gateway_runtime`
+field the worker now writes into `SecretPayload`, and the image's model has
+`extra="forbid"`. Placement had already succeeded (holds, same zone, VMs
+booted), so the job failed as `run_result_missing`. Rebuild whenever
+`ge_core.gcp_batch.manifest` changes:
+
+```
+uv run python scripts/build_batch_runner_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --image-version <next>
+```
+
+then pin the printed `GE_GCPBATCH__RUNNER_IMAGE` and restart every worker.
+From a worktree, `.ge-data` is a symlink and Docker refuses to follow it out
+of the build context; the script now builds from a scratch context holding
+only the staged wheels, which also stops the repo's blobs being sent to the
+daemon. The on-VM loader reports a contract mismatch by field name only; the
+old image echoed part of a gateway key into Cloud Logging through the pydantic
+error text.

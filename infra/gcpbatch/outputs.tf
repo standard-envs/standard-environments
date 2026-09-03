@@ -2,7 +2,12 @@
 output "project_id" { value = var.project_id }
 output "region" { value = var.region }
 output "network" { value = google_compute_network.vpc.name }
-output "subnetwork" { value = google_compute_subnetwork.subnet.name }
+# Home-region subnet, kept for GE_GCPBATCH__SUBNETWORK compatibility.
+output "subnetwork" { value = google_compute_subnetwork.subnet[var.region].name }
+# region -> subnetwork name, one entry per candidate region (GE_GCPBATCH__PLACEMENTS).
+output "subnetworks" {
+  value = { for region, subnet in google_compute_subnetwork.subnet : region => subnet.name }
+}
 output "runner_service_account" { value = google_service_account.runner.email }
 output "worker_service_account" { value = google_service_account.worker.email }
 output "bucket" { value = google_storage_bucket.batch.name }

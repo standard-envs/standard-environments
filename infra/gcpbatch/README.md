@@ -86,3 +86,80 @@ then pinned to that zone and consumes the reservation; it is released when the p
 (or by the reconciler for terminal jobs). No capacity anywhere -> the job queues unpinned as
 before. Requires the `geBatchReserver` custom role on the worker SA (Terraform).
 Measured facts behind this: ticket 121 finding (m).
+
+## Placement candidates and lifecycle budgets (ticket 164)
+
+Placement reads an ordered list of typed candidates instead of one region and a zone
+list. Order is declared; eligibility is computed per attempt from the machine type being
+offered in the zone and the region's quota headroom (`<family>_CPUS`/`CPUS` and
+`INSTANCES`, and `SSD_TOTAL_GB` for the pd-balanced boot disks) covering the VMs being
+placed. Headroom filters, it never ranks.
+
+- `GE_GCPBATCH__PLACEMENTS` — JSON list, tried in order:
+  `[{"region":"us-east1","zones":["us-east1-b","us-east1-c"],"subnetwork":"ge-batch-subnet","machine_types":["e2-standard-4","n2-standard-4"]}, ...]`.
+  Every zone must start with `<region>-` and a subnetwork path must not name another
+  region; a violation is refused at startup naming both. Every worker sharing a
+  database must run the same list: a stored decision is realigned by region at launch
+  and advanced by index, so reorder it by draining the lane, not by rolling restarts. When `SUBNETWORK` is set, a
+  candidate outside `REGION` must name its own subnetwork (the home subnet exists in
+  the home region only) or startup refuses it. **Default when unset: one
+  candidate from `REGION` + `ZONES`** (zones default per region when `ZONES` is empty) —
+  the home region only, since a fresh estate has Terraform subnets for `REGION` alone.
+  Multi-region placement is opt-in: set `GE_GCPBATCH__PLACEMENTS` to a candidate per
+  region, built from the Terraform `subnetworks` output (see Regions below).
+  `ge_core.gcp_batch.placement.DEFAULT_US_PLACEMENTS` documents the shape for the nine
+  US regions (us-east1, us-east4, us-central1, us-south1, us-east5, us-west1, us-west2,
+  us-west3, us-west4) — it is that JSON's reference shape, never applied automatically.
+- `GE_GCPBATCH__PLACEMENT_TOTAL_SECONDS` (default 1800) — hard per-phase ceiling across
+  every candidate; never reset on advancement. `PLACEMENT_TIMEOUT_SECONDS` stays the
+  per-attempt advance limit.
+- `GE_GCPBATCH__CAPACITY_RETRY_DELAY_SECONDS` (default 900) — reserved: parsed and
+  validated now, consumed by the automatic capacity-retry (plan unit U15) in a later PR.
+- `GE_GCPBATCH__CANCEL_STUCK_SECONDS` (default 3600) — reserved: parsed and validated now,
+  consumed by the janitor (plan unit U14) in a later PR.
+
+An unmapped machine family or a region with no quota row is a configuration error, never
+an empty candidate set. The worker SA needs `compute.regions.get`,
+`compute.machineTypes.get` and `compute.projects.get` (the `CPUS_ALL_REGIONS` cap) for
+the eligibility reads; a 403 on any of them fails placement with the permission named.
+
+## Regions
+
+Every placement candidate region needs its own private subnet, Cloud Router, and Cloud NAT
+on `ge-batch-vpc` (plan 164, R26). They are declared once, from `var.regions`. The default
+is the home region only, matching the runtime default; opting into multi-region placement
+means setting both this map and `GE_GCPBATCH__PLACEMENTS` (from the `subnetworks` output):
+
+```hcl
+regions = {
+  us-east1    = { subnet_cidr = "10.121.0.0/20" }
+  us-east4    = { subnet_cidr = "10.121.16.0/20" }
+  us-central1 = { subnet_cidr = "10.121.32.0/20" }
+  us-south1   = { subnet_cidr = "10.121.48.0/20" }
+  us-east5    = { subnet_cidr = "10.121.64.0/20" }
+  us-west1    = { subnet_cidr = "10.121.80.0/20" }
+  us-west2    = { subnet_cidr = "10.121.96.0/20" }
+  us-west3    = { subnet_cidr = "10.121.112.0/20" }
+  us-west4    = { subnet_cidr = "10.121.128.0/20" }
+}
+```
+
+`for_each` over that map produces `ge-batch-subnet-<region>`, `ge-batch-router-<region>`,
+and `ge-batch-nat-<region>`. us-east1 predates the map, so its resources keep their original
+names (`ge-batch-subnet`, `ge-batch-router`, `ge-batch-nat`) and `moved` blocks carry the
+old single-resource state into the `"us-east1"` instances: `terraform plan` shows only
+moves and additions, never a destroy. The `moved` blocks name us-east1 because that is the
+committed estate's former home; an installation whose pre-map home was another region
+migrates its three resources by hand with `terraform state mv` before applying. `var.region` (registry, staging bucket, provider
+default) must stay a key of `regions`; CIDRs must be distinct and non-overlapping.
+
+Outputs: `subnetwork` is the home-region (`var.region`) name for `GE_GCPBATCH__SUBNETWORK`;
+`subnetworks` is the region -> subnetwork map. Build `GE_GCPBATCH__PLACEMENTS` from it so
+each candidate names its `<region>` and the matching subnetwork (`ge-batch-subnet` for
+us-east1, `ge-batch-subnet-<region>` elsewhere):
+
+    terraform output -json subnetworks
+    # {"us-east1":"ge-batch-subnet","us-east4":"ge-batch-subnet-us-east4", ...}
+
+Adding a region is one map entry plus `terraform apply`; the runtime picks it up when its
+candidate is added to `GE_GCPBATCH__PLACEMENTS`.

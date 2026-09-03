@@ -330,6 +330,19 @@ def test_secret_payload_is_popped_from_the_environment() -> None:
     assert "lk" not in repr(payload)
 
 
+def test_a_mismatched_secret_payload_fails_without_echoing_values() -> None:
+    """Live 2026-09-03: a stale runner image logged part of a gateway key via the
+    pydantic error; the failure now names the fields only."""
+    raw = '{"litellm_key": "lk-secret", "future_field": {"key": "sk-live"}}'
+    env = {SECRET_ENV_NAME: raw}
+    with pytest.raises(PhaseSetupError) as info:
+        _load_secret_from_env(env)
+    text = str(info.value)
+    assert "future_field" in text and "RUNNER_IMAGE" in text
+    assert "sk-live" not in text and "lk-secret" not in text
+    assert SECRET_ENV_NAME not in env
+
+
 @pytest.mark.parametrize(
     ("protocol", "key_env"),
     [

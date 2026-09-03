@@ -1,0 +1,743 @@
+"""Placement candidates are declared in order; eligibility is computed (KD1, KD4).
+
+Ticket 164 U2: the candidate set is typed, zone-then-region ordered, and filtered
+by offered-in-zone plus quota headroom. Nothing here ranks candidates.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.placement import (
+    BOOT_DISK_METRIC,
+    DEFAULT_US_PLACEMENTS,
+    DEFAULT_US_REGIONS,
+    INSTANCES_METRIC,
+    PREEMPTIBLE_METRIC,
+    QUOTA_METRIC_BY_FAMILY,
+    EligibleCandidate,
+    PlacementCandidate,
+    PlacementConfigError,
+    eligible_candidates,
+    machine_vcpus,
+    quota_metric_for,
+)
+
+SUBNET = "ge-batch-subnet"
+
+
+class FakeCapacity:
+    """Quota rows keyed by (region, metric); offered types keyed by zone."""
+
+    def __init__(
+        self,
+        quotas: dict[tuple[str, str], tuple[float, float]],
+        offered: dict[str, set[str]],
+    ) -> None:
+        self.quotas = quotas
+        self.offered = offered
+        self.calls: list[tuple[str, ...]] = []
+        #: Regions and zones whose live read raises instead of answering.
+        self.raises: dict[str, Exception] = {}
+        self.offer_raises: dict[str, Exception] = {}
+        #: Project-wide rows (`CPUS_ALL_REGIONS`); empty skips the global check.
+        self.project: dict[str, tuple[float, float]] = {}
+        self.project_raises: Exception | None = None
+
+    async def project_quotas(self) -> dict[str, tuple[float, float]]:
+        self.calls.append(("project",))
+        if self.project_raises is not None:
+            raise self.project_raises
+        return dict(self.project)
+
+    async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
+        self.calls.append(("quotas", region))
+        if region in self.raises:
+            raise self.raises[region]
+        rows = {m: v for (r, m), v in self.quotas.items() if r == region}
+        # Disk is ample unless a test says otherwise; CPU rows stay explicit.
+        rows.setdefault(BOOT_DISK_METRIC, (100000.0, 0.0))
+        return rows
+
+    async def region_quota(
+        self, region: str, metric: str
+    ) -> tuple[float, float] | None:
+        return (await self.region_quotas(region)).get(metric)
+
+    async def machine_type_offered(self, zone: str, machine_type: str) -> bool:
+        self.calls.append(("offered", zone, machine_type))
+        if zone in self.offer_raises:
+            raise self.offer_raises[zone]
+        return machine_type in self.offered.get(zone, set())
+
+
+def _quotas(
+    *regions: str,
+    cpus: float = 200.0,
+    instances: float = 100.0,
+    disk_gb: float = 100000.0,
+) -> dict[tuple[str, str], tuple[float, float]]:
+    out: dict[tuple[str, str], tuple[float, float]] = {}
+    for r in regions:
+        out[(r, "CPUS")] = (cpus, 0.0)
+        out[(r, INSTANCES_METRIC)] = (instances, 0.0)
+        out[(r, BOOT_DISK_METRIC)] = (disk_gb, 0.0)
+    return out
+
+
+def _settings(**overrides: object) -> GcpBatchSettings:
+    base: dict[str, object] = dict(
+        project="proj",
+        region="us-east1",
+        subnetwork=SUBNET,
+        machine_type="e2-standard-4",
+    )
+    base.update(overrides)
+    return GcpBatchSettings(**base)  # type: ignore[arg-type]
+
+
+# --- candidate model and settings derivation -------------------------------
+
+
+def test_legacy_region_and_zones_derive_one_candidate_with_settings_subnetwork():
+    s = _settings(
+        zones=["us-east1-b", "us-east1-c"], fallback_machine_type="n2-standard-4"
+    )
+    assert s.placements == [
+        PlacementCandidate(
+            region="us-east1",
+            zones=["us-east1-b", "us-east1-c"],
+            subnetwork=SUBNET,
+            machine_types=["e2-standard-4", "n2-standard-4"],
+        )
+    ]
+    # Legacy accessors keep working for existing callers.
+    assert s.region == "us-east1"
+    assert s.zones == ["us-east1-b", "us-east1-c"]
+    assert s.machine_type_candidates("e2-standard-4") == [
+        "e2-standard-4",
+        "n2-standard-4",
+    ]
+
+
+def test_legacy_region_without_zones_takes_the_default_zones_for_that_region():
+    s = _settings(region="us-east4")
+    assert [c.region for c in s.placements] == ["us-east4"]
+    assert s.placements[0].zones == ["us-east4-a", "us-east4-b", "us-east4-c"]
+
+
+def test_zone_in_another_region_fails_validation_naming_both():
+    with pytest.raises(ValueError) as err:
+        PlacementCandidate(
+            region="us-east1",
+            zones=["us-east1-b", "us-central1-a"],
+            subnetwork=SUBNET,
+            machine_types=["e2-standard-4"],
+        )
+    text = str(err.value)
+    assert "us-central1-a" in text and "us-east1" in text
+
+
+def test_subnetwork_path_naming_another_region_fails_validation_naming_both():
+    with pytest.raises(ValueError) as err:
+        PlacementCandidate(
+            region="us-east1",
+            zones=["us-east1-b"],
+            subnetwork="projects/p/regions/us-west1/subnetworks/ge-batch-subnet",
+            machine_types=["e2-standard-4"],
+        )
+    text = str(err.value)
+    assert "us-west1" in text and "us-east1" in text
+
+
+def test_relative_subnetwork_form_we_emit_is_checked_too():
+    with pytest.raises(ValueError) as err:
+        PlacementCandidate(
+            region="us-east1",
+            zones=["us-east1-b"],
+            subnetwork="regions/us-east4/subnetworks/ge-batch-subnet",
+            machine_types=["e2-standard-4"],
+        )
+    text = str(err.value)
+    assert "us-east4" in text and "us-east1" in text
+
+
+def test_legacy_zones_in_another_region_are_refused_on_settings():
+    with pytest.raises(ValueError) as err:
+        _settings(zones=["us-west1-a"])
+    assert "us-west1-a" in str(err.value) and "us-east1" in str(err.value)
+
+
+def test_candidate_requires_at_least_one_machine_type():
+    with pytest.raises(ValueError):
+        PlacementCandidate(region="us-east1", zones=["us-east1-b"], machine_types=[])
+
+
+def test_declared_placements_win_over_legacy_fields():
+    declared = [
+        PlacementCandidate(
+            region="us-west2",
+            zones=["us-west2-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-west2",
+        )
+    ]
+    s = _settings(zones=["us-east1-b"], placements=declared)
+    assert s.placements == declared
+
+
+def test_default_candidate_list_is_the_nine_us_regions_in_order():
+    assert DEFAULT_US_REGIONS == (
+        "us-east1",
+        "us-east4",
+        "us-central1",
+        "us-south1",
+        "us-east5",
+        "us-west1",
+        "us-west2",
+        "us-west3",
+        "us-west4",
+    )
+    assert tuple(c.region for c in DEFAULT_US_PLACEMENTS) == DEFAULT_US_REGIONS
+    for c in DEFAULT_US_PLACEMENTS:
+        assert c.zones and all(z.startswith(f"{c.region}-") for z in c.zones)
+
+
+def test_nine_region_default_is_opt_in_never_derived_from_unset_region():
+    # 164 R4/R5: an estate without the per-region Terraform applied must not
+    # have its bare subnetwork name fanned out into regions where it doesn't
+    # exist, so an unset region derives no placements at all.
+    s = GcpBatchSettings(subnetwork=SUBNET, fallback_machine_type="n2-standard-4")
+    assert s.placements == []
+    # The nine-region shape is reachable only by declaring it explicitly.
+    s = GcpBatchSettings(placements=list(DEFAULT_US_PLACEMENTS))
+    assert [c.region for c in s.placements] == list(DEFAULT_US_REGIONS)
+
+
+# --- family -> quota metric ------------------------------------------------
+
+
+def test_e2_standard_4_resolves_to_cpus_and_four_vcpus():
+    assert quota_metric_for("e2-standard-4") == "CPUS"
+    assert machine_vcpus("e2-standard-4") == 4
+    assert QUOTA_METRIC_BY_FAMILY["n1"] == "CPUS"
+    assert QUOTA_METRIC_BY_FAMILY["n2"] == "N2_CPUS"
+    assert QUOTA_METRIC_BY_FAMILY["c2d"] == "C2D_CPUS"
+
+
+def test_unknown_family_raises_instead_of_yielding_empty_set():
+    with pytest.raises(PlacementConfigError) as err:
+        quota_metric_for("zz-standard-4")
+    assert "zz" in str(err.value)
+
+
+def test_unparseable_vcpu_suffix_raises():
+    with pytest.raises(PlacementConfigError):
+        machine_vcpus("e2-standard")  # a shared-core name is a row, not a suffix
+
+
+def test_a_custom_shape_counts_the_segment_after_custom_not_its_memory():
+    assert machine_vcpus("e2-custom-4-8192") == 4
+    assert machine_vcpus("n2-custom-8-16384") == 8
+    with pytest.raises(PlacementConfigError):
+        machine_vcpus("e2-custom-large-8192")
+
+
+# --- eligibility -------------------------------------------------------------
+
+
+async def test_headroom_below_n_times_vcpus_excludes_for_n_but_includes_for_one():
+    s = _settings(zones=["us-east1-b"])
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (24.0, 8.0),
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    # headroom 16 vCPUs: one 4-vCPU VM fits, five do not.
+    one = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
+    assert [c.region for c in one] == ["us-east1"]
+    assert five == []
+
+
+async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
+    """Live 2026-09-03: SSD_TOTAL_GB 500 with 100 GB boot disks fits five VMs,
+    not six, while every CPU row still had headroom."""
+    s = _settings(zones=["us-east1-b"])
+    assert s.boot_disk_gb == 100
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1", disk_gb=500.0),
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
+    six = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=6)
+    assert [c.region for c in five] == ["us-east1"]
+    assert six == []
+
+
+async def test_instances_headroom_below_vm_count_excludes():
+    s = _settings(zones=["us-east1-b"])
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (200.0, 0.0),
+            ("us-east1", INSTANCES_METRIC): (10.0, 8.0),
+        },
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    assert await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=2)
+    assert (
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=3)
+        == []
+    )
+
+
+async def test_zone_where_type_not_offered_is_dropped_while_others_remain():
+    s = _settings(zones=["us-east1-b", "us-east1-c", "us-east1-d"])
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1"),
+        offered={"us-east1-b": {"e2-standard-4"}, "us-east1-d": {"e2-standard-4"}},
+    )
+    out = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert out == [
+        EligibleCandidate(
+            index=0,
+            region="us-east1",
+            zones=["us-east1-b", "us-east1-d"],
+            subnetwork=SUBNET,
+            machine_type="e2-standard-4",
+        )
+    ]
+
+
+async def test_candidate_with_no_offered_zone_is_dropped_entirely():
+    s = _settings(zones=["us-east1-b"])
+    cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
+    assert (
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+        == []
+    )
+
+
+async def test_declared_order_is_preserved_after_filtering():
+    placements = [
+        PlacementCandidate(
+            region="us-west4",
+            zones=["us-west4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-west4",
+        ),
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-west1",
+            zones=["us-west1-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-west1",
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    quotas = _quotas("us-west4", "us-east1", "us-west1", "us-east4")
+    quotas[("us-west1", "CPUS")] = (4.0, 4.0)  # exhausted headroom
+    cap = FakeCapacity(
+        quotas=quotas,
+        offered={
+            "us-west4-a": {"e2-standard-4"},
+            "us-east1-b": {"e2-standard-4"},
+            "us-west1-a": {"e2-standard-4"},
+            "us-east4-a": {"e2-standard-4"},
+        },
+    )
+    out = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert [(c.index, c.region) for c in out] == [
+        (0, "us-west4"),
+        (1, "us-east1"),
+        (3, "us-east4"),
+    ]
+
+
+async def test_missing_quota_row_raises_configuration_error():
+    s = _settings(zones=["us-east1-b"])
+    cap = FakeCapacity(
+        quotas={("us-east1", INSTANCES_METRIC): (100.0, 0.0)},
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    with pytest.raises(PlacementConfigError) as err:
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert "CPUS" in str(err.value) and "us-east1" in str(err.value)
+
+
+async def test_unmapped_family_raises_before_any_capacity_read():
+    s = _settings(zones=["us-east1-b"])
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1"), offered={"us-east1-b": {"zz-standard-4"}}
+    )
+    with pytest.raises(PlacementConfigError):
+        await eligible_candidates(s, cap, machine_type="zz-standard-4", vm_count=1)
+    assert cap.calls == []
+
+
+async def test_n2_family_reads_n2_cpus_metric():
+    s = _settings(zones=["us-east1-b"], machine_type="n2-standard-8")
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "N2_CPUS"): (200.0, 0.0),
+            ("us-east1", "CPUS"): (8.0, 8.0),  # reading this metric would exclude
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={"us-east1-b": {"n2-standard-8"}},
+    )
+    out = await eligible_candidates(s, cap, machine_type="n2-standard-8", vm_count=1)
+    assert [c.machine_type for c in out] == ["n2-standard-8"]
+    # Both metrics come from one regional read, not one call each (review #6).
+    assert cap.calls.count(("quotas", "us-east1")) == 1
+
+
+async def test_a_transient_region_failure_skips_that_region_not_the_whole_pass():
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-west1",
+            zones=["us-west1-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-west1",
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1", "us-west1", "us-east4"),
+        offered={
+            "us-east1-b": {"e2-standard-4"},
+            "us-west1-a": {"e2-standard-4"},
+            "us-east4-a": {"e2-standard-4"},
+        },
+    )
+    cap.raises["us-west1"] = RuntimeError("compute regions.get: 503")
+    out = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert [(c.index, c.region) for c in out] == [(0, "us-east1"), (2, "us-east4")]
+
+
+async def test_a_config_fault_in_one_region_still_propagates():
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-west1",
+            zones=["us-west1-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-west1",
+        ),
+    ]
+    s = _settings(placements=placements)
+    quotas = _quotas("us-east1")
+    quotas[("us-west1", INSTANCES_METRIC)] = (100.0, 0.0)  # no CPUS row at all
+    cap = FakeCapacity(
+        quotas=quotas,
+        offered={"us-east1-b": {"e2-standard-4"}, "us-west1-a": {"e2-standard-4"}},
+    )
+    with pytest.raises(PlacementConfigError) as err:
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert "us-west1" in str(err.value)
+
+
+async def test_a_zone_whose_offer_check_raises_is_dropped_not_the_candidate():
+    s = _settings(zones=["us-east1-b", "us-east1-c"])
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1"),
+        offered={"us-east1-b": {"e2-standard-4"}, "us-east1-c": {"e2-standard-4"}},
+    )
+    cap.offer_raises["us-east1-b"] = RuntimeError("compute machineTypes.get: 503")
+    out = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert [c.zones for c in out] == [["us-east1-c"]]
+
+
+# --- Google implementation over stubbed compute clients ---------------------
+
+
+async def test_google_capacity_client_reads_quotas_and_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from google.api_core.exceptions import NotFound
+    from google.cloud import compute_v1
+
+    from ge_core.gcp_batch.placement import GoogleCapacityClient
+
+    class Regions:
+        def __init__(self, **_: object) -> None: ...
+
+        def get(self, *, project: str, region: str) -> compute_v1.Region:
+            assert (project, region) == ("proj", "us-east1")
+            return compute_v1.Region(
+                quotas=[compute_v1.Quota(metric="CPUS", limit=24.0, usage=3.0)]
+            )
+
+    class MachineTypes:
+        def __init__(self, **_: object) -> None: ...
+
+        def get(self, *, project: str, zone: str, machine_type: str) -> object:
+            if zone == "us-east1-d":
+                raise NotFound("no such machine type")
+            return object()
+
+    monkeypatch.setattr(compute_v1, "RegionsClient", Regions)
+    monkeypatch.setattr(compute_v1, "MachineTypesClient", MachineTypes)
+    monkeypatch.setattr(
+        "google.oauth2.service_account.Credentials.from_service_account_info",
+        classmethod(lambda cls, info, scopes: object()),
+    )
+    client = GoogleCapacityClient(project="proj", credentials_info={})
+    assert await client.region_quotas("us-east1") == {"CPUS": (24.0, 3.0)}
+    assert await client.region_quota("us-east1", "CPUS") == (24.0, 3.0)
+    assert await client.region_quota("us-east1", "N2_CPUS") is None
+    assert await client.machine_type_offered("us-east1-b", "e2-standard-4") is True
+    assert await client.machine_type_offered("us-east1-d", "e2-standard-4") is False
+
+
+async def test_spot_jobs_are_sized_against_preemptible_quota():
+    """Devin r4: Spot capacity is one regional pool, not the family's CPU quota."""
+    from ge_core.gcp_batch.placement import PREEMPTIBLE_METRIC, PlacementCandidate
+
+    settings = _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a"],
+                machine_types=["e2-standard-4"],
+                subnetwork="ge-batch-subnet-us-east4",
+            ),
+        ]
+    )
+    cap = FakeCapacity(
+        {
+            ("us-east1", "CPUS"): (100.0, 0.0),
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east1", PREEMPTIBLE_METRIC): (8.0, 8.0),  # spot pool exhausted
+            ("us-east4", "CPUS"): (100.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east4", PREEMPTIBLE_METRIC): (100.0, 0.0),
+        },
+        {"us-east1-b": {"e2-standard-4"}, "us-east4-a": {"e2-standard-4"}},
+    )
+    standard = await eligible_candidates(
+        settings, cap, machine_type="e2-standard-4", vm_count=1
+    )
+    spot = await eligible_candidates(
+        settings,
+        cap,
+        machine_type="e2-standard-4",
+        vm_count=1,
+        provisioning_model="SPOT",
+    )
+    assert [c.region for c in standard] == ["us-east1", "us-east4"]
+    assert [c.region for c in spot] == ["us-east4"]
+
+
+def test_shared_core_machine_types_have_a_vcpu_row():
+    """Devin r4: e2-micro/small/medium carry no numeric suffix but are valid shapes."""
+    from ge_core.gcp_batch.placement import machine_vcpus, quota_metric_for
+
+    assert [machine_vcpus(m) for m in ("e2-micro", "e2-small", "e2-medium")] == [
+        2,
+        2,
+        2,
+    ]
+    assert quota_metric_for("e2-medium") == "CPUS"
+    with pytest.raises(PlacementConfigError):
+        machine_vcpus("e2-standard")
+
+
+def test_quota_metric_reads_the_provisioning_model_case_insensitively():
+    """Devin r10: a configured `spot` must size against PREEMPTIBLE_CPUS."""
+    from ge_core.gcp_batch.placement import quota_metric_for
+
+    assert quota_metric_for("e2-standard-4", "spot") == PREEMPTIBLE_METRIC
+    assert quota_metric_for("e2-standard-4", "SPOT") == PREEMPTIBLE_METRIC
+    assert quota_metric_for("e2-standard-4", "standard") == "CPUS"
+
+
+def test_try_list_leads_with_the_request_and_keeps_the_candidate_fallbacks():
+    from ge_core.gcp_batch.placement import PlacementCandidate, try_list
+
+    candidate = PlacementCandidate(
+        region="us-east1", machine_types=["n2-standard-4", "e2-standard-4"]
+    )
+    assert try_list(candidate, None) == ["n2-standard-4", "e2-standard-4"]
+    assert try_list(candidate, "c2-standard-4") == ["c2-standard-4", "e2-standard-4"]
+    assert try_list(candidate, "e2-standard-4") == ["e2-standard-4"]
+
+
+async def test_group_eligibility_sizes_each_candidate_on_its_own_machine_type():
+    """Devin r10: without a job override the runner tries each candidate's own
+    machine types, so the group's headroom check must size those, not the global one."""
+    from ge_core.gcp_batch.placement import (
+        PlacementCandidate,
+        group_eligible_candidates,
+    )
+
+    settings = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["c2d-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a"],
+                machine_types=["n2-standard-4"],
+                subnetwork="ge-batch-subnet-us-east4",
+            ),
+        ],
+    )
+    cap = FakeCapacity(
+        {
+            ("us-east1", "C2D_CPUS"): (8.0, 0.0),  # two c2d-standard-4, not six
+            ("us-east1", "N2_CPUS"): (100.0, 0.0),
+            ("us-east1", "CPUS"): (1000.0, 0.0),
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east4", "C2D_CPUS"): (100.0, 0.0),
+            ("us-east4", "N2_CPUS"): (100.0, 0.0),
+            ("us-east4", "CPUS"): (0.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        {
+            "us-east1-b": {"c2d-standard-4", "e2-standard-4"},
+            "us-east4-a": {"n2-standard-4"},
+        },
+    )
+    group = await group_eligible_candidates(
+        settings, cap, requested_machine_type=None, vm_count=6
+    )
+    assert [(e.region, e.machine_type) for e in group] == [
+        ("us-east4", "n2-standard-4")
+    ]
+    override = await group_eligible_candidates(
+        settings, cap, requested_machine_type="e2-standard-4", vm_count=6
+    )
+    assert [(e.region, e.machine_type) for e in override] == [
+        ("us-east1", "e2-standard-4")
+    ]
+
+
+class _Denied(Exception):
+    """Shaped like google.api_core.exceptions.PermissionDenied."""
+
+    code = 403
+
+
+async def test_a_denied_capacity_read_is_a_config_fault_not_a_skipped_region():
+    """A 403 is the worker's own IAM and every region repeats it: refuse, never
+    queue unbound (seen live 2026-09-03 before the reserver role had the reads)."""
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1", "us-east4"),
+        offered={"us-east1-b": {"e2-standard-4"}, "us-east4-a": {"e2-standard-4"}},
+    )
+    cap.raises["us-east1"] = _Denied(
+        "403 GET .../regions/us-east1: Required 'compute.regions.get' permission"
+    )
+    with pytest.raises(PlacementConfigError, match="compute.regions.get"):
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    cap.raises.clear()
+    cap.offer_raises["us-east4-a"] = _Denied("Required 'compute.machineTypes.get'")
+    with pytest.raises(PlacementConfigError, match="compute.machineTypes.get"):
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+
+
+def test_suffixed_machine_shapes_count_their_numeric_vcpu_part():
+    """Macroscope r1: `-lssd` / `-metal` shapes and Unicode digits."""
+    from ge_core.gcp_batch.placement import machine_vcpus
+
+    assert machine_vcpus("c3-standard-8-lssd") == 8
+    assert machine_vcpus("c3-standard-192-metal") == 192
+    assert machine_vcpus("n2-custom-6-12288") == 6
+    with pytest.raises(PlacementConfigError):
+        machine_vcpus("e2-standard-\u00b2")
+
+
+def test_shared_core_families_draw_on_the_cpus_pool():
+    from ge_core.gcp_batch.placement import machine_vcpus, quota_metric_for
+
+    assert quota_metric_for("f1-micro") == "CPUS"
+    assert quota_metric_for("g1-small") == "CPUS"
+    assert machine_vcpus("f1-micro") == 1
+
+
+async def test_spot_without_a_preemptible_row_is_sized_on_the_family_pool():
+    """Macroscope r2: a project with no PREEMPTIBLE_CPUS row still places Spot."""
+    s = _settings()
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1"), offered={"us-east1-b": {"e2-standard-4"}}
+    )
+    spot = await eligible_candidates(
+        s, cap, machine_type="e2-standard-4", vm_count=1, provisioning_model="SPOT"
+    )
+    assert [c.region for c in spot] == ["us-east1"]
+    cap.quotas[("us-east1", PREEMPTIBLE_METRIC)] = (0.0, 0.0)
+    assert (
+        await eligible_candidates(
+            s, cap, machine_type="e2-standard-4", vm_count=1, provisioning_model="SPOT"
+        )
+        == []
+    )
+
+
+async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
+    """Macroscope r1: CPUS_ALL_REGIONS is short even when each region has room."""
+    from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
+
+    s = _settings()
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1"), offered={"us-east1-b": {"e2-standard-4"}}
+    )
+    cap.project[GLOBAL_CPUS_METRIC] = (64.0, 62.0)  # two vCPUs left, four needed
+    assert (
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+        == []
+    )
+    cap.project[GLOBAL_CPUS_METRIC] = (64.0, 60.0)
+    assert (
+        len(await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1))
+        == 1
+    )
+    cap.project_raises = RuntimeError("503 backend")  # transient: the check is skipped
+    assert (
+        len(await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1))
+        == 1
+    )
+    cap.project_raises = _Denied("403 Required 'compute.projects.get' permission")
+    with pytest.raises(PlacementConfigError, match="compute.projects.get"):
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)

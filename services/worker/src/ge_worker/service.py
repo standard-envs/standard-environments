@@ -28,10 +28,11 @@ it is the only point at which we can still say no (SPEC 5.5, 8.7 item 4).
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -80,7 +81,13 @@ from ge_api.services.trial_analysis import (
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError, LiteLlmProxyError
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
-from ge_core.config import RunnerEnvironment
+from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.gcp_batch.placement import (
+    EligibleCandidate,
+    as_eligible,
+    group_eligible_candidates,
+    try_list,
+)
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.layer_manifest import LayerManifestError
@@ -112,6 +119,7 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import (
     JobRunner,
     JobSpec,
+    PlacementObserver,
     RunHandle,
     RunStatus,
     RuntimeState,
@@ -132,6 +140,7 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.placement_observer import PlacementDecisionObserver
 from ge_worker.schema_gate import (
     WorkerFailFast,
     WorkerRestartRequired,
@@ -163,6 +172,31 @@ def _remove_grading_retry_wrapper(wrapper: Path) -> None:
 
 def _retry_failure_stage(job: JobSubmission) -> str:
     return "grader" if job.retry_of_trial_id is not None else "agent"
+
+
+def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) -> None:
+    """Persist the runner's terminal classification with the terminal checkpoint.
+
+    Without it a restart before `_record_terminal_failure` loses the reason."""
+    if current.failure_reason is None:
+        return
+    if current.failure_stage in ("agent", "grader"):
+        job.failure_stage = current.failure_stage
+    job.failure_reason = current.failure_reason
+    job.failure_retryable = current.failure_retryable
+
+
+def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandle:
+    """Rebuild a checkpointed terminal handle, classification included."""
+    return handle.model_copy(
+        update={
+            "status": job.terminal_status,
+            "error": job.terminal_error,
+            "failure_stage": job.failure_stage,
+            "failure_reason": job.failure_reason,
+            "failure_retryable": job.failure_retryable,
+        }
+    )
 
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
@@ -321,6 +355,10 @@ def apply_provider_metadata(job: JobSubmission, metadata: dict[str, Any]) -> Non
         row.harbor_status = record.get("harbor_status")
         row.harbor_exit_code = record.get("harbor_exit_code")
         row.output_digest = record.get("output_digest")
+
+
+class PlacementDecisionUnresolvable(RuntimeError):
+    """A group's decided region is not among the configured placement candidates."""
 
 
 class UnservedEnvironment(RuntimeError):
@@ -630,6 +668,183 @@ class JobService:
             return getattr(self._runner_for(job), name, None)
         except UnservedEnvironment:
             return None
+
+    def _placement_observer(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> PlacementObserver | None:
+        """KTD6: only runners declaring `accepts_placement_observer` get one."""
+        if not getattr(runner, "accepts_placement_observer", False):
+            return None
+        return PlacementDecisionObserver(
+            self._sessionmaker,
+            job_id=job.job_id,
+            placements=self._services.settings.gcpbatch.placements,
+            group_eligible_from=self._group_eligible_from(job, runner),
+        )
+
+    def _group_eligible_from(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> Callable[[int, int], Awaitable[EligibleCandidate | None]]:
+        """First candidate at or after `start` with headroom for `vm_count` VMs,
+        carrying the machine type that headroom was sized on (Macroscope r2)."""
+        settings = self._services.settings.gcpbatch
+        kwargs = job.environment_kwargs or {}
+        requested = _requested_machine_type(kwargs)
+        provisioning = _provisioning_model(kwargs, settings)
+
+        async def pick(start: int, vm_count: int) -> EligibleCandidate | None:
+            capacity_client = getattr(runner, "capacity_client", None)
+            capacity = await capacity_client() if capacity_client is not None else None
+            if capacity is None:
+                if not 0 <= start < len(settings.placements):
+                    return None
+                candidate = settings.placements[start]
+                return as_eligible(start, candidate, try_list(candidate, requested)[0])
+            eligible = await group_eligible_candidates(
+                settings,
+                capacity,
+                requested_machine_type=requested,
+                vm_count=vm_count,
+                provisioning_model=provisioning,
+            )
+            return next((e for e in eligible if e.index >= start), None)
+
+        return pick
+
+    async def _with_observer(
+        self,
+        job: JobSubmission,
+        runner: JobRunner,
+        call: Callable[..., Awaitable[RunHandle]],
+        *args: Any,
+    ) -> RunHandle:
+        """Runner calls take `observer=` only when the runner declared it (KTD6)."""
+        observer = self._placement_observer(job, runner)
+        if observer is None:
+            return await call(*args)
+        return await call(*args, observer=observer)
+
+    async def _runner_status(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
+        runner = self._runner_for(job)
+        return await self._with_observer(job, runner, runner.status, handle)
+
+    async def _runner_cancel(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
+        runner = self._runner_for(job)
+        return await self._with_observer(job, runner, runner.cancel, handle)
+
+    async def _with_placement_candidate(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        runner: JobRunner,
+        spec: JobSpec,
+    ) -> JobSpec:
+        """KTD3: a group child starts at the shared decision; a solo job at 0."""
+        index = 0
+        decided_machine_type: str | None = None
+        membership = await store.run_group_membership(session, job.job_id)
+        if membership is not None:
+            group_id, vm_count = membership
+            decision = await store.placement_decision(session, group_id)
+            decided = (
+                None
+                if decision is None
+                else await self._resolve_decided_candidate(session, group_id, decision)
+            )
+            if decision is not None:
+                decided_machine_type = decision.machine_type
+            if decided is None:  # only the first sibling pays for the sweep
+                gcp = self._services.settings.gcpbatch
+                first = await self._first_eligible_placement(
+                    runner,
+                    requested_machine_type=_requested_machine_type(
+                        spec.environment_kwargs
+                    ),
+                    vm_count=vm_count,
+                    provisioning_model=_provisioning_model(
+                        spec.environment_kwargs, gcp
+                    ),
+                )
+                seeded = await store.seed_placement_decision(
+                    session,
+                    group_id=group_id,
+                    candidate_index=first.index,
+                    region=first.region,
+                    zone=first.zones[0] if first.zones else None,
+                    machine_type=first.machine_type,
+                )
+                # A concurrent first sibling may have won the seed: its row rules.
+                decided, decided_machine_type = (
+                    seeded.candidate_index,
+                    seeded.machine_type,
+                )
+            index = decided
+            await session.commit()
+        # The lock is gone once committed. A sibling that advances the group before
+        # this submit is caught by the observer at the runner's create boundary:
+        # `attempt_started` answers the settled candidate and the runner follows.
+        kwargs = {**spec.environment_kwargs, "placement_candidate_index": index}
+        if decided_machine_type and not kwargs.get("machine_type"):
+            # Every sibling submits the shape the group's headroom was sized on.
+            kwargs["machine_type"] = decided_machine_type
+        return spec.model_copy(update={"environment_kwargs": kwargs})
+
+    async def _resolve_decided_candidate(
+        self, session: AsyncSession, group_id: UUID, decision: store.PlacementDecision
+    ) -> int:
+        """The stored region names the candidate; the index is a hint (Devin r11)."""
+        index, region = decision.candidate_index, decision.region
+        placements = self._services.settings.gcpbatch.placements
+        if 0 <= index < len(placements) and placements[index].region == region:
+            return index
+        current = next(
+            (i for i, c in enumerate(placements) if c.region == region), None
+        )
+        if current is None:
+            raise PlacementDecisionUnresolvable(
+                f"run group {group_id} decided on region {region}, which is no longer "
+                "a configured gcpbatch placement candidate"
+            )
+        logger.warning(
+            "run group %s: placement candidates were reordered; %s moved %s -> %s",
+            group_id,
+            region,
+            index,
+            current,
+        )
+        await store.realign_placement_decision(
+            session, group_id=group_id, candidate_index=current
+        )
+        return current
+
+    async def _first_eligible_placement(
+        self,
+        runner: JobRunner,
+        *,
+        requested_machine_type: str | None,
+        vm_count: int,
+        provisioning_model: str = "STANDARD",
+    ) -> EligibleCandidate:
+        """Headroom must cover every sibling (KTD3) on the machine type the runner
+        will try at each candidate (Devin r10); no client means declared order."""
+        settings = self._services.settings.gcpbatch
+        capacity_client = getattr(runner, "capacity_client", None)
+        capacity = await capacity_client() if capacity_client is not None else None
+        eligible = (
+            []
+            if capacity is None
+            else await group_eligible_candidates(
+                settings,
+                capacity,
+                requested_machine_type=requested_machine_type,
+                vm_count=vm_count,
+                provisioning_model=provisioning_model,
+            )
+        )
+        if eligible:
+            return eligible[0]
+        first = settings.placements[0]
+        return as_eligible(0, first, try_list(first, requested_machine_type)[0])
 
     def _runner_for(self, job: JobSubmission) -> JobRunner:
         """The runner registered for this job's environment.
@@ -1009,7 +1224,18 @@ class JobService:
         job.credential_source = spec.credential_source
         await session.commit()
         try:
-            handle = await runner.submit(spec)
+            if self._placement_observer(job, runner) is not None:
+                spec = await self._with_placement_candidate(session, job, runner, spec)
+            handle = await self._with_observer(job, runner, runner.submit, spec)
+        except PlacementDecisionUnresolvable as exc:
+            await self._nack(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_configuration",
+                failure_retryable=False,
+            )
+            return job
         except EvidenceCleanupIncomplete as exc:
             cleanup = exc.cleanup
             if cleanup.progressed:
@@ -1251,7 +1477,11 @@ class JobService:
         if probe is None:
             return None
         try:
-            raw_state = await probe(job.job_id)
+            if "external_ref" in inspect.signature(probe).parameters:
+                # The durable column outlives a lost local handle (KTD13).
+                raw_state = await probe(job.job_id, external_ref=job.external_ref)
+            else:
+                raw_state = await probe(job.job_id)
         except Exception:  # noqa: BLE001 -- inability to prove stopped is live
             logger.warning("could not prove runtime shutdown for %s", job.job_id)
             return RuntimeState.UNKNOWN
@@ -1373,7 +1603,7 @@ class JobService:
             # already paid for: inspect the durable handle and route a real
             # terminal result through the ordinary ingest path.
             try:
-                current = await self._runner_for(job).status(rehydrated or handle)
+                current = await self._runner_status(job, rehydrated or handle)
             except Exception as exc:  # noqa: BLE001 -- retry under the lease
                 logger.exception(
                     "terminal status check failed during cancellation for %s",
@@ -1409,7 +1639,7 @@ class JobService:
             runtime_state is None and job.external_ref is not None
         ):
             try:
-                cancelled = await self._runner_for(job).cancel(handle)
+                cancelled = await self._runner_cancel(job, handle)
             except Exception as exc:  # noqa: BLE001 -- retry under the lease
                 logger.exception("cancellation failed for job %s", job.job_id)
                 await store.heartbeat(
@@ -1853,6 +2083,17 @@ class JobService:
         """Promote Harbor's terminal outcome into the explicit retry vocabulary."""
         if current.status is not RunStatus.FAILED:
             return
+        if current.failure_reason is not None:
+            # Phase A records the runner's reason truthfully; the delayed
+            # automatic capacity retry lands in plan unit U15 (164 KTD11).
+            job.failure_stage = (
+                current.failure_stage
+                if current.failure_stage in ("agent", "grader")
+                else _retry_failure_stage(job)
+            )
+            job.failure_reason = current.failure_reason
+            job.failure_retryable = False
+            return
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False
             return
@@ -2023,6 +2264,7 @@ class JobService:
         if job.terminal_status is None:
             job.terminal_status = current.status
             job.terminal_error = current.error
+            _checkpoint_runner_classification(job, current)
             await session.commit()
         claimed = await store.claim_terminalization(
             session,
@@ -2033,12 +2275,7 @@ class JobService:
         )
         if claimed is None:
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
-        remembered = current.model_copy(
-            update={
-                "status": claimed.terminal_status,
-                "error": claimed.terminal_error,
-            }
-        )
+        remembered = _terminal_handle_from_row(claimed, current)
         return await self._finish_terminal(session, claimed, handle, remembered)
 
     async def _retry_terminalization(
@@ -2284,12 +2521,10 @@ class JobService:
         )
 
         if job.terminal_status is not None:
-            current = handle.model_copy(
-                update={"status": job.terminal_status, "error": job.terminal_error}
-            )
+            current = _terminal_handle_from_row(job, handle)
         else:
             try:
-                current = await self._runner_for(job).status(handle)
+                current = await self._runner_status(job, handle)
             except Exception as exc:  # noqa: BLE001
                 logger.exception("status check failed for job %s", job.job_id)
                 # Visible on the row, not only in this process's log.
@@ -2303,6 +2538,10 @@ class JobService:
 
         if (job.last_error or "").startswith(STATUS_CHECK_ERROR):
             job.last_error = None  # the runner answered; the stall is over
+        if current.external_ref and current.external_ref != job.external_ref:
+            job.external_ref = (
+                current.external_ref
+            )  # placement moved; survive a host loss
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
             await store.heartbeat(
                 session, job, lease_seconds=self._settings.lease_seconds
@@ -2426,12 +2665,7 @@ class JobService:
                     ),
                     started_at=terminal.started_at,
                 )
-                current = handle.model_copy(
-                    update={
-                        "status": terminal.terminal_status,
-                        "error": terminal.terminal_error,
-                    }
-                )
+                current = _terminal_handle_from_row(terminal, handle)
                 outcome = await self._finish_terminal(
                     session, terminal, handle, current
                 )
@@ -2679,6 +2913,17 @@ class JobService:
             close = getattr(runner, "close", None)
             if close is not None:
                 await close()
+
+
+def _requested_machine_type(kwargs: Mapping[str, Any]) -> str | None:
+    """The job's own machine type, or None so each candidate's order stands."""
+    requested = kwargs.get("machine_type")
+    return str(requested) if requested else None
+
+
+def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:
+    """Upper-cased once, as the runner sends it to Batch and the quota metric reads."""
+    return str(kwargs.get("provisioning_model") or settings.provisioning_model).upper()
 
 
 async def _release(
