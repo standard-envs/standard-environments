@@ -11,7 +11,7 @@
 temporal = "1.31.2"
 
 [tasks.dev]
-description = "API on :8000 (uvicorn --reload, logs/api-<date>.log)"
+description = "API on :8001 (uvicorn --reload, logs/api-<date>.log)"
 shell = "bash -c"
 run = """
 set -o pipefail
@@ -27,7 +27,7 @@ shell = "bash -c"
 run = """
 set -o pipefail
 mkdir -p ../logs
-pnpm dev 2>&1 | tee -a "../logs/web-$(date +%F).log"
+NEXT_PUBLIC_GE_API_URL=http://localhost:8001 pnpm dev 2>&1 | tee -a "../logs/web-$(date +%F).log"
 """
 
 [tasks.worker]
