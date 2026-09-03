@@ -164,6 +164,11 @@ us-east1, `ge-batch-subnet-<region>` elsewhere):
 Adding a region is one map entry plus `terraform apply`; the runtime picks it up when its
 candidate is added to `GE_GCPBATCH__PLACEMENTS`.
 
+The poc estate declares all nine US regions in `poc.auto.tfvars` (applied 2026-09-03:
+24 resources, nothing destroyed) and its `.env` lists every zone of every region with
+`["n2-standard-4","c2d-standard-4"]` as the machine types. Cloud NAT bills per VM-hour
+behind the gateway, so an idle region costs nothing; subnets and routers are free.
+
 ## Platform gateway: the route every VM dials (ticket 166)
 
 Agents and judges inside a Batch VM spend against the platform LiteLLM gateway

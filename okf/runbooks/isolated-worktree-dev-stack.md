@@ -153,7 +153,10 @@ advance to; the runner logs "no candidate left; waiting on budget" once and
 fails the job as `capacity_unavailable` when `placement_total_seconds`
 (1800 s) expires. Five n2-standard-4 jobs in us-east1 did exactly that on
 2026-09-03. Declare remote candidates, each naming its own subnetwork when
-the home one is set, before a multi-region trial.
+the home one is set, before a multi-region trial. The poc estate now declares
+all nine US regions (28 zones) in `poc.auto.tfvars` and the shared `.env`
+carries the matching `GE_GCPBATCH__PLACEMENTS`; two more n2-standard-4 jobs
+stalled across us-east1-b, -c and -d that evening before the list existed.
 
 ## 8. Disk quota, not CPU quota, was the first wall
 
