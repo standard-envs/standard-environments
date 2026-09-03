@@ -178,3 +178,46 @@ def test_the_gateway_request_count_outranks_harbor_counters() -> None:
     # No gateway evidence: the counter rule stands on its own.
     assert classify_agent_phase(unknown_counters) is None
     assert classify_agent_phase(zero_counters) is not None
+
+
+def test_an_agent_vm_that_could_not_pull_its_image_fails_the_agent_phase() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        ENVIRONMENT_IMAGE_UNAVAILABLE,
+        classify_agent_record,
+    )
+
+    record = {
+        "exception_info": {
+            "exception_type": "RuntimeError",
+            "exception_message": (
+                "Docker compose command failed for environment world-9-task-26.\\n"
+                " Image apex-accounting-env:0.1.0 Error pull access denied for "
+                "apex-accounting-env, repository does not exist"
+            ),
+        }
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == (
+        "agent",
+        ENVIRONMENT_IMAGE_UNAVAILABLE,
+        False,
+    )
+    assert "pull access denied" in (failure.message or "")
+
+
+def test_any_other_agent_record_exception_is_a_retryable_agent_failure() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        AGENT_ENVIRONMENT_ERROR,
+        classify_agent_record,
+    )
+
+    record = {
+        "exception_info": {"exception_type": "TimeoutError", "exception_message": "x"}
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None
+    assert (failure.code, failure.retryable) == (AGENT_ENVIRONMENT_ERROR, True)
+    assert failure.message == "TimeoutError: x"
+    assert classify_agent_record({"exception_info": None}) is None
+    assert classify_agent_record(None) is None

@@ -7,7 +7,7 @@ import hashlib
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import inspect_task_runtime_files
 from ge_api.services.task_runtime_backfill import (
-    _runtime_from_storage,
+    runtime_from_storage,
     backfill_task_runtime,
 )
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
@@ -106,7 +106,7 @@ async def test_legacy_archive_is_materialised_without_a_whole_object_read(
         "ge_api.services.task_runtime_backfill.materialise_bundle", materialise
     )
 
-    runtime = await _runtime_from_storage(Storage(), archive_digest, tmp_path / "task")
+    runtime = await runtime_from_storage(Storage(), archive_digest, tmp_path / "task")
 
     assert runtime.has_explicit_steps is False
 

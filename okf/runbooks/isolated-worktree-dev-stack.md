@@ -186,3 +186,27 @@ only the staged wheels, which also stops the repo's blobs being sent to the
 daemon. The on-VM loader reports a contract mismatch by field name only; the
 old image echoed part of a gateway key into Cloud Logging through the pydantic
 error text.
+
+## 10. A subscription judge dies when the laptop refreshes it
+
+An imported Codex `auth.json` shares a login with the laptop CLI, and Codex
+rotates the refresh token on every refresh. The vault copy is dead the next
+time the CLI refreshes, and the symptom is a graded run voided with
+`401 Unauthorized: Provided authentication token is expired` from the judge.
+The platform now rotates vault tokens itself (ADR-0008): a worker sweep every
+reconcile pass (`GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`, default six
+hours) and a submit preflight for the credentials a run names. For that to
+hold, give the platform its own Codex login and import that file; keep using
+the laptop CLI under a different login. A provider refusal is logged as
+"re-login required" and the run is refused by name at submit.
+
+## 11. A dataset nobody indexed launches VMs that cannot pull their image
+
+`resolve_run_group_sandboxes` used to admit a task with no runtime metadata
+and no image mapping; the VM then pulled a bare `…-env:0.1.0` and failed.
+Submit now indexes such a task from its bundle on the spot. To index a
+whole dataset ahead of time:
+
+```
+uv run ge-ingest task-runtime-backfill --dataset-id <uuid>
+```

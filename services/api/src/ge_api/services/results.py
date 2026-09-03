@@ -77,11 +77,13 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     AttemptFailure,
     classify_agent_phase,
+    classify_agent_record,
     classify_verifier_phase,
     collect_agent_final_message,
     collect_verifier_stdout,
 )
 from ge_core.harbor.batch_evidence import (
+    agent_phase_result,
     agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
@@ -211,6 +213,8 @@ class _TrialEvidence:
     agent_final_message: str | None = None
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
     verifier_stdout: str | None = None
+    #: The agent VM's own trial record when this is a regrade trial (166).
+    agent_record: Mapping[str, Any] | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
@@ -326,7 +330,8 @@ def _read_trial_results(
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
     grader_windows: dict[Path, dict[str, Any]] = {}
-    if batch_job_dir(root) is not None:
+    batch_tree = batch_job_dir(root) is not None
+    if batch_tree:
         # A GCP Batch tree (121): its own conjunction, never the local one.
         # The regrade trial's window is the grading; report the agent run's.
         for result_path, payload, _ in parsed:
@@ -366,6 +371,7 @@ def _read_trial_results(
         atif_final_metrics = None
         agent_final_message = None
         verifier_stdout = None
+        agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -391,6 +397,7 @@ def _read_trial_results(
                     atif_final_metrics=atif_final_metrics,
                     agent_final_message=agent_final_message,
                     verifier_stdout=verifier_stdout,
+                    agent_record=agent_record,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     replay_payload_hmac=(
@@ -937,19 +944,23 @@ async def ingest_trial_result(
 
     # 166: an agent phase that finished without one model call failed before
     # scoring; its verifier output is recorded, never counted as a score.
-    attempt_failure = classify_agent_phase(
-        scrubbed_trial,
-        final_message=(
-            scrub(evidence.agent_final_message)
-            if evidence.agent_final_message
-            else None
-        ),
-        gateway_requests=(
-            _gateway_usage.requests if _gateway_usage is not None else None
-        ),
-    ) or classify_verifier_phase(
-        scrubbed_trial,
-        scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
+    attempt_failure = (
+        classify_agent_record(evidence.agent_record)
+        or classify_agent_phase(
+            scrubbed_trial,
+            final_message=(
+                scrub(evidence.agent_final_message)
+                if evidence.agent_final_message
+                else None
+            ),
+            gateway_requests=(
+                _gateway_usage.requests if _gateway_usage is not None else None
+            ),
+        )
+        or classify_verifier_phase(
+            scrubbed_trial,
+            scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
+        )
     )
 
     agent_id = await _intern_agent(session, agent_info)

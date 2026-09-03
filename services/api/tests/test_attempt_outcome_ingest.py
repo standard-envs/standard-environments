@@ -214,3 +214,43 @@ async def test_a_gateway_that_saw_no_requests_fails_the_attempt(session, users) 
     assert trial is not None
     assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
     assert trial.harbor_payload["_ge_attempt_failure"]["code"] == "agent_no_model_calls"
+
+
+async def test_a_regrade_whose_agent_vm_never_started_fails_the_agent_phase(
+    session, users
+) -> None:
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=0, rewards={})
+    result["verifier_result"] = None
+    result["exception_info"] = {
+        "exception_type": "RegradeError",
+        "exception_message": "cannot regrade source trial: collection failed",
+    }
+    agent_record = {
+        "exception_info": {
+            "exception_type": "RuntimeError",
+            "exception_message": (
+                "Docker compose command failed. Image apex-accounting-env:0.1.0 "
+                "Error pull access denied for apex-accounting-env"
+            ),
+        }
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert (failure["phase"], failure["code"]) == (
+        "agent",
+        "environment_image_unavailable",
+    )
+    assert failure["retryable"] is False

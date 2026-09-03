@@ -27,7 +27,7 @@ class TaskRuntimeBackfillReport:
     failures: list[str] = field(default_factory=list)
 
 
-async def _runtime_from_storage(
+async def runtime_from_storage(
     storage: ObjectStorage, archive_digest: str, bundle_root: Path
 ) -> TaskRuntimeRequirements:
     if await storage.get_prefix(archive_digest, 1) != b"{":
@@ -93,7 +93,7 @@ async def backfill_task_runtime(
             return f"{task.qualified_name}: no stored bundle"
         try:
             async with semaphore:
-                return await _runtime_from_storage(
+                return await runtime_from_storage(
                     storage, task.archive_digest, bundle_root
                 )
         except Exception as exc:  # noqa: BLE001 -- continue and report every task

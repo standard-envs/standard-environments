@@ -198,6 +198,8 @@ async def create_run_group(
             session=session,
             image_publisher=image_publisher if principal.is_admin else None,
             gateway=body.run.gateway,
+            storage=services.storage,
+            bundle_root=services.settings.bundle_root,
         )
         shared_sandbox_plans = {
             (

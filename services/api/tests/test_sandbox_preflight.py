@@ -361,3 +361,61 @@ async def test_direct_credential_gcpbatch_runs_ignore_the_gateway_address(
         gateway=None,
     )
     assert len(resolved) == 1
+
+
+async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
+    monkeypatch,
+) -> None:
+    """A task with no runtime facts is no longer admitted blind: submit reads its
+    bundle, retains the facts, and maps its images like any indexed task (166)."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_api.services.task_runtime import TaskRuntimeRequirements
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+
+    async def fake_runtime(storage, digest, bundle_root):
+        assert digest == "sha256:acct"
+        return TaskRuntimeRequirements(
+            verifier_environment_mode="separate",
+            has_explicit_steps=False,
+            image_references=("apex-accounting-env:0.1.0",),
+        )
+
+    mapped_refs: list[list[str]] = []
+
+    async def mapped(_session, references):
+        mapped_refs.append(list(references))
+        return (
+            {ref: f"registry.example/{ref}@sha256:{'b' * 64}" for ref in references},
+            [],
+        )
+
+    monkeypatch.setattr("ge_api.services.sandbox.runtime_from_storage", fake_runtime)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    task = SimpleNamespace(
+        org="apex-accounting",
+        archive_digest="sha256:acct",
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+    )
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(),
+        storage=object(),
+        bundle_root=Path("/tmp/bundles"),
+    )
+
+    assert mapped_refs == [["apex-accounting-env:0.1.0"]]
+    assert resolved[0][1]["images"] == {
+        "apex-accounting-env:0.1.0": f"registry.example/apex-accounting-env:0.1.0@sha256:{'b' * 64}"
+    }
+    assert task.runtime_image_references == ["apex-accounting-env:0.1.0"]
+    assert task.runtime_verifier_environment_mode == "separate"

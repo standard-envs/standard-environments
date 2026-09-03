@@ -18,6 +18,8 @@ ATTEMPT_FAILURE_KEY = "_ge_attempt_failure"
 AGENT_NO_MODEL_CALLS = "agent_no_model_calls"
 VERIFIER_NOT_SCORED = "verifier_not_scored"
 JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
+ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
+AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -89,6 +91,35 @@ _JUDGE_AUTH_MARKS = (
     "authentication token",
     "sign in again",
 )
+
+
+_IMAGE_PULL_MARKS = (
+    "pull access denied",
+    "manifest unknown",
+    "not found: manifest",
+    "repository does not exist",
+    "no such image",
+)
+
+
+def classify_agent_record(
+    agent_record: Mapping[str, Any] | None,
+) -> AttemptFailure | None:
+    """The agent VM's own trial record raised before or during the run: the
+    attempt failed in the agent phase. An image the VM could not pull is named."""
+    if not isinstance(agent_record, Mapping):
+        return None
+    info = agent_record.get("exception_info")
+    if not isinstance(info, Mapping):
+        return None
+    message = " ".join(str(info.get("exception_message") or "").split())
+    lowered = message.lower()
+    if any(mark in lowered for mark in _IMAGE_PULL_MARKS):
+        return AttemptFailure(
+            "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, message[:MAX_MESSAGE_CHARS], False
+        )
+    detail = f"{info.get('exception_type') or 'error'}: {message}"[:MAX_MESSAGE_CHARS]
+    return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
 
 
 def classify_verifier_phase(
