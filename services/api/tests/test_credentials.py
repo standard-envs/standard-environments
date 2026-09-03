@@ -2597,3 +2597,151 @@ async def test_any_contributor_may_gate_an_imported_benchmark_task(
         headers=headers,
     )
     assert refused.status_code == 403, refused.text
+
+
+# ── subscription refresh (ticket 166) ─────────────────────────────────────
+
+
+def _codex_jwt(exp: int) -> str:
+    import base64
+
+    def part(obj: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'none'})}.{part({'exp': exp})}.sig"
+
+
+def _codex_auth_json(*, exp: int, refresh_token: str = "rt-old") -> str:
+    return json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "id-old",
+                "access_token": _codex_jwt(exp),
+                "refresh_token": refresh_token,
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-08-26T16:25:00Z",
+        }
+    )
+
+
+def _token_endpoint(*, exp: int, status: int = 200) -> httpx.AsyncClient:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if status != 200:
+            return httpx.Response(status, json={"error": "invalid_grant"})
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(exp),
+                "refresh_token": "rt-new",
+                "id_token": "id-new",
+            },
+        )
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+async def _codex_credential(session, store, *, user_id: str, exp: int):
+    from ge_api.services.credential_import import jwt_expiry
+
+    blob = _codex_auth_json(exp=exp)
+    return await register_credential(
+        session,
+        store,
+        user_id=user_id,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=blob,
+        salt="codex-refresh-test",
+        label="Main Sub",
+        expires_at=jwt_expiry(_codex_jwt(exp)),
+    )
+
+
+async def test_refresh_rotates_the_vault_copy_and_its_expiry(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    soon = int(datetime.now(UTC).timestamp()) + 600
+    later = soon + 10 * 86_400
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=soon
+    )
+    old_ref = credential.secret_ref
+
+    async with _token_endpoint(exp=later) as http:
+        refreshed = await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+        )
+    await session.commit()
+
+    assert refreshed.secret_ref != old_ref
+    assert refreshed.expires_at == datetime.fromtimestamp(later, UTC)
+    rotated = json.loads(await secret_store.get(refreshed.secret_ref))
+    assert rotated["tokens"]["refresh_token"] == "rt-new"
+    assert rotated["tokens"]["account_id"] == "acct-1"
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(old_ref)
+
+
+async def test_the_sweep_refreshes_only_what_is_due_and_counts_refusals(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    due = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 3600
+    )
+    fresh = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    )
+    fresh_ref = fresh.secret_ref
+
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 1, 0)
+    assert due.secret_ref != fresh_ref
+    assert fresh.secret_ref == fresh_ref
+
+    dead = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now - 60
+    )
+    async with _token_endpoint(exp=0, status=401) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 0, 1)
+    assert dead.expires_at is not None and dead.expires_at < datetime.now(UTC)
+
+
+async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    judge = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 900
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[None, judge.credential_id],
+            http=http,
+        )
+    assert refreshed == [judge.credential_id]
+    assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)

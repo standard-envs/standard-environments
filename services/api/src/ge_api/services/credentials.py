@@ -22,11 +22,14 @@ artifact of every run it touches, not just the run that used it.
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +39,11 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.db.tables import JobGatewayRoute, ModelEndpoint, UserCredential
+from ge_core.credentials.oauth_refresh import (
+    OAuthRefreshRefused,
+    OAuthRefreshUnavailable,
+    refresh_codex_auth_json,
+)
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -58,6 +66,8 @@ from ge_core.scrubber import (
     hint,
     require_credential_shape,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "collect_orphaned_secrets",
@@ -246,6 +256,221 @@ async def assert_usable_for_run(
     if health not in RUNNABLE_HEALTH:
         raise CredentialUnusable(unusable_reason(credential, health))
     return credential
+
+
+@dataclass(frozen=True)
+class RefreshSweep:
+    """Outcome counts of one pass over expiring subscription credentials."""
+
+    considered: int = 0
+    refreshed: int = 0
+    refused: int = 0
+    unavailable: int = 0
+
+
+#: Provider/kind pairs whose stored material the platform can refresh itself.
+REFRESHABLE = frozenset(
+    {(CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION)}
+)
+#: Submit refreshes a token expiring this soon instead of launching on it.
+PREFLIGHT_REFRESH_LEAD = timedelta(hours=1)
+
+
+def refresh_due(
+    credential: UserCredential, *, within: timedelta, now: datetime
+) -> bool:
+    """Due when the access token expires inside `within` or its expiry is unknown."""
+    if credential.revoked_at is not None:
+        return False
+    if (credential.provider, credential.kind) not in REFRESHABLE:
+        return False
+    return credential.expires_at is None or credential.expires_at <= now + within
+
+
+async def refresh_subscription_credential(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    http: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+) -> UserCredential:
+    """Rotate a Codex `auth.json` in the vault; the old material is replaced."""
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    if (credential.provider, credential.kind) not in REFRESHABLE:
+        raise CredentialUnusable(
+            f"{credential.provider.value}/{credential.kind.value} cannot be refreshed"
+        )
+    if credential.revoked_at is not None:
+        raise CredentialUnusable(unusable_reason(credential, CredentialHealth.REVOKED))
+    try:
+        blob = await store.get(credential.secret_ref)
+    except SecretNotFound as exc:
+        raise CredentialUnusable(
+            f"credential {credential.label!r} has no material behind its reference"
+        ) from exc
+    refreshed = await refresh_codex_auth_json(blob, http=http, now=now)
+    previous_ref = credential.secret_ref
+    credential.secret_ref = await store.put(refreshed.blob)
+    credential.expires_at = refreshed.expires_at
+    await session.flush()
+    try:
+        await store.delete(previous_ref)
+    except Exception:  # noqa: BLE001 -- the new material is already live
+        logger.warning("could not delete superseded secret for %s", credential_id)
+    logger.info(
+        "refreshed %s credential %s; expires %s",
+        credential.provider.value,
+        credential.credential_id,
+        refreshed.expires_at.isoformat() if refreshed.expires_at else "unknown",
+    )
+    return credential
+
+
+async def refresh_expiring_subscription_credentials(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    within: timedelta,
+    now: datetime | None = None,
+    http: httpx.AsyncClient | None = None,
+) -> RefreshSweep:
+    """One pass: every refreshable credential due inside `within` is rotated."""
+    moment = now or datetime.now(UTC)
+    rows = list(
+        await session.scalars(
+            sa.select(UserCredential).where(
+                UserCredential.revoked_at.is_(None),
+                UserCredential.provider == CredentialProvider.OPENAI,
+                UserCredential.kind == CredentialKind.OAUTH_SUBSCRIPTION,
+            )
+        )
+    )
+    considered = refreshed = refused = unavailable = 0
+    for row in rows:
+        if not refresh_due(row, within=within, now=moment):
+            continue
+        considered += 1
+        try:
+            await refresh_subscription_credential(
+                session,
+                store,
+                credential_id=row.credential_id,
+                user_id=row.user_id,
+                http=http,
+                now=moment,
+            )
+            refreshed += 1
+        except OAuthRefreshRefused as exc:
+            refused += 1
+            logger.warning(
+                "credential %s refresh refused: %s; re-login required",
+                row.credential_id,
+                exc,
+            )
+        except (OAuthRefreshUnavailable, CredentialUnusable) as exc:
+            unavailable += 1
+            logger.warning(
+                "credential %s refresh unavailable: %s", row.credential_id, exc
+            )
+    return RefreshSweep(considered, refreshed, refused, unavailable)
+
+
+async def preflight_refresh(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    user_id: str,
+    credential_ids: Sequence[UUID | None],
+    now: datetime | None = None,
+    http: httpx.AsyncClient | None = None,
+) -> list[UUID]:
+    """Before a run spends a VM, rotate any named refreshable credential that is
+    expired or about to be; failures fall through to the health check's refusal."""
+    moment = now or datetime.now(UTC)
+    refreshed: list[UUID] = []
+    for credential_id in credential_ids:
+        if credential_id is None:
+            continue
+        try:
+            credential = await read_credential(
+                session, credential_id=credential_id, user_id=user_id
+            )
+        except Exception:  # noqa: BLE001 -- ownership is the health check's refusal
+            continue
+        if not refresh_due(credential, within=PREFLIGHT_REFRESH_LEAD, now=moment):
+            continue
+        try:
+            await refresh_subscription_credential(
+                session,
+                store,
+                credential_id=credential_id,
+                user_id=user_id,
+                http=http,
+                now=moment,
+            )
+            refreshed.append(credential_id)
+        except (
+            OAuthRefreshRefused,
+            OAuthRefreshUnavailable,
+            CredentialUnusable,
+        ) as exc:
+            logger.warning("preflight refresh of %s skipped: %s", credential_id, exc)
+    return refreshed
+
+
+async def reresolve_for_retry(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    bindings: Sequence[tuple[CredentialRole, UUID]],
+) -> list[tuple[CredentialRole, UUID]]:
+    """A retry keeps each role's credential while it is still runnable and
+    otherwise takes the user's current default of the same provider and kind."""
+    resolved: list[tuple[CredentialRole, UUID]] = []
+    for role, credential_id in bindings:
+        credential = await read_credential(
+            session, credential_id=credential_id, user_id=user_id
+        )
+        if credential_health(credential) in RUNNABLE_HEALTH:
+            resolved.append((role, credential_id))
+            continue
+        candidates = [
+            row
+            for row in await session.scalars(
+                sa.select(UserCredential)
+                .where(
+                    UserCredential.user_id == user_id,
+                    UserCredential.provider == credential.provider,
+                    UserCredential.kind == credential.kind,
+                    UserCredential.revoked_at.is_(None),
+                )
+                .order_by(
+                    UserCredential.is_default.desc(), UserCredential.created_at.desc()
+                )
+            )
+            if credential_health(row) in RUNNABLE_HEALTH
+        ]
+        if not candidates:
+            health = credential_health(credential)
+            raise CredentialUnusable(
+                f"{role.value} {unusable_reason(credential, health)}; no usable "
+                f"{credential.provider.value}/{credential.kind.value} "
+                "credential to retry with"
+            )
+        replacement = candidates[0]
+        logger.info(
+            "retry substitutes %s credential %s for %s (%s)",
+            role.value,
+            replacement.credential_id,
+            credential_id,
+            credential_health(credential).value,
+        )
+        resolved.append((role, replacement.credential_id))
+    return resolved
 
 
 async def select_credentials_for_job(

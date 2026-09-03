@@ -5320,3 +5320,75 @@ async def test_grouped_children_do_not_enter_the_ordinary_active_scope(
     assert resolved.json()["job_id"] == ordinary_id
     assert first_read.json()["children"][0]["job_id"] == first_child
     assert second_read.json()["children"][0]["job_id"] == second_child
+
+
+def _oauth_credential(*, label: str, revoked: bool = False, default: bool = False):
+    return UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=label,
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="codex",
+        revoked_at=datetime.now(UTC) if revoked else None,
+        is_default=default,
+    )
+
+
+async def test_a_retry_takes_the_current_credential_when_the_source_one_was_revoked(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="retry-reresolves-credential")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    stale = _oauth_credential(label="Main Sub (old)", revoked=True)
+    fresh = _oauth_credential(label="Main Sub", default=True)
+    session.add_all([stale, fresh])
+    await session.flush()
+    source.credentials.append(
+        JobCredential(role=CredentialRole.JUDGE, credential_id=stale.credential_id)
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.commit()
+
+    scheduled = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert scheduled.created == 1
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None and current.job_id != source_id
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.JUDGE, fresh.credential_id)
+    ]
+
+
+async def test_a_retry_with_no_usable_replacement_credential_is_refused(
+    session, users
+) -> None:
+    from ge_api.services.credentials import CredentialUnusable, reresolve_for_retry
+
+    stale = _oauth_credential(label="Main Sub", revoked=True)
+    session.add(stale)
+    await session.flush()
+
+    with pytest.raises(CredentialUnusable, match="no usable openai/oauth_subscription"):
+        await reresolve_for_retry(
+            session,
+            user_id=USER,
+            bindings=[(CredentialRole.JUDGE, stale.credential_id)],
+        )

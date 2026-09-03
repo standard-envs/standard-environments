@@ -155,3 +155,26 @@ def test_verifier_stdout_is_read_from_the_trial_directory(tmp_path) -> None:
     (tmp_path / "verifier").mkdir()
     (tmp_path / "verifier" / "test-stdout.txt").write_text(NOT_SCORED_CODEX)
     assert (collect_verifier_stdout(tmp_path) or "").endswith("rewardkit exited 1\n")
+
+
+def test_the_gateway_request_count_outranks_harbor_counters() -> None:
+    from ge_core.harbor.attempt_outcome import classify_agent_phase
+
+    finished = {"agent_execution": {"finished_at": "2026-09-03T21:00:00Z"}}
+    zero_counters = {
+        **finished,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+    }
+    # goose reports zero usage even after 29 real calls: the gateway says otherwise.
+    assert classify_agent_phase(zero_counters, gateway_requests=29) is None
+    # Harbor counters missing, the gateway saw nothing: still a failed attempt.
+    unknown_counters = {**finished, "agent_result": {}}
+    failure = classify_agent_phase(unknown_counters, gateway_requests=0)
+    assert failure is not None and failure.code == "agent_no_model_calls"
+    # No gateway evidence: the counter rule stands on its own.
+    assert classify_agent_phase(unknown_counters) is None
+    assert classify_agent_phase(zero_counters) is not None

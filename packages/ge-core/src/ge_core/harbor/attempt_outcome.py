@@ -48,11 +48,14 @@ class AttemptFailure(NamedTuple):
 
 
 def classify_agent_phase(
-    trial_result: Mapping[str, Any], *, final_message: str | None = None
+    trial_result: Mapping[str, Any],
+    *,
+    final_message: str | None = None,
+    gateway_requests: int | None = None,
 ) -> AttemptFailure | None:
-    """A finished agent phase with zero on every usage counter never reached a
-    model. Unknown usage (any counter missing) proves nothing; a Harbor
-    exception is already classified elsewhere."""
+    """A finished agent phase that never reached a model failed before scoring.
+    The gateway's own request count is authoritative when known; otherwise
+    Harbor's counters must all be present and zero. Unknown proves nothing."""
     if trial_result.get("exception_info"):
         return None
     agent_result = trial_result.get("agent_result")
@@ -61,6 +64,10 @@ def classify_agent_phase(
         return None
     if execution.get("finished_at") is None:
         return None
+    if gateway_requests is not None:
+        if gateway_requests > 0:
+            return None
+        return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
     counts = [agent_result.get(field) for field in USAGE_FIELDS]
     if any(
         count is None or isinstance(count, bool) or not isinstance(count, (int, float))

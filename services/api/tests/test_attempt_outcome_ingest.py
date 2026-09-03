@@ -162,3 +162,55 @@ async def test_a_judge_that_could_not_grade_ingests_as_a_verifier_failure(
     assert failure["code"] == "judge_credential_unusable"
     assert failure["retryable"] is False
     assert "access token could not be refreshed" in failure["message"]
+
+
+async def test_gateway_usage_fills_counters_a_harness_left_at_zero(
+    session, users
+) -> None:
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    usage = GatewayUsage(
+        requests=29, prompt_tokens=2306656, completion_tokens=55778, spend_usd=0.0
+    )
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=usage,
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 1
+    assert "_ge_attempt_outcome" not in trial.harbor_payload
+    assert (trial.n_input_tokens, trial.n_output_tokens) == (2306656, 55778)
+    assert trial.cost_usd is None
+    assert trial.harbor_payload["_ge_gateway_usage"] == {
+        "requests": 29,
+        "prompt_tokens": 2306656,
+        "completion_tokens": 55778,
+        "spend_usd": 0.0,
+        "failed_requests": 0,
+        "scope": "job",
+    }
+
+
+async def test_a_gateway_that_saw_no_requests_fails_the_attempt(session, users) -> None:
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=GatewayUsage(0, 0, 0, 0.0),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    assert trial.harbor_payload["_ge_attempt_failure"]["code"] == "agent_no_model_calls"

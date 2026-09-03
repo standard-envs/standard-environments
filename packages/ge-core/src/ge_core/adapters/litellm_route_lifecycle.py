@@ -10,6 +10,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
+    GatewayUsage,
 )
 from ge_core.ports.secrets import ReservedSecretStore
 
@@ -85,6 +86,12 @@ class LiteLlmRouteLifecycle:
             raise ValueError("gateway route is not active")
         key = await self._secrets.get(route.secret_ref)
         return proxy.runtime(key)
+
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
+        self._validate_route_identity(route)
+        if route.token_id is None:
+            return None
+        return await self._proxy_for(route.gateway_id).key_usage(route.token_id)
 
     async def release(self, route: GatewayRoute) -> None:
         self._validate_route_identity(route)

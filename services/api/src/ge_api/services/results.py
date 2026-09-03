@@ -101,6 +101,7 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
 
@@ -139,6 +140,8 @@ _JOB_STAT_COLUMNS = (
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _GRADER_WINDOW = "_ge_grader_window"
 _EVIDENCE_REASON = "_ge_evidence_reason"
+#: What the gateway logged against the job's virtual key (166); job-scoped.
+GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
     {
@@ -633,6 +636,7 @@ async def ingest_job_result(
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
+    gateway_usage: GatewayUsage | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -773,6 +777,7 @@ async def ingest_job_result(
                     ),
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
+                    _gateway_usage=gateway_usage,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -843,6 +848,7 @@ async def ingest_trial_result(
     _task_id_override: UUID | None = None,
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
+    _gateway_usage: GatewayUsage | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -938,6 +944,9 @@ async def ingest_trial_result(
             if evidence.agent_final_message
             else None
         ),
+        gateway_requests=(
+            _gateway_usage.requests if _gateway_usage is not None else None
+        ),
     ) or classify_verifier_phase(
         scrubbed_trial,
         scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
@@ -968,10 +977,15 @@ async def ingest_trial_result(
         cost,
         evidence.atif_final_metrics,
     )
+    n_input, n_output, cost, cost_source = _merge_gateway_usage(
+        n_input, n_output, cost, cost_source, _gateway_usage
+    )
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
     if evidence.grader_window:
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
+    if _gateway_usage is not None:
+        harbor_payload[GATEWAY_USAGE_KEY] = _gateway_usage.projection()
     if attempt_failure is not None:
         harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
@@ -1461,6 +1475,26 @@ def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
+
+
+def _merge_gateway_usage(
+    n_input: int | None,
+    n_output: int | None,
+    cost: float | None,
+    cost_source: CostMeasurementSource | None,
+    usage: GatewayUsage | None,
+) -> tuple[int | None, int | None, float | None, CostMeasurementSource | None]:
+    """The gateway's per-key log fills counters a harness left at zero (166)."""
+    if usage is None or usage.requests == 0:
+        return n_input, n_output, cost, cost_source
+    if not n_input:
+        n_input = usage.prompt_tokens
+    if not n_output:
+        n_output = usage.completion_tokens
+    if not cost and usage.spend_usd > 0:
+        cost = usage.spend_usd
+        cost_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    return n_input, n_output, cost, cost_source
 
 
 def _merge_atif_metrics(

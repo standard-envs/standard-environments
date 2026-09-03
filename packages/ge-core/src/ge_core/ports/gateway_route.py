@@ -224,6 +224,27 @@ class GatewayRuntime:
         return f"GatewayRuntime(base_url={self.base_url!r}, key=set)"
 
 
+@dataclass(frozen=True)
+class GatewayUsage:
+    """What the gateway itself recorded against one job's virtual key."""
+
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    spend_usd: float
+    failed_requests: int = 0
+
+    def projection(self) -> dict[str, int | float | str]:
+        return {
+            "requests": self.requests,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "spend_usd": self.spend_usd,
+            "failed_requests": self.failed_requests,
+            "scope": "job",
+        }
+
+
 class GatewayRouteLifecycle(Protocol):
     @property
     def gateway_id(self) -> str: ...
@@ -235,3 +256,5 @@ class GatewayRouteLifecycle(Protocol):
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...
 
     async def release(self, route: GatewayRoute) -> None: ...
+
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None: ...

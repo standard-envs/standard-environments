@@ -91,6 +91,8 @@ class WorkerSettings(BaseSettings):
     #: secrets no live GE job explains (ticket 121). Provider-first, both
     #: directions; `0` disables it.
     reconcile_interval_seconds: int = 300
+    #: Rotate a stored subscription token this long before it expires (166).
+    credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)
 
     log_level: str = "INFO"
 

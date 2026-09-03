@@ -62,6 +62,7 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialUnusable,
     live_secrets,
+    refresh_expiring_subscription_credentials,
     resolve_job_credentials,
 )
 from ge_api.services.gate import (
@@ -108,6 +109,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
+    GatewayUsage,
 )
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.model_gateway import (
@@ -552,6 +554,22 @@ class JobService:
             raise RuntimeError("gateway route protocol is unsupported") from None
         return replace(runtime, protocol=protocol)
 
+    async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
+        """What the gateway logged for this job's key; None never blocks ingest."""
+        row = job.gateway_route
+        lifecycle = self._services.gateway_route_lifecycle
+        if row is None or row.token_id is None or lifecycle is None:
+            return None
+        try:
+            return await lifecycle.usage(self._gateway_route(row))
+        except Exception as exc:  # noqa: BLE001 -- usage is evidence, not a gate
+            logger.warning(
+                "gateway usage unavailable for %s: %s",
+                job.job_id,
+                shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+            )
+            return None
+
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
         row = job.gateway_route
         if row is None or row.released_at is not None:
@@ -590,6 +608,28 @@ class JobService:
             logger.warning(
                 "gateway route release failed for %s: %s", job_id, diagnostic
             )
+
+    async def _refresh_expiring_credentials(self, session: AsyncSession) -> int:
+        """Rotate subscription tokens before they expire; failures log, never raise."""
+        try:
+            sweep = await refresh_expiring_subscription_credentials(
+                session,
+                self._services.secrets,
+                within=timedelta(
+                    seconds=self._settings.credential_refresh_lead_seconds
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+            logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
+            return 0
+        if sweep.considered:
+            logger.info(
+                "credential refresh sweep: refreshed=%s refused=%s unavailable=%s",
+                sweep.refreshed,
+                sweep.refused,
+                sweep.unavailable,
+            )
+        return sweep.refreshed
 
     async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
         jobs = list(
@@ -1982,6 +2022,7 @@ class JobService:
                 scrub=scrub,
                 output_dir=job.output_dir,
                 resolve_task_by_digest=resolve_task_by_digest,
+                gateway_usage=await self._gateway_usage(job),
             )
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
@@ -2660,6 +2701,10 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
+            refreshed = await self._refresh_expiring_credentials(session)
+            if refreshed:
+                await session.commit()
+                touched += refreshed
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
                     session,

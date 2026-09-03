@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -35,6 +36,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
+from ge_api.services.credentials import CredentialUnusable, reresolve_for_retry
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -42,6 +44,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -652,6 +655,7 @@ def _build_frozen_replacement(
     slot: RunGroupAttemptSlot,
     source_attempt_number: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
+    credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -682,8 +686,12 @@ def _build_frozen_replacement(
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
         credentials=[
-            JobCredential(role=row.role, credential_id=row.credential_id)
-            for row in source.credentials
+            JobCredential(role=role, credential_id=credential_id)
+            for role, credential_id in (
+                credentials
+                if credentials is not None
+                else [(row.role, row.credential_id) for row in source.credentials]
+            )
         ],
         model_route=_clone_model_route(
             source.model_route, target_ordinal, slot_estimate
@@ -890,8 +898,16 @@ async def _create_run_group_attempt_replacement(
         )
         if reason is not None:
             raise RunGroupRefused(reason)
+    try:
+        credentials = await reresolve_for_retry(
+            session,
+            user_id=source.submitted_by or "",
+            bindings=[(row.role, row.credential_id) for row in source.credentials],
+        )
+    except CredentialUnusable as exc:
+        raise RunGroupRefused(str(exc)) from exc
     replacement = _build_frozen_replacement(
-        source, slot, current.attempt_number, gateway_route_lifecycle
+        source, slot, current.attempt_number, gateway_route_lifecycle, credentials
     )
     attempt_number = current.attempt_number + 1
     replacement.available_at = schedule.next_attempt_at

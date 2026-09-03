@@ -244,6 +244,9 @@ class RecordingGatewayRoutes:
             self.failed_releases -= 1
             raise OSError("proxy unavailable")
 
+    async def usage(self, route):
+        return getattr(self, "usage_value", None)
+
 
 @pytest.fixture
 async def ingested_task(session, users, bundle_storage, tmp_path):
