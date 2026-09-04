@@ -226,6 +226,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
             no answer
           </Chip>
         ) : null}
+        {verifierData?.attemptFailure ? (
+          <Chip
+            tone="err"
+            title={verifierData.attemptFailure.message ?? verifierData.attemptFailure.code}
+          >
+            {verifierData.attemptFailure.phase} failed · {verifierData.attemptFailure.code}
+          </Chip>
+        ) : null}
         <div className="flex-1" />
         {apiTrial ? (
           <TrialGradingRetryControl

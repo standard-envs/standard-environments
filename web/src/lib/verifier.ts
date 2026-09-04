@@ -83,7 +83,11 @@ function asRaw(value: string | number | null | undefined): string | null {
   return String(value);
 }
 
-function deriveDimension(name: string, dimension: RewardDimension): DerivedDimension {
+function deriveDimension(
+  name: string,
+  dimension: RewardDimension,
+  scoreReason: string | null = null,
+): DerivedDimension {
   const criteria: DerivedCriterion[] = (dimension.criteria ?? []).map((criterion) => ({
     id: criterion.id,
     name: criterion.name,
@@ -107,7 +111,12 @@ function deriveDimension(name: string, dimension: RewardDimension): DerivedDimen
     judgeAgent: dimension.judge?.agent ?? null,
     judgeModel: dimension.judge?.model ?? null,
     note: dimension.note?.trim() || null,
-    notJudged: criteria.length === 0 && /judge not invoked|no agent output/i.test(dimension.note ?? ""),
+    // The structured reason is authoritative; the note regex serves rows
+    // ingested before `score_reason` existed.
+    notJudged:
+      scoreReason !== null
+        ? scoreReason === "no_answer"
+        : criteria.length === 0 && /judge not invoked|no agent output/i.test(dimension.note ?? ""),
     criteria,
     passedCount: criteria.filter((c) => c.passed).length,
     totalWeight,
@@ -126,9 +135,10 @@ function deriveDimension(name: string, dimension: RewardDimension): DerivedDimen
 export function deriveVerdict(
   reward: RewardSummary | null,
   details: RewardDetails | null,
+  scoreReason: string | null = null,
 ): DerivedVerdict {
   const dimensions = Object.entries(details ?? {})
-    .map(([name, dimension]) => deriveDimension(name, dimension))
+    .map(([name, dimension]) => deriveDimension(name, dimension, scoreReason))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const criteria = dimensions.flatMap((d) => d.criteria);

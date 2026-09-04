@@ -240,6 +240,21 @@ describe("deriveVerdict — a verifier that never judged", () => {
     expect(dimension?.note).toBe("no agent output; judge not invoked");
   });
 
+  it("trusts the structured score reason over the note text", () => {
+    const details: RewardDetails = {
+      mean_score: { score: 0, kind: "deterministic", criteria: [], note: "judge not invoked" },
+    };
+    expect(deriveVerdict({ reward: 0 }, details, "no_answer").dimensions[0]?.notJudged).toBe(
+      true,
+    );
+    // A structured reason that is not no_answer wins even when the note matches.
+    expect(deriveVerdict({ reward: 0 }, details, "scored").dimensions[0]?.notJudged).toBe(
+      false,
+    );
+    // Rows ingested before score_reason existed still fall back to the note.
+    expect(deriveVerdict({ reward: 0 }, details).dimensions[0]?.notJudged).toBe(true);
+  });
+
   it("does not call a programmatic total not-judged", () => {
     const verdict = deriveVerdict(
       { reward: 1, tests: 1 },

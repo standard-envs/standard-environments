@@ -334,7 +334,7 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
   expect(screen.getByText("rate limit")).toBeInTheDocument();
   expect(screen.getAllByRole("link", { name: "job 4990fc52" })[0]).toHaveAttribute(
     "href",
-    "/runs?q=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
   expect(screen.getAllByRole("link", { name: "task 138920ac" })[0]).toHaveAttribute(
     "href",
@@ -416,7 +416,7 @@ it("opens a durable group target and links every compact child to its task and r
   );
   expect(screen.getByRole("link", { name: "job 3990fc52" })).toHaveAttribute(
     "href",
-    "/runs?q=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
 });
 

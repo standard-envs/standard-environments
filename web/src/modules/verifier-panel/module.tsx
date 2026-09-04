@@ -36,7 +36,11 @@ type Props = ModuleProps<VerifierPanelConfig, "verifier" | "validityGate", "task
 export default function VerifierPanel({ config, data, actions }: Props) {
   const [gateQueued, setGateQueued] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
-  const verdict = deriveVerdict(data.verifier.reward, data.verifier.rewardDetails);
+  const verdict = deriveVerdict(
+    data.verifier.reward,
+    data.verifier.rewardDetails,
+    data.verifier.scoreReason ?? null,
+  );
   const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 

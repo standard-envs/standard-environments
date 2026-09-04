@@ -741,6 +741,15 @@ const trialExceptionSchema = z
   .object({
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
+    attempt_failure: z
+      .object({
+        phase: z.enum(["agent", "verifier"]),
+        code: z.string(),
+        message: z.string().nullable(),
+        retryable: z.boolean(),
+      })
+      .nullable()
+      .optional(),
   })
   .passthrough();
 
@@ -850,6 +859,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
     scoreReason:
       trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
+    attemptFailure:
+      trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
   };
 }
 

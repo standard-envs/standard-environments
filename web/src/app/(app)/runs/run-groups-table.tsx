@@ -270,10 +270,8 @@ function GroupRow({
               {group.attempts.noAnswerCount > 0 ? (
                 <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
               ) : null}
-              {group.progress.failedCount + group.attempts.failedCount > 0 ? (
-                <Chip tone="err">
-                  {group.progress.failedCount + group.attempts.failedCount} failed
-                </Chip>
+              {group.attempts.failedCount > 0 ? (
+                <Chip tone="err">{group.attempts.failedCount} failed</Chip>
               ) : null}
               <Chip tone="warn">{group.attempts.voidCount} void</Chip>
               <Chip>{group.attempts.unscoredCount} unscored</Chip>
@@ -467,7 +465,7 @@ function GroupRow({
                   task {child.taskId.slice(0, 8)}
                 </Link>
                 <Link
-                  href={`/runs?q=${encodeURIComponent(child.jobId)}`}
+                  href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.jobId)}`}
                   className="hover:underline"
                 >
                   job {child.jobId.slice(0, 8)}
@@ -506,7 +504,7 @@ function GroupRow({
                       className="rounded border border-border-soft px-2 py-1.5"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <Chip tone={execution.isCurrent ? "ok" : "neutral"}>
+                        <Chip tone={CHILD_STATUS_TONE[execution.status]}>
                           {execution.isCurrent ? "current" : "replaced"} · {execution.status}
                         </Chip>
                         <span>
@@ -519,7 +517,7 @@ function GroupRow({
                           · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                         </span>
                         <Link
-                          href={`/runs?q=${encodeURIComponent(execution.jobId)}`}
+                          href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
                           className="hover:underline"
                         >
                           job {execution.jobId.slice(0, 8)}
