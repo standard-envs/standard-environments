@@ -423,7 +423,11 @@ def api_app(session: AsyncSession, bundle_storage):
     from ge_core.harbor.harness_registry import HarnessRegistryView
 
     app = create_app()
-    app.state.services = replace(build_services(), storage=bundle_storage)
+    app.state.services = replace(
+        build_services(),
+        storage=bundle_storage,
+        litellm_proxy=None,
+    )
 
     class _SuiteSession:
         # Routes releasing their connection pre-stream call close(); in the

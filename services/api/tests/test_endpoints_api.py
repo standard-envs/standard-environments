@@ -18,8 +18,6 @@ from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import RelaySettings
 
-pytestmark = pytest.mark.anyio
-
 LMSTUDIO_V1 = {
     "models": [
         {

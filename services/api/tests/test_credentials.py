@@ -2882,7 +2882,9 @@ async def test_concurrent_refreshes_of_one_credential_do_not_race_the_token(
         async with factory() as reader:
             row = await reader.get(UserCredential, credential_id)
             assert row is not None
-            assert row.secret_ref == second.secret_ref
+            assert row.secret_ref in {first.secret_ref, second.secret_ref}
+            stored = json.loads(await store.get(row.secret_ref))
+            assert stored["tokens"]["refresh_token"] == "rt-new-2"
     finally:
         async with engine.begin() as connection:
             await connection.execute(
