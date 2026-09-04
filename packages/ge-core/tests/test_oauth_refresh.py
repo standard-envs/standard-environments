@@ -98,6 +98,18 @@ async def test_a_provider_outage_is_unavailable_not_a_refusal() -> None:
             await refresh_codex_auth_json(AUTH, http=http)
 
 
+async def test_a_rate_limit_is_unavailable_not_a_refusal() -> None:
+    """A 429 is temporary: the run retries rather than telling the operator the
+    refresh token is spent and they must re-login."""
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(OAuthRefreshUnavailable, match="rate limited"):
+            await refresh_codex_auth_json(AUTH, http=http)
+
+
 async def test_a_blob_without_a_refresh_token_is_refused_before_any_request() -> None:
     with pytest.raises(OAuthRefreshRefused, match="no refresh token"):
         await refresh_codex_auth_json(json.dumps({"tokens": {}}))

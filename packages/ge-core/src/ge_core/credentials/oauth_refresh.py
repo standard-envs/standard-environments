@@ -97,6 +97,9 @@ async def refresh_codex_auth_json(
         raise OAuthRefreshUnavailable(
             f"token endpoint unreachable: {type(exc).__name__}"
         ) from None
+    if response.status_code == 429:
+        # A rate limit is temporary, not a spent token: retry, never re-login.
+        raise OAuthRefreshUnavailable("token endpoint rate limited the refresh")
     if 400 <= response.status_code < 500:
         raise OAuthRefreshRefused(
             f"token endpoint refused the refresh token (HTTP {response.status_code})"
