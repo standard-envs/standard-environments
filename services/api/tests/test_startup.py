@@ -1,5 +1,6 @@
 """The HTTP control plane does not require the optional execution binary."""
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, IdentitySettings, get_settings
 
 GCS_BUCKET = "ticket-119-cas"
 GCS_KWARGS: dict[str, object] = {
@@ -34,6 +35,19 @@ class RecordingGcsStorage:
     def __init__(self, bucket: str, **kwargs: object) -> None:
         self.bucket = bucket
         self.kwargs = kwargs
+
+
+class RestlessRequest:
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = {name.lower(): value for name, value in headers.items()}
+
+    def header(self, name: str) -> str | None:
+        return self.headers.get(name.lower())
+
+
+class RecordingRestlessClient:
+    def mask(self, value: str | None) -> str | None:
+        return f"masked:{value}" if value is not None else None
 
 
 def configure_gcs_environment(
@@ -110,6 +124,98 @@ def test_api_mcp_catalog_root_is_explicit_configuration(
     monkeypatch.setenv("GE_API_MCP_CATALOG_ROOT", str(tmp_path))
 
     assert ApiSettings().mcp_catalog_root == tmp_path
+
+
+def test_restless_key_loads_from_dotenv_without_leaking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "restless-dotenv-secret"
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"RESTLESS_KEY={key}\n")
+    monkeypatch.delenv("RESTLESS_KEY", raising=False)
+
+    settings = ApiSettings(_env_file=env_file)
+
+    assert settings.restless_key is not None
+    assert settings.restless_key.get_secret_value() == key
+    assert "RESTLESS_KEY" not in os.environ
+    assert key not in repr(settings)
+    assert "restless_key" not in settings.model_dump()
+
+
+def test_restless_client_prefers_explicit_environment_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("RESTLESS_KEY=dotenv-secret\n")
+    monkeypatch.setenv("RESTLESS_KEY", "environment-secret")
+    captured: list[str | None] = []
+    monkeypatch.setattr(
+        main_module.restless,
+        "Restless",
+        lambda key: captured.append(key),
+    )
+
+    settings = ApiSettings(_env_file=env_file)
+    main_module._build_restless_client(settings)
+
+    assert captured == ["environment-secret"]
+
+
+@pytest.mark.parametrize(
+    ("identity", "headers", "expected_owner"),
+    [
+        (
+            IdentitySettings(dev_header="X-Ambient-User"),
+            {"X-Ambient-User": "configured-user"},
+            {"id": "configured-user"},
+        ),
+        (
+            IdentitySettings(dev_default_user_id="default-user"),
+            {},
+            {"id": "default-user"},
+        ),
+        (
+            IdentitySettings(dev_default_user_id=None),
+            {},
+            None,
+        ),
+        (
+            IdentitySettings(dev_default_user_id="default-user"),
+            {"X-Dev-User": "   "},
+            None,
+        ),
+        (
+            IdentitySettings(dev_header="X-Ambient-User"),
+            {
+                "Authorization": "Bearer ge-sk-bearer-user",
+                "X-Ambient-User": "header-user",
+            },
+            None,
+        ),
+        (
+            IdentitySettings(backend=IdentityBackend.OIDC),
+            {"X-Dev-User": "dev-user"},
+            None,
+        ),
+    ],
+)
+def test_restless_owner_follows_configured_identity(
+    identity: IdentitySettings,
+    headers: dict[str, str],
+    expected_owner: dict[str, str] | None,
+) -> None:
+    request_context = main_module._restless_request_context_factory(
+        RecordingRestlessClient(),  # type: ignore[arg-type]
+        identity,
+    )
+
+    context = request_context(RestlessRequest(headers))  # type: ignore[arg-type]
+
+    assert context["api_key"] == (
+        f"masked:{headers['Authorization']}" if "Authorization" in headers else None
+    )
+    assert context.get("owner") == expected_owner
 
 
 async def test_api_process_starts_with_configured_gcs_storage(

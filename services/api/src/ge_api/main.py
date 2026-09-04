@@ -15,7 +15,6 @@ predictable rather than accidental.
 from __future__ import annotations
 
 import logging
-import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -69,22 +68,48 @@ from ge_api.services.task_share_invalidation import TaskShareAuthorizationListen
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_services
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, IdentitySettings, get_settings
 
 logger = logging.getLogger(__name__)
 
-restless_client = restless.Restless(os.environ.get("RESTLESS_KEY"))
+
+def _build_restless_client(settings: ApiSettings | None = None) -> restless.Restless:
+    restless_key = (settings or get_api_settings()).restless_key
+    return restless.Restless(
+        restless_key.get_secret_value() if restless_key is not None else None
+    )
 
 
-@restless_client.setup
-def _restless_request_context(request: restless.RequestInfo) -> dict[str, object]:
-    context: dict[str, object] = {
-        "api_key": restless_client.mask(request.header("authorization"))
-    }
-    user_id = request.header("x-dev-user")
-    if user_id:
-        context["owner"] = {"id": user_id}
-    return context
+restless_client = _build_restless_client()
+
+
+def _restless_request_context_factory(
+    client: restless.Restless, identity: IdentitySettings
+) -> Callable[[restless.RequestInfo], dict[str, object]]:
+    def request_context(request: restless.RequestInfo) -> dict[str, object]:
+        authorization = request.header("authorization")
+        context: dict[str, object] = {
+            "api_key": client.mask(authorization),
+        }
+        if identity.backend is not IdentityBackend.DEV_HEADER or authorization:
+            return context
+
+        header_user_id = request.header(identity.dev_header)
+        user_id = (
+            identity.dev_default_user_id
+            if header_user_id is None
+            else header_user_id.strip()
+        )
+        if user_id:
+            context["owner"] = {"id": user_id}
+        return context
+
+    return request_context
+
+
+restless_client.setup(
+    _restless_request_context_factory(restless_client, get_settings().identity)
+)
 
 
 def _operation_id(route: APIRoute) -> str:
