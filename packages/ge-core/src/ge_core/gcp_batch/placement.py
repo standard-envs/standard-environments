@@ -32,6 +32,7 @@ __all__ = [
     "BOOT_DISK_METRIC",
     "INSTANCES_METRIC",
     "QUOTA_METRIC_BY_FAMILY",
+    "CAPACITY_READ_CONCURRENCY",
     "CapacityClient",
     "EligibleCandidate",
     "GoogleCapacityClient",
@@ -63,6 +64,8 @@ QUOTA_METRIC_BY_FAMILY: dict[str, str] = {
     "c3": "C3_CPUS",
 }
 INSTANCES_METRIC = "INSTANCES"
+#: Concurrent Compute reads per eligibility pass; the SDK's HTTP pool holds 10.
+CAPACITY_READ_CONCURRENCY = 8
 #: pd-balanced boot disks draw on the region's SSD pool (live 2026-09-03: 500 GB
 #: capped us-east1 at five 100 GB VMs while every CPU row still had headroom).
 BOOT_DISK_METRIC = "SSD_TOTAL_GB"
@@ -407,11 +410,17 @@ async def eligible_candidates(
     vcpus = machine_vcpus(machine_type)
     if not await _global_headroom_covers(capacity, vm_count * vcpus):
         return []
+    reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
+
+    async def offered_in(zone: str) -> bool:
+        async with reads:
+            return await capacity.machine_type_offered(zone, machine_type)
 
     async def check(
         index: int, candidate: PlacementCandidate
     ) -> EligibleCandidate | None:
-        quotas = await capacity.region_quotas(candidate.region)
+        async with reads:
+            quotas = await capacity.region_quotas(candidate.region)
         regional = metric
         if regional not in quotas and provisioning_model.upper() == "SPOT":
             # No preemptible row: the family's own pool bounds Spot too (Macroscope r2).
@@ -424,8 +433,7 @@ async def eligible_candidates(
         if _headroom(quotas, candidate.region, BOOT_DISK_METRIC) < disk_gb:
             return None
         offered = await asyncio.gather(
-            *(capacity.machine_type_offered(z, machine_type) for z in candidate.zones),
-            return_exceptions=True,
+            *(offered_in(z) for z in candidate.zones), return_exceptions=True
         )
         zones = [
             zone
