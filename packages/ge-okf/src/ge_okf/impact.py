@@ -113,7 +113,12 @@ def _git_changed_paths(
 
 def _validate_pattern(pattern: str, concept_path: str) -> str:
     candidate = pattern.strip()
-    parsed = urlparse(candidate)
+    try:
+        parsed = urlparse(candidate)
+    except ValueError as exc:
+        raise ImpactConfigurationError(
+            f"{concept_path} has invalid coverage pattern {pattern!r}"
+        ) from exc
     if (
         not candidate
         or parsed.scheme
@@ -127,11 +132,16 @@ def _validate_pattern(pattern: str, concept_path: str) -> str:
     return candidate
 
 
-def _local_exact_path(value: str) -> str | None:
+def _local_exact_path(value: str, concept_path: str) -> str | None:
     candidate = value.strip().split("#", 1)[0]
     if not candidate:
         return None
-    parsed = urlparse(candidate)
+    try:
+        parsed = urlparse(candidate)
+    except ValueError as exc:
+        raise ImpactConfigurationError(
+            f"{concept_path} has invalid exact coverage reference {value!r}"
+        ) from exc
     if parsed.scheme or candidate.startswith("/") or "\\" in candidate:
         return None
     path = PurePosixPath(candidate)
@@ -162,12 +172,12 @@ def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
         concept_path = document.relative_path
         frontmatter = document.frontmatter
         if frontmatter.resource:
-            resource = _local_exact_path(frontmatter.resource)
+            resource = _local_exact_path(frontmatter.resource, concept_path)
             if resource:
                 rules.add(_CoverageRule(resource, concept_path, False))
         for source in frontmatter.sources:
             value = source.resource if hasattr(source, "resource") else str(source)
-            source_path = _local_exact_path(value)
+            source_path = _local_exact_path(value, concept_path)
             if source_path:
                 rules.add(_CoverageRule(source_path, concept_path, False))
         for pattern in _coverage_patterns(frontmatter.covers, concept_path):

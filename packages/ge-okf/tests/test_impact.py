@@ -391,6 +391,24 @@ def test_scalar_covers_extension_fails_closed_in_impact(repository: Path) -> Non
         check_impact(repository / "okf", base=base, workspace_root=repository)
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        'covers:\n  - "http://["\n',
+        'resource: "http://["\n',
+        'sources:\n  - resource: "http://["\n',
+    ],
+)
+def test_malformed_reference_fails_as_impact_configuration(
+    repository: Path, metadata: str
+) -> None:
+    _write_concept(repository, metadata)
+    base = _commit(repository, "baseline")
+
+    with pytest.raises(ImpactConfigurationError, match="invalid.*coverage"):
+        check_impact(repository / "okf", base=base, workspace_root=repository)
+
+
 def test_branch_diff_uses_merge_base_not_current_base_tip(repository: Path) -> None:
     _write_concept(repository, "covers:\n  - services/api/src/**/*.py\n")
     base_only = repository / "services/api/src/base_only.py"
