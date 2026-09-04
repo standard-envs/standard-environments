@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-03T17:00:00Z"
+timestamp: "2026-09-04T18:58:26Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,7 +23,7 @@ sources:
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-03T17:00:00Z"
+  at: "2026-09-04T18:58:26Z"
   method: "automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply"
   status: pass
 related:

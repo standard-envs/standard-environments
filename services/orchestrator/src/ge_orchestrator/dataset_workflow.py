@@ -32,6 +32,9 @@ class DatasetWorkflowInput:
     run_id: str
     definition_id: str
     definition: dict[str, Any] = field(default_factory=dict)
+    # Off by default: the auto image build runs a dataset's build.sh on the
+    # build host, so it stays explicit until isolated workers land (ticket 175).
+    auto_publish_images: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,12 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
 async def _start_image_publish(request: DatasetWorkflowInput) -> None:
     """Publish the dataset's images as soon as it lands, so a first run never
     bounces on a local-only image (166). Detached: a cold build can take an hour."""
+    # Versioned so a pre-patch history that already recorded the child start
+    # still replays it; the gate applies to new executions only (175).
+    if workflow.patched("dataset-auto-image-publish-gate") and (
+        not request.auto_publish_images
+    ):
+        return
     dataset = request.definition.get("catalog_dataset_id")
     if not isinstance(dataset, str) or not dataset:
         return

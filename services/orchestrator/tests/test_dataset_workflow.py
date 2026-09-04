@@ -11,6 +11,7 @@ from images_stub import RecordingImagesWorkflow
 from temporalio import activity
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
+from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -50,11 +51,12 @@ def _definition() -> DatasetPipelineDefinition:
     )
 
 
-def _workflow_input() -> DatasetWorkflowInput:
+def _workflow_input(*, auto_publish_images: bool = False) -> DatasetWorkflowInput:
     return DatasetWorkflowInput(
         run_id=str(uuid4()),
         definition_id=str(uuid4()),
         definition=_definition().model_dump(mode="json"),
+        auto_publish_images=auto_publish_images,
     )
 
 
@@ -121,7 +123,11 @@ class SuccessfulActivities:
 
 
 async def _run_workflow(
-    activities: SuccessfulActivities, *, child_id: str | None = None
+    activities: SuccessfulActivities,
+    *,
+    child_id: str | None = None,
+    auto_publish_images: bool = False,
+    child_absent: bool = False,
 ) -> DatasetWorkflowResult:
     async with await WorkflowEnvironment.start_time_skipping() as env:
         task_queue = f"dataset-test-{uuid4()}"
@@ -133,15 +139,20 @@ async def _run_workflow(
         ):
             result = await env.client.execute_workflow(
                 DatasetPublishWorkflow.run,
-                _workflow_input(),
+                _workflow_input(auto_publish_images=auto_publish_images),
                 id=f"dataset-publish-{uuid4()}",
                 task_queue=task_queue,
                 execution_timeout=timedelta(minutes=5),
             )
             if child_id is not None:
                 child = env.client.get_workflow_handle(child_id)
-                prefix = "dataset-images/plain/"
-                assert await child.result() == child_id.removeprefix(prefix)
+                if child_absent:
+                    # A never-started child has no execution to fetch.
+                    with pytest.raises(RPCError):
+                        await child.result()
+                else:
+                    prefix = "dataset-images/plain/"
+                    assert await child.result() == child_id.removeprefix(prefix)
             return result
 
 
@@ -340,10 +351,28 @@ async def test_workflow_finalizes_projection_and_preserves_cancelled_outcome() -
 
 
 async def test_a_published_dataset_starts_its_image_publish_detached() -> None:
-    """A first run on a fresh dataset used to bounce on local-only images (166);
-    the pipeline now hands the images workflow its dataset the moment it lands."""
+    """When auto image publish is opted in, the pipeline hands the images
+    workflow its dataset the moment it lands (166)."""
     activities = SuccessfulActivities()
     dataset = _definition().catalog_dataset_id
-    result = await _run_workflow(activities, child_id=f"dataset-images/plain/{dataset}")
+    result = await _run_workflow(
+        activities,
+        child_id=f"dataset-images/plain/{dataset}",
+        auto_publish_images=True,
+    )
+    assert result.status == "succeeded"
+    assert activities.calls[-3:] == ["verify", "replay", "cleanup"]
+
+
+async def test_auto_image_publish_is_off_by_default() -> None:
+    """The auto build runs a dataset's build.sh on the build host, so it stays
+    dormant unless opted in; a default publish starts no images child (175)."""
+    activities = SuccessfulActivities()
+    dataset = _definition().catalog_dataset_id
+    result = await _run_workflow(
+        activities,
+        child_id=f"dataset-images/plain/{dataset}",
+        child_absent=True,
+    )
     assert result.status == "succeeded"
     assert activities.calls[-3:] == ["verify", "replay", "cleanup"]

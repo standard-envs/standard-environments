@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T17:52:38.419803+00:00",
+    "extracted_at": "2026-09-04T19:00:26.971346+00:00",
     "root_path": ".",
     "node_count": 183,
     "edge_count": 527,
@@ -241,12 +241,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-03T17:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6301e51f4af3d6a9fb07dae366489427824d8decb53744290e29640a89d5074f",
+        "sha256": "f118171584c574b1d91e9db94d801e2e8e2f9700953b1141671fd266cf7574e7",
         "word_count": 760,
         "verified_count": 1
       }
@@ -360,7 +360,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ab9a5dc5989f9b4fe94db96ddb576c58ce042b6cce4c37724e3287a4c6ceb71a",
+        "sha256": "4d29a7563ce29019ca8aa8586520a69ebe47dce27f351ed4777eadc6af2d4d0d",
         "word_count": 2458,
         "verified_count": 1,
         "generated": {
@@ -446,12 +446,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-03T17:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8d4fbfaae8cd58febe47d890fa1e751559fcba50db1da1c732b8f33505acb71c",
+        "sha256": "aabf0674ab17439b8989f0e34e5b7a8ffb13333c41d83ee642bd6ccc00ae8d70",
         "word_count": 609,
         "verified_count": 1
       }
@@ -506,8 +506,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7cda060b5da22fbaa22e706066409c0dba86b49ab0b159216028a43a35a6f43b",
-        "word_count": 4584,
+        "sha256": "a81e4cd938e00c769627920cf4b60a9dbb85b256406f6532e8748126ba3a3b0a",
+        "word_count": 5101,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-research",
@@ -592,12 +592,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-04T18:15:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dcfa3cee6b755c1c77a553f5c14619a470c357418227e7cbd5583ece0787a92b",
+        "sha256": "031fdd10bcaf72780290bfe85613df78d730cdc7534a57d295935048c388f8ea",
         "word_count": 853,
         "verified_count": 1
       }
@@ -1179,12 +1179,12 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-03T17:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "human_reviewed",
       "metadata": {
-        "sha256": "3426f77d191e313fd5e6acb32ee2f57e7d5f3030c939b9113dfcc56779c5b480",
+        "sha256": "cae059d63bae717538cc89c9fcda45ba030fe2c9256f5cc87be2f3afc0decdc7",
         "word_count": 940,
         "verified_count": 1
       }
@@ -7202,7 +7202,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 424,
+        "line_number": 460,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -7216,7 +7216,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 425,
+        "line_number": 461,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -7230,7 +7230,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 426,
+        "line_number": 462,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -7244,7 +7244,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 427,
+        "line_number": 463,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -7258,7 +7258,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 428,
+        "line_number": 464,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -7272,7 +7272,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 429,
+        "line_number": 465,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -7286,7 +7286,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 430,
+        "line_number": 466,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -7300,7 +7300,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 431,
+        "line_number": 467,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -7314,7 +7314,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 432,
+        "line_number": 468,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -7328,7 +7328,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 433,
+        "line_number": 469,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -7342,7 +7342,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 434,
+        "line_number": 470,
         "raw_target": "https://ourlifeos.ai/"
       }
     },

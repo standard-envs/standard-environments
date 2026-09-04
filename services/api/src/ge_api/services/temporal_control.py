@@ -72,6 +72,7 @@ class TemporalDatasetWorkflowClient:
                 "run_id": str(run_id),
                 "definition_id": str(definition_id),
                 "definition": definition.model_dump(mode="json"),
+                "auto_publish_images": self._settings.dataset_auto_publish_images,
             },
             id=workflow_id,
             task_queue=self._settings.dataset_task_queue,
