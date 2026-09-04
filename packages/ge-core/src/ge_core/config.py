@@ -324,6 +324,9 @@ class GcpBatchSettings(BaseModel):
     placements: list[PlacementCandidate] = []
     #: Hard per-phase placement ceiling across every candidate; never reset (R6).
     placement_total_seconds: int = Field(default=1800, gt=0)
+    #: How long an attempt may sit behind the project's own quota before it
+    #: fails as capacity_unavailable (queueing, not absent capacity).
+    quota_hold_total_seconds: int = Field(default=4 * 3600, gt=0)
     #: Reserved for U15; parsed only in Phase A (R22).
     capacity_retry_delay_seconds: int = Field(default=900, gt=0)
     #: Reserved for U14; parsed only in Phase A (R23).

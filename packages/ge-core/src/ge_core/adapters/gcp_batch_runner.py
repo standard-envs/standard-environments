@@ -273,8 +273,11 @@ class GcpBatchRunner:
             return {}
         resolved = await self._resolve_image(reference)
         if "@sha256:" not in resolved:
-            logger.warning("egress sidecar %s not resolved; not staged", reference)
-            return {}
+            # Launching without it would let Harbor build the sidecar from
+            # Docker Hub on the VM; that is a refusal at submit, never a fallback.
+            raise GcpBatchRefused(
+                f"egress sidecar image {reference} did not resolve to a digest"
+            )
         return {sidecar_local_name(): resolved}
 
     async def close(self) -> None:
@@ -680,10 +683,12 @@ class GcpBatchRunner:
         started = typed.placement_started_at
         if started is None:
             return False
-        if typed.live().quota_held_at is not None:
-            # Our own quota is queueing behind siblings, not absent capacity:
-            # 4 of 23 jobs failed at the 32 vCPU cap on 2026-09-04 (ticket 166).
-            return False
+        held_since = typed.live().quota_held_at
+        if held_since is not None:
+            # Our own quota is queueing behind siblings, not absent capacity
+            # (4 of 23 jobs, 2026-09-04); its own, longer ceiling still applies.
+            ceiling = self._settings.quota_hold_total_seconds
+            return (self._clock() - held_since).total_seconds() >= ceiling
         limit = self._settings.placement_total_seconds
         return (self._clock() - started).total_seconds() >= limit
 

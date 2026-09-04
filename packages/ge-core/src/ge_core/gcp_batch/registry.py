@@ -94,13 +94,15 @@ class RegistryImageResolver:
         host, path, tag = split_reference(reference)
         async with self._lock:
             cached = self._cache.get(reference)
-            now = self._clock()
-            if cached is not None and cached[0] > now:
+            if cached is not None and cached[0] > self._clock():
                 return cached[1]
-            digest = await self._head(host, path, tag)
-            resolved = f"{host}/{path}@{digest}"
-            self._cache[reference] = (now + self._ttl, resolved)
-            return resolved
+        # The HEAD runs outside the lock: one slow registry answer must not
+        # hold every other launch, cache hits included.
+        digest = await self._head(host, path, tag)
+        resolved = f"{host}/{path}@{digest}"
+        async with self._lock:
+            self._cache[reference] = (self._clock() + self._ttl, resolved)
+        return resolved
 
     async def _head(self, host: str, path: str, tag: str) -> str:
         url = f"https://{host}/v2/{path}/manifests/{tag}"

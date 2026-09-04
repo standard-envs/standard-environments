@@ -36,7 +36,11 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
-from ge_api.services.credentials import CredentialUnusable, reresolve_for_retry
+from ge_api.services.credentials import (
+    CredentialNotFound,
+    CredentialUnusable,
+    reresolve_for_retry,
+)
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -904,7 +908,7 @@ async def _create_run_group_attempt_replacement(
             user_id=source.submitted_by or "",
             bindings=[(row.role, row.credential_id) for row in source.credentials],
         )
-    except CredentialUnusable as exc:
+    except (CredentialUnusable, CredentialNotFound) as exc:
         raise RunGroupRefused(str(exc)) from exc
     replacement = _build_frozen_replacement(
         source, slot, current.attempt_number, gateway_route_lifecycle, credentials

@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -269,6 +269,10 @@ class RefreshSweep:
     refreshed: int = 0
     refused: int = 0
     unavailable: int = 0
+    #: Credentials the provider refused or could not be reached for, so a
+    #: caller can back off per credential instead of standing the fleet down.
+    refused_ids: tuple[UUID, ...] = ()
+    unavailable_ids: tuple[UUID, ...] = ()
 
 
 #: Provider/kind pairs whose stored material the platform can refresh itself.
@@ -316,14 +320,11 @@ async def refresh_subscription_credential(
             f"credential {credential.label!r} has no material behind its reference"
         ) from exc
     refreshed = await refresh_codex_auth_json(blob, http=http, now=now)
-    previous_ref = credential.secret_ref
     credential.secret_ref = await store.put(refreshed.blob)
     credential.expires_at = refreshed.expires_at
     await session.flush()
-    try:
-        await store.delete(previous_ref)
-    except Exception:  # noqa: BLE001 -- the new material is already live
-        logger.warning("could not delete superseded secret for %s", credential_id)
+    # The superseded material stays until `collect_orphaned_secrets`: a rollback
+    # later in this request must still find a live secret behind the row.
     logger.info(
         "refreshed %s credential %s; expires %s",
         credential.provider.value,
@@ -355,20 +356,29 @@ async def refresh_expiring_subscription_credentials(
     within: timedelta,
     now: datetime | None = None,
     http: httpx.AsyncClient | None = None,
+    exclude: Collection[UUID] = (),
 ) -> RefreshSweep:
-    """One pass: every refreshable credential due inside `within` is rotated."""
+    """One pass: every refreshable credential due inside `within` is rotated.
+    Rows are locked (skip-locked): a refresh token is single-use at the provider."""
     moment = now or datetime.now(UTC)
     rows = list(
         await session.scalars(
-            sa.select(UserCredential).where(
+            sa.select(UserCredential)
+            .where(
                 UserCredential.revoked_at.is_(None),
                 UserCredential.provider == CredentialProvider.OPENAI,
                 UserCredential.kind == CredentialKind.OAUTH_SUBSCRIPTION,
             )
+            .with_for_update(skip_locked=True)
         )
     )
     considered = refreshed = refused = unavailable = 0
+    refused_ids: list[UUID] = []
+    unavailable_ids: list[UUID] = []
+    skip = set(exclude)
     for row in rows:
+        if row.credential_id in skip:
+            continue
         if row.expires_at is None:
             # Recorded without an expiry: read it from the stored token before
             # deciding, rather than refreshing blindly on every pass.
@@ -390,6 +400,7 @@ async def refresh_expiring_subscription_credentials(
             refreshed += 1
         except OAuthRefreshRefused as exc:
             refused += 1
+            refused_ids.append(row.credential_id)
             logger.warning(
                 "credential %s refresh refused: %s; re-login required",
                 row.credential_id,
@@ -397,10 +408,18 @@ async def refresh_expiring_subscription_credentials(
             )
         except (OAuthRefreshUnavailable, CredentialUnusable) as exc:
             unavailable += 1
+            unavailable_ids.append(row.credential_id)
             logger.warning(
                 "credential %s refresh unavailable: %s", row.credential_id, exc
             )
-    return RefreshSweep(considered, refreshed, refused, unavailable)
+    return RefreshSweep(
+        considered,
+        refreshed,
+        refused,
+        unavailable,
+        tuple(refused_ids),
+        tuple(unavailable_ids),
+    )
 
 
 async def preflight_refresh(

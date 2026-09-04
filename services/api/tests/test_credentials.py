@@ -2687,8 +2687,9 @@ async def test_refresh_rotates_the_vault_copy_and_its_expiry(
     rotated = json.loads(await secret_store.get(refreshed.secret_ref))
     assert rotated["tokens"]["refresh_token"] == "rt-new"
     assert rotated["tokens"]["account_id"] == "acct-1"
-    with pytest.raises(SecretNotFound):
-        await secret_store.get(old_ref)
+    # The superseded material outlives the request (review C6): a rollback
+    # after this flush must still find a live secret; the gc sweep reclaims it.
+    assert await secret_store.get(old_ref)
 
 
 async def test_the_sweep_refreshes_only_what_is_due_and_counts_refusals(
@@ -2862,3 +2863,64 @@ async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
     assert calls == 0
     assert sweep.considered == 0
     assert credential.expires_at == datetime.fromtimestamp(far, UTC)
+
+
+async def test_a_refresh_leaves_the_superseded_secret_until_collection(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Review C6: deleting the old material before commit left a rolled-back row
+    pointing at nothing while the refresh token was already spent upstream."""
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    previous_ref = credential.secret_ref
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+        )
+    assert credential.secret_ref != previous_ref
+    # Still readable: a rollback of this request must find live material.
+    assert await secret_store.get(previous_ref)
+    assert await secret_store.get(credential.secret_ref)
+
+
+async def test_the_sweep_skips_credentials_a_caller_is_backing_off(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Review: one refused credential must not stand the whole sweep down; the
+    worker backs off per credential and the sweep honours the exclusion."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    dying = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(401, json={"error": "invalid_grant"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        first = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+        assert first.refused == 1 and first.refused_ids == (dying.credential_id,)
+        second = await refresh_expiring_subscription_credentials(
+            session,
+            secret_store,
+            within=timedelta(hours=6),
+            http=http,
+            exclude=first.refused_ids,
+        )
+    assert second.considered == 0 and calls == 1
