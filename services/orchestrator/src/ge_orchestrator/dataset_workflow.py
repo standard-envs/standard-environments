@@ -12,8 +12,10 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
+    WorkflowAlreadyStartedError,
     is_cancelled_exception,
 )
+from temporalio.workflow import ParentClosePolicy
 
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
@@ -85,6 +87,24 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
     )
 
 
+async def _start_image_publish(request: DatasetWorkflowInput) -> None:
+    """Publish the dataset's images as soon as it lands, so a first run never
+    bounces on a local-only image (166). Detached: a cold build can take an hour."""
+    dataset = request.definition.get("catalog_dataset_id")
+    if not isinstance(dataset, str) or not dataset:
+        return
+    try:
+        await workflow.start_child_workflow(
+            "DatasetImagesWorkflow",
+            {"dataset": dataset, "force": False},
+            id=f"dataset-images/plain/{dataset}",
+            task_queue=workflow.info().task_queue,
+            parent_close_policy=ParentClosePolicy.ABANDON,
+        )
+    except WorkflowAlreadyStartedError:
+        return
+
+
 @workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
@@ -114,6 +134,7 @@ class DatasetPublishWorkflow:
                 )
             published = await _activity("dataset_publish", request, PublishResult)
             await _activity("dataset_verify", request, type(None))
+            await _start_image_publish(request)
             await _activity("dataset_replay", request, type(None))
             await _activity("dataset_cleanup", request, type(None))
             return DatasetWorkflowResult(
