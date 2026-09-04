@@ -13,7 +13,23 @@ import re
 import stat
 import subprocess
 
+from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.job.plugin import BaseJobPlugin
+
+#: Set by the platform runner on hosts it owns (Batch VMs): Harbor's nftables
+#: probe would pull a Docker Hub image, and the platform never contacts Docker Hub.
+_EGRESS_KERNEL_SUPPORT_ENV = "GE_HARBOR_EGRESS_KERNEL_SUPPORT"
+_EGRESS_KERNEL_SUPPORT_ASSUMED = "assumed"
+
+
+def _assume_egress_kernel_support() -> bool:
+    if os.environ.get(_EGRESS_KERNEL_SUPPORT_ENV) != _EGRESS_KERNEL_SUPPORT_ASSUMED:
+        return False
+    DockerEnvironment._egress_control_kernel_support = staticmethod(lambda: True)
+    return True
+
+
+_assume_egress_kernel_support()
 
 _RETRY_EXCLUSION = "EvidenceIsolationUnavailable"
 _REPLACEMENT_PREFIX = "verifier-replacement-"

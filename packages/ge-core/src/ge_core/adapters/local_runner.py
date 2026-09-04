@@ -120,7 +120,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "bbc017a26a810a91f26832d8a6040cd53b1d308dd3d75c79b8b18f0f9e59a43f"
+    "c69d9428b9bbff8a260816da9c4bb29926ff4baae61fdc7eea28d205c59b3038"
 )
 _PLUGIN_STATE_FILE = "hmac.key"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -234,6 +234,7 @@ class LocalHarborRunner:
         environment: str = "docker",
         n_concurrent_trials: int | None = None,
         launch_intent_timeout_seconds: float = 30.0,
+        assume_egress_kernel_support: bool = False,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
@@ -246,6 +247,8 @@ class LocalHarborRunner:
         # "once" true even when a worker submits concurrently on two threads.
         self._configured_harbor_bin = harbor_bin
         self._harbor_bin: str | None = None
+        #: Platform-owned hosts skip Harbor's Docker Hub nftables probe (shim).
+        self._assume_egress_kernel_support = assume_egress_kernel_support
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         self._environment = environment
@@ -583,6 +586,8 @@ class LocalHarborRunner:
                 "runtime; register credentials in the vault"
             )
         env.update(spec.extra_env)
+        if self._assume_egress_kernel_support:
+            env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
         if plugin_root is not None:
             env["PYTHONPATH"] = str(plugin_root)
         return env

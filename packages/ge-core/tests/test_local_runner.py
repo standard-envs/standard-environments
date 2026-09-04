@@ -3434,3 +3434,17 @@ def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     _inject_channels(config, agent, verifier)
     assert "agents" not in config
     assert config["verifier"]["env"]["OPENAI_BASE_URL"] == "https://gw.test/v1"
+
+
+def test_platform_owned_hosts_declare_egress_kernel_support(tmp_path, monkeypatch):
+    """Batch VMs are ours: the shim skips Harbor's Docker Hub nftables probe
+    there; a laptop runner keeps the probe (principal ruling, 2026-09-04)."""
+    for name in DOCKER_CLIENT_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    spec = _spec(credential=_oauth_material())
+    laptop = LocalHarborRunner(tmp_path / "laptop", harbor_bin="true")
+    assert "GE_HARBOR_EGRESS_KERNEL_SUPPORT" not in laptop._child_env(spec)
+    vm = LocalHarborRunner(
+        tmp_path / "vm", harbor_bin="true", assume_egress_kernel_support=True
+    )
+    assert vm._child_env(spec)["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] == "assumed"
