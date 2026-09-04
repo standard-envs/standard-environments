@@ -1,0 +1,580 @@
+"""Ticket 166: an agent phase that never reached a model is a failed attempt at
+ingest, never a scored zero; the run group counts it as failed, not void."""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import Trial, TrialReward
+from ge_api.services.results import ingest_trial_result
+from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+)
+
+FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
+
+
+def _trial_result(trial_id: UUID, *, usage: int, rewards: dict[str, float]) -> dict:
+    return {
+        "id": str(trial_id),
+        "task_name": "apex-agents/world226-bs-01",
+        "trial_name": f"trial-{trial_id}",
+        "task_id": {"path": "tasks/world226-bs-01"},
+        "agent_info": {
+            "name": "goose",
+            "version": "1.48.0",
+            "model_info": {"name": "openrouter/x:free", "provider": "openai"},
+        },
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": usage,
+            "cost_usd": None,
+        },
+        "agent_execution": FINISHED,
+        "verifier_result": {"rewards": rewards},
+        "verifier_environment_mode": "separate",
+        "exception_info": None,
+        "started_at": "2026-09-03T17:32:47Z",
+        "finished_at": "2026-09-03T17:38:46Z",
+    }
+
+
+async def _rows(
+    session, trial_id: UUID
+) -> list[tuple[str, float | None, str, str | None]]:
+    rows = await session.execute(
+        sa.select(
+            TrialReward.dimension,
+            TrialReward.value,
+            TrialReward.status,
+            TrialReward.kind,
+        )
+        .where(TrialReward.trial_id == trial_id)
+        .order_by(TrialReward.dimension)
+    )
+    return [tuple(row) for row in rows]
+
+
+async def test_zero_usage_ingests_as_a_failed_attempt_with_errored_rewards(
+    session, users
+) -> None:
+    """Live 2026-09-03: the verifier scored an empty answer 0; that 0 must not be
+    a score, and the failure must be structured and visible."""
+    trial_id = uuid4()
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0, "mean_score": 0.0}),
+        submitted_by="dev-admin",
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.exception_type is None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "agent" and failure["code"] == AGENT_NO_MODEL_CALLS
+    assert failure["retryable"] is True
+    # The verifier's numbers are retained in the document, not as scores.
+    assert trial.harbor_payload["verifier_result"]["rewards"]["reward"] == 0.0
+    assert n_rewards == 2
+    assert await _rows(session, trial_id) == [
+        ("mean_score", None, "errored", "agent_failed"),
+        ("reward", None, "errored", "agent_failed"),
+    ]
+
+
+async def test_a_real_zero_from_an_agent_that_called_the_model_stays_scored(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+async def test_a_raw_attempt_outcome_in_the_harbor_document_is_not_authority(
+    session, users
+) -> None:
+    """Only the platform writes `_ge_attempt_*`; a document claiming failure
+    with real usage is ingested as the scored trial it is."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=9, rewards={"reward": 1.0})
+    result[ATTEMPT_OUTCOME_KEY] = "failed"
+    result[ATTEMPT_FAILURE_KEY] = {
+        "phase": "agent",
+        "code": "forged",
+        "retryable": True,
+    }
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert ATTEMPT_FAILURE_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 1.0, "scored", None)]
+
+
+NOT_SCORED_CODEX = (
+    "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
+    "  | ValueError: Agent CLI 'codex' exited with code 1: Reading additional input\n"
+    "  | ERROR: Your access token could not be refreshed. "
+    "Please log out and sign in again.\n"
+    "[verifier] NOT SCORED: rewardkit exited 1\n"
+)
+
+
+async def test_a_judge_that_could_not_grade_ingests_as_a_verifier_failure(
+    session, users
+) -> None:
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+    result["exception_info"] = {
+        "exception_type": "RewardFileNotFoundError",
+        "exception_message": "No reward file found at .../verifier/reward.txt",
+        "occurred_at": "2026-09-03T21:04:16Z",
+    }
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(verifier_stdout=NOT_SCORED_CODEX),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 0
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "judge_credential_unusable"
+    assert failure["retryable"] is False
+    assert "access token could not be refreshed" in failure["message"]
+
+
+async def test_gateway_usage_fills_counters_a_harness_left_at_zero(
+    session, users
+) -> None:
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    usage = GatewayUsage(
+        requests=29, prompt_tokens=2306656, completion_tokens=55778, spend_usd=0.0
+    )
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=usage,
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 1
+    assert "_ge_attempt_outcome" not in trial.harbor_payload
+    assert (trial.n_input_tokens, trial.n_output_tokens) == (2306656, 55778)
+    assert trial.cost_usd is None
+    assert trial.harbor_payload["_ge_gateway_usage"] == {
+        "requests": 29,
+        "prompt_tokens": 2306656,
+        "completion_tokens": 55778,
+        "spend_usd": 0.0,
+        "failed_requests": 0,
+        "scope": "job",
+    }
+
+
+async def test_a_gateway_that_saw_no_requests_fails_the_attempt(session, users) -> None:
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=GatewayUsage(0, 0, 0, 0.0),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    assert trial.harbor_payload["_ge_attempt_failure"]["code"] == "agent_no_model_calls"
+
+
+async def test_a_regrade_whose_agent_vm_never_started_fails_the_agent_phase(
+    session, users
+) -> None:
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=0, rewards={})
+    result["verifier_result"] = None
+    result["exception_info"] = {
+        "exception_type": "RegradeError",
+        "exception_message": "cannot regrade source trial: collection failed",
+    }
+    agent_record = {
+        "exception_info": {
+            "exception_type": "RuntimeError",
+            "exception_message": (
+                "Docker compose command failed. Image apex-accounting-env:0.1.0 "
+                "Error pull access denied for apex-accounting-env"
+            ),
+        }
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert (failure["phase"], failure["code"]) == (
+        "agent",
+        "environment_image_unavailable",
+    )
+    assert failure["retryable"] is False
+
+
+async def test_a_regrade_whose_source_agent_made_no_model_calls_fails_the_agent_phase(
+    session, users
+) -> None:
+    """The grader payload shows model usage (it's the grading call, not the
+    source agent's), so the agent phase must be classified from agent_record."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=999, rewards={"reward": 0.0})
+    agent_record = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+            "cost_usd": None,
+        },
+        "agent_execution": FINISHED,
+        "exception_info": None,
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert (failure["phase"], failure["code"]) == ("agent", AGENT_NO_MODEL_CALLS)
+    assert failure["retryable"] is True
+
+
+async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reason(
+    session, users
+) -> None:
+    """goose hit its output limit and answered nothing; rewardkit wrote
+    `note: no agent output; judge not invoked` (2026-09-03). The attempt is a
+    scored zero, and the reason travels with it."""
+    from ge_api.services.results import _TrialEvidence
+    from ge_api.services.trial_projection import trial_read
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+    from ge_core.ports.identity import Principal, Role
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=7_498_504, rewards={"mean_score": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reward_details={
+                "mean_score": {
+                    "score": 0.0,
+                    "kind": "deterministic",
+                    "criteria": [],
+                    "note": "no agent output; judge not invoked",
+                }
+            },
+            reward_details_present=True,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.harbor_payload[SCORE_REASON_KEY] == NO_ANSWER
+    assert await _rows(session, trial_id) == [("mean_score", 0.0, "scored", None)]
+    read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
+    assert read.score_reason == NO_ANSWER
+
+
+async def test_a_failed_attempt_with_an_aggregate_error_sidecar_ingests(
+    session, users
+) -> None:
+    """Review C3: the scored→errored rewrite met the aggregate sidecar guard and
+    raised "duplicate reward dimension has conflicting values"; the sidecar is
+    redundant once the attempt failure already owns the dimension."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reward_errors={
+                "reward": {
+                    "status": "errored",
+                    "error": "judge skipped: no agent output",
+                    "kind": "aggregate",
+                }
+            }
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert n_rewards == 1
+    assert await _rows(session, trial_id) == [
+        ("reward", None, "errored", "agent_failed")
+    ]
+
+
+async def test_the_agent_record_failure_detail_is_scrubbed(session, users) -> None:
+    """Review: classify_agent_record's message was the one failure detail that
+    bypassed scrub(); a VM exception echoing a token must not reach the row."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    token = "sk-ant-api03-" + "q" * 60
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1200, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            agent_record={
+                "exception_info": {
+                    "exception_type": "RuntimeError",
+                    "exception_message": f"docker: pull failed with key {token}",
+                }
+            }
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    message = trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"]
+    assert token not in message and "RuntimeError" in message
+
+
+def test_gateway_usage_is_owned_by_a_single_trial_only() -> None:
+    """Review C2: with rounds ≥ 2 the job-level usage landed on every trial and
+    cost multiplied; a multi-trial job keeps it at the job level."""
+    from ge_api.services.results import _per_trial_gateway_usage
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    usage = GatewayUsage(
+        requests=2, prompt_tokens=10, completion_tokens=5, spend_usd=1.25
+    )
+    assert _per_trial_gateway_usage(usage, 1) is usage
+    assert _per_trial_gateway_usage(usage, 2) is None
+    assert _per_trial_gateway_usage(None, 1) is None
+
+
+async def test_a_multi_trial_gateway_job_keeps_its_zero_counter_trials_scored(
+    session, users
+) -> None:
+    """Codex review: cost stays at the job level, but the gateway's request
+    count is still the evidence that the job reached a model."""
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    usage = GatewayUsage(
+        requests=29, prompt_tokens=2306656, completion_tokens=55778, spend_usd=1.25
+    )
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=usage,
+        _trials_in_job=3,
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 1
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.cost_usd is None
+    assert trial.n_input_tokens != 2306656
+    assert trial.harbor_payload["_ge_gateway_usage"]["scope"] == "job"
+
+
+async def test_a_gateway_whose_every_request_failed_fails_the_attempt(
+    session, users
+) -> None:
+    """Codex review: a refused request reached no model; four failures and no
+    success is not evidence of a model call."""
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=GatewayUsage(4, 0, 0, 0.0, failed_requests=4),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+
+
+async def test_a_batch_grader_attested_incomplete_ingests_as_a_verifier_failure(
+    session, users
+) -> None:
+    """166: a Batch regrade whose grader wrote NOT SCORED with no verifier
+    result is attested `batch_grader_incomplete`; sidecars are gated off for
+    `invalid` authority, so the attestation itself must carry the failure."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(reason="batch_grader_incomplete", authority="invalid"),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 0
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "verifier_not_scored"
+    assert failure["retryable"] is True
+
+
+async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
+    session, users
+) -> None:
+    """A trial with no incomplete-grader reason must score normally."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1200, rewards={"reward": 1.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(reason=None, authority="batch_attested"),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 1
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+
+
+async def test_a_failed_re_ingest_clears_a_prior_scored_criterion_sidecar(
+    session, users
+) -> None:
+    """A trial scored once, then re-ingested as a failed attempt (retry/regrade),
+    must not keep its old pass/fail criterion rows on /trials (166)."""
+    from ge_api.db.tables import TrialCriterionResult
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    details = {
+        "mean_score": {
+            "score": 1.0,
+            "kind": "judge",
+            "criteria": [{"id": "c1", "name": "correct", "value": 1.0, "weight": 1.0}],
+        }
+    }
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"mean_score": 1.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(reward_details=details, reward_details_present=True),
+    )
+    await session.flush()
+    scored_rows = await session.scalars(
+        sa.select(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)
+    )
+    assert list(scored_rows), "the scored ingest should have written criterion rows"
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"mean_score": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(reward_details=details, reward_details_present=True),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    remaining = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+    )
+    assert remaining == []
+
+
+async def test_a_failed_re_ingest_clears_prior_scored_rewards_with_no_new_map(
+    session, users
+) -> None:
+    """A trial scored once, then re-ingested as a failed attempt carrying no
+    verifier reward map, must not keep its stale scored reward rows (166)."""
+    trial_id = uuid4()
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"mean_score": 1.0}),
+        submitted_by="dev-admin",
+    )
+    await session.flush()
+    assert await _rows(session, trial_id), "the scored ingest should write rewards"
+
+    failed = _trial_result(trial_id, usage=0, rewards={})
+    failed["verifier_result"] = {}
+    await ingest_trial_result(session, failed, submitted_by="dev-admin")
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert await _rows(session, trial_id) == []

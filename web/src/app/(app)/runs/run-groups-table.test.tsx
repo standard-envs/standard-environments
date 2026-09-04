@@ -31,18 +31,21 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
       {
         task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "pending",
         error: null,
       },
       {
         task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "running",
         error: null,
       },
       {
         task_id: "338920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "succeeded",
         error: null,
       },
@@ -334,7 +337,7 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
   expect(screen.getByText("rate limit")).toBeInTheDocument();
   expect(screen.getAllByRole("link", { name: "job 4990fc52" })[0]).toHaveAttribute(
     "href",
-    "/runs?q=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
   expect(screen.getAllByRole("link", { name: "task 138920ac" })[0]).toHaveAttribute(
     "href",
@@ -416,7 +419,66 @@ it("opens a durable group target and links every compact child to its task and r
   );
   expect(screen.getByRole("link", { name: "job 3990fc52" })).toHaveAttribute(
     "href",
-    "/runs?q=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+  );
+});
+
+it("links a replaced child to its current execution, and to the task when several are current", async () => {
+  const replacement = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const wire = groupWire({
+    children: [
+      {
+        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: replacement,
+        status: "running",
+        error: null,
+      },
+      {
+        task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: null,
+        status: "running",
+        error: null,
+      },
+    ],
+  });
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    if (url === `http://localhost:8000/run-groups/${GROUP_ID}`) {
+      return Promise.resolve(
+        new Response(JSON.stringify(wire), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, GROUP_ID);
+
+  expect(await screen.findByRole("link", { name: "job 7990fc52" })).toHaveAttribute(
+    "href",
+    `/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=${replacement}`,
+  );
+  expect(screen.queryByRole("link", { name: "job 3990fc52" })).toBeNull();
+  expect(screen.getByRole("link", { name: "executions of 4990fc52" })).toHaveAttribute(
+    "href",
+    "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
 });
 

@@ -80,6 +80,8 @@ class PhaseRecord(BaseModel):
     capacity_wait_started_at: datetime | None = None
     #: This attempt was created with the skip-quota-check label (KTD10).
     skip_quota_check: bool = False
+    #: Held by the project's own quota since; queueing, not absent capacity.
+    quota_held_at: datetime | None = None
 
 
 class GcpBatchHandle(BaseModel):

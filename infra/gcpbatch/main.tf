@@ -135,6 +135,8 @@ resource "google_project_iam_member" "worker_roles" {
     "roles/secretmanager.viewer",
     "roles/logging.viewer",
     "roles/serviceusage.serviceUsageConsumer",
+    # Resolves the runner image tag to its digest at launch (166).
+    "roles/artifactregistry.reader",
   ])
   project = var.project_id
   role    = each.value
@@ -174,7 +176,9 @@ resource "google_artifact_registry_repository" "ge" {
   repository_id = "ge"
   format        = "DOCKER"
   labels        = local.labels
-  docker_config { immutable_tags = true }
+  # Tags move: the worker resolves `:main` to a digest at every launch, so a
+  # rebuild republishes the tag instead of pinning a digest (principal, 2026-09-03).
+  docker_config { immutable_tags = false }
   depends_on = [google_project_service.apis]
 }
 

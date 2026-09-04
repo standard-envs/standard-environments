@@ -405,10 +405,25 @@ async def dataset_image_references(
         if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
+    # Indexed tasks answer from their runtime metadata (166); only tasks the
+    # index has not reached yet cost a bundle read from storage.
+    indexed = await session.execute(
+        sa.select(Task.runtime_image_references).where(
+            Task.org == dataset,
+            Task.archive_digest.is_not(None),
+            Task.runtime_image_references.is_not(None),
+        )
+    )
+    for images in indexed.scalars():
+        refs.extend(images or [])
     digests = list(
         await session.scalars(
             sa.select(Task.archive_digest)
-            .where(Task.org == dataset, Task.archive_digest.is_not(None))
+            .where(
+                Task.org == dataset,
+                Task.archive_digest.is_not(None),
+                Task.runtime_image_references.is_(None),
+            )
             .distinct()
         )
     )

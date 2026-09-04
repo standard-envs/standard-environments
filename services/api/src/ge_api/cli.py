@@ -57,6 +57,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
+from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
     CliRunInventory,
@@ -389,6 +390,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=None, help="Inspect at most this many tasks."
     )
     runtime_backfill.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-inspect indexed tasks too (after the indexer learns a new source).",
+    )
+    runtime_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this task id (see 'next page' from a prior run).",
+    )
+    runtime_backfill.add_argument(
         "--dataset-id",
         type=UUID,
         default=None,
@@ -399,6 +411,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="Concurrent metadata reads (default: 8).",
+    )
+
+    outcome_backfill = sub.add_parser(
+        "attempt-outcome-backfill",
+        help="Classify stored trials that predate the 166 attempt outcome.",
+    )
+    outcome_backfill.add_argument("--limit", type=int, default=None)
+    outcome_backfill.add_argument("--job-id", type=UUID, default=None)
+    outcome_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report, change nothing."
+    )
+    outcome_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this trial id (see 'next page' from a prior run).",
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -1883,11 +1911,39 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
             limit=args.limit,
             dataset_id=args.dataset_id,
             concurrency=args.concurrency,
+            force=args.force,
+            after=args.after,
         )
     print(f"runtime metadata updated: {report.updated}")
     for failure in report.failures:
         print(f"  failed: {failure}")
+    if report.last_task_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_task_id}")
     return 1 if report.failures else 0
+
+
+async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await backfill_attempt_outcomes(
+            session,
+            limit=args.limit,
+            job_id=args.job_id,
+            dry_run=args.dry_run,
+            after=args.after,
+        )
+    verb = "would reclassify" if args.dry_run else "reclassified"
+    print(
+        f"attempt outcomes: considered={report.considered} {verb}="
+        f"{report.reclassified} rewards_errored={report.rewards_errored}"
+    )
+    for trial_id in report.reclassified_trial_ids[:50]:
+        print(f"  {trial_id}")
+    if report.last_trial_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_trial_id}")
+    return 0
 
 
 def _validate_gate_batch(
@@ -2623,6 +2679,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_cost_backfill(args)
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
+        if args.command == "attempt-outcome-backfill":
+            return await _run_attempt_outcome_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":

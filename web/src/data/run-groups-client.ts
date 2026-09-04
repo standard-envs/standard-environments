@@ -33,8 +33,14 @@ export type OperatorRunGroupRetryReason =
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
   job_id: z.string().uuid(),
+  current_job_id: z.string().uuid().nullable().optional().default(null),
   status: runStatusSchema,
   error: z.string().nullable().default(null),
+  stage: z
+    .enum(["placing", "scheduled", "running", "grading"])
+    .nullable()
+    .optional()
+    .default(null),
 });
 
 const progressWireSchema = z.object({
@@ -44,6 +50,9 @@ const progressWireSchema = z.object({
   succeeded_count: z.number().int().nonnegative(),
   failed_count: z.number().int().nonnegative(),
   cancelled_count: z.number().int().nonnegative(),
+  placing_count: z.number().int().nonnegative().default(0),
+  scheduled_count: z.number().int().nonnegative().default(0),
+  grading_count: z.number().int().nonnegative().default(0),
 });
 
 const groupWireSchema = z.object({
@@ -73,6 +82,8 @@ const groupWireSchema = z.object({
     scored_count: z.number().int().nonnegative(),
     void_count: z.number().int().nonnegative(),
     unscored_count: z.number().int().nonnegative(),
+    failed_count: z.number().int().nonnegative().optional().default(0),
+    no_answer_count: z.number().int().nonnegative().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
   elapsed_seconds: z.number().nonnegative().nullable(),
@@ -167,16 +178,26 @@ const operatorRetryStateWireSchema = z.object({
   unavailable_count: z.number().int().nonnegative(),
 });
 
+export type SandboxStage = "placing" | "scheduled" | "running" | "grading";
+
 export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
+  /** The one current execution behind `status`; null when several are current. */
+  readonly currentJobId: string | null;
   readonly status: RunStatus;
+  /** What a running child is doing right now; null when not running. */
+  readonly stage?: SandboxStage | null;
   readonly error?: string | null;
 }
 
 export interface RunGroupProgress {
   readonly queuedCount: number;
   readonly runningCount: number;
+  /** Partition of runningCount by sandbox stage; the rest are running agents. */
+  readonly placingCount: number;
+  readonly scheduledCount: number;
+  readonly gradingCount: number;
   readonly terminalCount: number;
   readonly succeededCount: number;
   readonly failedCount: number;
@@ -212,6 +233,10 @@ export interface RunGroup {
     readonly scoredCount: number;
     readonly voidCount: number;
     readonly unscoredCount: number;
+    /** Attempts that failed before scoring (166); distinct from void. */
+    readonly failedCount: number;
+    /** Scored zeros the verifier never judged: no agent output (166). */
+    readonly noAnswerCount: number;
     readonly totalCount: number;
   };
   readonly elapsedSeconds: number | null;
@@ -349,12 +374,17 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     children: wire.children.map((child) => ({
       taskId: child.task_id,
       jobId: child.job_id,
+      currentJobId: child.current_job_id ?? null,
       status: child.status,
+      stage: child.stage ?? null,
       error: child.error,
     })),
     progress: {
       queuedCount: wire.progress.queued_count,
       runningCount: wire.progress.running_count,
+      placingCount: wire.progress.placing_count,
+      scheduledCount: wire.progress.scheduled_count,
+      gradingCount: wire.progress.grading_count,
       terminalCount: wire.progress.terminal_count,
       succeededCount: wire.progress.succeeded_count,
       failedCount: wire.progress.failed_count,
@@ -365,6 +395,8 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       scoredCount: wire.attempts.scored_count,
       voidCount: wire.attempts.void_count,
       unscoredCount: wire.attempts.unscored_count,
+      failedCount: wire.attempts.failed_count,
+      noAnswerCount: wire.attempts.no_answer_count,
       totalCount: wire.attempts.total_count,
     },
     elapsedSeconds: wire.elapsed_seconds,

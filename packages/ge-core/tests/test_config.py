@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ge_core.config import GcpBatchSettings, Settings
+from ge_core.config import GcpBatchSettings, MeterSettings, Settings
 
 
 def _settings_from_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
@@ -153,3 +153,47 @@ def test_placement_candidates_name_each_region_once():
     again = PlacementCandidate(region="us-east1", machine_types=["n2-standard-4"])
     with pytest.raises(ValueError, match=r"each region once: \['us-east1'\]"):
         GcpBatchSettings(region="us-east1", placements=[east, again])
+
+
+def test_the_runner_image_names_a_tag_or_a_digest_never_a_bare_repository() -> None:
+    from ge_core.config import GcpBatchSettings
+
+    base = dict(
+        project="p",
+        region="us-east1",
+        bucket="b",
+        runner_service_account="x@y",
+        network="n",
+        subnetwork="s",
+        worker_credential_ref="file:abc",
+    )
+    repo = "us-east1-docker.pkg.dev/p/ge/batch-runner"
+    assert GcpBatchSettings(**base, runner_image=f"{repo}:main").runner_image
+    assert GcpBatchSettings(**base, runner_image=f"{repo}@sha256:{'0' * 64}")
+    with pytest.raises(ValueError, match="<repository>:<tag>"):
+        GcpBatchSettings(**base, runner_image=repo)
+
+
+def test_the_egress_sidecar_image_follows_the_same_tag_or_digest_rule() -> None:
+    from ge_core.config import GcpBatchSettings
+
+    base = dict(
+        project="p",
+        region="us-east1",
+        bucket="b",
+        runner_service_account="x@y",
+        network="n",
+        subnetwork="s",
+        worker_credential_ref="file:abc",
+    )
+    repo = "us-east1-docker.pkg.dev/p/ge/harbor-egress-sidecar"
+    assert GcpBatchSettings(**base).egress_sidecar_image is None
+    assert GcpBatchSettings(**base, egress_sidecar_image=f"{repo}:main")
+    with pytest.raises(ValueError, match="<repository>:<tag>"):
+        GcpBatchSettings(**base, egress_sidecar_image=repo)
+
+
+def test_an_ipv4_mapped_loopback_is_unreachable_from_a_gcpbatch_vm() -> None:
+    url = "http://[::ffff:127.0.0.1]:4000"
+    meter = MeterSettings(litellm_runtime_base_url=url)
+    assert meter.cloud_unreachable_host("gcpbatch") == "::ffff:127.0.0.1"

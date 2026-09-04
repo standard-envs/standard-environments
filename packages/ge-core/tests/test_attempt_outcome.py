@@ -1,0 +1,277 @@
+"""Ticket 166: the agent phase is classified from typed evidence, never from a
+reward's value or a substring in the trajectory."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    classify_agent_phase,
+    collect_agent_final_message,
+    trajectory_final_message,
+)
+
+FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
+
+
+def _result(**usage: object) -> dict[str, object]:
+    return {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+            "cost_usd": None,
+            **usage,
+        },
+        "agent_execution": FINISHED,
+        "exception_info": None,
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+
+
+def test_zero_usage_on_a_finished_agent_phase_is_a_failed_attempt() -> None:
+    """Live 2026-09-03: goose printed a gateway error, exited 0, and the verifier
+    scored the empty answer 0. The attempt failed before any model call."""
+    failure = classify_agent_phase(_result(), final_message="Network error")
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == (
+        "agent",
+        AGENT_NO_MODEL_CALLS,
+        True,
+    )
+    assert failure.message == "Network error"
+    assert failure.projection()["code"] == AGENT_NO_MODEL_CALLS
+
+
+def test_any_model_call_is_not_a_failure_whatever_the_reward_says() -> None:
+    assert classify_agent_phase(_result(n_output_tokens=1)) is None
+    assert classify_agent_phase(_result(n_input_tokens=12)) is None
+
+
+def test_unknown_usage_proves_nothing() -> None:
+    """A harness that does not count tokens must not be read as never calling."""
+    assert classify_agent_phase(_result(n_output_tokens=None)) is None
+    result = _result()
+    del result["agent_result"]["n_cache_tokens"]  # type: ignore[attr-defined]
+    assert classify_agent_phase(result) is None
+    assert (
+        classify_agent_phase({"agent_result": {}, "agent_execution": FINISHED}) is None
+    )
+
+
+def test_an_unfinished_phase_or_a_harbor_exception_is_left_to_its_own_path() -> None:
+    running = _result()
+    running["agent_execution"] = {
+        "started_at": "2026-09-03T17:32:58Z",
+        "finished_at": None,
+    }
+    assert classify_agent_phase(running) is None
+    raised = _result()
+    raised["exception_info"] = {"exception_type": "RewardFileNotFoundError"}
+    assert classify_agent_phase(raised) is None
+
+
+def test_final_message_is_the_last_step_text_bounded(tmp_path: Path) -> None:
+    document = {
+        "steps": [
+            {"step_id": 1, "source": "user", "message": "task"},
+            {
+                "step_id": 2,
+                "source": "agent",
+                "message": "  Network error:\n could not connect  ",
+            },
+            {"step_id": 3, "source": "agent", "message": ""},
+        ]
+    }
+    assert trajectory_final_message(document) == "Network error: could not connect"
+    long = {"steps": [{"message": "x" * 900}]}
+    assert len(trajectory_final_message(long) or "") == 500
+    assert trajectory_final_message({"steps": "nope"}) is None
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text(json.dumps(document))
+    assert collect_agent_final_message(tmp_path) == "Network error: could not connect"
+    assert collect_agent_final_message(tmp_path / "missing") is None
+
+
+def test_invalid_utf8_in_the_trajectory_artifact_is_tolerated(tmp_path: Path) -> None:
+    """The trajectory file is an optional display artifact; corrupt bytes must
+    not abort ingest of an otherwise-complete result (166)."""
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_bytes(b"\xff\xfe not utf8")
+    assert collect_agent_final_message(tmp_path) is None
+
+
+NOT_SCORED_CODEX = (
+    "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
+    "  | ValueError: Agent CLI 'codex' exited with code 1: Reading stdin...\n"
+    "  | 2026-09-03T21:04:02Z ERROR codex_login::auth::manager: "
+    "Failed to refresh token: 401 Unauthorized: {\n"
+    "  | ERROR: Your access token could not be refreshed. "
+    "Please log out and sign in again.\n"
+    "  +------------------------------------\n"
+    "[verifier] NOT SCORED: rewardkit exited 1\n"
+)
+
+
+def test_a_judge_refused_for_credentials_fails_the_verifier_phase() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        JUDGE_CREDENTIAL_UNUSABLE,
+        classify_verifier_phase,
+    )
+
+    failure = classify_verifier_phase({"verifier_result": None}, NOT_SCORED_CODEX)
+    assert failure is not None
+    assert failure.phase == "verifier"
+    assert failure.code == JUDGE_CREDENTIAL_UNUSABLE
+    assert failure.retryable is False
+    assert "access token could not be refreshed" in (failure.message or "")
+
+
+def test_not_scored_without_a_judge_auth_error_is_a_retryable_verifier_failure() -> (
+    None
+):
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_verifier_phase,
+    )
+
+    stdout = (
+        "[verifier] building evidence set\n[verifier] NOT SCORED: rewardkit exited 1\n"
+    )
+    failure = classify_verifier_phase({"verifier_result": None}, stdout)
+    assert failure is not None
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert failure.retryable is True
+    assert failure.message == "[verifier] NOT SCORED: rewardkit exited 1"
+
+
+def test_a_scored_verifier_or_a_clean_stdout_is_not_a_failure() -> None:
+    from ge_core.harbor.attempt_outcome import classify_verifier_phase
+
+    scored = {"verifier_result": {"rewards": {"reward": 0.0}}}
+    assert classify_verifier_phase(scored, NOT_SCORED_CODEX) is None
+    assert classify_verifier_phase({"verifier_result": None}, "mean_score 0.0") is None
+    assert classify_verifier_phase({"verifier_result": None}, None) is None
+
+
+def test_verifier_stdout_is_read_from_the_trial_directory(tmp_path) -> None:
+    from ge_core.harbor.attempt_outcome import collect_verifier_stdout
+
+    assert collect_verifier_stdout(tmp_path) is None
+    (tmp_path / "verifier").mkdir()
+    (tmp_path / "verifier" / "test-stdout.txt").write_text(NOT_SCORED_CODEX)
+    assert (collect_verifier_stdout(tmp_path) or "").endswith("rewardkit exited 1\n")
+
+
+def test_the_gateway_request_count_outranks_harbor_counters() -> None:
+    from ge_core.harbor.attempt_outcome import classify_agent_phase
+
+    finished = {"agent_execution": {"finished_at": "2026-09-03T21:00:00Z"}}
+    zero_counters = {
+        **finished,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+    }
+    # goose reports zero usage even after 29 real calls: the gateway says otherwise.
+    assert classify_agent_phase(zero_counters, gateway_requests=29) is None
+    # Harbor counters missing, the gateway saw nothing: still a failed attempt.
+    unknown_counters = {**finished, "agent_result": {}}
+    failure = classify_agent_phase(unknown_counters, gateway_requests=0)
+    assert failure is not None and failure.code == "agent_no_model_calls"
+    # No gateway evidence: the counter rule stands on its own.
+    assert classify_agent_phase(unknown_counters) is None
+    assert classify_agent_phase(zero_counters) is not None
+
+
+def test_an_agent_vm_that_could_not_pull_its_image_fails_the_agent_phase() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        ENVIRONMENT_IMAGE_UNAVAILABLE,
+        classify_agent_record,
+    )
+
+    record = {
+        "exception_info": {
+            "exception_type": "RuntimeError",
+            "exception_message": (
+                "Docker compose command failed for environment world-9-task-26.\\n"
+                " Image apex-accounting-env:0.1.0 Error pull access denied for "
+                "apex-accounting-env, repository does not exist"
+            ),
+        }
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == (
+        "agent",
+        ENVIRONMENT_IMAGE_UNAVAILABLE,
+        False,
+    )
+    assert "pull access denied" in (failure.message or "")
+
+
+def test_any_other_agent_record_exception_is_a_retryable_agent_failure() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        AGENT_ENVIRONMENT_ERROR,
+        classify_agent_record,
+    )
+
+    record = {
+        "exception_info": {"exception_type": "TimeoutError", "exception_message": "x"}
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None
+    assert (failure.code, failure.retryable) == (AGENT_ENVIRONMENT_ERROR, True)
+    assert failure.message == "TimeoutError: x"
+    assert classify_agent_record({"exception_info": None}) is None
+    assert classify_agent_record(None) is None
+
+
+def test_a_verifier_that_never_judged_names_the_zero_as_no_answer() -> None:
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
+
+    details = {
+        "mean_score": {
+            "score": 0.0,
+            "kind": "deterministic",
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+    }
+    assert classify_score_reason(details) == NO_ANSWER
+
+
+def test_a_judged_zero_or_a_programmatic_total_has_no_score_reason() -> None:
+    from ge_core.harbor.attempt_outcome import classify_score_reason
+
+    judged = {"mean_score": {"score": 0.0, "criteria": [{"id": "c1", "value": 0}]}}
+    programmatic = {"tests": {"score": 0.0, "kind": "programmatic", "criteria": []}}
+    assert classify_score_reason(judged) is None
+    assert classify_score_reason(programmatic) is None
+    assert classify_score_reason(None) is None
+    assert classify_score_reason({}) is None
+
+
+def test_a_nonzero_score_with_the_not_judged_note_has_no_score_reason() -> None:
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
+
+    nonzero = {
+        "mean_score": {
+            "score": 0.7,
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+    }
+    zero = {
+        "mean_score": {
+            "score": 0.0,
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+    }
+    assert classify_score_reason(nonzero) is None
+    assert classify_score_reason(zero) == NO_ANSWER

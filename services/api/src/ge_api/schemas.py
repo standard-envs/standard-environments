@@ -43,6 +43,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
+from ge_api.services.sandbox_stage import SandboxStage
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -746,13 +747,21 @@ class RunGroupLaneReadinessRead(BaseModel):
 class RunGroupChildRead(BaseModel):
     task_id: UUID
     job_id: UUID
+    #: The one current execution behind `status`; None when several are current.
+    current_job_id: UUID | None = None
     status: RunStatus
+    #: What a running child is doing right now (placing, scheduled, running, grading).
+    stage: SandboxStage | None = None
     error: str | None = None
 
 
 class RunGroupProgressRead(BaseModel):
     queued_count: int = Field(ge=0)
     running_count: int = Field(ge=0)
+    #: Partition of `running_count` by sandbox stage; docker jobs count as running.
+    placing_count: int = Field(default=0, ge=0)
+    scheduled_count: int = Field(default=0, ge=0)
+    grading_count: int = Field(default=0, ge=0)
     terminal_count: int = Field(ge=0)
     succeeded_count: int = Field(ge=0)
     failed_count: int = Field(ge=0)
@@ -769,6 +778,12 @@ class RunGroupAttemptsRead(BaseModel):
     scored_count: int = Field(ge=0)
     void_count: int = Field(ge=0)
     unscored_count: int = Field(ge=0)
+    #: Attempts that failed before scoring, e.g. an agent that never reached a
+    #: model; distinct from void, which is a grader that produced no verdict (166).
+    failed_count: int = Field(default=0, ge=0)
+    #: Scored attempts whose verifier never judged because the agent produced
+    #: no final output; a subset of `scored_count` (166).
+    no_answer_count: int = Field(default=0, ge=0)
     total_count: int = Field(ge=0)
 
 
@@ -1341,6 +1356,15 @@ class TrialAnalysisRead(BaseModel):
     error: str | None = None
 
 
+class AttemptFailureRead(BaseModel):
+    """Structured failure of an attempt: phase, stable code, bounded detail (166)."""
+
+    phase: Literal["agent", "verifier"]
+    code: str
+    message: str | None = None
+    retryable: bool
+
+
 class TrialRead(ORMModel):
     """Promoted columns only.
 
@@ -1398,6 +1422,13 @@ class TrialRead(ORMModel):
     #: value and must not be read as a zero.
     reward: float | None = None
     reward_dimension: str | None = None
+    #: `failed` when the platform classified the attempt as failed before
+    #: scoring; its reward rows are errored and `reward` stays null (166).
+    attempt_outcome: Literal["failed"] | None = None
+    attempt_failure: AttemptFailureRead | None = None
+    #: `no_answer` when the verifier scored 0 without judging because the agent
+    #: produced no final output (166). A scored attempt, with its reason named.
+    score_reason: Literal["no_answer"] | None = None
     #: True when this is the *public* view of someone else's trial, readable
     #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,
     #: and `harbor_payload` are withheld on a redacted trial; see
@@ -1976,6 +2007,8 @@ class RunRead(BaseModel):
     #: the `job_submissions` table and are never listed here.
     kind: str
     status: str
+    #: What a running job is doing right now (placing, scheduled, running, grading).
+    stage: SandboxStage | None = None
     #: Durable proof Harbor finished, separate from `status`: a run stays
     #: `running` while ingestion is retried.
     terminal_status: str | None = None

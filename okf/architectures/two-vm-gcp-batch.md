@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-03T14:30:00Z"
+timestamp: "2026-09-04T18:15:00Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -21,7 +21,7 @@ sources:
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-03T14:30:00Z"
+  at: "2026-09-04T18:15:00Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-08-29"

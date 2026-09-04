@@ -19,13 +19,14 @@ from ge_api.db.tables import (
 )
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.trial_stream import resolve_trial_stream
+from ge_api.services.trial_stream import current_attempt_failure, resolve_trial_stream
 from ge_api.services.trial_stream_auth_cache import (
     TrialStreamAuthorizationCache,
     trial_stream_authorization_cache,
 )
 from ge_api.services.visibility import grant_share, revoke_share
 from ge_api.testing import as_user, write_bundle
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -142,6 +143,29 @@ async def test_key_invalidation_does_not_restart_unrelated_check() -> None:
 
 
 @pytest.fixture
+async def client(api_app, session):
+    """Shadows `ge_api.testing.client`: also wires `app.state.sessionmaker`
+    to the fixture `session` (166), since a second, uncommitted connection
+    can never see this test's writes -- only the shared session can."""
+    import httpx
+
+    class _SameSessionScope:
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *exc) -> None:
+            return None
+
+    api_app.state.sessionmaker = lambda: _SameSessionScope()
+
+    transport = httpx.ASGITransport(app=api_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http_client:
+        yield http_client
+
+
+@pytest.fixture
 async def stream_task(session, users, bundle_storage, tmp_path) -> Task:
     result = await ingest_bundle(
         session,
@@ -233,6 +257,28 @@ def _terminal_stream(
         ),
     )
     return stream_ref
+
+
+async def _add_failed_attempt_trial(
+    session, job: JobSubmission, trial: Path, task: Task
+) -> None:
+    """Ingest's committed shape: a `jobs` row plus the failed `Trial` (166)."""
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial.name,
+            task_name=task.name,
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={
+                ATTEMPT_OUTCOME_KEY: "failed",
+                ATTEMPT_FAILURE_KEY: {"code": "agent_no_model_calls"},
+            },
+        )
+    )
+    await session.flush()
 
 
 async def test_job_read_discovers_live_stream_and_resume_returns_terminal_atif(
@@ -814,6 +860,62 @@ async def test_stream_reads_terminal_meta_after_watcher_starts(
     assert '"state":"running"' not in response.text
     assert "event: complete" in response.text
     assert '"message":"authoritative answer"' in response.text
+
+
+async def test_current_attempt_failure_rereads_after_resolve(
+    session, users, stream_task, tmp_path
+) -> None:
+    """166: `resolve_trial_stream`'s snapshot freezes before ingest commits the
+    failure, so the COMPLETE branch must re-read rather than trust it."""
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, trial_id=None)
+
+    resolved = await resolve_trial_stream(session, CONTRIBUTOR, stream_ref)
+    assert resolved is not None
+    assert resolved.attempt_failure is None
+
+    await _add_failed_attempt_trial(session, job, trial, stream_task)
+
+    assert resolved.attempt_failure is None
+    assert await current_attempt_failure(session, FINAL_TRIAL_ID) == {
+        "code": "agent_no_model_calls"
+    }
+
+
+async def test_stream_emits_failed_when_attempt_failure_commits_after_resolve(
+    client, session, stream_task, tmp_path, monkeypatch
+) -> None:
+    """166: a viewer connected before ingest finishes must still see `failed`,
+    not `complete`, once the trial's failure classification lands."""
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(
+        job, trial, state=LiveStreamState.RUNNING, trial_id=None
+    )
+    running = read_meta(trial)
+    assert running is not None
+    complete = running.model_copy(
+        update={"state": LiveStreamState.COMPLETE, "trial_id": FINAL_TRIAL_ID}
+    )
+
+    async def changed_files(*_args, **_kwargs):
+        yield {(object(), "watcher-ready")}
+        # Ingest commits the failure after the stream already resolved.
+        await _add_failed_attempt_trial(session, job, trial, stream_task)
+        write_meta(trial, complete)
+        yield {(object(), "meta.json")}
+
+    monkeypatch.setattr(trials_router, "awatch", changed_files)
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: failed" in response.text
+    assert '"code":"agent_no_model_calls"' in response.text
+    assert "event: complete" not in response.text
 
 
 async def test_running_stream_reads_files_only_when_they_change(

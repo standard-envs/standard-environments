@@ -63,6 +63,38 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
     ]
 
 
+def test_local_image_references_includes_compose_service_images(tmp_path) -> None:
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "hil-bench-env:0.1.0"\n'
+    )
+    (tmp_path / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  main:\n    build: .\n"
+        "  sql-tools:\n    image: hil-bench-sql-tools:0.1.0\n"
+        "  business-info:\n    image: hil-bench-business-info:0.1.0\n"
+        "  templated:\n    image: ${LOCAL_IMAGE}\n"
+    )
+    assert local_image_references(tmp_path) == [
+        "hil-bench-env:0.1.0",
+        "hil-bench-sql-tools:0.1.0",
+        "hil-bench-business-info:0.1.0",
+    ]
+
+
+def test_malformed_compose_yields_no_images(tmp_path) -> None:
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
+    )
+    (tmp_path / "environment" / "docker-compose.yml").write_text("services: [\n")
+    assert local_image_references(tmp_path) == ["ge-minimal:0.1.0"]
+
+
 async def test_registry_image_map_reads_only_registry_digest_rows(session) -> None:
     from ge_api.db.tables.catalog import EnvironmentImage
     from ge_api.services.sandbox import registry_image_map
@@ -266,3 +298,155 @@ async def test_run_group_can_require_indexed_runtime(monkeypatch) -> None:
             tasks=[task],
             session=AsyncMock(),
         )
+
+
+def _indexed_tasks() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(
+            org="example",
+            archive_digest="sha256:0",
+            runtime_verifier_environment_mode="separate",
+            runtime_has_explicit_steps=False,
+            runtime_image_references=[],
+        )
+    ]
+
+
+def _gateway_settings(**meter):
+    from ge_core.config import MeterSettings, Settings
+
+    return Settings(
+        meter=MeterSettings(
+            litellm_base_url="http://127.0.0.1:4000",
+            litellm_runtime_base_url="http://host.docker.internal:4000",
+            **meter,
+        )
+    )
+
+
+async def test_gcpbatch_gateway_run_is_refused_when_only_docker_can_dial_the_gateway(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    with pytest.raises(JobSubmissionRefused) as refused:
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=_gateway_settings(),
+            tasks=_indexed_tasks(),
+            session=AsyncMock(),
+            gateway="litellm",
+        )
+    message = str(refused.value)
+    assert "host.docker.internal is not reachable from GCP Batch VMs" in message
+    assert "GE_METER__LITELLM_RUNTIME_BASE_URLS" in message
+
+
+async def test_gcpbatch_gateway_run_is_admitted_with_a_lane_address(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.registry_image_map",
+        AsyncMock(return_value=({}, [])),
+    )
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=_gateway_settings(
+            litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"}
+        ),
+        tasks=_indexed_tasks(),
+        session=AsyncMock(),
+        gateway="litellm",
+    )
+    assert [environment for environment, _kwargs in resolved] == ["gcpbatch"]
+
+
+async def test_direct_credential_gcpbatch_runs_ignore_the_gateway_address(
+    monkeypatch,
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.registry_image_map",
+        AsyncMock(return_value=({}, [])),
+    )
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=_gateway_settings(),
+        tasks=_indexed_tasks(),
+        session=AsyncMock(),
+        gateway=None,
+    )
+    assert len(resolved) == 1
+
+
+async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
+    monkeypatch,
+) -> None:
+    """A task with no runtime facts is no longer admitted blind: submit reads its
+    bundle, retains the facts, and maps its images like any indexed task (166)."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_api.services.task_runtime import TaskRuntimeRequirements
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+
+    async def fake_runtime(storage, digest, bundle_root):
+        assert digest == "sha256:acct"
+        return TaskRuntimeRequirements(
+            verifier_environment_mode="separate",
+            has_explicit_steps=False,
+            image_references=("apex-accounting-env:0.1.0",),
+        )
+
+    mapped_refs: list[list[str]] = []
+
+    async def mapped(_session, references):
+        mapped_refs.append(list(references))
+        return (
+            {ref: f"registry.example/{ref}@sha256:{'b' * 64}" for ref in references},
+            [],
+        )
+
+    monkeypatch.setattr("ge_api.services.sandbox.runtime_from_storage", fake_runtime)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    task = SimpleNamespace(
+        org="apex-accounting",
+        archive_digest="sha256:acct",
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+    )
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(),
+        storage=object(),
+        bundle_root=Path("/tmp/bundles"),
+    )
+
+    assert mapped_refs == [["apex-accounting-env:0.1.0"]]
+    expected = f"registry.example/apex-accounting-env:0.1.0@sha256:{'b' * 64}"
+    assert resolved[0][1]["images"] == {"apex-accounting-env:0.1.0": expected}
+    assert task.runtime_image_references == ["apex-accounting-env:0.1.0"]
+    assert task.runtime_verifier_environment_mode == "separate"

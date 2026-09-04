@@ -72,7 +72,21 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    SCORE_REASON_KEY,
+    AttemptFailure,
+    classify_agent_phase,
+    classify_agent_record,
+    classify_grader_attestation,
+    classify_score_reason,
+    classify_verifier_phase,
+    collect_agent_final_message,
+    collect_verifier_stdout,
+)
 from ge_core.harbor.batch_evidence import (
+    agent_phase_result,
     agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
@@ -92,6 +106,7 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
 
@@ -130,6 +145,8 @@ _JOB_STAT_COLUMNS = (
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _GRADER_WINDOW = "_ge_grader_window"
 _EVIDENCE_REASON = "_ge_evidence_reason"
+#: What the gateway logged against the job's virtual key (166); job-scoped.
+GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
     {
@@ -195,6 +212,12 @@ class _TrialEvidence:
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
     atif_final_metrics: Mapping[str, Any] | None = None
+    #: Last trajectory step text, bounded; detail for a failed attempt (166).
+    agent_final_message: str | None = None
+    #: Tail of the verifier's stdout; names a judge that could not grade (166).
+    verifier_stdout: str | None = None
+    #: The agent VM's own trial record when this is a regrade trial (166).
+    agent_record: Mapping[str, Any] | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
@@ -310,7 +333,8 @@ def _read_trial_results(
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
     grader_windows: dict[Path, dict[str, Any]] = {}
-    if batch_job_dir(root) is not None:
+    batch_tree = batch_job_dir(root) is not None
+    if batch_tree:
         # A GCP Batch tree (121): its own conjunction, never the local one.
         # The regrade trial's window is the grading; report the agent run's.
         for result_path, payload, _ in parsed:
@@ -348,6 +372,9 @@ def _read_trial_results(
         reward_errors = None
         reward_details = None
         atif_final_metrics = None
+        agent_final_message = None
+        verifier_stdout = None
+        agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -359,6 +386,8 @@ def _read_trial_results(
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
+            agent_final_message = collect_agent_final_message(result_path.parent)
+            verifier_stdout = collect_verifier_stdout(result_path.parent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -369,6 +398,9 @@ def _read_trial_results(
                     reward_details_present=evidence.sidecars_allowed,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
+                    agent_final_message=agent_final_message,
+                    verifier_stdout=verifier_stdout,
+                    agent_record=agent_record,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     replay_payload_hmac=(
@@ -614,6 +646,7 @@ async def ingest_job_result(
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
+    gateway_usage: GatewayUsage | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -728,6 +761,12 @@ async def ingest_job_result(
     n_trials = 0
     quarantined: list[QuarantinedTrial] = []
     quality_run = await session.scalar(_quality_run_query(job_id))
+    if gateway_usage is not None and len(trial_candidates) != 1:
+        logger.info(
+            "job %s has %s trials; gateway cost stays at the job level",
+            job_id,
+            len(trial_candidates),
+        )
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -754,6 +793,8 @@ async def ingest_job_result(
                     ),
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
+                    _gateway_usage=gateway_usage,
+                    _trials_in_job=len(trial_candidates),
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -824,6 +865,8 @@ async def ingest_trial_result(
     _task_id_override: UUID | None = None,
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
+    _gateway_usage: GatewayUsage | None = None,
+    _trials_in_job: int = 1,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -910,6 +953,34 @@ async def ingest_trial_result(
             else None
         }
 
+    # 166: an agent phase that finished without one model call failed before
+    # scoring; its verifier output is recorded, never counted as a score.
+    # On a regrade, scrubbed_trial is the grader result, not the source agent
+    # execution, so classify_agent_phase reads the agent record when present.
+    attempt_failure = (
+        classify_agent_record(evidence.agent_record)
+        or classify_agent_phase(
+            evidence.agent_record
+            if evidence.agent_record is not None
+            else scrubbed_trial,
+            final_message=(
+                scrub(evidence.agent_final_message)
+                if evidence.agent_final_message
+                else None
+            ),
+            gateway_requests=_successful_gateway_requests(_gateway_usage),
+        )
+        or classify_verifier_phase(
+            scrubbed_trial,
+            scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
+        )
+        or classify_grader_attestation(evidence.reason)
+    )
+    if attempt_failure is not None and attempt_failure.message:
+        attempt_failure = attempt_failure._replace(
+            message=scrub(attempt_failure.message)
+        )
+
     agent_id = await _intern_agent(session, agent_info)
     model_id = await _intern_model(session, model_info)
 
@@ -935,10 +1006,26 @@ async def ingest_trial_result(
         cost,
         evidence.atif_final_metrics,
     )
+    n_input, n_output, cost, cost_source = _merge_gateway_usage(
+        n_input,
+        n_output,
+        cost,
+        cost_source,
+        _per_trial_gateway_usage(_gateway_usage, _trials_in_job),
+    )
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
     if evidence.grader_window:
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
+    if _gateway_usage is not None:
+        harbor_payload[GATEWAY_USAGE_KEY] = _gateway_usage.projection()
+    if attempt_failure is not None:
+        harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
+        harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
+    else:
+        score_reason = classify_score_reason(evidence.reward_details)
+        if score_reason is not None:
+            harbor_payload[SCORE_REASON_KEY] = score_reason
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
@@ -1023,14 +1110,19 @@ async def ingest_trial_result(
             trial_result,
             reward_errors=reward_errors if sidecars_allowed else None,
             scrub=scrub,
+            attempt_failure=attempt_failure,
         )
+        # A failed attempt (166) is not a scored result: suppress its criterion
+        # sidecar too, so /trials never renders pass/fail rows for it.
+        details_allowed = sidecars_allowed and attempt_failure is None
         await _ingest_criterion_results(
             session,
             trial_id,
             trial_result,
-            reward_details=reward_details if sidecars_allowed else None,
-            has_sidecar=evidence.reward_details_present and sidecars_allowed,
+            reward_details=reward_details if details_allowed else None,
+            has_sidecar=evidence.reward_details_present and details_allowed,
             exception_type=exception_info.get("exception_type"),
+            attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )
 
@@ -1080,12 +1172,15 @@ async def _ingest_criterion_results(
     reward_details: Mapping[str, Any] | None,
     has_sidecar: bool,
     exception_type: object,
+    attempt_failed: bool = False,
     scrub: Callable[[str], str],
 ) -> None:
     """Replace criterion rows only from typed terminal evidence."""
     verifier_result = trial_result.get("verifier_result")
     explicit_void = bool(exception_type) and verifier_result is None
-    if not has_sidecar and not explicit_void:
+    # A failed attempt (166) still runs the delete so a prior scored ingest's
+    # criterion rows do not survive a failed retry or regrade.
+    if not has_sidecar and not explicit_void and not attempt_failed:
         return
 
     rows = []
@@ -1147,8 +1242,12 @@ async def _ingest_rewards(
     *,
     reward_errors: Mapping[str, Any] | None,
     scrub: Callable[[str], str] = shape_scrub,
+    attempt_failure: AttemptFailure | None = None,
 ) -> int:
     """Flatten `VerifierResult.rewards` into rows.
+
+    A failed attempt's verifier numbers persist as `errored` rows (kind
+    `agent_failed`): a grader can only score what the agent produced (166).
 
     Multi-step trials carry a verifier result per step; their rewards are
     namespaced by step so two steps scoring the same dimension do not collide
@@ -1167,6 +1266,17 @@ async def _ingest_rewards(
         return number
 
     def add(dimension: object, row: dict[str, Any]) -> None:
+        if (
+            attempt_failure is not None
+            and row.get("status") == RewardStatus.SCORED.value
+        ):
+            row = {
+                **row,
+                "value": None,
+                "status": RewardStatus.ERRORED.value,
+                "error": attempt_failure.code,
+                "kind": "agent_failed",
+            }
         raw_dimension = str(dimension)
         safe_dimension = scrub(raw_dimension)
         previous_raw = raw_dimensions.get(safe_dimension)
@@ -1282,7 +1392,11 @@ async def _ingest_rewards(
             kind == "aggregate"
             and raw_dimensions.get(safe_dimension) == dimension
             and existing is not None
-            and existing["status"] == RewardStatus.SCORED.value
+            and (
+                existing["status"] == RewardStatus.SCORED.value
+                # A failed attempt already rewrote this score to errored (166).
+                or existing.get("kind") == "agent_failed"
+            )
         ):
             continue
         add(
@@ -1297,6 +1411,10 @@ async def _ingest_rewards(
             },
         )
 
+    # A failed attempt is authoritative about its own failure, so it clears a
+    # prior scored reward map even when it carries no new rewards (166).
+    if attempt_failure is not None:
+        authoritative = True
     # Replace rather than merge only when a regrade produced an authoritative
     # scored/error map. Partial Harbor payloads are also re-ingested after
     # collection failures; absence there says nothing about prior grades and
@@ -1409,6 +1527,42 @@ def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
+
+
+def _per_trial_gateway_usage(
+    usage: GatewayUsage | None, n_trials: int
+) -> GatewayUsage | None:
+    """The gateway logs cost per job key; only a one-trial job can own it (166).
+    Review C2: applying it per trial multiplied cost by the round count."""
+    return usage if usage is not None and n_trials == 1 else None
+
+
+def _successful_gateway_requests(usage: GatewayUsage | None) -> int | None:
+    """Requests a model answered: a request the provider refused reached none.
+    Job-scoped on purpose, so a sibling trial's calls never fail this one."""
+    if usage is None:
+        return None
+    return max(usage.requests - usage.failed_requests, 0)
+
+
+def _merge_gateway_usage(
+    n_input: int | None,
+    n_output: int | None,
+    cost: float | None,
+    cost_source: CostMeasurementSource | None,
+    usage: GatewayUsage | None,
+) -> tuple[int | None, int | None, float | None, CostMeasurementSource | None]:
+    """The gateway's per-key log fills counters a harness left at zero (166)."""
+    if usage is None or usage.requests == 0:
+        return n_input, n_output, cost, cost_source
+    if not n_input:
+        n_input = usage.prompt_tokens
+    if not n_output:
+        n_output = usage.completion_tokens
+    if not cost and usage.spend_usd > 0:
+        cost = usage.spend_usd
+        cost_source = CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    return n_input, n_output, cost, cost_source
 
 
 def _merge_atif_metrics(

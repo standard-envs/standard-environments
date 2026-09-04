@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import AuthoringNotFound, get_draft
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     make_stream_ref,
@@ -36,6 +37,8 @@ class ResolvedTrialStream:
     job_id: UUID
     draft_id: UUID | None
     task_id: UUID | None
+    #: The platform's attempt classification, when the ingested trial has one (166).
+    attempt_failure: dict[str, Any] | None = None
 
     def authoritative_trajectory(self) -> dict[str, Any] | None:
         return read_authoritative(self.trial_dir, stream_ref=self.meta.stream_ref)
@@ -136,10 +139,31 @@ async def resolve_trial_stream(
         or (requested_trial_id is not None and meta.trial_id != requested_trial_id)
     ):
         return None
+    if trial is None and meta.trial_id is not None:
+        trial = await session.get(Trial, meta.trial_id)
     return ResolvedTrialStream(
         trial_dir=trial_dir,
         meta=meta,
         job_id=job_id,
         draft_id=draft_id,
         task_id=task_id,
+        attempt_failure=_attempt_failure(trial),
     )
+
+
+async def current_attempt_failure(
+    session: AsyncSession, trial_id: UUID
+) -> dict[str, Any] | None:
+    """Re-read the attempt failure fresh: ingest can commit after resolve (166)."""
+    trial = await session.get(Trial, trial_id)
+    return _attempt_failure(trial)
+
+
+def _attempt_failure(trial: Trial | None) -> dict[str, Any] | None:
+    """A failed attempt streams as `failed`, never as `complete` (166)."""
+    if trial is None or not isinstance(trial.harbor_payload, dict):
+        return None
+    if trial.harbor_payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
+        return None
+    failure = trial.harbor_payload.get(ATTEMPT_FAILURE_KEY)
+    return dict(failure) if isinstance(failure, dict) else {"code": "failed"}

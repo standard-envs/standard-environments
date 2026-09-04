@@ -12,6 +12,11 @@ import {
 } from "./trajectory-turns";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
+/** A zero wall time means the source carried no timestamps, not an instant run. */
+function formatWall(ms: number): string {
+  return ms > 0 ? formatDuration(ms) : "—";
+}
+
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
 
@@ -89,7 +94,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         {config.showTimings ? (
           <>
             <Sep />
-            <span>{formatDuration(transcript.durationMs)}</span>
+            <span>{formatWall(transcript.durationMs)}</span>
           </>
         ) : null}
         {Object.entries(transcript.tokens).map(([label, value]) => {
@@ -439,7 +444,7 @@ function Meta({
       ) : null}
       {config.showTimings ? (
         <span className="shrink-0 font-mono text-[10.5px] text-faint">
-          {formatDuration(step.durationMs)}
+          {formatWall(step.durationMs)}
         </span>
       ) : null}
     </>

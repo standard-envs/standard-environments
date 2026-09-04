@@ -567,3 +567,46 @@ def test_runtime_address_must_be_a_bare_http_origin(bad: str) -> None:
         LiteLlmProxyClient(
             base_url="http://127.0.0.1:4000", master_key="sk", runtime_base_url=bad
         )
+
+
+async def test_key_usage_aggregates_the_spend_log_for_one_virtual_key() -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        assert request.headers["Authorization"] == "Bearer sk-master-secret"
+        return httpx.Response(
+            200,
+            json=[
+                {"prompt_tokens": 100, "completion_tokens": 10, "spend": 0.0},
+                {"prompt_tokens": 250, "completion_tokens": 5, "spend": 0.0012},
+                {"prompt_tokens": None, "completion_tokens": 0, "status": "failure"},
+            ],
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://127.0.0.1:4000", master_key="sk-master-secret", http=http
+        )
+        usage = await client.key_usage("hashed/token+id")
+
+    assert seen == ["http://127.0.0.1:4000/spend/logs?api_key=hashed%2Ftoken%2Bid"]
+    assert usage is not None
+    assert (usage.requests, usage.prompt_tokens, usage.completion_tokens) == (
+        3,
+        350,
+        15,
+    )
+    assert usage.spend_usd == 0.0012
+    assert usage.failed_requests == 1
+
+
+async def test_key_usage_is_none_when_the_proxy_returns_no_log_list() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"detail": "spend logs disabled"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://127.0.0.1:4000", master_key="sk-master-secret", http=http
+        )
+        assert await client.key_usage("abc") is None

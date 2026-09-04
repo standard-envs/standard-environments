@@ -7,8 +7,8 @@ import hashlib
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import inspect_task_runtime_files
 from ge_api.services.task_runtime_backfill import (
-    _runtime_from_storage,
     backfill_task_runtime,
+    runtime_from_storage,
 )
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 
@@ -27,6 +27,7 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         b'[verifier.environment]\ndocker_image = "grader:latest"\n'
     )
     dockerfile = b"FROM verifier:latest\n"
+    compose = b"services:\n  sql-tools:\n    image: sql-tools:latest\n"
     archive_digest = _digest("archive")
     manifest = encode_layer_manifest(
         [
@@ -38,12 +39,18 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
                 digest=digest_bytes(dockerfile),
                 size=len(dockerfile),
             ),
+            LayerEntry(
+                path="environment/docker-compose.yaml",
+                digest=digest_bytes(compose),
+                size=len(compose),
+            ),
         ]
     )
     payloads = {
         archive_digest: manifest,
         digest_bytes(task_toml): task_toml,
         digest_bytes(dockerfile): dockerfile,
+        digest_bytes(compose): compose,
     }
 
     class Storage:
@@ -79,7 +86,20 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         "example:latest",
         "grader:latest",
         "verifier:latest",
+        "sql-tools:latest",
     ]
+
+    # An indexed task is skipped by default and re-inspected only under force.
+    task.runtime_image_references = ["example:latest"]
+    await session.flush()
+    assert (
+        await backfill_task_runtime(session, Storage(), tmp_path / "cache")
+    ).updated == 0
+    forced = await backfill_task_runtime(
+        session, Storage(), tmp_path / "cache", force=True
+    )
+    assert forced.updated == 1
+    assert task.runtime_image_references[-1] == "sql-tools:latest"
 
 
 async def test_legacy_archive_is_materialised_without_a_whole_object_read(
@@ -106,7 +126,7 @@ async def test_legacy_archive_is_materialised_without_a_whole_object_read(
         "ge_api.services.task_runtime_backfill.materialise_bundle", materialise
     )
 
-    runtime = await _runtime_from_storage(Storage(), archive_digest, tmp_path / "task")
+    runtime = await runtime_from_storage(Storage(), archive_digest, tmp_path / "task")
 
     assert runtime.has_explicit_steps is False
 
@@ -118,3 +138,69 @@ def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
     )
 
     assert runtime.verifier_environment_mode == "shared"
+
+
+async def test_forced_backfill_pages_past_already_indexed_tasks(
+    session, users, tmp_path
+) -> None:
+    """`--force` drops the missing-metadata filter, so a bounded run must page on
+    the task-id cursor rather than re-select the same earliest tasks forever."""
+    from uuid import UUID
+
+    task_toml = (
+        b'[task]\nname = "example/paged"\n[verifier]\nenvironment_mode = "shared"\n'
+    )
+    archive = _digest("paged-archive")
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+            )
+        ]
+    )
+    payloads = {archive: manifest, digest_bytes(task_toml): task_toml}
+
+    class Storage:
+        async def get_prefix(self, digest, max_bytes):
+            return payloads[digest][:max_bytes]
+
+        async def get_bytes(self, digest):
+            return payloads[digest]
+
+    ids = [UUID(int=1), UUID(int=2), UUID(int=3)]
+    for i, tid in enumerate(ids):
+        session.add(
+            Task(
+                task_id=tid,
+                org="example",
+                name=f"paged-{i}",
+                version=1,
+                digest=_digest(f"paged-{i}"),
+                archive_digest=archive,
+                contributor_id="dev-admin",
+                title="Paged",
+                runtime_verifier_environment_mode="shared",
+                runtime_has_explicit_steps=False,
+                runtime_image_references=["stale:latest"],
+            )
+        )
+    await session.flush()
+
+    first = await backfill_task_runtime(
+        session, Storage(), tmp_path / "cache", force=True, limit=2
+    )
+    assert first.updated == 2
+    assert first.last_task_id == ids[1]
+    assert first.page_exhausted is False
+
+    second = await backfill_task_runtime(
+        session,
+        Storage(),
+        tmp_path / "cache",
+        force=True,
+        limit=2,
+        after=first.last_task_id,
+    )
+    assert second.updated == 1
+    assert second.last_task_id == ids[2]
+    assert second.page_exhausted is True

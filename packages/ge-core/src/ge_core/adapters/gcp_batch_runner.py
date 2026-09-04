@@ -45,6 +45,7 @@ from ge_core.gcp_batch.client import (
     ReservationHold,
     SecretClient,
 )
+from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
@@ -79,6 +80,7 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
+from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -119,6 +121,8 @@ class GcpBatchClients:
     batch_cas: ObjectStorage
     reservations: ReservationClient | None = None
     capacity: CapacityClient | None = None
+    #: Resolves the runner image tag to its digest at launch (no pin in .env).
+    images: ImageResolver | None = None
     close: Callable[[], Awaitable[None]] | None = None
 
 
@@ -240,6 +244,41 @@ class GcpBatchRunner:
             if self._clients is None:
                 self._clients = await self._clients_factory()
             return self._clients
+
+    async def _resolve_image(self, reference: str) -> str:
+        """The digest the tag points at right now; a digest reference passes through."""
+        if "@sha256:" in reference:
+            return reference
+        clients = await self._c()
+        if clients.images is None:
+            return reference
+        try:
+            return await clients.images.digest_for(reference)
+        except (ImageResolveError, ValueError) as exc:
+            # The launch must not wait on a lookup the worker's own role may not
+            # allow (403 on 2026-09-03); also catches split_reference's bare ValueError.
+            logger.warning("image tag not resolved: %s", exc)
+            return reference
+
+    async def _runner_image(self) -> str:
+        reference = self._settings.runner_image
+        assert reference
+        return await self._resolve_image(reference)
+
+    async def _platform_images(self) -> dict[str, str]:
+        """Images every VM stages regardless of task: Harbor's egress sidecar under
+        Harbor's own name, so a no-network verifier never builds it (no Docker Hub)."""
+        reference = self._settings.egress_sidecar_image
+        if not reference:
+            return {}
+        resolved = await self._resolve_image(reference)
+        if "@sha256:" not in resolved:
+            # Launching without it would let Harbor build the sidecar from
+            # Docker Hub on the VM; that is a refusal at submit, never a fallback.
+            raise GcpBatchRefused(
+                f"egress sidecar image {reference} did not resolve to a digest"
+            )
+        return {sidecar_local_name(): resolved}
 
     async def close(self) -> None:
         async with self._clients_lock:
@@ -583,9 +622,11 @@ class GcpBatchRunner:
         region: str | None = None,
         subnetwork: str | None = None,
         skip_quota_check: bool = False,
+        runner_image: str | None = None,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
+        runner_image = runner_image or s.runner_image
         assert s.runner_service_account
         region = region or s.region
         args = [
@@ -609,10 +650,10 @@ class GcpBatchRunner:
             labels[SKIP_QUOTA_LABEL] = "true"
         return BatchJobRequest(
             job_id=batch_job_id(job_id, phase, attempt),
-            image=s.runner_image,
+            image=runner_image,
             args=args,
             secret_env={SECRET_ENV_NAME: secret_version},
-            plain_env={"GE_RUNNER_IMAGE": s.runner_image},
+            plain_env={"GE_RUNNER_IMAGE": runner_image},
             boot_image=boot_image,
             boot_disk_gb=s.boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -642,8 +683,41 @@ class GcpBatchRunner:
         started = typed.placement_started_at
         if started is None:
             return False
+        held_since = typed.live().quota_held_at
+        if held_since is not None:
+            # Our own quota is queueing behind siblings, not absent capacity
+            # (4 of 23 jobs, 2026-09-04); its own, longer ceiling still applies.
+            ceiling = self._settings.quota_hold_total_seconds
+            return (self._clock() - held_since).total_seconds() >= ceiling
         limit = self._settings.placement_total_seconds
         return (self._clock() - started).total_seconds() >= limit
+
+    def _track_quota_hold(
+        self, typed: GcpBatchHandle, stall: tuple[str, str] | None
+    ) -> GcpBatchHandle:
+        """Mark the live attempt quota-held while Batch reports our quota check."""
+        record = typed.live()
+        held = stall is not None and stall[1] == "QUOTA_CHECK"
+        if held and record.quota_held_at is None:
+            logger.warning(
+                "batch %s %s held by project quota; placement budget paused",
+                typed.job_id,
+                typed.phase.value,
+            )
+            return _with_record(
+                typed, record.model_copy(update={"quota_held_at": self._clock()})
+            )
+        if not held and record.quota_held_at is not None:
+            updated = _with_record(
+                typed, record.model_copy(update={"quota_held_at": None})
+            )
+            if typed.placement_started_at is not None:
+                paused = self._clock() - record.quota_held_at
+                updated = updated.model_copy(
+                    update={"placement_started_at": typed.placement_started_at + paused}
+                )
+            return updated
+        return typed
 
     def _try_list(
         self, candidate: PlacementCandidate, requested: str, *, override: bool = True
@@ -1025,6 +1099,7 @@ class GcpBatchRunner:
         request = self._job_request(
             typed.job_id,
             typed.phase,
+            runner_image=await self._runner_image(),
             secret_version=await self._secret_version(typed),
             machine_type=hold.machine_type if hold else position.machine_type,
             boot_image=self._boot_image_of(typed),
@@ -1209,6 +1284,18 @@ class GcpBatchRunner:
             isinstance(k, str) and isinstance(v, str) for k, v in images.items()
         ):
             raise GcpBatchRefused("sandbox kwargs images must map str -> str")
+        platform_images = await self._platform_images()
+        reserved = {sidecar_local_name(), *platform_images}
+        canonical_reserved = {canonical_image_name(r) for r in reserved}
+        collisions = sorted(
+            k for k in images if canonical_image_name(k) in canonical_reserved
+        )
+        if collisions:
+            raise GcpBatchRefused(
+                "sandbox kwargs images may not override platform image(s): "
+                + ", ".join(collisions)
+            )
+        images = {**platform_images, **images}
         route = (
             _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
             if spec.model_route is not None
@@ -1696,6 +1783,8 @@ class GcpBatchRunner:
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
+            stall = self._stall_reason(typed, view)
+            typed = self._track_quota_hold(typed, stall)
             if typed.advance_pending is not None:
                 # Intent is durable; a cancel that never reached Batch is retried,
                 # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
@@ -1710,7 +1799,6 @@ class GcpBatchRunner:
                 # queued job is cancelled and follows before it holds a VM.
                 typed = await self._follow_settled(typed, moved, observer)
             else:
-                stall = self._stall_reason(typed, view)
                 if stall is not None:
                     try:
                         typed = await self._request_advance(typed, *stall, observer)

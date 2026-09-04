@@ -224,6 +224,10 @@ class RegistrySettings(BaseModel):
     smoke_proof_seed: Path | None = Field(default_factory=_default_smoke_proof_seed)
 
 
+#: Names only Docker Desktop resolves; a VM anywhere else has no such host.
+_DOCKER_ONLY_GATEWAY_HOSTS = frozenset({"host.docker.internal", "localhost"})
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -237,10 +241,55 @@ class MeterSettings(BaseModel):
     #: The gateway address agent containers dial when it differs from the
     #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
     litellm_runtime_base_url: str | None = None
+    #: Per-lane override of the runtime address, keyed by runner environment
+    #: (`{"gcpbatch": "https://gateway.example"}`); a VM cannot dial Docker's host.
+    litellm_runtime_base_urls: dict[str, str] = Field(default_factory=dict)
     #: Trusted prior control planes kept only until their retained routes close.
     litellm_retired_gateways: list[RetiredLiteLlmGatewaySettings] = Field(
         default_factory=list
     )
+
+    @field_validator("litellm_runtime_base_urls")
+    @classmethod
+    def runtime_base_urls_are_bare_origins(
+        cls, value: dict[str, str]
+    ) -> dict[str, str]:
+        for lane, url in value.items():
+            parsed = urlsplit(url.strip())
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                raise ValueError(f"runtime base URL for lane {lane!r} must be http(s)")
+            if parsed.path.strip("/") or parsed.query or parsed.fragment:
+                raise ValueError(
+                    f"runtime base URL for lane {lane!r} must be a bare origin"
+                )
+        return value
+
+    def runtime_base_url_for(self, environment: str) -> str | None:
+        """The gateway address containers on `environment` dial, or the shared one."""
+        return self.litellm_runtime_base_urls.get(
+            environment, self.litellm_runtime_base_url
+        )
+
+    def cloud_unreachable_host(self, environment: str) -> str | None:
+        """The gateway host a cloud VM on `environment` could never dial, else None."""
+        url = self.runtime_base_url_for(environment) or self.litellm_base_url
+        host = urlsplit(url).hostname if url else None
+        if not host:
+            return None
+        if host in _DOCKER_ONLY_GATEWAY_HOSTS or host.endswith(".localhost"):
+            return host
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        if address.is_loopback or address.is_link_local or address.is_unspecified:
+            return host
+        mapped = getattr(address, "ipv4_mapped", None)
+        if mapped is not None and (
+            mapped.is_loopback or mapped.is_link_local or mapped.is_unspecified
+        ):
+            return host
+        return None
 
 
 class GcpBatchSettings(BaseModel):
@@ -280,6 +329,9 @@ class GcpBatchSettings(BaseModel):
     placements: list[PlacementCandidate] = []
     #: Hard per-phase placement ceiling across every candidate; never reset (R6).
     placement_total_seconds: int = Field(default=1800, gt=0)
+    #: How long an attempt may sit behind the project's own quota before it
+    #: fails as capacity_unavailable (queueing, not absent capacity).
+    quota_hold_total_seconds: int = Field(default=4 * 3600, gt=0)
     #: Reserved for U15; parsed only in Phase A (R22).
     capacity_retry_delay_seconds: int = Field(default=900, gt=0)
     #: Reserved for U14; parsed only in Phase A (R23).
@@ -287,6 +339,9 @@ class GcpBatchSettings(BaseModel):
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None
+    #: Our build of Harbor's egress-control sidecar, staged on every VM under
+    #: Harbor's content-addressed name so a no-network verifier never builds it.
+    egress_sidecar_image: str | None = None
     #: Artifact Registry host the VM authenticates to before pulling images.
     registry_host: str | None = None
     #: Set both to pin the job to the private subnet with no external IP,
@@ -340,11 +395,21 @@ class GcpBatchSettings(BaseModel):
             raise ValueError("gcpbatch provisioning_model must be STANDARD or SPOT")
         return upper
 
-    @field_validator("runner_image")
+    @field_validator("runner_image", "egress_sidecar_image")
     @classmethod
-    def runner_image_is_digest_pinned(cls, value: str | None) -> str | None:
-        if value is not None and "@sha256:" not in value:
-            raise ValueError("gcpbatch runner_image must be pinned by @sha256 digest")
+    def runner_image_names_a_tag_or_digest(cls, value: str | None) -> str | None:
+        """A registry tag (resolved to its digest at every launch) or an explicit
+        digest; never a bare repository (principal ruling, 2026-09-03)."""
+        if value is None:
+            return value
+        if "@sha256:" in value:
+            return value
+        repository, sep, tag = value.rpartition(":")
+        if not sep or "/" in tag or not repository or not tag:
+            raise ValueError(
+                "gcpbatch image settings must be <repository>:<tag> or "
+                "<repository>@sha256:<digest>"
+            )
         return value
 
     @model_validator(mode="after")
@@ -448,6 +513,8 @@ class RelaySettings(BaseModel):
 
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
+    #: Ask the provider whether a credential still works before a run spends a VM.
+    live_probe: bool = True
     #: Unset means "under `data_dir`" -- read it through `Settings.secrets_root`
     #: so moving `data_dir` moves the secret tree with it.
     root: Path | None = None

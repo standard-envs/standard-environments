@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -35,6 +36,11 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
+from ge_api.services.credentials import (
+    CredentialNotFound,
+    CredentialUnusable,
+    reresolve_for_retry,
+)
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -42,6 +48,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -587,6 +594,7 @@ def _clone_model_route(
     source: JobModelRoute | None,
     target_ordinal: int,
     slot_estimate: Decimal | None,
+    agent_credential_id: UUID | None = None,
 ) -> JobModelRoute | None:
     if source is None:
         return None
@@ -597,7 +605,11 @@ def _clone_model_route(
         route_id=uuid4(),
         gateway_kind=source.gateway_kind,
         provider=source.provider,
-        credential_id=source.credential_id,
+        credential_id=(
+            agent_credential_id
+            if agent_credential_id is not None
+            else source.credential_id
+        ),
         credential_source=source.credential_source,
         endpoint=source.endpoint,
         api_key_env=source.api_key_env,
@@ -652,6 +664,7 @@ def _build_frozen_replacement(
     slot: RunGroupAttemptSlot,
     source_attempt_number: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
+    credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -665,6 +678,15 @@ def _build_frozen_replacement(
     has_estimate = source.estimated_usd is not None or source.model_route is not None
     slot_estimate = _estimated_slot_spend(source) if has_estimate else None
     replacement_job_id = uuid4()
+    resolved_credentials = (
+        credentials
+        if credentials is not None
+        else [(row.role, row.credential_id) for row in source.credentials]
+    )
+    agent_credential_id = next(
+        (cid for role, cid in resolved_credentials if role is CredentialRole.AGENT),
+        None,
+    )
     return JobSubmission(
         job_id=replacement_job_id,
         kind=HARBOR_RUN_KIND,
@@ -682,11 +704,11 @@ def _build_frozen_replacement(
         credential_source=source.credential_source,
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
         credentials=[
-            JobCredential(role=row.role, credential_id=row.credential_id)
-            for row in source.credentials
+            JobCredential(role=role, credential_id=credential_id)
+            for role, credential_id in resolved_credentials
         ],
         model_route=_clone_model_route(
-            source.model_route, target_ordinal, slot_estimate
+            source.model_route, target_ordinal, slot_estimate, agent_credential_id
         ),
         gateway_route=_clone_gateway_route(
             source.gateway_route,
@@ -890,8 +912,16 @@ async def _create_run_group_attempt_replacement(
         )
         if reason is not None:
             raise RunGroupRefused(reason)
+    try:
+        credentials = await reresolve_for_retry(
+            session,
+            user_id=source.submitted_by or "",
+            bindings=[(row.role, row.credential_id) for row in source.credentials],
+        )
+    except (CredentialUnusable, CredentialNotFound) as exc:
+        raise RunGroupRefused(str(exc)) from exc
     replacement = _build_frozen_replacement(
-        source, slot, current.attempt_number, gateway_route_lifecycle
+        source, slot, current.attempt_number, gateway_route_lifecycle, credentials
     )
     attempt_number = current.attempt_number + 1
     replacement.available_at = schedule.next_attempt_at

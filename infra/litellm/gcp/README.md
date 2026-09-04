@@ -1,0 +1,64 @@
+# LiteLLM gateway on Cloud Run
+
+The platform gateway as one public https origin that every lane can dial: the
+laptop Docker lane and GCP Batch VMs alike. Before this root existed the only
+gateway ran on a laptop at `host.docker.internal:4000`, which a Batch VM
+cannot resolve, so every gateway-routed gcpbatch trial made zero model calls
+(ticket 166).
+
+What it creates, all in the batch project:
+
+- Cloud Run v2 service `ge-litellm-<env>` running the digest-pinned
+  `litellm-database` image mirrored into the `ge` Artifact Registry repo,
+  `--config /config/config.yaml` from `../config.yaml`, min 1 instance so the
+  worker's 10 s control-plane calls never hit a cold start.
+- Cloud SQL Postgres 16 (`db-f1-micro`, 10 GB) for LiteLLM's keys, budgets and
+  registered models, reached over the Cloud SQL connector socket.
+- Secret Manager secrets for the master key (generated), database URL,
+  OpenRouter key and the rendered config; a service account that can read
+  exactly those and connect to the instance.
+
+Roughly $15/month idle. Authentication is LiteLLM's own master and virtual
+keys; the URL is public and unauthenticated at the Cloud Run layer.
+
+## Apply
+
+```bash
+export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
+cd infra/litellm/gcp
+terraform init -backend-config=bucket=<project>-tfstate
+terraform apply
+```
+
+Mirror a new LiteLLM version before changing `litellm_image`:
+
+```bash
+docker pull --platform linux/amd64 ghcr.io/berriai/litellm-database:v<ver>
+docker tag ghcr.io/berriai/litellm-database:v<ver> us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver>
+docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver>
+gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver> --format="value(image_summary.digest)"  # the AR digest, not the local one
+```
+
+## Point the platform at it
+
+```bash
+GE_METER__LITELLM_BASE_URL=$(terraform output -raw gateway_url)
+GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest --secret=$(terraform output -raw master_key_secret))
+unset GE_METER__LITELLM_RUNTIME_BASE_URL GE_METER__LITELLM_RUNTIME_BASE_URLS
+```
+
+Both the API and every worker need the same three. With one public origin the
+runtime address equals the control-plane address, so the per-lane map
+`GE_METER__LITELLM_RUNTIME_BASE_URLS` is only for a laptop gateway plus a
+tunnel (`{"gcpbatch": "https://<tunnel>"}`). Submit and the worker both refuse
+a gcpbatch gateway job whose address is `host.docker.internal`, `localhost`
+or a loopback IP.
+
+Virtual keys live in the gateway's database, so switching gateways strands the
+routes minted on the old one; drain running jobs first, or list the old
+control plane under `GE_METER__LITELLM_RETIRED_GATEWAYS` until they close.
+
+## Tear down
+
+`terraform destroy` removes everything including the database (no backups,
+`deletion_protection = false`).

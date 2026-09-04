@@ -244,6 +244,9 @@ class RecordingGatewayRoutes:
             self.failed_releases -= 1
             raise OSError("proxy unavailable")
 
+    async def usage(self, route):
+        return getattr(self, "usage_value", None)
+
 
 @pytest.fixture
 async def ingested_task(session, users, bundle_storage, tmp_path):
@@ -1970,3 +1973,320 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
         plain.job_id,
     ]
     assert lifecycle.prepared[1].extra_models == ()
+
+
+def _with_meter(service: JobService, **meter) -> JobService:
+    from ge_core.config import MeterSettings
+
+    settings = service._services.settings.model_copy(
+        update={
+            "meter": MeterSettings(
+                litellm_base_url="http://127.0.0.1:4000",
+                litellm_runtime_base_url="http://host.docker.internal:4000",
+                **meter,
+            )
+        }
+    )
+    service._services = replace(service._services, settings=settings)
+    return service
+
+
+async def _claimed_gateway_job(session, ingested_task, service, lifecycle, environment):
+    from ge_core.ports.model_gateway import ModelTarget
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    job.environment = environment
+    await session.commit()
+    claimed = await store.claim(session)
+    assert claimed is job
+    return job
+
+
+async def test_gcpbatch_gateway_job_is_refused_before_a_key_is_minted(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_worker.service import GatewayUnreachableFromLane
+
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-lane-refuse",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        )
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "gcpbatch"
+    )
+
+    with pytest.raises(GatewayUnreachableFromLane, match="host.docker.internal"):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
+
+
+async def test_gcpbatch_gateway_job_dials_the_lane_address(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-lane-address",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "gcpbatch"
+    )
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.base_url == "https://gateway.example.com"
+    assert len(lifecycle.prepared) == 1
+
+
+async def test_docker_gateway_job_keeps_the_docker_host_address(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-lane-docker",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "docker"
+    )
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.base_url == "http://host.docker.internal:4000"
+
+
+async def _harbor_job_with_trials(session, ingested_task, service, payloads):
+    from ge_api.db.tables import Job
+    from ge_core.models.market import CredentialSource as _CredentialSource
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=len(payloads)))
+    for index, payload in enumerate(payloads):
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name=f"t{index}",
+                task_name="acme/widget",
+                agent_name="goose",
+                credential_source=_CredentialSource.UNKNOWN,
+                harbor_payload=payload,
+            )
+        )
+    await session.flush()
+    return job
+
+
+JUDGE_FAILURE = {
+    "_ge_attempt_outcome": "failed",
+    "_ge_attempt_failure": {
+        "phase": "verifier",
+        "code": "judge_credential_unusable",
+        "message": "ERROR: Your access token could not be refreshed.",
+        "retryable": False,
+    },
+}
+
+
+async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "demote", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE, JUDGE_FAILURE]
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    demoted = await service._demote_failed_attempts(session, job, handle)
+
+    assert demoted.status is RunStatus.FAILED
+    assert demoted.failure_stage == "grader"
+    assert demoted.failure_reason == "judge_credential_unusable"
+    assert demoted.failure_retryable is False
+    assert demoted.error == "ERROR: Your access token could not be refreshed."
+
+
+AGENT_NO_MODEL_CALLS_FAILURE = {
+    "_ge_attempt_outcome": "failed",
+    "_ge_attempt_failure": {
+        "phase": "agent",
+        "code": "agent_no_model_calls",
+        "message": "agent made no model calls",
+        "retryable": True,
+    },
+}
+
+
+async def test_a_demoted_job_keeps_the_attempts_own_retryability(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A demoted job's retryability comes from the attempt classification,
+    not the runner-reason override `_record_terminal_failure` otherwise
+    applies (Codex review on ticket 166)."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "demote-retryable",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(
+        session,
+        ingested_task,
+        service,
+        [AGENT_NO_MODEL_CALLS_FAILURE, AGENT_NO_MODEL_CALLS_FAILURE],
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    current = await service._demote_failed_attempts(session, job, handle)
+    demoted = current is not handle
+    await service._record_terminal_failure(session, job, current, demoted=demoted)
+
+    assert demoted is True
+    assert job.failure_reason == "agent_no_model_calls"
+    assert job.failure_retryable is True
+
+
+async def test_a_runner_reason_stays_non_retryable_when_not_demoted(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Without demotion, a runner-classified reason's own retryability is
+    still overridden to False (164 Phase A)."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "runner-reason",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="capacity_unavailable",
+            failure_retryable=True,
+        ),
+    )
+
+    assert job.failure_reason == "capacity_unavailable"
+    assert job.failure_retryable is False
+
+
+async def test_a_job_with_one_graded_trial_keeps_harbor_success(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "keep", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session,
+        ingested_task,
+        service,
+        [JUDGE_FAILURE, {"verifier_result": {"rewards": {"reward": 1.0}}}],
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    assert await service._demote_failed_attempts(session, job, handle) is handle
+
+
+async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The commit in `_claim_and_finish_observed_terminal` fixes `terminal_status`
+    at Harbor's raw SUCCEEDED before demotion runs; `_finish_terminal` must
+    overwrite it so a rebuilt handle never re-acks a failed run as succeeded."""
+    zero_usage = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+        "cost_usd": None,
+    }
+    finished = {
+        "started_at": "2026-09-03T17:32:58Z",
+        "finished_at": "2026-09-03T17:33:38Z",
+    }
+    failed_trials = [
+        trial_result(
+            task_name=ingested_task.qualified_name,
+            agent_result=zero_usage,
+            agent_execution=finished,
+            verifier_result=None,
+            exception_info=None,
+        )
+        for _ in range(2)
+    ]
+    data_dir = tmp_path / "durable-demote"
+    runner = FakeRunner(job_result(failed_trials))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    assert job.kind == HARBOR_RUN_KIND
+
+    await service.tick()  # claim + materialise + launch
+    await service.tick()  # poll -> terminal -> ingest -> demote -> ack
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminal_status is RunStatus.FAILED
+    assert job.failure_reason == "agent_no_model_calls"

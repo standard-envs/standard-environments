@@ -6,6 +6,8 @@ by offered-in-zone plus quota headroom. Nothing here ranks candidates.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from ge_core.config import GcpBatchSettings
@@ -741,3 +743,69 @@ async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
     cap.project_raises = _Denied("403 Required 'compute.projects.get' permission")
     with pytest.raises(PlacementConfigError, match="compute.projects.get"):
         await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+
+
+class CountingCapacity(FakeCapacity):
+    """Tracks how many live reads overlap, the way the SDK's HTTP pool sees them."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.in_flight = 0
+        self.peak = 0
+
+    async def _enter(self) -> None:
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        await asyncio.sleep(0)
+
+    async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
+        await self._enter()
+        try:
+            return await super().region_quotas(region)
+        finally:
+            self.in_flight -= 1
+
+    async def machine_type_offered(self, zone: str, machine_type: str) -> bool:
+        await self._enter()
+        try:
+            return await super().machine_type_offered(zone, machine_type)
+        finally:
+            self.in_flight -= 1
+
+
+async def test_eligibility_reads_never_exceed_the_sdk_http_pool() -> None:
+    """Nine regions and 28 zones in one pass overflowed the SDK's ten-connection
+    pool (2026-09-03, 'Connection pool is full'); reads are bounded per pass."""
+    from ge_core.gcp_batch.placement import (
+        CAPACITY_READ_CONCURRENCY,
+        DEFAULT_US_REGIONS,
+        DEFAULT_US_ZONES,
+    )
+
+    quotas = {
+        (r, m): (200.0, 0.0)
+        for r in DEFAULT_US_REGIONS
+        for m in ("N2_CPUS", "INSTANCES")
+    }
+    offered = {
+        z: {"n2-standard-4"} for r in DEFAULT_US_REGIONS for z in DEFAULT_US_ZONES[r]
+    }
+    capacity = CountingCapacity(quotas, offered)
+    settings = _settings(
+        placements=[
+            {
+                "region": r,
+                "zones": list(DEFAULT_US_ZONES[r]),
+                "subnetwork": f"ge-batch-subnet-{r}",
+                "machine_types": ["n2-standard-4"],
+            }
+            for r in DEFAULT_US_REGIONS
+        ]
+    )
+    found = await eligible_candidates(
+        settings, capacity, machine_type="n2-standard-4", vm_count=1
+    )
+    assert [c.region for c in found] == list(DEFAULT_US_REGIONS)
+    assert sum(len(c.zones) for c in found) == 28
+    assert capacity.peak <= CAPACITY_READ_CONCURRENCY
+    assert CAPACITY_READ_CONCURRENCY < 10

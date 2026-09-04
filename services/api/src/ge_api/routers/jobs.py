@@ -54,6 +54,7 @@ from ge_api.schemas import (
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
@@ -226,6 +227,13 @@ async def create_job(
     try:
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
+        credential_preflight = CredentialPreflight(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            enabled=services.settings.secrets.live_probe,
+        )
+        await credential_preflight([body.credential_id, body.judge_credential_id])
         environment, environment_kwargs = await resolve_sandbox(
             body.sandbox,
             settings=services.settings,
@@ -234,6 +242,7 @@ async def create_job(
             bundle_root=services.settings.bundle_root,
             session=session,
             image_publisher=image_publisher if principal.is_admin else None,
+            gateway=body.gateway,
         )
         job = await submit_task_job(
             session,
@@ -257,6 +266,7 @@ async def create_job(
             catalogs=catalogs,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
+            credential_preflight=credential_preflight,
             env=body.env.as_mapping(),
             models=body.models,
             model_catalogs=settings.credential_model_catalogs,

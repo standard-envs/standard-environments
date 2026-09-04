@@ -221,3 +221,60 @@ describe("presentGate — authoritative server row", () => {
     expect(gate.reading).toMatch(/unsupported/i);
   });
 });
+
+describe("deriveVerdict — a verifier that never judged", () => {
+  it("names the zero as not judged and keeps the verifier's note", () => {
+    const verdict = deriveVerdict(
+      { reward: 0, mean_score: 0 },
+      {
+        mean_score: {
+          score: 0,
+          kind: "deterministic",
+          criteria: [],
+          note: "no agent output; judge not invoked",
+        },
+      },
+    );
+    const [dimension] = verdict.dimensions;
+    expect(dimension?.notJudged).toBe(true);
+    expect(dimension?.note).toBe("no agent output; judge not invoked");
+  });
+
+  it("trusts the structured score reason over the note text", () => {
+    const details: RewardDetails = {
+      mean_score: { score: 0, kind: "deterministic", criteria: [], note: "judge not invoked" },
+    };
+    expect(deriveVerdict({ reward: 0 }, details, "no_answer").dimensions[0]?.notJudged).toBe(
+      true,
+    );
+    // A structured reason that is not no_answer wins even when the note matches.
+    expect(deriveVerdict({ reward: 0 }, details, "scored").dimensions[0]?.notJudged).toBe(
+      false,
+    );
+    // Rows ingested before score_reason existed still fall back to the note.
+    expect(deriveVerdict({ reward: 0 }, details).dimensions[0]?.notJudged).toBe(true);
+  });
+
+  it("does not call a programmatic total not-judged", () => {
+    const verdict = deriveVerdict(
+      { reward: 1, tests: 1 },
+      { tests: { score: 1, kind: "programmatic", criteria: [] } },
+    );
+    expect(verdict.dimensions[0]?.notJudged).toBe(false);
+    expect(verdict.dimensions[0]?.note).toBeNull();
+  });
+
+  it("scopes no_answer to the zero, criteria-less dimension it came from", () => {
+    const details: RewardDetails = {
+      graded: { score: 1, kind: "judge", criteria: [{ id: "c1", name: "ok", value: 1, weight: 1 }] },
+      programmatic: { score: 1, kind: "programmatic", criteria: [] },
+      empty: { score: 0, kind: "judge", criteria: [], note: "no agent output; judge not invoked" },
+    };
+    const verdict = deriveVerdict({ reward: 0 }, details, "no_answer");
+    const by = Object.fromEntries(verdict.dimensions.map((d) => [d.name, d]));
+    // A trial-level no_answer must not paint the judged or scored dimensions.
+    expect(by.graded?.notJudged).toBe(false);
+    expect(by.programmatic?.notJudged).toBe(false);
+    expect(by.empty?.notJudged).toBe(true);
+  });
+});

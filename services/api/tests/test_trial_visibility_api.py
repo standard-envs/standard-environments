@@ -39,6 +39,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.trial_analysis import prepare_trial_analysis, record_trial_analysis
 from ge_api.testing import as_user
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -773,3 +774,25 @@ async def test_a_published_tasks_trials_are_public_like_its_runs(
     )
     assert stranger.status_code == 200, stranger.text
     assert stranger.json()["redacted"] is True
+
+
+async def test_failed_only_surfaces_a_classified_attempt_failure(
+    client, session, corpus
+) -> None:
+    """A 166 attempt failure records no exception_type; `failed_only` must still
+    return it, matched on the structured attempt outcome."""
+    trial = corpus["benchmark_trial"]
+    assert trial.exception_type is None
+    before = (
+        await client.get("/trials?failed_only=true", headers=as_user(STRANGER))
+    ).json()
+    assert before["total"] == 0
+
+    trial.harbor_payload = {**trial.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+
+    after = (
+        await client.get("/trials?failed_only=true", headers=as_user(STRANGER))
+    ).json()
+    assert after["total"] == 1
+    assert _ids(after) == {str(trial.trial_id)}

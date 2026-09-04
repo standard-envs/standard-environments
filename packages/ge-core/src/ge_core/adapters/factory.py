@@ -131,6 +131,7 @@ def build_gcp_batch_runner(
         )
         from ge_core.gcp_batch.objects import GcsNamedObjectStore
         from ge_core.gcp_batch.placement import GoogleCapacityClient
+        from ge_core.gcp_batch.registry import RegistryImageResolver
 
         info = json.loads(await secrets.get(ref))
         credentials = service_account.Credentials.from_service_account_info(
@@ -158,6 +159,7 @@ def build_gcp_batch_runner(
         )
 
         capacity = GoogleCapacityClient(project=project, credentials_info=info)
+        images = RegistryImageResolver(credentials_info=info)
 
         async def close() -> None:
             results = await asyncio.gather(
@@ -180,6 +182,7 @@ def build_gcp_batch_runner(
             batch_cas=batch_cas,
             reservations=reservations,
             capacity=capacity,
+            images=images,
             close=close,
         )
 

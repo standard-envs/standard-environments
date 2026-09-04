@@ -737,6 +737,9 @@ export interface Transcript {
   readonly durationMs: number;
   /** Null on subscription-billed runs: there is no metered cost to report. */
   readonly costUsd: number | null;
+  /** 166: set when the platform classified the attempt as failed before
+      scoring (for example the agent never reached a model). */
+  readonly attemptFailure?: AttemptFailure | null;
   readonly costMeasurementSource:
     | "harbor_context"
     | "atif_final_metrics"
@@ -787,6 +790,14 @@ export interface GradeReport {
   readonly reportedReward: number | null;
   readonly meanScore: number | null;
   readonly entries: readonly GradeEntry[];
+}
+
+/** Structured failure of an attempt: phase, stable code, bounded detail (166). */
+export interface AttemptFailure {
+  readonly phase: "agent" | "verifier";
+  readonly code: string;
+  readonly message: string | null;
+  readonly retryable: boolean;
 }
 
 export interface TrialSummary {

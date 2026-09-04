@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
 from ge_api.services.task_runtime import (
+    COMPOSE_FILES,
     TaskRuntimeRequirements,
     inspect_task_runtime,
     inspect_task_runtime_files,
@@ -25,9 +26,11 @@ from ge_core.ports.storage import ObjectStorage
 class TaskRuntimeBackfillReport:
     updated: int = 0
     failures: list[str] = field(default_factory=list)
+    last_task_id: UUID | None = None
+    page_exhausted: bool = True
 
 
-async def _runtime_from_storage(
+async def runtime_from_storage(
     storage: ObjectStorage, archive_digest: str, bundle_root: Path
 ) -> TaskRuntimeRequirements:
     if await storage.get_prefix(archive_digest, 1) != b"{":
@@ -35,11 +38,11 @@ async def _runtime_from_storage(
         return inspect_task_runtime(root)
     raw = await storage.get_bytes(archive_digest)
     entries = decode_layer_manifest(raw)
+    wanted = {"task.toml", "tests/Dockerfile", "environment/Dockerfile", *COMPOSE_FILES}
     selected = {
         entry.path: entry.digest
         for entry in entries
-        if entry.path in {"task.toml", "tests/Dockerfile", "environment/Dockerfile"}
-        and entry.digest is not None
+        if entry.path in wanted and entry.digest is not None
     }
     task_digest = selected.get("task.toml")
     if task_digest is None:
@@ -48,9 +51,14 @@ async def _runtime_from_storage(
     dockerfiles = [
         (await storage.get_bytes(digest)).decode("utf-8")
         for path, digest in selected.items()
-        if path != "task.toml"
+        if path.endswith("Dockerfile")
     ]
-    return inspect_task_runtime_files(task_toml, dockerfiles)
+    compose_files = [
+        (await storage.get_bytes(digest)).decode("utf-8")
+        for path, digest in selected.items()
+        if path in COMPOSE_FILES
+    ]
+    return inspect_task_runtime_files(task_toml, dockerfiles, compose_files)
 
 
 async def backfill_task_runtime(
@@ -61,19 +69,22 @@ async def backfill_task_runtime(
     limit: int | None = None,
     dataset_id: UUID | None = None,
     concurrency: int = 8,
+    force: bool = False,
+    after: UUID | None = None,
 ) -> TaskRuntimeBackfillReport:
-    """Populate missing runtime facts outside the HTTP admission path."""
-    query = (
-        sa.select(Task)
-        .where(
+    """Populate missing runtime facts outside the HTTP admission path.
+    `force` re-inspects indexed tasks too (the indexer learned a new source)."""
+    query = sa.select(Task).order_by(Task.task_id)
+    if after is not None:
+        query = query.where(Task.task_id > after)
+    if not force:
+        query = query.where(
             sa.or_(
                 Task.runtime_verifier_environment_mode.is_(None),
                 Task.runtime_has_explicit_steps.is_(None),
                 Task.runtime_image_references.is_(None),
             )
         )
-        .order_by(Task.created_at, Task.task_id)
-    )
     if dataset_id is not None:
         query = query.where(
             Task.task_id.in_(
@@ -93,7 +104,7 @@ async def backfill_task_runtime(
             return f"{task.qualified_name}: no stored bundle"
         try:
             async with semaphore:
-                return await _runtime_from_storage(
+                return await runtime_from_storage(
                     storage, task.archive_digest, bundle_root
                 )
         except Exception as exc:  # noqa: BLE001 -- continue and report every task
@@ -109,4 +120,6 @@ async def backfill_task_runtime(
         task.runtime_image_references = list(result.image_references)
         report.updated += 1
     await session.flush()
+    report.last_task_id = tasks[-1].task_id if tasks else None
+    report.page_exhausted = limit is None or len(tasks) < limit
     return report

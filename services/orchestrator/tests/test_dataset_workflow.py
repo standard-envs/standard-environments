@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from images_stub import RecordingImagesWorkflow
 from temporalio import activity
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
@@ -119,22 +120,29 @@ class SuccessfulActivities:
         ]
 
 
-async def _run_workflow(activities: SuccessfulActivities) -> DatasetWorkflowResult:
+async def _run_workflow(
+    activities: SuccessfulActivities, *, child_id: str | None = None
+) -> DatasetWorkflowResult:
     async with await WorkflowEnvironment.start_time_skipping() as env:
         task_queue = f"dataset-test-{uuid4()}"
         async with Worker(
             env.client,
             task_queue=task_queue,
-            workflows=[DatasetPublishWorkflow],
+            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
             activities=activities.all(),
         ):
-            return await env.client.execute_workflow(
+            result = await env.client.execute_workflow(
                 DatasetPublishWorkflow.run,
                 _workflow_input(),
                 id=f"dataset-publish-{uuid4()}",
                 task_queue=task_queue,
                 execution_timeout=timedelta(minutes=5),
             )
+            if child_id is not None:
+                child = env.client.get_workflow_handle(child_id)
+                prefix = "dataset-images/plain/"
+                assert await child.result() == child_id.removeprefix(prefix)
+            return result
 
 
 async def test_workflow_publishes_only_after_zero_failure_curation() -> None:
@@ -329,3 +337,13 @@ async def test_workflow_finalizes_projection_and_preserves_cancelled_outcome() -
 
     assert isinstance(caught.value.cause, CancelledError)
     assert activities.calls == ["prepare", "mark_cancelled"]
+
+
+async def test_a_published_dataset_starts_its_image_publish_detached() -> None:
+    """A first run on a fresh dataset used to bounce on local-only images (166);
+    the pipeline now hands the images workflow its dataset the moment it lands."""
+    activities = SuccessfulActivities()
+    dataset = _definition().catalog_dataset_id
+    result = await _run_workflow(activities, child_id=f"dataset-images/plain/{dataset}")
+    assert result.status == "succeeded"
+    assert activities.calls[-3:] == ["verify", "replay", "cleanup"]

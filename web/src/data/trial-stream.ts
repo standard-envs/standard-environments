@@ -690,6 +690,10 @@ export type RecordedTrajectory =
  * the principal's requirement, "even if it doesnt grade it should show the
  * trajectory if it completed".
  */
+/** Largest trajectory the page will download whole; a 24.7 MB single-step file
+ * froze the tab (2026-09-03). Above this the retained tail is shown instead. */
+export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
+
 export async function fetchRecordedTrajectory(
   trialId: string,
   devUserId: string,
@@ -706,7 +710,7 @@ export async function fetchRecordedTrajectory(
     devUserId,
   );
   if (artifact === null) return null;
-  if (artifact.truncated) {
+  if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
       const full = await fetchTrialTraceDownload(
         trialId,
@@ -720,6 +724,9 @@ export async function fetchRecordedTrajectory(
     }
     return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
   }
+  if (artifact.truncated) {
+    return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
+  }
   const trajectory = parseRecordedTrajectoryText(artifact.text);
   return trajectory ? { kind: "trajectory", trajectory } : null;
 }
@@ -731,7 +738,19 @@ const rewardRowSchema = z.object({
 });
 
 const trialExceptionSchema = z
-  .object({ exception_type: z.string().nullable().optional() })
+  .object({
+    exception_type: z.string().nullable().optional(),
+    score_reason: z.enum(["no_answer"]).nullable().optional(),
+    attempt_failure: z
+      .object({
+        phase: z.enum(["agent", "verifier"]),
+        code: z.string(),
+        message: z.string().nullable(),
+        retryable: z.boolean(),
+      })
+      .nullable()
+      .optional(),
+  })
   .passthrough();
 
 const trialRetryStateSchema = z.object({
@@ -838,6 +857,10 @@ export async function fetchTrialVerifier(
         : (safeJson(details.text) as RewardDetails | null),
     exceptionType:
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
+    scoreReason:
+      trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
+    attemptFailure:
+      trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
   };
 }
 

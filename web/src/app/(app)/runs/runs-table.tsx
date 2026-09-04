@@ -7,6 +7,7 @@ import { useState } from "react";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { stageTone } from "./stage-tone";
 import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   RUN_STATUSES,
@@ -49,6 +50,11 @@ const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
   failed: "err",
   cancelled: "warn",
 };
+
+/** A live job shows its sandbox stage tier; terminal jobs keep the status tone. */
+function runStageTone(run: Run): ChipProps["tone"] {
+  return stageTone(run.stage, STATUS_TONE[run.status]);
+}
 
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   agent_execution: "The agent stopped before grading completed.",
@@ -382,7 +388,7 @@ function RunRow({
       >
         <td className="px-3.5 py-2.5">
           <span className="flex items-center gap-1.5">
-            <Chip tone={STATUS_TONE[run.status]}>{run.status}</Chip>
+            <Chip tone={runStageTone(run)}>{run.stage ?? run.status}</Chip>
             {own ? null : (
               <Chip title="Someone else's run. Its trajectory is not readable by you.">
                 activity

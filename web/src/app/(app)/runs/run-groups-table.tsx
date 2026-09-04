@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { STAGE_TONE, stageTone } from "./stage-tone";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -19,7 +20,7 @@ import {
   useRunGroupRetryState,
   useRunGroups,
 } from "@/data/run-groups-hooks";
-import { isActiveRunStatus } from "@/data/runs-client";
+import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 
 export function RunGroupsTable({
   devUserId,
@@ -266,8 +267,11 @@ function GroupRow({
             </span>
             <div className="flex flex-wrap gap-1">
               <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
-              {group.progress.failedCount > 0 ? (
-                <Chip tone="err">{group.progress.failedCount} failed</Chip>
+              {group.attempts.noAnswerCount > 0 ? (
+                <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
+              ) : null}
+              {group.attempts.failedCount > 0 ? (
+                <Chip tone="err">{group.attempts.failedCount} failed</Chip>
               ) : null}
               <Chip tone="warn">{group.attempts.voidCount} void</Chip>
               <Chip>{group.attempts.unscoredCount} unscored</Chip>
@@ -460,13 +464,21 @@ function GroupRow({
                 <Link href={`/tasks/${child.taskId}`} className="hover:underline">
                   task {child.taskId.slice(0, 8)}
                 </Link>
-                <Link
-                  href={`/runs?q=${encodeURIComponent(child.jobId)}`}
-                  className="hover:underline"
-                >
-                  job {child.jobId.slice(0, 8)}
-                </Link>
-                <span>{child.status}</span>
+                {child.currentJobId === null ? (
+                  <Link href={`/tasks/${child.taskId}`} className="hover:underline">
+                    executions of {child.jobId.slice(0, 8)}
+                  </Link>
+                ) : (
+                  <Link
+                    href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
+                    className="hover:underline"
+                  >
+                    job {child.currentJobId.slice(0, 8)}
+                  </Link>
+                )}
+                <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
+                  {child.stage ?? child.status}
+                </Chip>
                 {child.error == null ? null : (
                   <p
                     role="alert"
@@ -498,7 +510,7 @@ function GroupRow({
                       className="rounded border border-border-soft px-2 py-1.5"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <Chip tone={execution.isCurrent ? "ok" : "neutral"}>
+                        <Chip tone={CHILD_STATUS_TONE[execution.status]}>
                           {execution.isCurrent ? "current" : "replaced"} · {execution.status}
                         </Chip>
                         <span>
@@ -511,7 +523,7 @@ function GroupRow({
                           · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                         </span>
                         <Link
-                          href={`/runs?q=${encodeURIComponent(execution.jobId)}`}
+                          href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
                           className="hover:underline"
                         >
                           job {execution.jobId.slice(0, 8)}
@@ -632,7 +644,16 @@ function GroupRow({
       <td className="px-3.5 py-2.5">
         <div className="flex flex-wrap gap-1">
           <Chip>{group.progress.queuedCount} queued</Chip>
-          <Chip tone="accent">{group.progress.runningCount} running</Chip>
+          {group.progress.placingCount > 0 ? (
+            <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
+          ) : null}
+          {group.progress.scheduledCount > 0 ? (
+            <Chip tone={STAGE_TONE.scheduled}>{group.progress.scheduledCount} scheduled</Chip>
+          ) : null}
+          <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
+          {group.progress.gradingCount > 0 ? (
+            <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
+          ) : null}
           <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
           {group.progress.failedCount > 0 ? (
             <Chip tone="err">{group.progress.failedCount} failed</Chip>
@@ -671,11 +692,31 @@ function formatElapsed(seconds: number): string {
   return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
+/** Running children whose agent is actually executing (not placing, scheduled, or grading). */
+function activeAgentCount(group: RunGroup): number {
+  const { runningCount, placingCount, scheduledCount, gradingCount } = group.progress;
+  return Math.max(0, runningCount - placingCount - scheduledCount - gradingCount);
+}
+
+const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
+  pending: "neutral",
+  running: "accent",
+  succeeded: "ok",
+  failed: "err",
+  cancelled: "warn",
+};
+
 function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
-  if (group.progress.runningCount > 0) return { label: "running", tone: "accent" };
+  if (group.progress.runningCount > 0) {
+    if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
+    if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };
+    if (group.progress.scheduledCount > 0)
+      return { label: "scheduled", tone: STAGE_TONE.scheduled };
+    return { label: "placing", tone: STAGE_TONE.placing };
+  }
   if (group.progress.queuedCount > 0) return { label: "queued", tone: "neutral" };
   if (group.progress.failedCount > 0) return { label: "failed", tone: "err" };
   if (group.progress.cancelledCount > 0) return { label: "cancelled", tone: "warn" };

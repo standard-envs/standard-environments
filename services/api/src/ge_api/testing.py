@@ -240,6 +240,8 @@ def configure_test_database_url(url: str) -> None:
     from ge_api.settings import get_api_settings
 
     os.environ["GE_API_DATABASE_URL"] = url
+    # Suites register fake provider tokens; never let submit ask the provider.
+    os.environ.setdefault("GE_SECRETS__LIVE_PROBE", "false")
     # ``ge_api.main`` creates its module-level app during test collection.  On
     # a clean CI host that can cache the development default before this
     # session fixture runs; invalidating here keeps migrations and later app

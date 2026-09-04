@@ -45,6 +45,10 @@ export interface DerivedDimension {
   readonly kind: string | null;
   readonly judgeAgent: string | null;
   readonly judgeModel: string | null;
+  /** The verifier's remark when it scored without criteria (e.g. judge not invoked). */
+  readonly note: string | null;
+  /** True when the verifier says it never judged: no agent output to grade. */
+  readonly notJudged: boolean;
   readonly criteria: readonly DerivedCriterion[];
   readonly passedCount: number;
   readonly totalWeight: number;
@@ -79,7 +83,11 @@ function asRaw(value: string | number | null | undefined): string | null {
   return String(value);
 }
 
-function deriveDimension(name: string, dimension: RewardDimension): DerivedDimension {
+function deriveDimension(
+  name: string,
+  dimension: RewardDimension,
+  scoreReason: string | null = null,
+): DerivedDimension {
   const criteria: DerivedCriterion[] = (dimension.criteria ?? []).map((criterion) => ({
     id: criterion.id,
     name: criterion.name,
@@ -102,6 +110,15 @@ function deriveDimension(name: string, dimension: RewardDimension): DerivedDimen
     kind: dimension.kind ?? null,
     judgeAgent: dimension.judge?.agent ?? null,
     judgeModel: dimension.judge?.model ?? null,
+    note: dimension.note?.trim() || null,
+    // Only a criteria-less, zero-scored dimension is "not judged"; the trial
+    // reason authoritative for those, the note regex for pre-`score_reason` rows.
+    notJudged:
+      criteria.length === 0 &&
+      dimension.score === 0 &&
+      (scoreReason !== null
+        ? scoreReason === "no_answer"
+        : /judge not invoked|no agent output/i.test(dimension.note ?? "")),
     criteria,
     passedCount: criteria.filter((c) => c.passed).length,
     totalWeight,
@@ -120,9 +137,10 @@ function deriveDimension(name: string, dimension: RewardDimension): DerivedDimen
 export function deriveVerdict(
   reward: RewardSummary | null,
   details: RewardDetails | null,
+  scoreReason: string | null = null,
 ): DerivedVerdict {
   const dimensions = Object.entries(details ?? {})
-    .map(([name, dimension]) => deriveDimension(name, dimension))
+    .map(([name, dimension]) => deriveDimension(name, dimension, scoreReason))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const criteria = dimensions.flatMap((d) => d.criteria);

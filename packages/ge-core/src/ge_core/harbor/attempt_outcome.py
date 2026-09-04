@@ -1,0 +1,234 @@
+"""Agent-phase outcome from typed Harbor evidence (ticket 166).
+
+A harness that exits 0 after printing a gateway error leaves no exception in
+Harbor's result; the only structured trace is a finished agent phase whose
+usage counters are all exactly zero. That is a failed attempt, never a score."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal, NamedTuple
+
+#: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
+ATTEMPT_OUTCOME_KEY = "_ge_attempt_outcome"
+#: Why a scored attempt scored the way it did, when the verifier said so (166).
+SCORE_REASON_KEY = "_ge_score_reason"
+NO_ANSWER = "no_answer"
+_NOT_JUDGED_MARKS = ("judge not invoked", "no agent output")
+ATTEMPT_FAILURE_KEY = "_ge_attempt_failure"
+#: Failure codes this module can prove.
+AGENT_NO_MODEL_CALLS = "agent_no_model_calls"
+VERIFIER_NOT_SCORED = "verifier_not_scored"
+JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
+ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
+AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
+#: The verifier's own verdict line when RewardKit could not grade.
+NOT_SCORED_MARK = "[verifier] NOT SCORED"
+_MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
+#: Harbor's usage counters; every one must be present and zero to conclude.
+USAGE_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
+#: Detail shown inline to the operator; bounded before it is persisted.
+MAX_MESSAGE_CHARS = 500
+_MAX_TRAJECTORY_BYTES = 8 * 1024 * 1024
+
+AttemptOutcome = Literal["failed"]
+
+
+class AttemptFailure(NamedTuple):
+    """Structured failure of one attempt: where, what, detail, and retryability."""
+
+    phase: Literal["agent", "verifier"]
+    code: str
+    message: str | None
+    retryable: bool
+
+    def projection(self) -> dict[str, Any]:
+        return {
+            "phase": self.phase,
+            "code": self.code,
+            "message": self.message,
+            "retryable": self.retryable,
+        }
+
+
+def classify_agent_phase(
+    trial_result: Mapping[str, Any],
+    *,
+    final_message: str | None = None,
+    gateway_requests: int | None = None,
+) -> AttemptFailure | None:
+    """A finished agent phase that never reached a model failed before scoring.
+    The gateway's own request count is authoritative when known; otherwise
+    Harbor's counters must all be present and zero. Unknown proves nothing."""
+    if trial_result.get("exception_info"):
+        return None
+    agent_result = trial_result.get("agent_result")
+    execution = trial_result.get("agent_execution")
+    if not isinstance(agent_result, Mapping) or not isinstance(execution, Mapping):
+        return None
+    if execution.get("finished_at") is None:
+        return None
+    if gateway_requests is not None:
+        if gateway_requests > 0:
+            return None
+        return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
+    counts = [agent_result.get(field) for field in USAGE_FIELDS]
+    if any(
+        count is None or isinstance(count, bool) or not isinstance(count, (int, float))
+        for count in counts
+    ):
+        return None
+    if any(count != 0 for count in counts):
+        return None
+    return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
+
+
+_JUDGE_AUTH_MARKS = (
+    "401 unauthorized",
+    "unauthorized",
+    "token is expired",
+    "refresh token",
+    "access token",
+    "could not be refreshed",
+    "authentication token",
+    "sign in again",
+)
+
+
+_IMAGE_PULL_MARKS = (
+    "pull access denied",
+    "manifest unknown",
+    "not found: manifest",
+    "repository does not exist",
+    "no such image",
+)
+
+
+def classify_agent_record(
+    agent_record: Mapping[str, Any] | None,
+) -> AttemptFailure | None:
+    """The agent VM's own trial record raised before or during the run: the
+    attempt failed in the agent phase. An image the VM could not pull is named."""
+    if not isinstance(agent_record, Mapping):
+        return None
+    info = agent_record.get("exception_info")
+    if not isinstance(info, Mapping):
+        return None
+    message = " ".join(str(info.get("exception_message") or "").split())
+    lowered = message.lower()
+    if any(mark in lowered for mark in _IMAGE_PULL_MARKS):
+        return AttemptFailure(
+            "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, message[:MAX_MESSAGE_CHARS], False
+        )
+    detail = f"{info.get('exception_type') or 'error'}: {message}"[:MAX_MESSAGE_CHARS]
+    return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
+
+
+def classify_verifier_phase(
+    trial_result: Mapping[str, Any], verifier_stdout: str | None
+) -> AttemptFailure | None:
+    """A verifier that reported NOT SCORED graded nothing: the attempt failed in
+    the verifier phase. A judge CLI refused for credentials is named as such."""
+    if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
+        return None
+    if trial_result.get("verifier_result") is not None:
+        return None
+    lowered = verifier_stdout.lower()
+    judge_cli = "agent cli '" in lowered and "exited with code" in lowered
+    if judge_cli and any(mark in lowered for mark in _JUDGE_AUTH_MARKS):
+        code, retryable = JUDGE_CREDENTIAL_UNUSABLE, False
+    else:
+        code, retryable = VERIFIER_NOT_SCORED, True
+    return AttemptFailure(
+        "verifier", code, _verifier_detail(verifier_stdout), retryable
+    )
+
+
+def classify_grader_attestation(reason: str | None) -> AttemptFailure | None:
+    """A Batch grader attested incomplete never scored: the attempt failed in
+    the verifier phase, even when sidecars are not allowed to prove it."""
+    if reason != "batch_grader_incomplete":
+        return None
+    return AttemptFailure(
+        "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
+    )
+
+
+def _verifier_detail(stdout: str) -> str:
+    """The judge's last ERROR line when there is one, else the NOT SCORED line."""
+    lines = [line.strip(" |+-") for line in stdout.splitlines()]
+    errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
+    if not errors:
+        errors = [line for line in lines if "ERROR" in line]
+    chosen = (
+        errors[-1]
+        if errors
+        else next((line for line in lines if NOT_SCORED_MARK in line), NOT_SCORED_MARK)
+    )
+    return " ".join(chosen.split())[:MAX_MESSAGE_CHARS]
+
+
+def collect_verifier_stdout(trial_dir: Path) -> str | None:
+    """The tail of `verifier/test-stdout.txt` under a trial dir; absent is None."""
+    path = trial_dir / "verifier" / "test-stdout.txt"
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            size = handle.seek(0, 2)
+            handle.seek(max(0, size - _MAX_VERIFIER_STDOUT_BYTES))
+            return handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def trajectory_final_message(document: Mapping[str, Any]) -> str | None:
+    """The last step's text from an ATIF trajectory, bounded. Detail only: the
+    classifier never reads it."""
+    steps = document.get("steps")
+    if not isinstance(steps, list):
+        return None
+    for step in reversed(steps):
+        if not isinstance(step, Mapping):
+            continue
+        text = step.get("message")
+        if text is None:
+            text = step.get("content")
+        if isinstance(text, str) and text.strip():
+            text = " ".join(text.split())
+            return text[:MAX_MESSAGE_CHARS]
+    return None
+
+
+def collect_agent_final_message(trial_dir: Path) -> str | None:
+    """Read `agent/trajectory.json` under a trial directory; absent is None."""
+    path = trial_dir / "agent" / "trajectory.json"
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_TRAJECTORY_BYTES:
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
+        return None
+    if not isinstance(document, Mapping):
+        return None
+    return trajectory_final_message(document)
+
+
+def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | None:
+    """`no_answer` when a dimension carries no criteria, scored zero, and the
+    verifier's note says the judge never ran: the agent produced nothing to grade."""
+    if not reward_details:
+        return None
+    for detail in reward_details.values():
+        items = detail if isinstance(detail, list) else [detail]
+        for item in items:
+            if not isinstance(item, Mapping) or item.get("criteria"):
+                continue
+            if item.get("score"):
+                continue
+            note = str(item.get("note") or "").lower()
+            if any(mark in note for mark in _NOT_JUDGED_MARKS):
+                return NO_ANSWER
+    return None

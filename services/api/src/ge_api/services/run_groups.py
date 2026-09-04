@@ -55,6 +55,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     RunGroupTargetRead,
 )
+from ge_api.services.sandbox_stage import SandboxStage, earliest_stage, sandbox_stage
 from ge_api.services.visibility import visible_to
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
@@ -66,6 +67,11 @@ from ge_core.comparison_fingerprint import (
     JudgeIdentity,
     ModelIdentity,
     build_comparison_fingerprint,
+)
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
 )
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
@@ -145,6 +151,10 @@ class AttemptOutcomeCounts:
     scored: int = 0
     void: int = 0
     unscored: int = 0
+    #: Attempts the platform classified as failed before scoring (166).
+    failed: int = 0
+    #: Scored attempts the verifier never judged: no agent output (166).
+    no_answer: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1083,6 +1093,8 @@ async def _run_group_reads(
             JobSubmission.status,
             JobSubmission.terminal_status,
             JobSubmission.last_error,
+            JobSubmission.environment,
+            JobSubmission.external_ref,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
@@ -1147,6 +1159,10 @@ async def _run_group_reads(
             metric_jobs.c.group_id,
             sa.case(
                 (
+                    Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
+                    "failed",
+                ),
+                (
                     sa.or_(
                         Trial.exception_type.is_not(None),
                         sa.func.coalesce(reward_statuses.c.has_errored, False),
@@ -1159,6 +1175,9 @@ async def _run_group_reads(
                 ),
                 else_="unscored",
             ).label("outcome"),
+            (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
+                "no_answer"
+            ),
         )
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
@@ -1170,6 +1189,13 @@ async def _run_group_reads(
             sa.func.count().filter(trial_outcomes.c.outcome == "scored"),
             sa.func.count().filter(trial_outcomes.c.outcome == "void"),
             sa.func.count().filter(trial_outcomes.c.outcome == "unscored"),
+            sa.func.count().filter(trial_outcomes.c.outcome == "failed"),
+            sa.func.count().filter(
+                sa.and_(
+                    trial_outcomes.c.outcome == "scored",
+                    trial_outcomes.c.no_answer.is_(True),
+                )
+            ),
         ).group_by(trial_outcomes.c.group_id)
     )
     by_group: dict[UUID, list[ChildStateProjection]] = {
@@ -1191,27 +1217,43 @@ async def _run_group_reads(
         tuple[UUID, UUID],
         tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
     ] = {}
+    child_stages: dict[tuple[UUID, UUID], list[SandboxStage | None]] = {}
+    current_job_ids: dict[tuple[UUID, UUID], list[UUID]] = {}
     for (
         group_id,
         task_id,
         representative_job_id,
-        _,
+        current_job_id,
         status,
         terminal_status,
         last_error,
+        environment,
+        external_ref,
     ) in children:
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
         )
         statuses.append((status, terminal_status, last_error))
+        child_stages.setdefault((group_id, task_id), []).append(
+            sandbox_stage(environment, status, external_ref)
+        )
+        current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
+        current = current_job_ids[(group_id, task_id)]
         by_group[group_id].append(
             ChildStateProjection(
                 read=RunGroupChildRead(
                     task_id=task_id,
                     job_id=representative_job_id,
+                    # The drill-down opens the execution the status describes (166).
+                    current_job_id=current[0] if len(current) == 1 else None,
                     status=child_status,
+                    stage=(
+                        earliest_stage(child_stages[(group_id, task_id)])
+                        if child_status is RunStatus.RUNNING
+                        else None
+                    ),
                     error=(
                         next(
                             (error for _, _, error in statuses if error is not None),
@@ -1244,8 +1286,10 @@ async def _run_group_reads(
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
             metric_jobs_by_group[row.group_id].append(retained)
-    for group_id, scored, void, unscored in retained_outcomes:
-        attempts_by_group[group_id] = AttemptOutcomeCounts(scored, void, unscored)
+    for group_id, scored, void, unscored, failed, no_answer in retained_outcomes:
+        attempts_by_group[group_id] = AttemptOutcomeCounts(
+            scored, void, unscored, failed, no_answer
+        )
     return [
         RunGroupRead(
             group_id=group.group_id,
@@ -1313,10 +1357,14 @@ def _task_child_status(statuses: list[RunStatus]) -> RunStatus:
 
 def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemptsRead:
     return RunGroupAttemptsRead(
-        complete_count=outcomes.scored + outcomes.void + outcomes.unscored,
+        complete_count=(
+            outcomes.scored + outcomes.void + outcomes.unscored + outcomes.failed
+        ),
         scored_count=outcomes.scored,
         void_count=outcomes.void,
         unscored_count=outcomes.unscored,
+        failed_count=outcomes.failed,
+        no_answer_count=outcomes.no_answer,
         total_count=group.planned_trial_count,
     )
 
@@ -1373,9 +1421,13 @@ def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
     for child in children:
         counts[child.status] += 1
     terminal_count = sum(counts[status] for status in _TERMINAL)
+    stages = [child.stage for child in children if child.status is RunStatus.RUNNING]
     return RunGroupProgressRead(
         queued_count=counts[RunStatus.PENDING],
         running_count=counts[RunStatus.RUNNING],
+        placing_count=stages.count(SandboxStage.PLACING),
+        scheduled_count=stages.count(SandboxStage.SCHEDULED),
+        grading_count=stages.count(SandboxStage.GRADING),
         terminal_count=terminal_count,
         succeeded_count=counts[RunStatus.SUCCEEDED],
         failed_count=counts[RunStatus.FAILED],

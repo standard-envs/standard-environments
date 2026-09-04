@@ -955,6 +955,15 @@ async def test_automatic_retry_replaces_each_current_failed_slot_once(
     replacement = await session.get(JobSubmission, current.job_id)
     assert replacement is not None
     assert replacement.status is RunStatus.PENDING
+    await session.flush()
+    shown = await client.get(
+        f"/run-groups/{response.json()['group_id']}", headers=as_user(USER)
+    )
+    assert shown.status_code == 200, shown.text
+    [child] = shown.json()["children"]
+    # The drill-down follows the execution the status describes (Codex review).
+    assert child["job_id"] == str(source_id)
+    assert child["current_job_id"] == str(current.job_id)
 
 
 async def test_automatic_retry_records_zero_authority_without_rescanning(
@@ -2471,7 +2480,10 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
     assert task_child == {
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
+        # Two current executions (the source's other slot and the replacement).
+        "current_job_id": None,
         "status": "pending",
+        "stage": None,
         "error": None,
     }
     assert pending.json()["progress"]["terminal_count"] == 1
@@ -2491,7 +2503,9 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
     assert task_child == {
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
+        "current_job_id": None,
         "status": "failed",
+        "stage": None,
         "error": None,
     }
     assert terminal.json()["progress"]["terminal_count"] == 2
@@ -3273,6 +3287,87 @@ async def test_replacement_uses_retained_failure_evidence_and_full_frozen_identi
     ] == [("env:latest", "env@sha256:abc")]
 
 
+async def test_a_model_route_retry_carries_the_substituted_agent_credential(
+    client, session, users
+) -> None:
+    """A frozen model-route run whose AGENT credential is revoked must clone
+    a route bound to the replacement credential, not the stale source one."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    response = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="model-route-credential-substitution",
+            max_retries=1,
+            spend_ceiling="2.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .order_by(RunGroupAttemptSlot.slot_id)
+        .limit(1)
+    )
+    assert slot is not None
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    stale = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="frozen route (old)",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-or-old",
+        revoked_at=datetime.now(UTC),
+    )
+    fresh = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="frozen route",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-or-fresh",
+        is_default=True,
+    )
+    session.add_all([stale, fresh])
+    await session.flush()
+    source.credential_source = CredentialSource.BYO_API_KEY
+    source.estimated_usd = 1.0
+    source.credentials.append(
+        JobCredential(role=CredentialRole.AGENT, credential_id=stale.credential_id)
+    )
+    source.model_route = _model_route(stale.credential_id, model="model-a")
+    now = datetime.now(UTC)
+    result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="retry-substitutes-route-credential",
+        policy=_retry_policy(1, "2.00"),
+        now=now,
+    )
+    replacement = await session.get(JobSubmission, result.execution.job_id)
+    assert replacement is not None
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.AGENT, fresh.credential_id)
+    ]
+    assert replacement.model_route is not None
+    assert replacement.model_route.credential_id == fresh.credential_id
+
+
 async def test_replacing_a_replacement_preserves_the_same_nonzero_target_slot(
     client, session, users
 ) -> None:
@@ -3658,6 +3753,93 @@ async def test_grouped_replacement_cannot_escape_through_standalone_retry(
     )
 
 
+async def test_a_failed_attempt_counts_as_failed_not_void_or_scored(
+    client, session, users
+) -> None:
+    """166: an agent that never reached a model has errored rewards and the
+    platform's `failed` classification; the group must not call it scored or void."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="failed-attempt-group")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    job_id = UUID(created.json()["children"][0]["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status = RunStatus.SUCCEEDED
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.finished_at = datetime(2026, 9, 3, 17, 39, tzinfo=UTC)
+    session.add(
+        Job(
+            job_id=job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            started_at=datetime(2026, 9, 3, 17, 32, tzinfo=UTC),
+            finished_at=datetime(2026, 9, 3, 17, 39, tzinfo=UTC),
+            harbor_payload={},
+        )
+    )
+    trial = Trial(
+        trial_id=UUID("00000000-0000-4000-8000-000000000166"),
+        job_id=job_id,
+        trial_name="no-model-calls",
+        task_id=tasks[0].task_id,
+        task_name=tasks[0].name,
+        task_digest=tasks[0].digest,
+        agent_name="goose",
+        model_name="openrouter/x:free",
+        model_provider="openai",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        n_input_tokens=0,
+        n_output_tokens=0,
+        harbor_payload={
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+                "message": "Network error: could not connect",
+                "retryable": True,
+            },
+        },
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=None,
+            status="errored",
+            error="agent_no_model_calls",
+            attempts=None,
+            kind="agent_failed",
+        )
+    )
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["attempts"] == {
+        "complete_count": 1,
+        "scored_count": 0,
+        "void_count": 0,
+        "unscored_count": 0,
+        "failed_count": 1,
+        "no_answer_count": 0,
+        "total_count": 1,
+    }
+
+    read = await client.get(f"/trials/{trial.trial_id}", headers=as_user(USER))
+    assert read.status_code == 200, read.text
+    assert read.json()["attempt_outcome"] == "failed"
+    assert read.json()["attempt_failure"]["code"] == "agent_no_model_calls"
+    assert read.json()["reward"] is None
+
+
 async def test_replacement_is_current_slot_execution_but_task_child_identity_is_stable(
     client, session, users
 ) -> None:
@@ -3794,13 +3976,18 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         {
             "task_id": str(tasks[0].task_id),
             "job_id": str(source_id),
+            "current_job_id": str(replacement_id),
             "status": "succeeded",
+            "stage": None,
             "error": None,
         }
     ]
     assert detail.json()["progress"] == {
         "queued_count": 0,
         "running_count": 0,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
         "failed_count": 0,
@@ -3811,6 +3998,8 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         "scored_count": 1,
         "void_count": 0,
         "unscored_count": 0,
+        "failed_count": 0,
+        "no_answer_count": 0,
         "total_count": 1,
     }
     assert detail.json()["cost_usd"] == 0.75
@@ -3964,6 +4153,8 @@ async def test_partially_replaced_source_is_excluded_from_metric_authority(
         "scored_count": 1,
         "void_count": 0,
         "unscored_count": 0,
+        "failed_count": 0,
+        "no_answer_count": 0,
         "total_count": 2,
     }
     assert {row["job_id"] for row in detail.json()["harbor_aggregates"]} == {
@@ -4067,11 +4258,56 @@ async def test_run_group_reports_exact_child_and_job_progress(
     assert response.json()["progress"] == {
         "queued_count": 1,
         "running_count": 1,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
         "failed_count": 0,
         "cancelled_count": 0,
     }
+
+
+async def test_a_provisioning_gcpbatch_child_reports_scheduled_not_running(
+    client, session, users
+) -> None:
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="stage-progress"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    for job_id, state in zip(child_ids, ("SCHEDULED", "RUNNING"), strict=True):
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = RunStatus.RUNNING
+        job.environment = "gcpbatch"
+        job.external_ref = GcpBatchHandle(
+            job_id=job_id,
+            project="p",
+            region="us-east1",
+            bucket="b",
+            agent=PhaseRecord(job_name=f"ge-{job_id}-agent", state=state),
+        ).model_dump_json()
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert [
+        (child["status"], child["stage"]) for child in response.json()["children"]
+    ] == [("running", "scheduled"), ("running", "running")]
+    progress = response.json()["progress"]
+    assert progress["running_count"] == 2
+    assert progress["scheduled_count"] == 1
+    assert progress["placing_count"] == 0
+    assert progress["grading_count"] == 0
 
 
 async def test_run_group_retains_originating_failure_on_child_and_group(
@@ -4291,6 +4527,9 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
     assert detail["progress"] == {
         "queued_count": 1,
         "running_count": 1,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 0,
         "failed_count": 1,
@@ -4301,6 +4540,8 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         "scored_count": 2,
         "void_count": 2,
         "unscored_count": 1,
+        "failed_count": 0,
+        "no_answer_count": 0,
         "total_count": 12,
     }
     assert detail["elapsed_seconds"] is None
@@ -4377,6 +4618,9 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
     assert response.json()["progress"] == {
         "queued_count": 0,
         "running_count": 2,
+        "placing_count": 0,
+        "scheduled_count": 0,
+        "grading_count": 0,
         "terminal_count": 0,
         "succeeded_count": 0,
         "failed_count": 0,
@@ -5174,3 +5418,188 @@ async def test_grouped_children_do_not_enter_the_ordinary_active_scope(
     assert resolved.json()["job_id"] == ordinary_id
     assert first_read.json()["children"][0]["job_id"] == first_child
     assert second_read.json()["children"][0]["job_id"] == second_child
+
+
+def _oauth_credential(*, label: str, revoked: bool = False, default: bool = False):
+    return UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=label,
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="codex",
+        revoked_at=datetime.now(UTC) if revoked else None,
+        is_default=default,
+    )
+
+
+async def test_a_retry_takes_the_current_credential_when_the_source_one_was_revoked(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="retry-reresolves-credential")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    stale = _oauth_credential(label="Main Sub (old)", revoked=True)
+    fresh = _oauth_credential(label="Main Sub", default=True)
+    session.add_all([stale, fresh])
+    await session.flush()
+    source.credentials.append(
+        JobCredential(role=CredentialRole.JUDGE, credential_id=stale.credential_id)
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.commit()
+
+    scheduled = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert scheduled.created == 1
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None and current.job_id != source_id
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.JUDGE, fresh.credential_id)
+    ]
+
+
+async def test_a_retry_with_no_usable_replacement_credential_is_refused(
+    session, users
+) -> None:
+    from ge_api.services.credentials import CredentialUnusable, reresolve_for_retry
+
+    stale = _oauth_credential(label="Main Sub", revoked=True)
+    session.add(stale)
+    await session.flush()
+
+    with pytest.raises(CredentialUnusable, match="no usable openai/oauth_subscription"):
+        await reresolve_for_retry(
+            session,
+            user_id=USER,
+            bindings=[(CredentialRole.JUDGE, stale.credential_id)],
+        )
+
+
+async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
+    client, session, users
+) -> None:
+    """Review I12/C1: one scored trial, one failed attempt, one job that never
+    produced a trial. The attempt axis counts trials; the task axis counts
+    jobs; neither borrows from the other."""
+    dataset_id, tasks = await _benchmark(session, count=3)
+    request = _request(dataset_id, tasks, key="mixed-outcomes-group")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    children = {
+        UUID(c["task_id"]): UUID(c["job_id"]) for c in created.json()["children"]
+    }
+    started = datetime(2026, 9, 4, 5, 0, tzinfo=UTC)
+    finished = datetime(2026, 9, 4, 5, 9, tzinfo=UTC)
+
+    async def terminal(job_id: UUID, status: RunStatus, *, reason: str | None = None):
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = status
+        job.terminal_status = status
+        job.finished_at = finished
+        if reason is not None:
+            job.failure_stage = "agent"
+            job.failure_reason = reason
+        session.add(
+            Job(
+                job_id=job_id,
+                n_total_trials=1,
+                n_completed_trials=1 if status is RunStatus.SUCCEEDED else 0,
+                started_at=started,
+                finished_at=finished,
+                harbor_payload={},
+            )
+        )
+
+    def trial(job_id: UUID, task, *, payload: dict) -> Trial:
+        return Trial(
+            trial_id=uuid4(),
+            job_id=job_id,
+            trial_name=f"trial-{job_id}",
+            task_id=task.task_id,
+            task_name=task.name,
+            task_digest=task.digest,
+            agent_name="goose",
+            model_name="openrouter/x:free",
+            model_provider="openai",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            n_input_tokens=100,
+            n_output_tokens=10,
+            harbor_payload=payload,
+        )
+
+    scored_job, failed_attempt_job, capacity_job = (children[t.task_id] for t in tasks)
+    await terminal(scored_job, RunStatus.SUCCEEDED)
+    scored = trial(scored_job, tasks[0], payload={})
+    session.add(scored)
+    await terminal(failed_attempt_job, RunStatus.FAILED, reason="agent_no_model_calls")
+    failed = trial(
+        failed_attempt_job,
+        tasks[1],
+        payload={
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+                "message": None,
+                "retryable": True,
+            },
+        },
+    )
+    session.add(failed)
+    await terminal(capacity_job, RunStatus.FAILED, reason="capacity_unavailable")
+    await session.flush()
+    session.add_all(
+        [
+            TrialReward(
+                trial_id=scored.trial_id, dimension="reward", value=1.0, status="scored"
+            ),
+            TrialReward(
+                trial_id=failed.trial_id,
+                dimension="reward",
+                value=None,
+                status="errored",
+                error="agent_no_model_calls",
+                kind="agent_failed",
+            ),
+        ]
+    )
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["attempts"] == {
+        "complete_count": 2,
+        "scored_count": 1,
+        "void_count": 0,
+        "unscored_count": 0,
+        "failed_count": 1,
+        "no_answer_count": 0,
+        "total_count": 3,
+    }
+    assert body["progress"]["succeeded_count"] == 1
+    assert body["progress"]["failed_count"] == 2
+    assert body["progress"]["terminal_count"] == 3

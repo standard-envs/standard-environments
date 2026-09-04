@@ -19,9 +19,12 @@ import pytest
 from harbor.utils.env import resolve_env_vars
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
-from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+from ge_core.models.job_env import (
+    JOB_ENV_SELECTOR_VALUES,
+    refused_job_env_selector_names,
+)
 from ge_core.ports.runner import JobSpec
 
 
@@ -902,16 +905,16 @@ def test_rendered_verifier_rejects_model_without_reviewed_codex_pairing(
         "REWARDKIT_MODEL": "${REWARDKIT_MODEL:-}",
     }
 
+    # The pairing is reviewed once, at submit (principal ruling, 2026-09-03):
+    # the API refuses it by name, and the runner injects what was admitted.
+    refused = refused_job_env_selector_names(selectors)
+    assert "REWARDKIT_MODEL" in refused
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
-    with pytest.raises(UnsafeJobEnvironment) as excinfo:
-        runner._child_env(
-            JobSpec(
-                job_id=uuid4(),
-                harbor_job_config={"agents": [{"name": "claude-code"}]},
-                extra_env=selectors,
-            )
+    child_env = runner._child_env(
+        JobSpec(
+            job_id=uuid4(),
+            harbor_job_config={"agents": [{"name": "claude-code"}]},
+            extra_env=selectors,
         )
-
-    error = str(excinfo.value)
-    assert "REWARDKIT_MODEL" in error
-    assert all(value not in error for value in selectors.values())
+    )
+    assert child_env["REWARDKIT_MODEL"] == selectors["REWARDKIT_MODEL"]

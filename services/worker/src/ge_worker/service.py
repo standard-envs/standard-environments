@@ -62,6 +62,7 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialUnusable,
     live_secrets,
+    refresh_expiring_subscription_credentials,
     resolve_job_credentials,
 )
 from ge_api.services.gate import (
@@ -73,13 +74,18 @@ from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
     record_trial_analysis,
 )
 from ge_core.adapters.factory import Services
-from ge_core.adapters.litellm_proxy import LiteLlmProxyContractError, LiteLlmProxyError
+from ge_core.adapters.litellm_proxy import (
+    LiteLlmProxyContractError,
+    LiteLlmProxyError,
+    validated_runtime_base_url,
+)
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
@@ -88,6 +94,7 @@ from ge_core.gcp_batch.placement import (
     group_eligible_candidates,
     try_list,
 )
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.layer_manifest import LayerManifestError
@@ -103,6 +110,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
+    GatewayUsage,
 )
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.model_gateway import (
@@ -153,6 +161,11 @@ from ge_worker.trial_watcher import TrialWatcher
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
 
+
+class GatewayUnreachableFromLane(RuntimeError):
+    """The lane's containers cannot dial the configured gateway address."""
+
+
 logger = logging.getLogger(__name__)
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
@@ -197,6 +210,10 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "failure_retryable": job.failure_retryable,
         }
     )
+
+
+#: Attempt phases (166) in the job's failure-stage vocabulary.
+_ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
@@ -464,6 +481,15 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             raise RuntimeError("job requires a platform gateway route")
+        if job.environment != RunnerEnvironment.DOCKER.value:
+            unreachable = self._services.settings.meter.cloud_unreachable_host(
+                job.environment
+            )
+            if unreachable is not None:
+                raise GatewayUnreachableFromLane(
+                    f"gateway address {unreachable} is not reachable from "
+                    f"{job.environment}; set GE_METER__LITELLM_RUNTIME_BASE_URLS"
+                )
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
         if row.token_id is None:
@@ -519,11 +545,31 @@ class JobService:
                 raise RuntimeError("gateway activation disagreed with durable intent")
             row.token_id = activated.token_id
         runtime = await lifecycle.runtime(self._gateway_route(row))
+        meter = self._services.settings.meter
+        lane_url = meter.runtime_base_url_for(job.environment)
+        if lane_url:
+            runtime = replace(runtime, base_url=validated_runtime_base_url(lane_url))
         try:
             protocol = GatewayProtocol(row.protocol)
         except ValueError:
             raise RuntimeError("gateway route protocol is unsupported") from None
         return replace(runtime, protocol=protocol)
+
+    async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
+        """What the gateway logged for this job's key; None never blocks ingest."""
+        row = job.gateway_route
+        lifecycle = self._services.gateway_route_lifecycle
+        if row is None or row.token_id is None or lifecycle is None:
+            return None
+        try:
+            return await lifecycle.usage(self._gateway_route(row))
+        except Exception as exc:  # noqa: BLE001 -- usage is evidence, not a gate
+            logger.warning(
+                "gateway usage unavailable for %s: %s",
+                job.job_id,
+                shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+            )
+            return None
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
         row = job.gateway_route
@@ -563,6 +609,62 @@ class JobService:
             logger.warning(
                 "gateway route release failed for %s: %s", job_id, diagnostic
             )
+
+    async def _index_task_runtime(self, session: AsyncSession) -> int:
+        """Index runtime facts for tasks imported before they were recorded (161)."""
+        batch = self._settings.runtime_index_batch
+        if batch == 0:
+            return 0
+        try:
+            report = await backfill_task_runtime(
+                session,
+                self._services.storage,
+                self._services.settings.bundle_root,
+                limit=batch,
+            )
+        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+            logger.warning("runtime index sweep failed: %s", type(exc).__name__)
+            return 0
+        if report.updated or report.failures:
+            logger.info(
+                "runtime index sweep: indexed=%s failed=%s",
+                report.updated,
+                len(report.failures),
+            )
+        return report.updated
+
+    async def _refresh_expiring_credentials(self, session: AsyncSession) -> int:
+        """Rotate subscription tokens before they expire; failures log, never raise.
+        Once per reconcile interval; a refused credential rests for six hours."""
+        now = time.monotonic()
+        if now < getattr(self, "_next_credential_sweep_at", 0.0):
+            return 0
+        interval = float(self._settings.reconcile_interval_seconds)
+        self._next_credential_sweep_at = now + interval
+        backoff: dict[UUID, float] = getattr(self, "_credential_backoff", {})
+        self._credential_backoff = {k: v for k, v in backoff.items() if v > now}
+        try:
+            sweep = await refresh_expiring_subscription_credentials(
+                session,
+                self._services.secrets,
+                within=timedelta(
+                    seconds=self._settings.credential_refresh_lead_seconds
+                ),
+                exclude=tuple(self._credential_backoff),
+            )
+        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+            logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
+            return 0
+        for credential_id in (*sweep.refused_ids, *sweep.unavailable_ids):
+            self._credential_backoff[credential_id] = now + max(interval, 6 * 3600.0)
+        if sweep.considered:
+            logger.info(
+                "credential refresh sweep: refreshed=%s refused=%s unavailable=%s",
+                sweep.refreshed,
+                sweep.refused,
+                sweep.unavailable,
+            )
+        return sweep.refreshed
 
     async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
         jobs = list(
@@ -1199,7 +1301,11 @@ class JobService:
                     session,
                     job,
                     error=error,
-                    failure_reason="credential_unusable",
+                    failure_reason=(
+                        "environment_configuration"
+                        if isinstance(exc, GatewayUnreachableFromLane)
+                        else "credential_unusable"
+                    ),
                     failure_retryable=False,
                 )
             return job
@@ -1951,6 +2057,7 @@ class JobService:
                 scrub=scrub,
                 output_dir=job.output_dir,
                 resolve_task_by_digest=resolve_task_by_digest,
+                gateway_usage=await self._gateway_usage(job),
             )
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
@@ -2020,6 +2127,9 @@ class JobService:
                 cause=exc,
             )
 
+        before_demotion = current
+        current = await self._demote_failed_attempts(session, job, current)
+        demoted = current is not before_demotion
         await self._reconcile_terminal_previews(
             session,
             job,
@@ -2033,7 +2143,12 @@ class JobService:
 
         self._record_provider_metadata(job)
         await self._record_retained_evidence_digests(session, job)
-        await self._record_terminal_failure(session, job, current)
+        await self._record_terminal_failure(session, job, current, demoted=demoted)
+
+        # A demotion (166) flips `current` after terminal_status was committed
+        # in `_claim_and_finish_observed_terminal`; keep the row in agreement.
+        job.terminal_status = current.status
+        job.terminal_error = current.error
 
         # Receipt publication and relational replacement must be durable before
         # irreversible cleanup begins. A crash after this boundary re-enters
@@ -2077,22 +2192,56 @@ class JobService:
                     "could not retain evidence digest for trial %s", trial.trial_id
                 )
 
-    async def _record_terminal_failure(
+    async def _demote_failed_attempts(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
+    ) -> RunHandle:
+        """Harbor calls a job succeeded when its pipeline ran; a job whose every
+        trial failed its attempt (166) is failed at that attempt's stage."""
+        if current.status is not RunStatus.SUCCEEDED or job.kind != HARBOR_RUN_KIND:
+            return current
+        failures = list(
+            await session.scalars(
+                sa.select(Trial.harbor_payload[ATTEMPT_FAILURE_KEY])
+                .where(Trial.job_id == job.job_id)
+                .order_by(Trial.started_at, Trial.trial_id)
+            )
+        )
+        if not failures or not all(isinstance(item, dict) for item in failures):
+            return current
+        first = failures[0]
+        return current.model_copy(
+            update={
+                "status": RunStatus.FAILED,
+                "error": first.get("message") or first.get("code"),
+                "failure_stage": _ATTEMPT_PHASE_STAGE.get(
+                    str(first.get("phase")), "agent"
+                ),
+                "failure_reason": str(first.get("code") or "attempt_failed"),
+                "failure_retryable": bool(first.get("retryable", False)),
+            }
+        )
+
+    async def _record_terminal_failure(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        current: RunHandle,
+        *,
+        demoted: bool = False,
     ) -> None:
         """Promote Harbor's terminal outcome into the explicit retry vocabulary."""
         if current.status is not RunStatus.FAILED:
             return
         if current.failure_reason is not None:
-            # Phase A records the runner's reason truthfully; the delayed
-            # automatic capacity retry lands in plan unit U15 (164 KTD11).
+            # Phase A keeps runner reasons non-retryable (164 KTD11, U15); a job
+            # demoted by its attempts (166) keeps the attempt's retryability.
             job.failure_stage = (
                 current.failure_stage
                 if current.failure_stage in ("agent", "grader")
                 else _retry_failure_stage(job)
             )
             job.failure_reason = current.failure_reason
-            job.failure_retryable = False
+            job.failure_retryable = current.failure_retryable if demoted else False
             return
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False
@@ -2599,6 +2748,15 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
+            refreshed = await self._refresh_expiring_credentials(session)
+            # Commit even when nothing refreshed: the sweep's FOR UPDATE rows
+            # stay locked until this releases, blocking concurrent preflights.
+            await session.commit()
+            touched += refreshed
+            indexed = await self._index_task_runtime(session)
+            if indexed:
+                await session.commit()
+                touched += indexed
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
                     session,

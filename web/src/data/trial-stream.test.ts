@@ -4,6 +4,7 @@ import {
   fetchTrialAnalysis,
   TrialStreamError,
   fetchRecordedTrajectory,
+  WHOLE_TRAJECTORY_MAX_BYTES,
   fetchTrialOutput,
   fetchTrialOutputDownload,
   fetchTrialTrace,
@@ -609,6 +610,35 @@ describe("trial traces", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/artifacts/agent/trajectory.json/download"),
       expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("keeps the retained tail, without downloading, above the render cap", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const payloads: Record<string, unknown> = {
+        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: WHOLE_TRAJECTORY_MAX_BYTES + 1,
+          modified_at: "2026-09-03T23:58:00Z",
+          truncated: true,
+          text: '…"message":"the tail"}]}',
+        },
+      };
+      if (!(path in payloads)) return new Response("null", { status: 404 });
+      return new Response(JSON.stringify(payloads[path]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(source?.kind).toBe("truncated");
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
     );
   });
 

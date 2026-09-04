@@ -9,13 +9,13 @@ import time
 from collections.abc import Mapping, Sequence
 from ipaddress import ip_address
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
-from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
 
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
@@ -100,6 +100,18 @@ def validated_runtime_base_url(base_url: str) -> str:
             "LiteLLM runtime base URL must be a bare http(s) origin"
         )
     return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return int(value) if value > 0 else 0
+
+
+def _amount(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if value > 0 else 0.0
 
 
 class LiteLlmProxyClient:
@@ -287,6 +299,38 @@ class LiteLlmProxyClient:
             logger.error(
                 "could not revoke malformed key response for %s: %s", alias, exc
             )
+
+    async def key_usage(self, token_id: str) -> GatewayUsage | None:
+        """Requests, tokens and spend LiteLLM logged for one virtual key; None
+        when the proxy returned no log list (spend logs disabled or unknown key)."""
+        endpoint = f"/spend/logs?api_key={quote(token_id, safe='')}"
+        response = await self._request("GET", endpoint)
+        try:
+            rows = response.json()
+        except ValueError:
+            return None
+        if isinstance(rows, Mapping):
+            rows = rows.get("data")
+        if not isinstance(rows, list):
+            return None
+        requests = prompt = completion = failed = 0
+        spend = 0.0
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            requests += 1
+            prompt += _count(row.get("prompt_tokens"))
+            completion += _count(row.get("completion_tokens"))
+            spend += _amount(row.get("spend"))
+            if str(row.get("status") or "").lower() == "failure":
+                failed += 1
+        return GatewayUsage(
+            requests=requests,
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            spend_usd=round(spend, 8),
+            failed_requests=failed,
+        )
 
     def runtime_env(self, key: str) -> dict[str, str]:
         return self.runtime(key).as_env()

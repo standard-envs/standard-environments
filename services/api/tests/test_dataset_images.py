@@ -510,3 +510,43 @@ async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() ->
         "dataset-images/force/ds",
         "dataset-images/plain/ds-force",
     ]
+
+
+async def test_inventory_answers_from_the_task_index_without_opening_bundles(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """hil-bench's inventory read 200 bundles from GCS at ~25 per ten minutes
+    (2026-09-03) while every task already carried its indexed image list."""
+    import shutil
+
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    for index in range(3):
+        root = write_bundle(tmp_path / f"i{index}", name=f"idx/t{index}")
+        toml = root / "task.toml"
+        toml.write_text(
+            toml.read_text().replace(
+                "[environment]\n",
+                f'[environment]\ndocker_image = "idx-env-{index}:1"\n',
+                1,
+            )
+        )
+        await ingest_bundle(session, bundle_storage, contributor, root)
+    await session.flush()
+    shutil.rmtree(tmp_path / "blobs")  # any bundle read would now fail
+
+    refs = await di.dataset_image_references(
+        session,
+        bundle_storage,
+        dataset="idx",
+        dataset_dir="idx",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=FakeShell(
+            ("cat /catalog/idx/portfolio.toml", ShellResult(1, "", ""))
+        ),
+        bundle_root=tmp_path / "bundles",
+    )
+    assert {f"idx-env-{i}:1" for i in range(3)} <= set(refs)

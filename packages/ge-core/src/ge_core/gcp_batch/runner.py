@@ -196,6 +196,8 @@ async def run_phase(
         harbor_bin=harbor_bin,
         environment="docker",
         n_concurrent_trials=manifest.n_concurrent_trials,
+        # The VM is ours: no Docker Hub probe of a kernel we already know.
+        assume_egress_kernel_support=True,
     )
     handle: RunHandle = await runner.submit(spec)
     try:

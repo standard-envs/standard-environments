@@ -26,6 +26,7 @@ related:
   - "okf/architectures/security-threat-model.md"
   - "okf/architectures/conversion-import-boundary.md"
   - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/run-outcome-classification.md"
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/architectures/content-addressed-storage.md"
   - "okf/architectures/oidc-byok-vaulting.md"
@@ -57,6 +58,7 @@ System blueprints, component topologies, and runtime data flows:
 - [General Environments Threat Model](architectures/security-threat-model.md)
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
+- [Run Outcome Classification](architectures/run-outcome-classification.md) — how a trial's outcome is decided at ingest and partitioned by a run group.
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
 - [Self-Hosted Model Relay Architecture](architectures/self-hosted-model-relay.md)
 - [Content-Addressed Storage Architecture](architectures/content-addressed-storage.md)
@@ -64,6 +66,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Temporal Workflow Orchestration Architecture](architectures/temporal-orchestration.md)
 - [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
+- [Platform Gateway Architecture](architectures/platform-gateway.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:
@@ -73,6 +76,8 @@ Immutable historical records of key engineering decisions:
 - [ADR-0004: Two-VM Isolated Execution Topology on GCP Batch](adrs/adr-0004-two-vm-isolated-execution.md)
 - [ADR-0005: Temporal Workflow Engine for Long-Running Operations](adrs/adr-0005-temporal-workflow-orchestration.md)
 - [ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay](adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md)
+- [ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store](adrs/adr-0007-platform-gateway-on-cloud-run.md)
+- [ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform](adrs/adr-0008-platform-owned-subscription-refresh.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
@@ -84,6 +89,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Connect a Self-Hosted Model Server](runbooks/connect-self-hosted-server.md)
 - [Runbook: Relay Operations](runbooks/relay-operations.md)
 - [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
+- [Runbook: Platform Gateway on Cloud Run](runbooks/platform-gateway-cloud-run.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

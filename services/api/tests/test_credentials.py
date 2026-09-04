@@ -2597,3 +2597,726 @@ async def test_any_contributor_may_gate_an_imported_benchmark_task(
         headers=headers,
     )
     assert refused.status_code == 403, refused.text
+
+
+# ── retry substitution (ticket 166) ────────────────────────────────────────
+
+
+async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A retry with no default among several runnable replacements must
+    refuse rather than silently pick the newest, mirroring normal submission
+    (review finding, ticket 166)."""
+    from ge_api.services.credentials import reresolve_for_retry, revoke_credential
+
+    bound = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=FAKE_ANTHROPIC_KEY,
+        salt="retry-ambiguous-bound",
+        label="bound",
+    )
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=bound.credential_id,
+        user_id=users["contributor"],
+    )
+    await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Nb4Rt9k" * 8,
+        salt="retry-ambiguous-a",
+        label="candidate a",
+    )
+    await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Vc6Ty1j" * 8,
+        salt="retry-ambiguous-b",
+        label="candidate b",
+    )
+
+    with pytest.raises(CredentialUnusable, match="none is the default"):
+        await reresolve_for_retry(
+            session,
+            user_id=users["contributor"],
+            bindings=[(CredentialRole.AGENT, bound.credential_id)],
+        )
+
+
+async def test_reresolve_for_retry_substitutes_the_sole_or_default_candidate(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A retry still substitutes cleanly when exactly one runnable
+    replacement exists, or when one of several is the designated default."""
+    from ge_api.services.credentials import (
+        reresolve_for_retry,
+        revoke_credential,
+        set_default_credential,
+    )
+
+    bound = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=FAKE_ANTHROPIC_KEY,
+        salt="retry-sole-bound",
+        label="bound",
+    )
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=bound.credential_id,
+        user_id=users["contributor"],
+    )
+    sole = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Nb4Rt9k" * 8,
+        salt="retry-sole-a",
+        label="sole candidate",
+    )
+
+    resolved = await reresolve_for_retry(
+        session,
+        user_id=users["contributor"],
+        bindings=[(CredentialRole.AGENT, bound.credential_id)],
+    )
+    assert resolved == [(CredentialRole.AGENT, sole.credential_id)]
+
+    default = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Vc6Ty1j" * 8,
+        salt="retry-sole-b",
+        label="designated default",
+    )
+    await set_default_credential(
+        session, credential_id=default.credential_id, user_id=users["contributor"]
+    )
+
+    resolved_with_default = await reresolve_for_retry(
+        session,
+        user_id=users["contributor"],
+        bindings=[(CredentialRole.AGENT, bound.credential_id)],
+    )
+    assert resolved_with_default == [(CredentialRole.AGENT, default.credential_id)]
+
+
+# ── subscription refresh (ticket 166) ─────────────────────────────────────
+
+
+def _codex_jwt(exp: int) -> str:
+    import base64
+
+    def part(obj: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'none'})}.{part({'exp': exp})}.sig"
+
+
+def _codex_auth_json(*, exp: int, refresh_token: str = "rt-old") -> str:
+    return json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "id-old",
+                "access_token": _codex_jwt(exp),
+                "refresh_token": refresh_token,
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-08-26T16:25:00Z",
+        }
+    )
+
+
+def _token_endpoint(*, exp: int, status: int = 200) -> httpx.AsyncClient:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if status != 200:
+            return httpx.Response(status, json={"error": "invalid_grant"})
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(exp),
+                "refresh_token": "rt-new",
+                "id_token": "id-new",
+            },
+        )
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+async def _codex_credential(session, store, *, user_id: str, exp: int):
+    from ge_api.services.credential_import import jwt_expiry
+
+    blob = _codex_auth_json(exp=exp)
+    return await register_credential(
+        session,
+        store,
+        user_id=user_id,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=blob,
+        salt="codex-refresh-test",
+        label="Main Sub",
+        expires_at=jwt_expiry(_codex_jwt(exp)),
+    )
+
+
+async def test_refresh_rotates_the_vault_copy_and_its_expiry(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    soon = int(datetime.now(UTC).timestamp()) + 600
+    later = soon + 10 * 86_400
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=soon
+    )
+    old_ref = credential.secret_ref
+
+    async with _token_endpoint(exp=later) as http:
+        refreshed = await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+        )
+    await session.commit()
+
+    assert refreshed.secret_ref != old_ref
+    assert refreshed.expires_at == datetime.fromtimestamp(later, UTC)
+    rotated = json.loads(await secret_store.get(refreshed.secret_ref))
+    assert rotated["tokens"]["refresh_token"] == "rt-new"
+    assert rotated["tokens"]["account_id"] == "acct-1"
+    # The superseded material outlives the request (review C6): a rollback
+    # after this flush must still find a live secret; the gc sweep reclaims it.
+    assert await secret_store.get(old_ref)
+
+
+async def test_concurrent_refreshes_of_one_credential_do_not_race_the_token(
+    engine, tmp_path: Path
+) -> None:
+    """Two submissions preflighting the same OAuth credential inside the
+    refresh window must not both consume the stored refresh token; the
+    per-credential advisory lock `refresh_subscription_credential` now takes
+    (review finding, ticket 166) serializes them so the second call re-reads
+    the row the first committed instead of replaying a spent token."""
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"refresh-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "refresh-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+
+    now = int(datetime.now(UTC).timestamp())
+    async with factory() as setup:
+        credential = await _codex_credential(
+            setup, store, user_id=user_id, exp=now + 600
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    consumed: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        refresh_token = body.get("refresh_token")
+        if refresh_token in consumed:
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        consumed.append(refresh_token)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(now + 10 * 86_400),
+                "refresh_token": f"rt-new-{len(consumed)}",
+                "id_token": "id-new",
+            },
+        )
+
+    async def do_refresh() -> UserCredential:
+        async with factory() as isolated:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond)
+            ) as http:
+                refreshed = await refresh_subscription_credential(
+                    isolated,
+                    store,
+                    credential_id=credential_id,
+                    user_id=user_id,
+                    http=http,
+                )
+            await isolated.commit()
+            return refreshed
+
+    try:
+        first, second = await asyncio.gather(do_refresh(), do_refresh())
+
+        # Neither caller hit `invalid_grant`; the lock made the second wait for
+        # the first's commit rather than replay the token the first spent.
+        assert consumed == ["rt-old", "rt-new-1"]
+        assert first.secret_ref != second.secret_ref
+        async with factory() as reader:
+            row = await reader.get(UserCredential, credential_id)
+            assert row is not None
+            assert row.secret_ref == second.secret_ref
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(UserCredential).where(UserCredential.user_id == user_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
+async def test_the_sweep_refreshes_only_what_is_due_and_counts_refusals(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    due = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 3600
+    )
+    fresh = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    )
+    fresh_ref = fresh.secret_ref
+
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 1, 0)
+    assert due.secret_ref != fresh_ref
+    assert fresh.secret_ref == fresh_ref
+
+    dead = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now - 60
+    )
+    async with _token_endpoint(exp=0, status=401) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 0, 1)
+    assert dead.expires_at is not None and dead.expires_at < datetime.now(UTC)
+
+
+async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    judge = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 900
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[None, judge.credential_id],
+            http=http,
+        )
+    assert refreshed == [judge.credential_id]
+    assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)
+
+
+async def test_preflight_probe_marks_a_provider_rejected_token_revoked(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Anthropic said 401 for a token the row still called healthy (hil-bench,
+    2026-09-03): submit must refuse and the row must stop lying."""
+    from ge_api.services.credentials import CredentialUnusable, preflight_probe
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret="sk-ant-oat01-" + "r" * 40,
+        salt="anthropic-revoked",
+        label="main sub",
+    )
+    assert credential.revoked_at is None
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(CredentialUnusable, match="rejected by anthropic"):
+            await preflight_probe(
+                session,
+                secret_store,
+                user_id=users["contributor"],
+                credential_ids=[credential.credential_id, credential.credential_id],
+                http=http,
+            )
+    assert credential.revoked_at is not None
+
+
+async def test_preflight_probe_passes_live_tokens_and_skips_unprobed_kinds(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import preflight_probe
+
+    live = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "l" * 40,
+        salt="anthropic-live",
+        label="key",
+    )
+    other = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret="sk-or-v1-" + "o" * 40,
+        salt="openrouter",
+        label="router",
+    )
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"data": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        probed = await preflight_probe(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[live.credential_id, other.credential_id, None],
+            http=http,
+        )
+    assert probed == [live.credential_id]
+    assert calls == 1
+    assert live.revoked_at is None and other.revoked_at is None
+
+
+async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A credential registered without `expires_at` is not refreshed blindly on
+    every pass: the sweep reads the token's own expiry and records it."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    far = int(datetime.now(UTC).timestamp()) + 9 * 86_400
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=far),
+        salt="codex-no-expiry",
+        label="Main Sub",
+    )
+    assert credential.expires_at is None
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(401)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+
+    assert calls == 0
+    assert sweep.considered == 0
+    assert credential.expires_at == datetime.fromtimestamp(far, UTC)
+
+
+async def test_a_refresh_leaves_the_superseded_secret_until_collection(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Review C6: deleting the old material before commit left a rolled-back row
+    pointing at nothing while the refresh token was already spent upstream."""
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    previous_ref = credential.secret_ref
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+        )
+    assert credential.secret_ref != previous_ref
+    # Still readable: a rollback of this request must find live material.
+    assert await secret_store.get(previous_ref)
+    assert await secret_store.get(credential.secret_ref)
+
+
+async def test_the_sweep_skips_credentials_a_caller_is_backing_off(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Review: one refused credential must not stand the whole sweep down; the
+    worker backs off per credential and the sweep honours the exclusion."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    dying = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(401, json={"error": "invalid_grant"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        first = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+        assert first.refused == 1 and first.refused_ids == (dying.credential_id,)
+        second = await refresh_expiring_subscription_credentials(
+            session,
+            secret_store,
+            within=timedelta(hours=6),
+            http=http,
+            exclude=first.refused_ids,
+        )
+    assert second.considered == 0 and calls == 1
+
+
+# ── Codex review of PR 224 (2026-09-04) ───────────────────────────────────────
+
+
+async def test_preflight_refresh_refuses_the_run_when_the_provider_refuses_the_token(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A named credential due for refresh whose refresh token is revoked would
+    die mid-run; the refusal belongs to the run, not to a log line."""
+    from ge_api.services.credentials import CredentialUnusable, preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    dying = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 1800
+    )
+    async with _token_endpoint(exp=0, status=401) as http:
+        with pytest.raises(CredentialUnusable, match="could not be refreshed"):
+            await preflight_refresh(
+                session,
+                secret_store,
+                user_id=users["contributor"],
+                credential_ids=[dying.credential_id],
+                http=http,
+            )
+
+
+async def test_the_sweep_rotates_a_token_whose_expiry_cannot_be_decoded(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """An opaque access token has no `exp` to read; treating it as due rotates
+    it instead of skipping the same row on every pass until it dies."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    opaque = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "id-old",
+                "access_token": "opaque-" + "o" * 48,
+                "refresh_token": "rt-old",
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-08-26T16:25:00Z",
+        }
+    )
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=opaque,
+        salt="codex-opaque",
+        label="Opaque Sub",
+    )
+    assert credential.expires_at is None
+    far = int(datetime.now(UTC).timestamp()) + 10 * 86_400
+
+    async with _token_endpoint(exp=far) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+
+    assert (sweep.considered, sweep.refreshed) == (1, 1)
+    assert credential.expires_at == datetime.fromtimestamp(far, UTC)
+
+
+async def test_the_sweep_locks_only_a_bounded_batch_of_due_credentials(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """One pass takes `limit` due rows and leaves the rest for the next; a
+    credential that is not due is never selected, so never locked."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    for offset in (600, 1200, 1800):
+        await _codex_credential(
+            session, secret_store, user_id=users["contributor"], exp=now + offset
+        )
+    fresh = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    )
+    fresh_ref = fresh.secret_ref
+
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        first = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=2
+        )
+        second = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=2
+        )
+    assert (first.considered, first.refreshed) == (2, 2)
+    assert (second.considered, second.refreshed) == (1, 1)
+    assert fresh.secret_ref == fresh_ref
+
+
+async def test_a_probe_rejection_outlives_the_request_rollback(
+    engine, tmp_path: Path
+) -> None:
+    """The 409 that follows a rejected probe rolls the request back; the
+    revocation is committed on its own so the row stops lying anyway."""
+    from ge_api.services.credentials import CredentialUnusable, preflight_probe
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"probe-rollback-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "probe-rollback")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+    try:
+        async with factory() as setup:
+            credential = await register_credential(
+                setup,
+                store,
+                user_id=user_id,
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                secret="sk-ant-oat01-" + "q" * 40,
+                salt="anthropic-rollback",
+                label="main sub",
+            )
+            await setup.commit()
+            credential_id = credential.credential_id
+
+        def respond(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+        async with factory() as request_session:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond)
+            ) as http:
+                with pytest.raises(CredentialUnusable, match="rejected by anthropic"):
+                    await preflight_probe(
+                        request_session,
+                        store,
+                        user_id=user_id,
+                        credential_ids=[credential_id],
+                        http=http,
+                    )
+            await request_session.rollback()
+
+        async with factory() as reader:
+            row = await reader.get(UserCredential, credential_id)
+            assert row is not None and row.revoked_at is not None
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(UserCredential).where(UserCredential.user_id == user_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
+async def test_the_preflight_gate_probes_the_credential_selection_picked(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A submit that names no credential is served by auto-selection; the
+    provider probe must run on what selection picked, not only on named ids."""
+    from ge_api.routers import jobs as jobs_router
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    probed: list[str] = []
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001
+        probed.append(provider.value)
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    class Forced(credentials_module.CredentialPreflight):
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    monkeypatch.setattr(jobs_router, "CredentialPreflight", Forced)
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    created = await client.post("/settings/credentials", json=_body(), headers=headers)
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 409, response.text
+    assert "rejected by anthropic" in response.json()["detail"]
+    assert probed == ["anthropic"]

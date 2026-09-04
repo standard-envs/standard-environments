@@ -41,11 +41,51 @@ def inspect_image_references(
         for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
         if path.is_file()
     )
-    return image_references(raw, dockerfiles)
+    return image_references(raw, dockerfiles, _compose_texts(root))
+
+
+#: Compose stacks a bundle may ship; every `services.*.image` must be staged on
+#: the VM too (hil-bench, 2026-09-03: sql-tools and business-info were not).
+COMPOSE_FILES: tuple[str, ...] = (
+    "environment/docker-compose.yaml",
+    "environment/docker-compose.yml",
+    "tests/docker-compose.yaml",
+    "tests/docker-compose.yml",
+)
+
+
+def _compose_texts(root: Path) -> list[str]:
+    return [
+        (root / name).read_text(encoding="utf-8")
+        for name in COMPOSE_FILES
+        if (root / name).is_file()
+    ]
+
+
+def compose_image_references(compose_files: Iterable[str]) -> list[str]:
+    """`services.*.image` values from compose documents; malformed YAML is no image."""
+    import yaml
+
+    references: list[str] = []
+    for text in compose_files:
+        try:
+            document = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        services = document.get("services") if isinstance(document, dict) else None
+        if not isinstance(services, dict):
+            continue
+        for service in services.values():
+            image = service.get("image") if isinstance(service, dict) else None
+            if isinstance(image, str) and image and not image.startswith("$"):
+                references.append(image)
+    return references
 
 
 def image_references(
-    raw: dict[str, Any], dockerfiles: Iterable[str]
+    raw: dict[str, Any],
+    dockerfiles: Iterable[str],
+    compose_files: Iterable[str] = (),
 ) -> tuple[str, ...]:
     """Collect runtime image references from already-read task files."""
     references: list[str] = []
@@ -68,6 +108,7 @@ def image_references(
             and reference.lower() != "scratch"
             and not reference.startswith("$")
         )
+    references.extend(compose_image_references(compose_files))
     return tuple(
         reference
         for reference in dict.fromkeys(references)
@@ -83,11 +124,11 @@ def inspect_task_runtime(root: Path) -> TaskRuntimeRequirements:
         for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
         if path.is_file()
     ]
-    return inspect_task_runtime_files(task_toml, dockerfiles)
+    return inspect_task_runtime_files(task_toml, dockerfiles, _compose_texts(root))
 
 
 def inspect_task_runtime_files(
-    task_toml: str, dockerfiles: Iterable[str]
+    task_toml: str, dockerfiles: Iterable[str], compose_files: Iterable[str] = ()
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)
@@ -98,5 +139,5 @@ def inspect_task_runtime_files(
     return TaskRuntimeRequirements(
         verifier_environment_mode="separate" if mode == "separate" else "shared",
         has_explicit_steps=bool(raw.get("steps")),
-        image_references=image_references(raw, dockerfiles),
+        image_references=image_references(raw, dockerfiles, compose_files),
     )

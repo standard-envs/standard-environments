@@ -759,11 +759,12 @@ export function useWorkspace(
           /* "running" means not finished — never "reward missing": a
              finished unscored trial rendered as perpetually running under
              the reward heuristic (Devin, PR 101). */
-          status: run.exceptionType
-            ? "error"
-            : run.finishedAt
-              ? "complete"
-              : "running",
+          status:
+            run.exceptionType || run.attemptOutcome === "failed"
+              ? "error"
+              : run.finishedAt
+                ? "complete"
+                : "running",
           score: run.reward,
           costUsd: run.costUsd,
           // The run row carries the wire started_at; null while queued —
@@ -1284,7 +1285,7 @@ function truncatedTranscript(
     },
     "truncated",
     "Trajectory truncated",
-    `${megabytes} MB on disk; this is the last 4 MiB. Download the full ATIF for the rest.`,
+    `${megabytes} MB on disk; this is the last 4 MiB. Files above the render cap are never loaded whole; download the full ATIF for the rest.`,
   );
 }
 
@@ -1635,6 +1636,16 @@ export function transcriptFromAtif(
   );
 }
 
+/** Cap on one step's text before redaction and render. A goose run recorded a
+ * single 21.7-million-character step (2026-09-03) and froze the tab. */
+export const MAX_STEP_CHARS = 200_000;
+
+export function boundedStepText(text: string): string {
+  if (text.length <= MAX_STEP_CHARS) return text;
+  const hidden = text.length - MAX_STEP_CHARS;
+  return `${text.slice(0, MAX_STEP_CHARS)}\n… ${hidden.toLocaleString()} more characters not shown; download the trace for the rest.`;
+}
+
 function transcriptFromAtifView(
   trialId: string,
   trajectory: AtifTrajectory,
@@ -1695,7 +1706,7 @@ function transcriptFromAtifView(
         detail: "Context collapsed",
         durationMs: 0,
         ...(step.message
-          ? { payload: visibleText(redactSecrets(step.message), "Context") }
+          ? { payload: visibleText(redactSecrets(boundedStepText(step.message)), "Context") }
           : {}),
       };
     }
@@ -1706,7 +1717,7 @@ function transcriptFromAtifView(
       // The whole chunk, both times: `detail` is what the terminal pane
       // prints, `payload` is what a step-row renderer expands. Redaction is
       // applied here as it is everywhere else on this path.
-      const text = step.message ? redactSecrets(step.message) : "";
+      const text = step.message ? redactSecrets(boundedStepText(step.message)) : "";
       const preview = visibleText(text, "Raw output");
       return {
         id: String(step.step_id),
@@ -1728,7 +1739,7 @@ function transcriptFromAtifView(
       observations
         .map((result) =>
           visibleText(
-            redactSecrets(result.content),
+            redactSecrets(boundedStepText(result.content)),
             "Tool result",
             result.source_call_id,
           ),
@@ -1749,7 +1760,7 @@ function transcriptFromAtifView(
       ),
       detail:
         (step.message
-          ? visibleText(redactSecrets(step.message), "Assistant narration")
+          ? visibleText(redactSecrets(boundedStepText(step.message)), "Assistant narration")
           : null) ??
         (observations.length > 0
           ? `${observations.length} tool result${observations.length === 1 ? "" : "s"}`

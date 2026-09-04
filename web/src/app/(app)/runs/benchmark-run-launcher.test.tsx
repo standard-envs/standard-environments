@@ -26,6 +26,8 @@ const EMPTY_GROUP_DETAIL = {
     scoredCount: 0,
     voidCount: 0,
     unscoredCount: 0,
+    failedCount: 0,
+    noAnswerCount: 0,
     totalCount: 1,
   },
   elapsedSeconds: null,
@@ -52,6 +54,9 @@ function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
     progress: {
       queuedCount: 1,
       runningCount: 0,
+      placingCount: 0,
+      scheduledCount: 0,
+      gradingCount: 0,
       terminalCount: 0,
       succeededCount: 0,
       failedCount: 0,
@@ -489,6 +494,9 @@ describe("BenchmarkRunLauncher", () => {
       progress: {
         queuedCount: 3,
         runningCount: 0,
+        placingCount: 0,
+        scheduledCount: 0,
+        gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
         failedCount: 0,
@@ -845,6 +853,9 @@ describe("BenchmarkRunLauncher", () => {
       progress: {
         queuedCount: 1,
         runningCount: 0,
+        placingCount: 0,
+        scheduledCount: 0,
+        gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
         failedCount: 0,
@@ -1296,6 +1307,9 @@ describe("BenchmarkRunLauncher", () => {
       progress: {
         queuedCount: 1,
         runningCount: 0,
+        placingCount: 0,
+        scheduledCount: 0,
+        gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
         failedCount: 0,
@@ -1367,6 +1381,9 @@ describe("BenchmarkRunLauncher", () => {
       progress: {
         queuedCount: 1,
         runningCount: 0,
+        placingCount: 0,
+        scheduledCount: 0,
+        gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
         failedCount: 0,
@@ -1514,6 +1531,9 @@ describe("BenchmarkRunLauncher", () => {
         progress: {
           queuedCount: 1,
           runningCount: 0,
+          placingCount: 0,
+          scheduledCount: 0,
+          gradingCount: 0,
           terminalCount: 0,
           succeededCount: 0,
           failedCount: 0,
@@ -1654,6 +1674,9 @@ describe("BenchmarkRunLauncher", () => {
       progress: {
         queuedCount: 1,
         runningCount: 0,
+        placingCount: 0,
+        scheduledCount: 0,
+        gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
         failedCount: 0,
@@ -1703,6 +1726,9 @@ describe("BenchmarkRunLauncher", () => {
       progress: {
         queuedCount: 1,
         runningCount: 0,
+        placingCount: 0,
+        scheduledCount: 0,
+        gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
         failedCount: 0,
@@ -1801,6 +1827,9 @@ describe("BenchmarkRunLauncher", () => {
         progress: {
           queuedCount: 3,
           runningCount: 0,
+          placingCount: 0,
+          scheduledCount: 0,
+          gradingCount: 0,
           terminalCount: 0,
           succeededCount: 0,
           failedCount: 0,

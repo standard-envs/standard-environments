@@ -8,6 +8,8 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 
 from __future__ import annotations
 
+import logging
+import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,12 +22,15 @@ from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
 from ge_api.services.task_runtime import inspect_image_references
+from ge_api.services.task_runtime_backfill import runtime_from_storage
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.bundle import materialise_bundle
-from ge_core.config import RunnerEnvironment, Settings, StorageBackend
+from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 #: Starts the dataset image publish workflow for a task org; returns its id.
@@ -71,6 +76,17 @@ async def registry_image_map(
     return mapping, [r for r in references if r not in mapping]
 
 
+def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
+    """Why a container on `environment` could not dial the platform gateway."""
+    host = meter.cloud_unreachable_host(environment)
+    if host is None:
+        return []
+    return [
+        f"gateway address {host} is not reachable from GCP Batch VMs; set "
+        f"GE_METER__LITELLM_RUNTIME_BASE_URLS for {environment}"
+    ]
+
+
 async def resolve_sandbox(
     selection: SandboxSelection | None,
     *,
@@ -80,6 +96,7 @@ async def resolve_sandbox(
     bundle_root: Path,
     session: AsyncSession | None = None,
     image_publisher: ImagePublishStarter | None = None,
+    gateway: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     if selection is None:
@@ -105,6 +122,8 @@ async def resolve_sandbox(
     reasons = preflight_reasons(
         settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
     )
+    if gateway == "litellm":
+        reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
     else:
@@ -131,6 +150,35 @@ async def resolve_sandbox(
     return GCPBATCH, kwargs
 
 
+async def _index_runtime_now(
+    task: StoredRunSubject,
+    *,
+    storage: ObjectStorage,
+    bundle_root: Path | None,
+) -> tuple[str | None, bool | None, list[str] | None]:
+    """Index one task's runtime facts from its bundle at submit and retain them."""
+    if task.archive_digest is None:
+        return None, None, None
+    try:
+        requirements = await runtime_from_storage(
+            storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+        )
+    except Exception as exc:  # noqa: BLE001 -- unindexable stays "not indexed"
+        logger.warning(
+            "runtime index at submit failed for %s: %s", task.org, type(exc).__name__
+        )
+        return None, None, None
+    refs = list(requirements.image_references)
+    for attribute, value in (
+        ("runtime_verifier_environment_mode", requirements.verifier_environment_mode),
+        ("runtime_has_explicit_steps", requirements.has_explicit_steps),
+        ("runtime_image_references", refs),
+    ):
+        if hasattr(task, attribute):
+            setattr(task, attribute, value)
+    return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
+
+
 async def resolve_run_group_sandboxes(
     selection: SandboxSelection,
     *,
@@ -138,8 +186,12 @@ async def resolve_run_group_sandboxes(
     tasks: list[StoredRunSubject],
     session: AsyncSession,
     image_publisher: ImagePublishStarter | None = None,
+    gateway: str | None = None,
+    storage: ObjectStorage | None = None,
+    bundle_root: Path | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
-    """Resolve a group from indexed facts without opening stored bundles."""
+    """Resolve a group from indexed facts; a task never indexed is indexed now
+    from its stored bundle when `storage` is given, never admitted blind (166)."""
     if selection.provider == "docker":
         return [(RunnerEnvironment.DOCKER.value, {}) for _task in tasks]
 
@@ -160,6 +212,8 @@ async def resolve_run_group_sandboxes(
     reasons = preflight_reasons(
         settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
     )
+    if gateway == "litellm":
+        reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
@@ -168,6 +222,10 @@ async def resolve_run_group_sandboxes(
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
         refs = getattr(task, "runtime_image_references", None)
+        if (mode is None or has_steps is None or refs is None) and storage is not None:
+            mode, has_steps, refs = await _index_runtime_now(
+                task, storage=storage, bundle_root=bundle_root
+            )
         if mode is None or has_steps is None or refs is None:
             if settings.gcpbatch.require_task_runtime_metadata:
                 raise JobSubmissionRefused(

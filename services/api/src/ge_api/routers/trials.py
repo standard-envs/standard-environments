@@ -81,6 +81,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
+    current_attempt_failure,
     may_continue_trial_stream,
     resolve_trial_stream,
 )
@@ -88,6 +89,7 @@ from ge_api.services.trial_stream_auth_cache import (
     trial_stream_authorization_cache,
 )
 from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -239,16 +241,44 @@ async def stream_trial(
                                 },
                             )
                         else:
-                            yield _sse(
-                                "complete",
-                                {
-                                    "state": "complete",
-                                    "trial_id": (
-                                        str(meta.trial_id) if meta.trial_id else None
-                                    ),
-                                    "trajectory": trajectory,
-                                },
-                            )
+                            # 166: ingest can commit after resolve, so a
+                            # frozen attempt_failure would miss the failure.
+                            failure = resolved.attempt_failure
+                            if meta.trial_id is not None:
+                                async with stream_sessionmaker() as attempt_session:
+                                    failure = await current_attempt_failure(
+                                        attempt_session, meta.trial_id
+                                    )
+                            if failure is not None:
+                                yield _sse(
+                                    "failed",
+                                    {
+                                        "state": "failed",
+                                        "detail": failure.get("message")
+                                        or failure.get("code")
+                                        or "attempt failed",
+                                        "attempt_failure": failure,
+                                        "trial_id": (
+                                            str(meta.trial_id)
+                                            if meta.trial_id
+                                            else None
+                                        ),
+                                        "trajectory": trajectory,
+                                    },
+                                )
+                            else:
+                                yield _sse(
+                                    "complete",
+                                    {
+                                        "state": "complete",
+                                        "trial_id": (
+                                            str(meta.trial_id)
+                                            if meta.trial_id
+                                            else None
+                                        ),
+                                        "trajectory": trajectory,
+                                    },
+                                )
                         return
                     if meta.state in {
                         LiveStreamState.FAILED,
@@ -348,7 +378,14 @@ async def list_trials(
     if dataset_source:
         conditions.append(Trial.dataset_source == dataset_source)
     if failed_only:
-        conditions.append(Trial.exception_type.is_not(None))
+        # A classified attempt failure (166) records no exception_type, so it
+        # must be matched on the structured attempt outcome as well.
+        conditions.append(
+            sa.or_(
+                Trial.exception_type.is_not(None),
+                Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
+            )
+        )
 
     if min_reward is not None or max_reward is not None:
         # EXISTS rather than a join: a trial with several reward dimensions

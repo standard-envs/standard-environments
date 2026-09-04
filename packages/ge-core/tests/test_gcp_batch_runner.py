@@ -456,6 +456,20 @@ class RecordingObserver:
         return [e for e in self.events if e[0] == "ended"]
 
 
+class FakeImages:
+    """Answers a tag with a digest and counts how often it was asked."""
+
+    def __init__(self, digest: str) -> None:
+        self.digest = digest
+        self.asked: list[str] = []
+
+    async def digest_for(self, reference: str) -> str:
+        self.asked.append(reference)
+        if "@sha256:" in reference:
+            return reference
+        return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
+
+
 class Harness:
     def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
         self.batch = FakeBatch()
@@ -474,12 +488,14 @@ class Harness:
             clock=lambda: self.now,
         )
         self.bundle_root = tmp_path / "bundles"
+        self.images: FakeImages | None = None
 
     async def _clients(self) -> GcpBatchClients:
         return GcpBatchClients(
             batch=self.batch,
             secrets=self.secrets,
             named=self.named,
+            images=self.images,
             batch_cas=self.cas,
             reservations=getattr(self, "reservations", None),
             capacity=self.capacity,
@@ -2529,6 +2545,112 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     assert typed.agent.attempt == 2 and not typed.agent.skip_quota_check
 
 
+def _quota_bound(tmp_path: Path) -> Harness:
+    """One zone, one machine type: a quota stall has nowhere to advance to."""
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            reserve_first=True,
+            zones=["us-east1-b"],
+            fallback_machine_type="e2-standard-4",
+        ),
+    )
+    h.reservations = FakeReservations({("us-east1-b", "e2-standard-4")})  # type: ignore[attr-defined]
+    h.batch.reservations = h.reservations  # type: ignore[attr-defined]
+    return h
+
+
+async def test_a_hold_on_our_own_quota_does_not_spend_the_placement_budget(
+    tmp_path: Path,
+) -> None:
+    """Behind the project's CPU cap the job is queued behind its siblings, not
+    without capacity: 4 of 23 jobs failed at the 32 vCPU cap (2026-09-04)."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    h.batch.set_state(first.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+    second_name = h.batch._name(h.batch.requests[1].job_id)
+
+    # The labelled attempt is still quota-held with no zone left to try.
+    h.batch.set_state(second_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).agent.quota_held_at == h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).budget_expired is False
+    assert _typed(handle).terminal_status is None
+
+    # Quota frees and the VM runs: the hold is over.
+    h.batch.set_state(second_name, RUNNING, at=h.now)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.quota_held_at is None
+
+
+async def test_releasing_a_quota_hold_advances_the_placement_clock(
+    tmp_path: Path,
+) -> None:
+    """The paused span must be credited back on release, or the whole quota
+    wait counts against the budget and the job is cancelled on the spot."""
+    h = _quota_bound(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    typed = _typed(handle)
+    held = h.runner._track_quota_hold(typed, ("stalled", "QUOTA_CHECK"))
+    assert held.agent.quota_held_at == h.now
+
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    assert h.runner._budget_expired(held) is False  # its own longer ceiling
+
+    released = h.runner._track_quota_hold(held, None)
+    assert released.agent.quota_held_at is None
+    assert h.runner._budget_expired(released) is False
+
+
+async def test_a_quota_hold_has_its_own_longer_ceiling(tmp_path: Path) -> None:
+    """A hold on our quota pauses the placement budget but not forever: past
+    `quota_hold_total_seconds` the attempt fails as capacity_unavailable."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    h.batch.set_state(first.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+    second_name = h.batch._name(h.batch.requests[1].job_id)
+    h.batch.set_state(second_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).agent.quota_held_at == h.now
+
+    h.now += timedelta(seconds=h.settings.quota_hold_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).budget_expired is True
+    h.batch.set_state(second_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "capacity_unavailable"
+
+
 async def test_runtime_state_is_active_while_an_advance_is_pending(
     tmp_path: Path,
 ) -> None:
@@ -3695,3 +3817,182 @@ async def test_an_explicit_cancel_during_budget_cancellation_wins(
     handle = await h.runner.status(handle)
     assert handle.status is RunStatus.CANCELLED
     assert handle.failure_reason is None
+
+
+async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
+    tmp_path: Path,
+) -> None:
+    """No digest is pinned in settings (principal, 2026-09-03): the tag is
+    asked of the registry at every launch and the VM runs what it answered."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    [request] = h.batch.requests
+    expected = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    assert request.image == expected
+    assert request.plain_env["GE_RUNNER_IMAGE"] == expected
+    assert h.images.asked == [tag]
+
+
+async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:
+    """A no-network verifier makes Harbor look for its content-addressed sidecar
+    image; the VM stages our registry build under that exact name first."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    task_image = "us-east1-docker.pkg.dev/proj/ge/task-env@sha256:" + "a" * 64
+    spec = h.spec(images={"task-env:1": task_image})
+    await h.launch(spec)
+
+    for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
+        manifest = PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        )
+        assert manifest.images["task-env:1"] == task_image
+        assert manifest.images[sidecar_local_name()] == (
+            "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar@sha256:" + "e" * 64
+        )
+    assert sidecar in h.images.asked
+
+
+async def test_sandbox_images_may_not_override_the_platform_sidecar(
+    tmp_path: Path,
+) -> None:
+    """A task-controlled images entry keyed by the sidecar's reserved local
+    name would otherwise overwrite Harbor's trusted egress-control image."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): evil})
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.launch(spec)
+    assert h.batch.requests == []
+
+
+async def test_sandbox_images_may_not_alias_the_platform_sidecar(
+    tmp_path: Path,
+) -> None:
+    """A Docker alias of the sidecar's reserved name (`library/` or
+    `docker.io/library/` prefix) must not evade the collision guard."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    alias = "library/" + sidecar_local_name()
+    spec = h.spec(images={alias: evil})
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.launch(spec)
+    assert h.batch.requests == []
+
+
+async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
+    tmp_path: Path,
+) -> None:
+    """With no `egress_sidecar_image` configured, `_platform_images` reserves
+    nothing on its own; the sidecar's local name must still be refused."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    h = Harness(tmp_path, settings=_settings())
+    h.images = FakeImages("sha256:" + "e" * 64)
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): evil})
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.launch(spec)
+    assert h.batch.requests == []
+
+
+async def test_an_unresolved_sidecar_tag_refuses_the_submit(tmp_path: Path) -> None:
+    """Without the staged sidecar Harbor would build it from Docker Hub on the
+    VM; a tag the registry will not resolve refuses the launch instead."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class Refusing:
+        async def digest_for(self, reference: str) -> str:
+            raise ImageResolveError(f"{reference}: registry answered 403")
+
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            egress_sidecar_image="us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+        ),
+    )
+    h.images = Refusing()
+    with pytest.raises(GcpBatchRefused, match="egress sidecar image"):
+        await h.launch(h.spec())
+    assert h.batch.requests == []
+
+
+async def test_a_tag_the_registry_will_not_resolve_still_launches_by_tag(
+    tmp_path: Path,
+) -> None:
+    """A 403 on the manifest lookup (worker role, 2026-09-03) degrades to the
+    tag Batch can pull itself; it never blocks the launch."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class Refusing:
+        async def digest_for(self, reference: str) -> str:
+            raise ImageResolveError(f"{reference}: registry answered 403")
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = Refusing()  # type: ignore[assignment]
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    [request] = h.batch.requests
+    assert request.image == tag
+
+
+async def test_a_bare_valueerror_from_split_reference_still_launches_by_tag(
+    tmp_path: Path,
+) -> None:
+    """`split_reference` raises a plain `ValueError` (not `ImageResolveError`)
+    for a malformed reference; that must degrade to the tag too."""
+
+    class Malformed:
+        async def digest_for(self, reference: str) -> str:
+            raise ValueError(f"reference {reference!r} has no tag")
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = Malformed()  # type: ignore[assignment]
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    [request] = h.batch.requests
+    assert request.image == tag
+
+
+async def test_a_bare_valueerror_from_the_sidecar_lookup_refuses_the_submit(
+    tmp_path: Path,
+) -> None:
+    """A plain `ValueError` resolving the sidecar image must still end in
+    `GcpBatchRefused`, not escape `submit` uncaught."""
+
+    class Malformed:
+        async def digest_for(self, reference: str) -> str:
+            raise ValueError(f"reference {reference!r} has no tag")
+
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            egress_sidecar_image="us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+        ),
+    )
+    h.images = Malformed()
+    with pytest.raises(GcpBatchRefused, match="egress sidecar image"):
+        await h.launch(h.spec())
+    assert h.batch.requests == []

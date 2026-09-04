@@ -88,11 +88,24 @@ claims. `mise run litellm` reads the key from `LITELLM_MASTER_KEY`; the value
 lives in the shell that started it, not in `.env`. Copy it from a running
 process's environment rather than retyping it. Never log or commit it.
 
-The runtime base URL is one value for every lane. `host.docker.internal:4000`
-is reachable from local Docker only, so a gateway-only harness on the
-`gcpbatch` lane cannot reach a laptop gateway. For GCP Batch trials use a
-harness with a direct credential channel (`model_connection`), or expose the
-gateway on an address the VM can dial.
+`host.docker.internal:4000` is reachable from local Docker only, so a
+gateway-only harness on the `gcpbatch` lane cannot reach a laptop gateway. Both
+submit and the worker now refuse a gcpbatch gateway job whose address is
+`host.docker.internal`, `localhost` or a loopback IP (ticket 166) instead of
+letting the VM run an agent that makes zero model calls. Give the lane its own
+address with the per-lane map, for example through an `ngrok http 4000`
+tunnel while developing:
+
+```
+GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<tunnel-host>"}'
+```
+
+Put it in the environment file both the API and the worker load, or export it
+in each shell before starting them: the value is read at process start, and a
+worker without it keeps the Docker-only runtime URL and refuses the lane's
+gateway jobs. The durable answer is the Cloud Run gateway in
+`infra/litellm/gcp`: one public origin for control plane and runtime alike, so
+the map is not needed.
 
 ## 5. Every worker serves every registered lane
 
@@ -128,7 +141,12 @@ indexed (`gcpbatch refused at submit: task runtime metadata is not indexed`).
 With the default, a task with a stored archive is admitted and nothing needs
 to run. In strict mode, index the dataset from an artifact-capable
 environment with `uv run ge-ingest task-runtime-backfill --dataset-id <uuid>`;
-480 tasks took about 20 s.
+480 tasks took about 20 s. The index covers task.toml `docker_image`,
+Dockerfile `FROM` lines, and `services.*.image` in the bundle's compose files;
+a task whose compose stack names an image the index missed fails on the VM
+with `No such image` and surfaces as `environment_image_unavailable`. When the
+indexer learns a new source, re-index with `--force` (default runs skip
+already-indexed tasks).
 
 **Worker service account cannot read capacity.** Placement eligibility reads
 regional quotas, machine types, and project quotas, so the reserver role
@@ -144,7 +162,10 @@ advance to; the runner logs "no candidate left; waiting on budget" once and
 fails the job as `capacity_unavailable` when `placement_total_seconds`
 (1800 s) expires. Five n2-standard-4 jobs in us-east1 did exactly that on
 2026-09-03. Declare remote candidates, each naming its own subnetwork when
-the home one is set, before a multi-region trial.
+the home one is set, before a multi-region trial. The poc estate now declares
+all nine US regions (28 zones) in `poc.auto.tfvars` and the shared `.env`
+carries the matching `GE_GCPBATCH__PLACEMENTS`; two more n2-standard-4 jobs
+stalled across us-east1-b, -c and -d that evening before the list existed.
 
 ## 8. Disk quota, not CPU quota, was the first wall
 
@@ -156,24 +177,147 @@ VM releases. Eligibility now reads that row alongside the CPU family and
 `INSTANCES` rows. Any quota request should list `SSD_TOTAL_GB` and
 `INSTANCES` per region next to `CPUS_ALL_REGIONS` and the CPU family.
 
-## 9. The batch-runner image must match the worker's secret contract
+## 9. The batch-runner image is a tag built on beast, never a digest in `.env`
 
-Every VM task in the 2026-09-03 trial exited 1 before doing any work: the
-pinned `batch-runner` image (built 2026-08-28) predated the `gateway_runtime`
-field the worker now writes into `SecretPayload`, and the image's model has
-`extra="forbid"`. Placement had already succeeded (holds, same zone, VMs
-booted), so the job failed as `run_result_missing`. Rebuild whenever
-`ge_core.gcp_batch.manifest` changes:
+The VM-side runner (ge-core + the pinned Harbor fork + a Docker CLI) is the
+one image the platform owns. Twice it lagged the worker: on 2026-09-03 a
+digest pinned in `.env` predated the `gateway_runtime` secret field
+(`run_result_missing`), and that evening another pinned digest still froze
+the claude-code judge to opus/sonnet after the API had accepted haiku, so
+every VM exited 1 with `UnsafeJobEnvironment`. Both were the same defect: a
+pin nobody re-pinned.
+
+Now (principal ruling, 2026-09-03): `GE_GCPBATCH__RUNNER_IMAGE` names a
+**tag**, `…/ge/batch-runner:main`; the worker asks the registry for the
+tag's digest at every launch (`RegistryImageResolver`, cached five minutes)
+and the Batch job spec carries that digest, so each VM is reproducible
+without anyone editing `.env`. The runner no longer re-reviews selector
+values either; the API reviews them once at submit and the runner injects
+them as given, refusing only token-shaped values and non-selector names.
+
+Rebuild on beast, from our own registry base, whenever `ge_core` changes:
 
 ```
-uv run python scripts/build_batch_runner_image.py \
-  --registry us-east1-docker.pkg.dev/<project>/ge --image-version <next>
+DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --image-version main
 ```
 
-then pin the printed `GE_GCPBATCH__RUNNER_IMAGE` and restart every worker.
-From a worktree, `.ge-data` is a symlink and Docker refuses to follow it out
-of the build context; the script now builds from a scratch context holding
-only the staged wheels, which also stops the repo's blobs being sent to the
-daemon. The on-VM loader reports a contract mismatch by field name only; the
-old image echoed part of a gateway key into Cloud Logging through the pydantic
-error text.
+The Dockerfile's base is `…/ge/python@sha256:…`, published from beast's own
+image store; Docker Hub is never contacted (§12). From a worktree, `.ge-data`
+is a symlink and Docker refuses to follow it out of the build context; the
+script builds from a scratch context holding only the staged wheels.
+
+## 10. A subscription judge dies when the laptop refreshes it
+
+An imported Codex `auth.json` shares a login with the laptop CLI, and Codex
+rotates the refresh token on every refresh. The vault copy is dead the next
+time the CLI refreshes, and the symptom is a graded run voided with
+`401 Unauthorized: Provided authentication token is expired` from the judge.
+The platform now rotates vault tokens itself (ADR-0008): a worker sweep every
+reconcile pass (`GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`, default six
+hours) and a submit preflight for the credentials a run names. For that to
+hold, give the platform its own Codex login and import that file; keep using
+the laptop CLI under a different login. A provider refusal is logged as
+"re-login required" and the run is refused by name at submit.
+
+The first version of the sweep ran on every worker tick and treated a
+credential registered without `expires_at` as due, so one dead token sent a
+refresh to `auth.openai.com` every two seconds (428 refusals in an hour). The
+sweep now reads the expiry out of the stored token before deciding, runs at
+most once per reconcile interval, and goes quiet for six hours after a
+refusal. A dedicated login for the platform:
+
+```
+CODEX_HOME=~/.codex-platform codex login
+```
+
+then import `~/.codex-platform/auth.json` on the credentials page. The laptop
+CLI keeps `~/.codex` and never rotates the platform's token.
+
+An imported Claude Code token has the same failure with no refresh path at
+all: `ge-ingest credentials import` takes `claudeAiOauth.accessToken`, which
+Claude Code rotates within hours, and Anthropic then answers `401 OAuth access
+token has been revoked` on the VM. The row shows `unknown` health because no
+expiry is recorded. Submit now asks the provider first (`GE_SECRETS__LIVE_PROBE`,
+default on): a 401/403 marks the credential revoked and refuses the run by
+name before any VM is spent. Register a long-lived token instead:
+`claude setup-token`, pasted into Settings → Credentials.
+
+Three edges the Codex review of PR 224 closed: the probe (and the refresh)
+run on the credential auto-selection picked, not only on ids the request
+named; the revocation is committed on its own connection, so the 409 that
+rolls the request back does not undo it; and a refresh the provider refuses
+outright for a named, due credential refuses the run instead of letting a
+token with thirty minutes left start a multi-hour job. The sweep locks only a
+bounded batch of due rows (`SWEEP_BATCH_LIMIT`, 25) and treats a token whose
+expiry it cannot decode as due rather than skipping it forever.
+
+## 11. A dataset nobody indexed launches VMs that cannot pull their image
+
+`resolve_run_group_sandboxes` used to admit a task with no runtime metadata
+and no image mapping; the VM then pulled a bare `…-env:0.1.0` and failed.
+Submit now indexes such a task from its bundle on the spot. To index a
+whole dataset ahead of time:
+
+```
+uv run ge-ingest task-runtime-backfill --dataset-id <uuid>
+```
+
+## 11a. A `no-network` verifier needs Harbor's egress sidecar on the VM
+
+Harbor builds `harbor-prebuilt:harbor-docker-egress-control-sidecar--<hash>`
+with `docker buildx` from a Docker Hub image whenever a task's network policy
+is not `public` (hil-bench graders declare `no-network`). We never contact
+Docker Hub, so the VM stages our build under that exact name and Harbor's
+build step finds it present. Set `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` to the
+`harbor-egress-sidecar:main` tag; publish it after every Harbor pin bump with
+
+```
+DOCKER_HOST=ssh://beast uv run python scripts/build_egress_sidecar_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --image-version main
+```
+
+The script prints the local name Harbor expects; `ge_core.gcp_batch.egress`
+computes the same name at launch. Harbor would also probe the kernel for
+nftables by running an alpine image from Docker Hub; on Batch VMs the runner
+sets `GE_HARBOR_EGRESS_KERNEL_SUPPORT=assumed` and the plugin shim declares
+support instead (the VM is ours). Laptops keep Harbor's probe.
+
+## 12. `127.0.0.1:5432` can belong to someone else
+
+Postgres binds `*:5432`, but a more specific listener on `127.0.0.1:5432`
+wins for IPv4 loopback. On 2026-09-03 the Devin desktop app held that
+address, so `psql -h 127.0.0.1` and `pg_isready -h 127.0.0.1` hung with "no
+response" while `localhost` (which macOS resolves to `::1` first) and every
+service using the default `localhost:5432` URL kept working. Check with:
+
+```
+lsof -nP -iTCP:5432 -sTCP:LISTEN
+```
+
+Use `localhost` in scripts, and treat a hanging loopback connection as a port
+squatter before treating it as a Postgres outage.
+
+The same app held `127.0.0.1:7233`, Temporal's default port, and it answers
+gRPC well enough that the API's health check passed and `DatasetImagesWorkflow`
+was "started" on a Temporal that was not ours, so a submit refusal promised a
+publish nobody here would run. The shared `.env` now pins
+`GE_TEMPORAL__ENDPOINT=127.0.0.1:7234`; start the dev server with
+`temporal server start-dev --ip 127.0.0.1 --port 7234 --ui-port 8234` and the
+orchestrator (`uv run python -m ge_orchestrator.main`) from the worktree. Both
+must be running for "publishing images now" to be true.
+
+## 13. Two backfills and one ceiling worth knowing
+
+- `uv run ge-ingest task-runtime-backfill [--dataset-id <uuid>] [--force]`
+  indexes runtime facts (verifier mode, image references including compose
+  services) for stored tasks; `--force` re-inspects indexed tasks after the
+  indexer learns a new source.
+- `uv run ge-ingest attempt-outcome-backfill [--dry-run] [--limit N] [--after
+  <trial-id>]` applies the 166 attempt classification to trials ingested
+  before it existed; a bounded run prints the `--after` cursor for the next
+  page (see `okf/architectures/run-outcome-classification.md`).
+- `GE_GCPBATCH__QUOTA_HOLD_TOTAL_SECONDS` (default 14400): an attempt held by
+  the project's own quota does not spend the 1800 s placement budget; this is
+  its own ceiling before it fails as `capacity_unavailable`.
+
