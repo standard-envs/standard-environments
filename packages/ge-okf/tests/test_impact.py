@@ -238,6 +238,28 @@ def test_removing_one_of_multiple_covering_concepts_fails_closed(
     assert report.missing_updates[0].concept_paths == ("okf/architectures/service.md",)
 
 
+def test_moving_covering_concept_preserves_acknowledged_coverage(
+    repository: Path,
+) -> None:
+    concept = _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    moved = repository / "okf" / "schemas" / "service.md"
+    moved.parent.mkdir(parents=True)
+    concept.rename(moved)
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+    assert concept.relative_to(repository).as_posix() in report.changed_concepts
+    assert moved.relative_to(repository).as_posix() in report.changed_concepts
+
+
 def test_workspace_root_can_be_the_okf_root(repository: Path) -> None:
     concept = _write_concept(repository, "resource: services/api/src/service.py\n")
     source = repository / "services/api/src/service.py"

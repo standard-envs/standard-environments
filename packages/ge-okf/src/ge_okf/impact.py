@@ -309,7 +309,13 @@ def check_impact(
             )
         )
         removed_covering = tuple(sorted(set(base_covering) - set(covering)))
-        if removed_covering:
+        added_covering = tuple(sorted(set(covering) - set(base_covering)))
+        coverage_rehomed = bool(
+            removed_covering
+            and added_covering
+            and not changed_concepts.isdisjoint(added_covering)
+        )
+        if removed_covering and not coverage_rehomed:
             missing.append(MissingConceptUpdate(source_path, removed_covering))
         elif not covering:
             unmapped.append(source_path)
