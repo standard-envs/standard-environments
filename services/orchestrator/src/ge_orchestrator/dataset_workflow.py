@@ -93,8 +93,11 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
 async def _start_image_publish(request: DatasetWorkflowInput) -> None:
     """Publish the dataset's images as soon as it lands, so a first run never
     bounces on a local-only image (166). Detached: a cold build can take an hour."""
-    if not request.auto_publish_images:
-        # Gated off by default; the build executes untrusted build.sh (175).
+    # Versioned so a pre-patch history that already recorded the child start
+    # still replays it; the gate applies to new executions only (175).
+    if workflow.patched("dataset-auto-image-publish-gate") and (
+        not request.auto_publish_images
+    ):
         return
     dataset = request.definition.get("catalog_dataset_id")
     if not isinstance(dataset, str) or not dataset:
