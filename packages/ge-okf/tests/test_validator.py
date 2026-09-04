@@ -752,6 +752,26 @@ def test_v02_bundle_absolute_reference_is_not_repository_external_root(
     assert any(item.rule_id == "LNK-001" for item in report.warnings)
 
 
+def test_v02_relative_reference_uses_source_directory_for_external_boundary(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        "---\ntype: Concept\nsources:\n  - resource: .notes/missing.md\n---\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        external_roots=[".notes"],
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert any(item.rule_id == "LNK-001" for item in report.warnings)
+
+
 def test_validator_public_positional_profile_order_is_preserved(tmp_path: Path):
     concept = tmp_path / "concept.md"
     concept.write_text("---\ntype: Custom\n---\n", encoding="utf-8")

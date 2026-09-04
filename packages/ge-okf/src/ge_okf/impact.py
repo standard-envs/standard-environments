@@ -128,7 +128,7 @@ def _validate_pattern(pattern: str, concept_path: str) -> str:
 
 def _local_exact_path(value: str) -> str | None:
     candidate = value.strip().split("#", 1)[0]
-    if not candidate or any(char.isspace() for char in candidate):
+    if not candidate:
         return None
     parsed = urlparse(candidate)
     if parsed.scheme or candidate.startswith("/") or "\\" in candidate:

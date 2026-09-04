@@ -535,6 +535,7 @@ class KnowledgeGraphBuilder:
             edge_meta: dict[str, Any] = {
                 "text": link.text,
                 "line_number": link.line,
+                "raw_target": target_raw,
             }
             if anchor:
                 edge_meta["anchor"] = anchor

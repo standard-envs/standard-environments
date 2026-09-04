@@ -41,11 +41,12 @@ def is_external_reference(
             Path(os.path.normpath(absolute_root / clean_ref.lstrip("/"))),
         ]
     else:
-        candidates = [Path(os.path.normpath(workspace_root / clean_ref))]
         absolute_source = (
             source_path if source_path.is_absolute() else workspace_root / source_path
         )
-        candidates.append(Path(os.path.normpath(absolute_source.parent / clean_ref)))
+        candidates = [Path(os.path.normpath(absolute_source.parent / clean_ref))]
+        if bundle_root is None:
+            candidates.insert(0, Path(os.path.normpath(workspace_root / clean_ref)))
 
     for configured_root in external_roots:
         external_root = Path(os.path.normpath(workspace_root / configured_root))

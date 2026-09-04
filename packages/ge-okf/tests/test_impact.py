@@ -279,6 +279,20 @@ def test_exact_coverage_ignores_reference_fragment(repository: Path) -> None:
     assert not report.is_current
 
 
+def test_exact_coverage_accepts_path_with_whitespace(repository: Path) -> None:
+    _write_concept(repository, 'resource: "docs/design notes.md"\n')
+    source = repository / "docs/design notes.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "docs/design notes.md"
+
+
 def test_scalar_covers_extension_fails_closed_in_impact(repository: Path) -> None:
     _write_concept(repository, "covers: services/api/src/service.py\n")
     base = _commit(repository, "baseline")
