@@ -426,6 +426,7 @@ def api_app(session: AsyncSession, bundle_storage):
     app.state.services = replace(
         build_services(),
         storage=bundle_storage,
+        gateway_route_lifecycle=None,
         litellm_proxy=None,
     )
 
