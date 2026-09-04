@@ -63,6 +63,7 @@ from ge_api.services.regrade import (
     task_regrade_refusal_reason,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -377,7 +378,14 @@ async def list_trials(
     if dataset_source:
         conditions.append(Trial.dataset_source == dataset_source)
     if failed_only:
-        conditions.append(Trial.exception_type.is_not(None))
+        # A classified attempt failure (166) records no exception_type, so it
+        # must be matched on the structured attempt outcome as well.
+        conditions.append(
+            sa.or_(
+                Trial.exception_type.is_not(None),
+                Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
+            )
+        )
 
     if min_reward is not None or max_reward is not None:
         # EXISTS rather than a join: a trial with several reward dimensions

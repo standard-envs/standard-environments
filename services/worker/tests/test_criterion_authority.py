@@ -27,6 +27,7 @@ from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.evidence import EvidenceInvalidReason
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
@@ -169,14 +170,25 @@ async def test_closed_invalid_reason_persists_without_sidecars(
     assert summary.n_trials == 1
     assert summary.quarantined == ()
     assert trial is not None
+    expected = {
+        AUTHORITY_KEY: "invalid",
+        AUTHORITY_REASON_KEY: invalid_reason,
+    }
+    if invalid_reason == "batch_grader_incomplete":
+        # A batch grader that never scored is a verifier-phase failure (166),
+        # recorded even though this invalid evidence allows no sidecars.
+        expected[ATTEMPT_OUTCOME_KEY] = "failed"
+        expected[ATTEMPT_FAILURE_KEY] = {
+            "phase": "verifier",
+            "code": "verifier_not_scored",
+            "message": "batch grader did not score",
+            "retryable": True,
+        }
     assert {
         key: value
         for key, value in trial.harbor_payload.items()
         if key.startswith("_ge_")
-    } == {
-        AUTHORITY_KEY: "invalid",
-        AUTHORITY_REASON_KEY: invalid_reason,
-    }
+    } == expected
     criterion_ids = set(
         await session.scalars(
             sa.select(TrialCriterionResult.criterion_id).where(
