@@ -216,3 +216,12 @@ reachable from GCP Batch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for
 gcpbatch`) and again at claim (`environment_configuration`, not retryable),
 because retries bypass submit. Operating the gateway itself, including the
 three first-apply failures and their fixes: `okf/runbooks/platform-gateway-cloud-run.md`.
+
+## Egress sidecar image
+
+Tasks with a non-public network policy make Harbor start an egress-control
+sidecar. The VM stages our build of it from `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`
+(`ge/harbor-egress-sidecar:main`, built by `scripts/build_egress_sidecar_image.py`
+on beast) under Harbor's content-addressed name, so nothing is built on the VM
+and Docker Hub is never contacted. Registry tags are mutable on purpose: both
+this and the runner tag are resolved to digests at every launch.

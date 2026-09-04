@@ -250,6 +250,24 @@ whole dataset ahead of time:
 uv run ge-ingest task-runtime-backfill --dataset-id <uuid>
 ```
 
+## 11a. A `no-network` verifier needs Harbor's egress sidecar on the VM
+
+Harbor builds `harbor-prebuilt:harbor-docker-egress-control-sidecar--<hash>`
+with `docker buildx` from a Docker Hub image whenever a task's network policy
+is not `public` (hil-bench graders declare `no-network`). We never contact
+Docker Hub, so the VM stages our build under that exact name and Harbor's
+build step finds it present. Set `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` to the
+`harbor-egress-sidecar:main` tag; publish it after every Harbor pin bump with
+
+```
+DOCKER_HOST=ssh://beast uv run python scripts/build_egress_sidecar_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --image-version main
+```
+
+The script prints the local name Harbor expects; `ge_core.gcp_batch.egress`
+computes the same name at launch. Harbor's kernel probe still pulls
+`alpine:3.23.4@sha256:…` from Docker Hub on the VM (fork change pending).
+
 ## 12. `127.0.0.1:5432` can belong to someone else
 
 Postgres binds `*:5432`, but a more specific listener on `127.0.0.1:5432`
