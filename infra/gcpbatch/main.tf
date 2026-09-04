@@ -135,6 +135,8 @@ resource "google_project_iam_member" "worker_roles" {
     "roles/secretmanager.viewer",
     "roles/logging.viewer",
     "roles/serviceusage.serviceUsageConsumer",
+    # Resolves the runner image tag to its digest at launch (166).
+    "roles/artifactregistry.reader",
   ])
   project = var.project_id
   role    = each.value

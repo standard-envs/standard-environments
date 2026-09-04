@@ -79,7 +79,7 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
-from ge_core.gcp_batch.registry import ImageResolver
+from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -253,7 +253,13 @@ class GcpBatchRunner:
         clients = await self._c()
         if clients.images is None:
             return reference
-        return await clients.images.digest_for(reference)
+        try:
+            return await clients.images.digest_for(reference)
+        except ImageResolveError as exc:
+            # Batch pulls the tag itself; the launch must not wait on a lookup
+            # the worker's own role may not allow (403 on 2026-09-03).
+            logger.warning("runner image tag not resolved, launching by tag: %s", exc)
+            return reference
 
     async def close(self) -> None:
         async with self._clients_lock:

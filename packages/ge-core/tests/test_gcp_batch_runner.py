@@ -3729,3 +3729,24 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     assert request.image == expected
     assert request.plain_env["GE_RUNNER_IMAGE"] == expected
     assert h.images.asked == [tag]
+
+
+async def test_a_tag_the_registry_will_not_resolve_still_launches_by_tag(
+    tmp_path: Path,
+) -> None:
+    """A 403 on the manifest lookup (worker role, 2026-09-03) degrades to the
+    tag Batch can pull itself; it never blocks the launch."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class Refusing:
+        async def digest_for(self, reference: str) -> str:
+            raise ImageResolveError(f"{reference}: registry answered 403")
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = Refusing()  # type: ignore[assignment]
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    [request] = h.batch.requests
+    assert request.image == tag
