@@ -331,6 +331,9 @@ class GcpBatchSettings(BaseModel):
     runner_service_account: str | None = None
     #: The in-VM runner image, pinned by digest. A tag is refused.
     runner_image: str | None = None
+    #: Our build of Harbor's egress-control sidecar, staged on every VM under
+    #: Harbor's content-addressed name so a no-network verifier never builds it.
+    egress_sidecar_image: str | None = None
     #: Artifact Registry host the VM authenticates to before pulling images.
     registry_host: str | None = None
     #: Set both to pin the job to the private subnet with no external IP,
@@ -384,7 +387,7 @@ class GcpBatchSettings(BaseModel):
             raise ValueError("gcpbatch provisioning_model must be STANDARD or SPOT")
         return upper
 
-    @field_validator("runner_image")
+    @field_validator("runner_image", "egress_sidecar_image")
     @classmethod
     def runner_image_names_a_tag_or_digest(cls, value: str | None) -> str | None:
         """A registry tag (resolved to its digest at every launch) or an explicit
@@ -396,7 +399,7 @@ class GcpBatchSettings(BaseModel):
         repository, sep, tag = value.rpartition(":")
         if not sep or "/" in tag or not repository or not tag:
             raise ValueError(
-                "gcpbatch runner_image must be <repository>:<tag> or "
+                "gcpbatch image settings must be <repository>:<tag> or "
                 "<repository>@sha256:<digest>"
             )
         return value

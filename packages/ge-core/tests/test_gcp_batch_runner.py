@@ -3731,6 +3731,52 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     assert h.images.asked == [tag]
 
 
+async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:
+    """A no-network verifier makes Harbor look for its content-addressed sidecar
+    image; the VM stages our registry build under that exact name first."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    task_image = "us-east1-docker.pkg.dev/proj/ge/task-env@sha256:" + "a" * 64
+    spec = h.spec(images={"task-env:1": task_image})
+    await h.launch(spec)
+
+    for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
+        manifest = PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        )
+        assert manifest.images["task-env:1"] == task_image
+        assert manifest.images[sidecar_local_name()] == (
+            "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar@sha256:" + "e" * 64
+        )
+    assert sidecar in h.images.asked
+
+
+async def test_an_unresolved_sidecar_tag_is_not_staged(tmp_path: Path) -> None:
+    from ge_core.gcp_batch.egress import sidecar_local_name
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class Refusing:
+        async def digest_for(self, reference: str) -> str:
+            raise ImageResolveError(f"{reference}: registry answered 403")
+
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            egress_sidecar_image="us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+        ),
+    )
+    h.images = Refusing()
+    spec = h.spec()
+    await h.launch(spec)
+    manifest = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+    )
+    assert sidecar_local_name() not in manifest.images
+
+
 async def test_a_tag_the_registry_will_not_resolve_still_launches_by_tag(
     tmp_path: Path,
 ) -> None:

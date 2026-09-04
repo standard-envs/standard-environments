@@ -45,6 +45,7 @@ from ge_core.gcp_batch.client import (
     ReservationHold,
     SecretClient,
 )
+from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
@@ -244,10 +245,8 @@ class GcpBatchRunner:
                 self._clients = await self._clients_factory()
             return self._clients
 
-    async def _runner_image(self) -> str:
-        """The digest the tag points at right now; a digest setting passes through."""
-        reference = self._settings.runner_image
-        assert reference
+    async def _resolve_image(self, reference: str) -> str:
+        """The digest the tag points at right now; a digest reference passes through."""
         if "@sha256:" in reference:
             return reference
         clients = await self._c()
@@ -256,10 +255,27 @@ class GcpBatchRunner:
         try:
             return await clients.images.digest_for(reference)
         except ImageResolveError as exc:
-            # Batch pulls the tag itself; the launch must not wait on a lookup
-            # the worker's own role may not allow (403 on 2026-09-03).
-            logger.warning("runner image tag not resolved, launching by tag: %s", exc)
+            # The launch must not wait on a lookup the worker's own role may
+            # not allow (403 on 2026-09-03); callers decide what a tag means.
+            logger.warning("image tag not resolved: %s", exc)
             return reference
+
+    async def _runner_image(self) -> str:
+        reference = self._settings.runner_image
+        assert reference
+        return await self._resolve_image(reference)
+
+    async def _platform_images(self) -> dict[str, str]:
+        """Images every VM stages regardless of task: Harbor's egress sidecar under
+        Harbor's own name, so a no-network verifier never builds it (no Docker Hub)."""
+        reference = self._settings.egress_sidecar_image
+        if not reference:
+            return {}
+        resolved = await self._resolve_image(reference)
+        if "@sha256:" not in resolved:
+            logger.warning("egress sidecar %s not resolved; not staged", reference)
+            return {}
+        return {sidecar_local_name(): resolved}
 
     async def close(self) -> None:
         async with self._clients_lock:
@@ -1232,6 +1248,7 @@ class GcpBatchRunner:
             isinstance(k, str) and isinstance(v, str) for k, v in images.items()
         ):
             raise GcpBatchRefused("sandbox kwargs images must map str -> str")
+        images = {**await self._platform_images(), **images}
         route = (
             _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
             if spec.model_route is not None

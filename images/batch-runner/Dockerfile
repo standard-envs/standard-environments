@@ -1,7 +1,7 @@
 # The GCP Batch runner image (ticket 121): what the Batch VM's container runs.
 #
-# It carries ge-core, the exactly pinned Harbor fork, and a Docker CLI +
-# Compose plugin; the VM's daemon is reached over the mounted socket, so
+# It carries ge-core, the exactly pinned Harbor fork, and a Docker CLI with
+# the Compose and Buildx plugins; the VM's daemon is reached over the mounted socket, so
 # Harbor's docker provider runs on the VM exactly as it does on a worker.
 # Nothing here resolves the private fork: the build script stages wheels and
 # a locked requirements file (`scripts/build_batch_runner_image.py`).
@@ -14,6 +14,8 @@ ARG DOCKER_CLI_VERSION=29.7.2
 ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
 ARG COMPOSE_VERSION=v5.5.0
 ARG COMPOSE_SHA256=c57ab918abd5b05ca7e7d0f275875dd1330a695074f309dc9eab1b49efafcd4b
+ARG BUILDX_VERSION=v0.36.1
+ARG BUILDX_SHA256=48af8a397ebd60178778bf63611dbcebe5f5e7a9be90eb9147b24b9587455778
 ARG GE_CORE_WHEEL
 ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
@@ -35,7 +37,11 @@ RUN set -eux; \
       "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64"; \
     echo "${COMPOSE_SHA256}  /usr/local/lib/docker/cli-plugins/docker-compose" | sha256sum -c -; \
     chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose; \
-    docker --version; docker compose version
+    curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx \
+      "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"; \
+    echo "${BUILDX_SHA256}  /usr/local/lib/docker/cli-plugins/docker-buildx" | sha256sum -c -; \
+    chmod 0755 /usr/local/lib/docker/cli-plugins/docker-buildx; \
+    docker --version; docker compose version; docker buildx version
 
 COPY .ge-data/batch-runner-stage /stage
 RUN set -eux; \

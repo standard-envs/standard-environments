@@ -172,3 +172,22 @@ def test_the_runner_image_names_a_tag_or_a_digest_never_a_bare_repository() -> N
     assert GcpBatchSettings(**base, runner_image=f"{repo}@sha256:{'0' * 64}")
     with pytest.raises(ValueError, match="<repository>:<tag>"):
         GcpBatchSettings(**base, runner_image=repo)
+
+
+def test_the_egress_sidecar_image_follows_the_same_tag_or_digest_rule() -> None:
+    from ge_core.config import GcpBatchSettings
+
+    base = dict(
+        project="p",
+        region="us-east1",
+        bucket="b",
+        runner_service_account="x@y",
+        network="n",
+        subnetwork="s",
+        worker_credential_ref="file:abc",
+    )
+    repo = "us-east1-docker.pkg.dev/p/ge/harbor-egress-sidecar"
+    assert GcpBatchSettings(**base).egress_sidecar_image is None
+    assert GcpBatchSettings(**base, egress_sidecar_image=f"{repo}:main")
+    with pytest.raises(ValueError, match="<repository>:<tag>"):
+        GcpBatchSettings(**base, egress_sidecar_image=repo)
