@@ -1411,6 +1411,10 @@ async def _ingest_rewards(
             },
         )
 
+    # A failed attempt is authoritative about its own failure, so it clears a
+    # prior scored reward map even when it carries no new rewards (166).
+    if attempt_failure is not None:
+        authoritative = True
     # Replace rather than merge only when a regrade produced an authoritative
     # scored/error map. Partial Harbor payloads are also re-ingested after
     # collection failures; absence there says nothing about prior grades and

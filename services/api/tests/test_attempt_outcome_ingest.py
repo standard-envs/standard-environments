@@ -552,3 +552,29 @@ async def test_a_failed_re_ingest_clears_a_prior_scored_criterion_sidecar(
         )
     )
     assert remaining == []
+
+
+async def test_a_failed_re_ingest_clears_prior_scored_rewards_with_no_new_map(
+    session, users
+) -> None:
+    """A trial scored once, then re-ingested as a failed attempt carrying no
+    verifier reward map, must not keep its stale scored reward rows (166)."""
+    trial_id = uuid4()
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"mean_score": 1.0}),
+        submitted_by="dev-admin",
+    )
+    await session.flush()
+    assert await _rows(session, trial_id), "the scored ingest should write rewards"
+
+    failed = _trial_result(trial_id, usage=0, rewards={})
+    failed["verifier_result"] = {}
+    await ingest_trial_result(session, failed, submitted_by="dev-admin")
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert await _rows(session, trial_id) == []
