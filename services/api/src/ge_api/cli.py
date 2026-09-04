@@ -395,6 +395,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Re-inspect indexed tasks too (after the indexer learns a new source).",
     )
     runtime_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this task id (see 'next page' from a prior run).",
+    )
+    runtime_backfill.add_argument(
         "--dataset-id",
         type=UUID,
         default=None,
@@ -1906,10 +1912,13 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
             dataset_id=args.dataset_id,
             concurrency=args.concurrency,
             force=args.force,
+            after=args.after,
         )
     print(f"runtime metadata updated: {report.updated}")
     for failure in report.failures:
         print(f"  failed: {failure}")
+    if report.last_task_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_task_id}")
     return 1 if report.failures else 0
 
 

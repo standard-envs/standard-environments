@@ -502,3 +502,42 @@ async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     assert trial is not None
     assert n_rewards == 1
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+
+
+async def test_a_failed_attempt_hides_its_criterion_sidecar(session, users) -> None:
+    """A failed attempt is not a scored result: its reward-detail criterion rows
+    must not render on /trials, so the sidecar is suppressed at ingest (166)."""
+    from ge_api.db.tables import TrialCriterionResult
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"mean_score": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reward_details={
+                "mean_score": {
+                    "score": 0.0,
+                    "kind": "judge",
+                    "criteria": [
+                        {"id": "c1", "name": "correct", "value": 0.0, "weight": 1.0}
+                    ],
+                }
+            },
+            reward_details_present=True,
+        ),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    rows = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+    )
+    assert rows == []

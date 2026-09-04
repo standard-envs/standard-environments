@@ -1112,12 +1112,15 @@ async def ingest_trial_result(
             scrub=scrub,
             attempt_failure=attempt_failure,
         )
+        # A failed attempt (166) is not a scored result: suppress its criterion
+        # sidecar too, so /trials never renders pass/fail rows for it.
+        details_allowed = sidecars_allowed and attempt_failure is None
         await _ingest_criterion_results(
             session,
             trial_id,
             trial_result,
-            reward_details=reward_details if sidecars_allowed else None,
-            has_sidecar=evidence.reward_details_present and sidecars_allowed,
+            reward_details=reward_details if details_allowed else None,
+            has_sidecar=evidence.reward_details_present and details_allowed,
             exception_type=exception_info.get("exception_type"),
             scrub=scrub,
         )

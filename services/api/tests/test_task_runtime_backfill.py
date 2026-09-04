@@ -138,3 +138,69 @@ def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
     )
 
     assert runtime.verifier_environment_mode == "shared"
+
+
+async def test_forced_backfill_pages_past_already_indexed_tasks(
+    session, users, tmp_path
+) -> None:
+    """`--force` drops the missing-metadata filter, so a bounded run must page on
+    the task-id cursor rather than re-select the same earliest tasks forever."""
+    from uuid import UUID
+
+    task_toml = (
+        b'[task]\nname = "example/paged"\n[verifier]\nenvironment_mode = "shared"\n'
+    )
+    archive = _digest("paged-archive")
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+            )
+        ]
+    )
+    payloads = {archive: manifest, digest_bytes(task_toml): task_toml}
+
+    class Storage:
+        async def get_prefix(self, digest, max_bytes):
+            return payloads[digest][:max_bytes]
+
+        async def get_bytes(self, digest):
+            return payloads[digest]
+
+    ids = [UUID(int=1), UUID(int=2), UUID(int=3)]
+    for i, tid in enumerate(ids):
+        session.add(
+            Task(
+                task_id=tid,
+                org="example",
+                name=f"paged-{i}",
+                version=1,
+                digest=_digest(f"paged-{i}"),
+                archive_digest=archive,
+                contributor_id="dev-admin",
+                title="Paged",
+                runtime_verifier_environment_mode="shared",
+                runtime_has_explicit_steps=False,
+                runtime_image_references=["stale:latest"],
+            )
+        )
+    await session.flush()
+
+    first = await backfill_task_runtime(
+        session, Storage(), tmp_path / "cache", force=True, limit=2
+    )
+    assert first.updated == 2
+    assert first.last_task_id == ids[1]
+    assert first.page_exhausted is False
+
+    second = await backfill_task_runtime(
+        session,
+        Storage(),
+        tmp_path / "cache",
+        force=True,
+        limit=2,
+        after=first.last_task_id,
+    )
+    assert second.updated == 1
+    assert second.last_task_id == ids[2]
+    assert second.page_exhausted is True

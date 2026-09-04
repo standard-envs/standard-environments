@@ -111,12 +111,14 @@ function deriveDimension(
     judgeAgent: dimension.judge?.agent ?? null,
     judgeModel: dimension.judge?.model ?? null,
     note: dimension.note?.trim() || null,
-    // The structured reason is authoritative; the note regex serves rows
-    // ingested before `score_reason` existed.
+    // Only a criteria-less, zero-scored dimension is "not judged"; the trial
+    // reason authoritative for those, the note regex for pre-`score_reason` rows.
     notJudged:
-      scoreReason !== null
+      criteria.length === 0 &&
+      dimension.score === 0 &&
+      (scoreReason !== null
         ? scoreReason === "no_answer"
-        : criteria.length === 0 && /judge not invoked|no agent output/i.test(dimension.note ?? ""),
+        : /judge not invoked|no agent output/i.test(dimension.note ?? "")),
     criteria,
     passedCount: criteria.filter((c) => c.passed).length,
     totalWeight,

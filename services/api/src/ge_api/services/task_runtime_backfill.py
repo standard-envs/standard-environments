@@ -26,6 +26,8 @@ from ge_core.ports.storage import ObjectStorage
 class TaskRuntimeBackfillReport:
     updated: int = 0
     failures: list[str] = field(default_factory=list)
+    last_task_id: UUID | None = None
+    page_exhausted: bool = True
 
 
 async def runtime_from_storage(
@@ -68,10 +70,13 @@ async def backfill_task_runtime(
     dataset_id: UUID | None = None,
     concurrency: int = 8,
     force: bool = False,
+    after: UUID | None = None,
 ) -> TaskRuntimeBackfillReport:
     """Populate missing runtime facts outside the HTTP admission path.
     `force` re-inspects indexed tasks too (the indexer learned a new source)."""
-    query = sa.select(Task).order_by(Task.created_at, Task.task_id)
+    query = sa.select(Task).order_by(Task.task_id)
+    if after is not None:
+        query = query.where(Task.task_id > after)
     if not force:
         query = query.where(
             sa.or_(
@@ -115,4 +120,6 @@ async def backfill_task_runtime(
         task.runtime_image_references = list(result.image_references)
         report.updated += 1
     await session.flush()
+    report.last_task_id = tasks[-1].task_id if tasks else None
+    report.page_exhausted = limit is None or len(tasks) < limit
     return report
