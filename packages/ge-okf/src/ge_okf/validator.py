@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -70,12 +71,23 @@ class OKFValidator:
         strict: bool = False,
         check_sources: bool = True,
         check_anchors: bool = True,
+        external_roots: Sequence[str | Path] | None = None,
         profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
     ) -> None:
         self.repo_root = Path(repo_root).resolve() if repo_root else None
         self.strict = strict
         self.check_sources = check_sources
         self.check_anchors = check_anchors
+        configured_external_roots = tuple(Path(root) for root in (external_roots or []))
+        if any(
+            root == Path(".") or root.is_absolute() or ".." in root.parts
+            for root in configured_external_roots
+        ):
+            raise ValueError(
+                "external roots must be non-empty repository-relative paths "
+                "without '..'"
+            )
+        self.external_roots = configured_external_roots
         self.profile = ValidationProfile(profile)
         self.documents: dict[str, OKFDocument] = {}
         self.doc_headings: dict[str, set[str]] = {}
@@ -692,6 +704,30 @@ class OKFValidator:
             bundle_root=bundle_root,
         )
 
+    def _is_external_reference(self, source_path: Path, target_ref: str) -> bool:
+        """Return whether a missing reference belongs to an excluded companion root."""
+        if not self.external_roots:
+            return False
+        clean_ref = target_ref.split("#")[0].strip()
+        if not clean_ref:
+            return False
+
+        repo_root = self._ensure_repo_root(source_path)
+        candidates = [
+            Path(os.path.normpath(repo_root / clean_ref.lstrip("/"))),
+        ]
+        if not clean_ref.startswith("/"):
+            candidates.append(Path(os.path.normpath(source_path.parent / clean_ref)))
+
+        for configured_root in self.external_roots:
+            external_root = Path(os.path.normpath(repo_root / configured_root))
+            if any(
+                candidate == external_root or candidate.is_relative_to(external_root)
+                for candidate in candidates
+            ):
+                return True
+        return False
+
     @staticmethod
     def _heading_slugs(path: Path) -> set[str]:
         """Read Markdown heading slugs from a target file."""
@@ -836,7 +872,9 @@ class OKFValidator:
                         target,
                         bundle_root=bundle_root,
                     )
-                    if not resolved:
+                    if not resolved and not self._is_external_reference(
+                        doc.path, target
+                    ):
                         errors.append(
                             ValidationErrorItem(
                                 rule_id="LNK-001",
@@ -848,7 +886,7 @@ class OKFValidator:
                                 severity=ValidationSeverity.ERROR,
                             )
                         )
-                    else:
+                    elif resolved:
                         t_rel = self._bookkeeping_path(
                             resolved,
                             bundle_root=bundle_root,
@@ -868,7 +906,9 @@ class OKFValidator:
                         link.target_path,
                         bundle_root=bundle_root,
                     )
-                    if not resolved:
+                    if not resolved and not self._is_external_reference(
+                        doc.path, link.target_path
+                    ):
                         errors.append(
                             ValidationErrorItem(
                                 rule_id="LNK-002",
@@ -881,6 +921,8 @@ class OKFValidator:
                                 severity=ValidationSeverity.ERROR,
                             )
                         )
+                        continue
+                    if not resolved:
                         continue
 
                     t_rel = self._bookkeeping_path(
@@ -1216,6 +1258,7 @@ def validate_file(
     strict: bool = False,
     check_sources: bool = True,
     check_anchors: bool = True,
+    external_roots: Sequence[str | Path] | None = None,
     profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
 ) -> ValidationReport:
     """Validate a single OKF document."""
@@ -1224,6 +1267,7 @@ def validate_file(
         strict=strict,
         check_sources=check_sources,
         check_anchors=check_anchors,
+        external_roots=external_roots,
         profile=profile,
     )
     return validator.validate_knowledge_base(target_path=file_path)
@@ -1235,6 +1279,7 @@ def validate_directory(
     strict: bool = False,
     check_sources: bool = True,
     check_anchors: bool = True,
+    external_roots: Sequence[str | Path] | None = None,
     legacy_dirs: list[str | Path] | None = None,
     profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
 ) -> ValidationReport:
@@ -1244,6 +1289,7 @@ def validate_directory(
         strict=strict,
         check_sources=check_sources,
         check_anchors=check_anchors,
+        external_roots=external_roots,
         profile=profile,
     )
     return validator.validate_knowledge_base(

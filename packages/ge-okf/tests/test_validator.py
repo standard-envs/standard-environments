@@ -674,6 +674,78 @@ def test_validator_link_rule_lnk001_and_lnk002_missing_targets(
     assert "LNK-002" in rule_ids
 
 
+def test_validator_allows_missing_references_below_declared_external_root(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: External companion references
+        description: References knowledge stored outside this checkout.
+        sources:
+          - resource: .notes/research/source.md
+        supersedes:
+          - .notes/tickets/old.md
+        ---
+        # External companion references
+
+        See [supporting notes](../.notes/research/source.md).
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        strict=False,
+        external_roots=[".notes"],
+    )
+
+    assert report.valid
+    assert not any(item.rule_id in {"LNK-001", "LNK-002"} for item in report.errors)
+
+
+def test_validator_still_rejects_missing_references_outside_external_root(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Broken repository reference
+        description: Repository-owned references remain mandatory.
+        sources:
+          - resource: docs/missing.md
+        ---
+        # Broken repository reference
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        external_roots=[".notes"],
+    )
+
+    assert not report.valid
+    assert any(item.rule_id == "LNK-001" for item in report.errors)
+
+
+def test_validator_rejects_repository_root_as_external_root(tmp_path: Path):
+    try:
+        OKFValidator(repo_root=tmp_path, external_roots=["."])
+    except ValueError as exc:
+        assert "non-empty repository-relative paths" in str(exc)
+    else:
+        raise AssertionError("repository root must not disable all link validation")
+
+
 def test_validator_link_rule_lnk003_anchor_target(
     temp_okf_workspace: Path, tmp_path: Path
 ):

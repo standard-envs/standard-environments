@@ -121,6 +121,16 @@ def validate_cmd(
             help="Verify heading anchors (#anchor) in target markdown files.",
         ),
     ] = True,
+    external_root: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--external-root",
+            help=(
+                "Repository-relative companion root whose references are not "
+                "required in this checkout. Repeat for multiple roots."
+            ),
+        ),
+    ] = None,
     check_legacy: Annotated[
         bool,
         typer.Option(
@@ -160,6 +170,7 @@ def validate_cmd(
             strict=strict,
             check_sources=check_sources,
             check_anchors=check_anchors,
+            external_roots=external_root,
             profile=profile,
         )
     else:
@@ -168,6 +179,7 @@ def validate_cmd(
             strict=strict,
             check_sources=check_sources,
             check_anchors=check_anchors,
+            external_roots=external_root,
             legacy_dirs=legacy_dirs,
             profile=profile,
         )

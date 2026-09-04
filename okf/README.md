@@ -119,7 +119,7 @@ The OKF knowledge base is managed and verified using the repository's `ge-okf` t
 ```bash
 # Validate portable OKF and the stricter GE graph profile independently
 uv run ge-okf validate okf/ --profile okf-v0.2
-uv run ge-okf validate okf/ --profile ge-graph --strict
+uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
 
 # Extract and export knowledge graph (JSON, JSONL, GraphML, Markdown)
 uv run ge-okf graph okf/ -o okf/ --format all
@@ -130,3 +130,8 @@ uv run ge-okf freshness okf/
 # Require governed source changes to update a covering concept
 uv run ge-okf impact okf/ --base origin/main
 ```
+
+The strict repository gate declares `.notes` as an external companion root because
+that tracked symlink points to a separately managed local knowledge repository that
+is intentionally absent from a portable checkout. References under that exact root
+are excluded; missing repository-owned links continue to fail validation.
