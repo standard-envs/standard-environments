@@ -265,8 +265,10 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_egress_sidecar_image.py \
 ```
 
 The script prints the local name Harbor expects; `ge_core.gcp_batch.egress`
-computes the same name at launch. Harbor's kernel probe still pulls
-`alpine:3.23.4@sha256:…` from Docker Hub on the VM (fork change pending).
+computes the same name at launch. Harbor would also probe the kernel for
+nftables by running an alpine image from Docker Hub; on Batch VMs the runner
+sets `GE_HARBOR_EGRESS_KERNEL_SUPPORT=assumed` and the plugin shim declares
+support instead (the VM is ours). Laptops keep Harbor's probe.
 
 ## 12. `127.0.0.1:5432` can belong to someone else
 
