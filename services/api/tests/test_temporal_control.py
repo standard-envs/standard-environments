@@ -166,6 +166,7 @@ async def test_start_serializes_the_exact_host_path_free_definition() -> None:
                 "run_id": str(run_id),
                 "definition_id": str(definition_id),
                 "definition": definition.model_dump(mode="json"),
+                "auto_publish_images": False,
             },
             {"id": workflow_id, "task_queue": "dataset-tests"},
         )
@@ -188,3 +189,26 @@ async def test_start_serializes_the_exact_host_path_free_definition() -> None:
         "admission_digest": "sha256:" + "d" * 64,
         "admission_decision": "pass",
     }
+
+
+async def test_start_opts_into_auto_image_publish_when_the_setting_is_on() -> None:
+    """The default-off switch flips on through the platform setting (ticket 175)."""
+
+    class RecordingClient:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        async def start_workflow(
+            self, workflow: str, request: dict[str, object], **options: object
+        ) -> None:
+            self.calls.append(request)
+
+    client = RecordingClient()
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(dataset_auto_publish_images=True),
+        client=client,  # type: ignore[arg-type]
+    )
+
+    await control.start(run_id=uuid4(), definition_id=uuid4(), definition=_definition())
+
+    assert client.calls[0]["auto_publish_images"] is True
