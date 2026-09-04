@@ -15,10 +15,12 @@ predictable rather than accidental.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
+import restless
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -70,6 +72,19 @@ from ge_core.adapters.factory import build_services
 from ge_core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+restless_client = restless.Restless(os.environ.get("RESTLESS_KEY"))
+
+
+@restless_client.setup
+def _restless_request_context(request: restless.RequestInfo) -> dict[str, object]:
+    context: dict[str, object] = {
+        "api_key": restless_client.mask(request.header("authorization"))
+    }
+    user_id = request.header("x-dev-user")
+    if user_id:
+        context["owner"] = {"id": user_id}
+    return context
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -364,4 +379,4 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+app = restless_client.asgi(create_app())

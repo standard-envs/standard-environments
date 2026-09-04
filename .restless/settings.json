@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "apis": [
+    {
+      "name": "general-environments API",
+      "rootDir": "services/api",
+      "oasFile": ".restless/openapi.json",
+      "oasSource": {
+        "kind": "agent"
+      },
+      "requestIdPrefix": "GNR",
+      "lastSyncedAt": "2026-09-03T17:24:30.804Z",
+      "id": "b597a357-dc51-47ba-8baa-7d306cec74eb",
+      "projectId": "8f030f12-8473-4481-9dcf-9a7a3416ec2b"
+    }
+  ]
+}
