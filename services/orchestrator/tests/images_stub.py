@@ -1,0 +1,14 @@
+"""A sandbox-safe stand-in for `DatasetImagesWorkflow`: only temporalio imports."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from temporalio import workflow
+
+
+@workflow.defn(name="DatasetImagesWorkflow")
+class RecordingImagesWorkflow:
+    @workflow.run
+    async def run(self, request: dict[str, Any]) -> str:
+        return str(request["dataset"])

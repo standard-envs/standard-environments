@@ -242,3 +242,12 @@ lsof -nP -iTCP:5432 -sTCP:LISTEN
 
 Use `localhost` in scripts, and treat a hanging loopback connection as a port
 squatter before treating it as a Postgres outage.
+
+The same app held `127.0.0.1:7233`, Temporal's default port, and it answers
+gRPC well enough that the API's health check passed and `DatasetImagesWorkflow`
+was "started" on a Temporal that was not ours, so a submit refusal promised a
+publish nobody here would run. The shared `.env` now pins
+`GE_TEMPORAL__ENDPOINT=127.0.0.1:7234`; start the dev server with
+`temporal server start-dev --ip 127.0.0.1 --port 7234 --ui-port 8234` and the
+orchestrator (`uv run python -m ge_orchestrator.main`) from the worktree. Both
+must be running for "publishing images now" to be true.
