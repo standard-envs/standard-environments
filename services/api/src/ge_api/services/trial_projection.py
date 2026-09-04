@@ -77,7 +77,7 @@ def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
     """The platform's attempt classification rides in the payload projection."""
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
     if payload.get(SCORE_REASON_KEY) == NO_ANSWER:
-        read.score_reason = NO_ANSWER
+        read.score_reason = "no_answer"
     if payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
         return
     failure = payload.get(ATTEMPT_FAILURE_KEY)

@@ -482,7 +482,11 @@ async def preflight_probe(
     if not enabled:
         return probed
     async with contextlib.AsyncExitStack() as stack:
-        client = http or await stack.enter_async_context(httpx.AsyncClient())
+        client: httpx.AsyncClient = (
+            http
+            if http is not None
+            else await stack.enter_async_context(httpx.AsyncClient())
+        )
         for credential_id in dict.fromkeys(credential_ids):
             if credential_id is None:
                 continue

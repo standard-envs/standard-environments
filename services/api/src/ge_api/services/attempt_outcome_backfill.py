@@ -84,7 +84,7 @@ async def backfill_attempt_outcomes(
                 kind="agent_failed",
             )
         )
-        rewards_errored += result.rowcount or 0
+        rewards_errored += int(getattr(result, "rowcount", 0) or 0)
     if not dry_run:
         await session.flush()
     return AttemptOutcomeBackfillReport(
