@@ -139,7 +139,8 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
     assert re.search(
         r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
         r"\s+with:\n"
-        r"\s+fetch-depth: 0",
+        r"\s+fetch-depth: 0\n"
+        r"\s+persist-credentials: false",
         full_tests,
     )
     assert "POSTGRES_DB: ge_test_ci" in full_tests
@@ -161,7 +162,8 @@ def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
     assert re.search(
         r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
         r"\s+with:\n"
-        r"\s+fetch-depth: 0",
+        r"\s+fetch-depth: 0\n"
+        r"\s+persist-credentials: false",
         lint,
     )
     assert "if: github.event_name == 'pull_request'" not in lint

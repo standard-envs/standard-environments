@@ -43,6 +43,7 @@ class ImpactReport:
 class _CoverageRule:
     pattern: str
     concept_path: str
+    is_pattern: bool
 
 
 @dataclass(frozen=True)
@@ -134,7 +135,7 @@ def _local_exact_path(value: str) -> str | None:
     if parsed.scheme or candidate.startswith("/") or "\\" in candidate:
         return None
     path = PurePosixPath(candidate)
-    if ".." in path.parts or any(char in candidate for char in "*?["):
+    if ".." in path.parts:
         return None
     return candidate
 
@@ -163,18 +164,25 @@ def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
         if frontmatter.resource:
             resource = _local_exact_path(frontmatter.resource)
             if resource:
-                rules.add(_CoverageRule(resource, concept_path))
+                rules.add(_CoverageRule(resource, concept_path, False))
         for source in frontmatter.sources:
             value = source.resource if hasattr(source, "resource") else str(source)
             source_path = _local_exact_path(value)
             if source_path:
-                rules.add(_CoverageRule(source_path, concept_path))
+                rules.add(_CoverageRule(source_path, concept_path, False))
         for pattern in _coverage_patterns(frontmatter.covers, concept_path):
             rules.add(
-                _CoverageRule(_validate_pattern(pattern, concept_path), concept_path)
+                _CoverageRule(
+                    _validate_pattern(pattern, concept_path), concept_path, True
+                )
             )
     return _CoverageIndex(
-        rules=tuple(sorted(rules, key=lambda rule: (rule.pattern, rule.concept_path))),
+        rules=tuple(
+            sorted(
+                rules,
+                key=lambda rule: (rule.pattern, rule.concept_path, rule.is_pattern),
+            )
+        ),
         concept_paths=frozenset(document.relative_path for document in documents),
     )
 
@@ -199,6 +207,10 @@ def _matches(path: str, pattern: str) -> bool:
         reachable = following
 
     return reachable[-1]
+
+
+def _rule_matches(path: str, rule: _CoverageRule) -> bool:
+    return _matches(path, rule.pattern) if rule.is_pattern else path == rule.pattern
 
 
 def _coverage_rules_at_revision(
@@ -283,7 +295,7 @@ def check_impact(
                 {
                     rule.concept_path
                     for rule in rules
-                    if _matches(source_path, rule.pattern)
+                    if _rule_matches(source_path, rule)
                 }
             )
         )
@@ -292,7 +304,7 @@ def check_impact(
                 {
                     rule.concept_path
                     for rule in base_rules
-                    if _matches(source_path, rule.pattern)
+                    if _rule_matches(source_path, rule)
                 }
             )
         )

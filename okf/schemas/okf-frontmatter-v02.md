@@ -100,9 +100,10 @@ normalizes to a one-element list. Every timestamp-valued v0.2 field uses an ISO
 files and follow their own structures.
 
 `resource` and local `sources[].resource` entries establish exact source
-coverage. The GE-only `covers` extension adds repository-relative glob coverage
-for a concept whose boundary spans multiple files. Absolute paths, parent
-traversal, URLs, empty entries, and backslashes are rejected by the impact gate.
+coverage; glob metacharacters in those paths remain literal. The GE-only
+`covers` extension adds repository-relative glob coverage for a concept whose
+boundary spans multiple files. Absolute paths, parent traversal, URLs, empty
+entries, and backslashes are rejected by the impact gate.
 Unmapped files remain outside deterministic coverage and are reported rather
 than silently treated as governed. Portable `okf-v0.2` parsing preserves
 `covers` without imposing a shape because it is an extension; the `ge-graph`
