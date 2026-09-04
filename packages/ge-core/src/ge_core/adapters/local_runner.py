@@ -67,7 +67,7 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
-from ge_core.models.job_env import refused_job_env_selector_names
+from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -75,6 +75,7 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.scrubber import SHAPES
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,16 @@ _DOCKER_DAEMON_MARKERS = (
     _DOCKER_DAEMON_DIAGNOSTIC.encode(),
     b"Cannot connect to the Docker daemon",
 )
+
+
+def _credential_bearing(value: str) -> bool:
+    """A selector value shaped like a known token, or carrying control
+    characters, is not a selector; everything else is the API's to review."""
+    if any(ch.isspace() and ch != " " for ch in value) or any(
+        ord(ch) < 32 for ch in value
+    ):
+        return True
+    return any(pattern.search(value) for _, pattern in SHAPES)
 
 
 class UnsafeJobEnvironment(ValueError):
@@ -556,13 +567,20 @@ class LocalHarborRunner:
         agent/verifier configuration instead.
         """
         _, env = self._runtime()
-        refused = sorted(refused_job_env_selector_names(spec.extra_env))
+        # Selector VALUES are reviewed once, at submit (ge_api.services.job_env);
+        # the runner injects them as given so a runner image never lags the
+        # API's table (principal ruling, 2026-09-03). Names stay fixed.
+        refused = sorted(
+            name
+            for name, value in spec.extra_env.items()
+            if name not in JOB_ENV_SELECTOR_NAMES or _credential_bearing(value)
+        )
         if refused:
             names = ", ".join(refused)
             raise UnsafeJobEnvironment(
                 f"job environment contains unsupported or credential-bearing "
-                f"entries: {names}; use a reviewed selector or register "
-                "credentials in the vault"
+                f"entries: {names}; only per-job selectors are injected at "
+                "runtime; register credentials in the vault"
             )
         env.update(spec.extra_env)
         if plugin_root is not None:

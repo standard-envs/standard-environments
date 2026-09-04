@@ -168,27 +168,35 @@ VM releases. Eligibility now reads that row alongside the CPU family and
 `INSTANCES` rows. Any quota request should list `SSD_TOTAL_GB` and
 `INSTANCES` per region next to `CPUS_ALL_REGIONS` and the CPU family.
 
-## 9. The batch-runner image must match the worker's secret contract
+## 9. The batch-runner image is a tag built on beast, never a digest in `.env`
 
-Every VM task in the 2026-09-03 trial exited 1 before doing any work: the
-pinned `batch-runner` image (built 2026-08-28) predated the `gateway_runtime`
-field the worker now writes into `SecretPayload`, and the image's model has
-`extra="forbid"`. Placement had already succeeded (holds, same zone, VMs
-booted), so the job failed as `run_result_missing`. Rebuild whenever
-`ge_core.gcp_batch.manifest` changes:
+The VM-side runner (ge-core + the pinned Harbor fork + a Docker CLI) is the
+one image the platform owns. Twice it lagged the worker: on 2026-09-03 a
+digest pinned in `.env` predated the `gateway_runtime` secret field
+(`run_result_missing`), and that evening another pinned digest still froze
+the claude-code judge to opus/sonnet after the API had accepted haiku, so
+every VM exited 1 with `UnsafeJobEnvironment`. Both were the same defect: a
+pin nobody re-pinned.
+
+Now (principal ruling, 2026-09-03): `GE_GCPBATCH__RUNNER_IMAGE` names a
+**tag**, `…/ge/batch-runner:main`; the worker asks the registry for the
+tag's digest at every launch (`RegistryImageResolver`, cached five minutes)
+and the Batch job spec carries that digest, so each VM is reproducible
+without anyone editing `.env`. The runner no longer re-reviews selector
+values either; the API reviews them once at submit and the runner injects
+them as given, refusing only token-shaped values and non-selector names.
+
+Rebuild on beast, from our own registry base, whenever `ge_core` changes:
 
 ```
-uv run python scripts/build_batch_runner_image.py \
-  --registry us-east1-docker.pkg.dev/<project>/ge --image-version <next>
+DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --image-version main
 ```
 
-then pin the printed `GE_GCPBATCH__RUNNER_IMAGE` and restart every worker.
-From a worktree, `.ge-data` is a symlink and Docker refuses to follow it out
-of the build context; the script now builds from a scratch context holding
-only the staged wheels, which also stops the repo's blobs being sent to the
-daemon. The on-VM loader reports a contract mismatch by field name only; the
-old image echoed part of a gateway key into Cloud Logging through the pydantic
-error text.
+The Dockerfile's base is `…/ge/python@sha256:…`, published from beast's own
+image store; Docker Hub is never contacted (§12). From a worktree, `.ge-data`
+is a symlink and Docker refuses to follow it out of the build context; the
+script builds from a scratch context holding only the staged wheels.
 
 ## 10. A subscription judge dies when the laptop refreshes it
 

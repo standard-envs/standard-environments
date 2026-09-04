@@ -153,3 +153,22 @@ def test_placement_candidates_name_each_region_once():
     again = PlacementCandidate(region="us-east1", machine_types=["n2-standard-4"])
     with pytest.raises(ValueError, match=r"each region once: \['us-east1'\]"):
         GcpBatchSettings(region="us-east1", placements=[east, again])
+
+
+def test_the_runner_image_names_a_tag_or_a_digest_never_a_bare_repository() -> None:
+    from ge_core.config import GcpBatchSettings
+
+    base = dict(
+        project="p",
+        region="us-east1",
+        bucket="b",
+        runner_service_account="x@y",
+        network="n",
+        subnetwork="s",
+        worker_credential_ref="file:abc",
+    )
+    repo = "us-east1-docker.pkg.dev/p/ge/batch-runner"
+    assert GcpBatchSettings(**base, runner_image=f"{repo}:main").runner_image
+    assert GcpBatchSettings(**base, runner_image=f"{repo}@sha256:{'0' * 64}")
+    with pytest.raises(ValueError, match="<repository>:<tag>"):
+        GcpBatchSettings(**base, runner_image=repo)

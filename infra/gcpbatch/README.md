@@ -23,7 +23,7 @@ Runtime settings, all names:
 | `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` | `runner_service_account` |
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
-| `GE_GCPBATCH__RUNNER_IMAGE` | printed by `scripts/build_batch_runner_image.py` (digest) |
+| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest at every launch |
 | `GE_GCPBATCH__WORKER_CREDENTIAL_REF` | `SecretStore` ref of the worker key |
 
 The runner sets `allocationPolicy.serviceAccount` to the runner SA. The worker
@@ -33,8 +33,9 @@ the worker itself runs in GCP.
 **Version skew is refused, not tolerated.** The manifest the worker writes and
 the runner image parse share `ge_core.gcp_batch.manifest` with
 `extra="forbid"`; a worker newer than the runner image fails the agent phase
-at manifest load (`extra_forbidden`). Rebuild and re-pin the runner image
-(`make build-batch-runner`) whenever `ge_core` changes.
+at manifest load (`extra_forbidden`). Rebuild the runner image on beast
+(`DOCKER_HOST=ssh://beast make build-batch-runner`) whenever `ge_core` changes;
+the `:main` tag is picked up at the next launch, nothing to re-pin.
 
 See also `docs/benchmark-onboarding.md` for the per-dataset checklist.
 

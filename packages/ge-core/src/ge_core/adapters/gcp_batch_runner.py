@@ -79,6 +79,7 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
+from ge_core.gcp_batch.registry import ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -119,6 +120,8 @@ class GcpBatchClients:
     batch_cas: ObjectStorage
     reservations: ReservationClient | None = None
     capacity: CapacityClient | None = None
+    #: Resolves the runner image tag to its digest at launch (no pin in .env).
+    images: ImageResolver | None = None
     close: Callable[[], Awaitable[None]] | None = None
 
 
@@ -240,6 +243,17 @@ class GcpBatchRunner:
             if self._clients is None:
                 self._clients = await self._clients_factory()
             return self._clients
+
+    async def _runner_image(self) -> str:
+        """The digest the tag points at right now; a digest setting passes through."""
+        reference = self._settings.runner_image
+        assert reference
+        if "@sha256:" in reference:
+            return reference
+        clients = await self._c()
+        if clients.images is None:
+            return reference
+        return await clients.images.digest_for(reference)
 
     async def close(self) -> None:
         async with self._clients_lock:
@@ -583,9 +597,11 @@ class GcpBatchRunner:
         region: str | None = None,
         subnetwork: str | None = None,
         skip_quota_check: bool = False,
+        runner_image: str | None = None,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
+        runner_image = runner_image or s.runner_image
         assert s.runner_service_account
         region = region or s.region
         args = [
@@ -609,10 +625,10 @@ class GcpBatchRunner:
             labels[SKIP_QUOTA_LABEL] = "true"
         return BatchJobRequest(
             job_id=batch_job_id(job_id, phase, attempt),
-            image=s.runner_image,
+            image=runner_image,
             args=args,
             secret_env={SECRET_ENV_NAME: secret_version},
-            plain_env={"GE_RUNNER_IMAGE": s.runner_image},
+            plain_env={"GE_RUNNER_IMAGE": runner_image},
             boot_image=boot_image,
             boot_disk_gb=s.boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -1025,6 +1041,7 @@ class GcpBatchRunner:
         request = self._job_request(
             typed.job_id,
             typed.phase,
+            runner_image=await self._runner_image(),
             secret_version=await self._secret_version(typed),
             machine_type=hold.machine_type if hold else position.machine_type,
             boot_image=self._boot_image_of(typed),

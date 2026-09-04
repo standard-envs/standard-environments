@@ -456,6 +456,20 @@ class RecordingObserver:
         return [e for e in self.events if e[0] == "ended"]
 
 
+class FakeImages:
+    """Answers a tag with a digest and counts how often it was asked."""
+
+    def __init__(self, digest: str) -> None:
+        self.digest = digest
+        self.asked: list[str] = []
+
+    async def digest_for(self, reference: str) -> str:
+        self.asked.append(reference)
+        if "@sha256:" in reference:
+            return reference
+        return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
+
+
 class Harness:
     def __init__(self, tmp_path: Path, settings: GcpBatchSettings | None = None):
         self.batch = FakeBatch()
@@ -474,12 +488,14 @@ class Harness:
             clock=lambda: self.now,
         )
         self.bundle_root = tmp_path / "bundles"
+        self.images: FakeImages | None = None
 
     async def _clients(self) -> GcpBatchClients:
         return GcpBatchClients(
             batch=self.batch,
             secrets=self.secrets,
             named=self.named,
+            images=self.images,
             batch_cas=self.cas,
             reservations=getattr(self, "reservations", None),
             capacity=self.capacity,
@@ -3695,3 +3711,21 @@ async def test_an_explicit_cancel_during_budget_cancellation_wins(
     handle = await h.runner.status(handle)
     assert handle.status is RunStatus.CANCELLED
     assert handle.failure_reason is None
+
+
+async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
+    tmp_path: Path,
+) -> None:
+    """No digest is pinned in settings (principal, 2026-09-03): the tag is
+    asked of the registry at every launch and the VM runs what it answered."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    [request] = h.batch.requests
+    expected = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    assert request.image == expected
+    assert request.plain_env["GE_RUNNER_IMAGE"] == expected
+    assert h.images.asked == [tag]

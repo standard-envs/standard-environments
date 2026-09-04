@@ -386,9 +386,19 @@ class GcpBatchSettings(BaseModel):
 
     @field_validator("runner_image")
     @classmethod
-    def runner_image_is_digest_pinned(cls, value: str | None) -> str | None:
-        if value is not None and "@sha256:" not in value:
-            raise ValueError("gcpbatch runner_image must be pinned by @sha256 digest")
+    def runner_image_names_a_tag_or_digest(cls, value: str | None) -> str | None:
+        """A registry tag (resolved to its digest at every launch) or an explicit
+        digest; never a bare repository (principal ruling, 2026-09-03)."""
+        if value is None:
+            return value
+        if "@sha256:" in value:
+            return value
+        repository, sep, tag = value.rpartition(":")
+        if not sep or "/" in tag or not repository or not tag:
+            raise ValueError(
+                "gcpbatch runner_image must be <repository>:<tag> or "
+                "<repository>@sha256:<digest>"
+            )
         return value
 
     @model_validator(mode="after")

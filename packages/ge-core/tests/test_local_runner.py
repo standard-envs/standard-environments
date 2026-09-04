@@ -2869,24 +2869,22 @@ def test_claude_selector_reaches_harbor_from_a_raw_jobspec(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     "extra_env",
     [
-        {"REWARDKIT_MODEL": "gpt-5.2"},
-        {
-            "REWARDKIT_JUDGE": "claude-code",
-            "REWARDKIT_MODEL": "gpt-5.2",
-        },
+        {"REWARDKIT_MODEL": "haiku"},
+        {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "haiku"},
+        {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "some-future-model"},
     ],
 )
-def test_model_selector_requires_the_reviewed_codex_pairing(
+def test_selector_values_are_injected_as_given_not_re_reviewed(
     tmp_path: Path, extra_env: dict[str, str]
 ) -> None:
+    """Values are reviewed once at submit; a runner image must never lag the
+    API's table (2026-09-03: a pinned VM image refused REWARDKIT_MODEL=haiku)."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
-    with pytest.raises(UnsafeJobEnvironment) as excinfo:
-        runner._child_env(_spec(extra_env=extra_env))
+    env = runner._child_env(_spec(extra_env=extra_env))
 
-    error = str(excinfo.value)
-    assert "REWARDKIT_MODEL" in error
-    assert all(value not in error for value in extra_env.values())
+    for name, value in extra_env.items():
+        assert env[name] == value
 
 
 def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
@@ -3034,16 +3032,11 @@ def test_the_approved_judge_selectors_are_registered_rewardkit_backends() -> Non
 def test_the_agy_judge_selector_is_accepted_without_a_model_override(
     tmp_path: Path,
 ) -> None:
-    """Model-less `agy` stays valid; a model reviewed for codex does not move."""
+    """Model-less `agy` stays valid at the runner; pairings are the API's to review."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     env = runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": "agy"}))
     assert env["REWARDKIT_JUDGE"] == "agy"
-
-    with pytest.raises(ValueError, match="REWARDKIT_MODEL"):
-        runner._child_env(
-            _spec(extra_env={"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"})
-        )
 
 
 def test_every_judge_backend_takes_its_reviewed_models(tmp_path: Path) -> None:
@@ -3105,78 +3098,19 @@ def test_an_openrouter_route_is_a_reviewed_provider_llm_judge(
 
 
 @pytest.mark.parametrize(
-    "extra_env",
-    [
-        # A provider judge IS its model; a CLI model selector alongside it
-        # would reach a consumer nothing reviewed.
-        {
-            "REWARDKIT_JUDGE": "openrouter/x-ai/grok-4",
-            "REWARDKIT_MODEL": "gpt-5.2",
-        },
-        # Key-shaped route segments are the catchable accident class.
-        {"REWARDKIT_JUDGE": "openrouter/sk-or-v1-0a1b2c3d/leak"},
-        # Only the openrouter prefix is reviewed for the LLM-judge branch.
-        {"REWARDKIT_JUDGE": "anthropic/claude-sonnet-4-6"},
-        # Effort-tiered slug without its required effort: agy would hard-reject
-        # at arg-parse time inside grading; the submit refuses instead.
-        {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gemini-3.7-flash-high"},
-        # Effort on a slug measured to reject the flag outright.
-        {
-            "REWARDKIT_JUDGE": "agy",
-            "REWARDKIT_MODEL": "claude-sonnet-4-6",
-            "AGY_MODEL_EFFORT": "high",
-        },
-        # Effort mismatching the slug's single measured tier.
-        {
-            "REWARDKIT_JUDGE": "agy",
-            "REWARDKIT_MODEL": "gemini-3.7-flash-high",
-            "AGY_MODEL_EFFORT": "low",
-        },
-        # Effort selector without the agy backend at all.
-        {"REWARDKIT_JUDGE": "codex", "AGY_MODEL_EFFORT": "high"},
-        # Codex effort needs both the Codex backend and a selected model.
-        {"REWARDKIT_JUDGE": "codex", "CODEX_MODEL_EFFORT": "high"},
-        {
-            "REWARDKIT_JUDGE": "claude-code",
-            "REWARDKIT_MODEL": "claude-opus-4-6",
-            "CODEX_MODEL_EFFORT": "high",
-        },
-        {
-            "REWARDKIT_JUDGE": "codex",
-            "REWARDKIT_MODEL": "gpt-5.6-sol",
-            "CODEX_MODEL_EFFORT": "unbounded",
-        },
-    ],
-)
-def test_judge_model_pairings_outside_the_measured_catalog_are_refused(
-    tmp_path: Path, extra_env: dict[str, str]
-) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    with pytest.raises(
-        ValueError,
-        match=("REWARDKIT_MODEL|AGY_MODEL_EFFORT|CODEX_MODEL_EFFORT|REWARDKIT_JUDGE"),
-    ):
-        runner._child_env(_spec(extra_env=extra_env))
-
-
-@pytest.mark.parametrize(
     ("name", "value"),
     [
         ("REWARDKIT_MODEL", "ghp_" + "c" * 36),
         ("REWARDKIT_MODEL", "AKIAIOSFODNN7EXAMPLE"),
         ("REWARDKIT_MODEL", "Bearer " + "f" * 40),
         ("REWARDKIT_MODEL", _PRIVATE_KEY),
-        ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
-        ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
-        ("REWARDKIT_JUDGE", "antigravity-cli"),
         # Python `$` admits a trailing newline the DB CHECK refuses; fullmatch
         # keeps the app and database anchors in agreement (Devin, PR 101).
         ("REWARDKIT_MODEL", "gpt-5.6\n"),
         ("REWARDKIT_JUDGE", "openrouter/openai/gpt-5.6\n"),
     ],
 )
-def test_extra_env_refuses_every_unapproved_value_under_an_allowed_name(
+def test_extra_env_refuses_credential_shaped_values_under_an_allowed_name(
     tmp_path: Path, name: str, value: str
 ) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
