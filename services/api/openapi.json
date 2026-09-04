@@ -620,6 +620,45 @@
         "title": "AppSelectionRead",
         "type": "object"
       },
+      "AttemptFailureRead": {
+        "description": "Structured failure of an attempt: phase, stable code, bounded detail (166).",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "phase": {
+            "enum": [
+              "agent",
+              "verifier"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phase",
+          "code",
+          "retryable"
+        ],
+        "title": "AttemptFailureRead",
+        "type": "object"
+      },
       "AuthenticationErrorRead": {
         "properties": {
           "detail": {
@@ -7525,6 +7564,18 @@
             "title": "Complete Count",
             "type": "integer"
           },
+          "failed_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "no_answer_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "No Answer Count",
+            "type": "integer"
+          },
           "scored_count": {
             "minimum": 0.0,
             "title": "Scored Count",
@@ -7623,6 +7674,16 @@
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
@@ -8102,6 +8163,18 @@
             "title": "Failed Count",
             "type": "integer"
           },
+          "grading_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Grading Count",
+            "type": "integer"
+          },
+          "placing_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Placing Count",
+            "type": "integer"
+          },
           "queued_count": {
             "minimum": 0.0,
             "title": "Queued Count",
@@ -8110,6 +8183,12 @@
           "running_count": {
             "minimum": 0.0,
             "title": "Running Count",
+            "type": "integer"
+          },
+          "scheduled_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Scheduled Count",
             "type": "integer"
           },
           "succeeded_count": {
@@ -8684,6 +8763,16 @@
             ],
             "title": "Retry Of Trial Id"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "started_at": {
             "anyOf": [
               {
@@ -8895,6 +8984,16 @@
         },
         "title": "SandboxSelection",
         "type": "object"
+      },
+      "SandboxStage": {
+        "enum": [
+          "placing",
+          "scheduled",
+          "running",
+          "grading"
+        ],
+        "title": "SandboxStage",
+        "type": "string"
       },
       "SecurityReviewState": {
         "description": "The SPEC 5.4 two-stage intake.\n\n`task_scoped` is not an unreviewed backlog item -- it is a terminal, legal\nstate. A contributor-supplied MCP server pinned to a commit and built into\none task's image needs no review, because the blast radius is a task that\ncontributor already controls. Review is the price of becoming available to\neveryone else.",
@@ -10593,6 +10692,28 @@
             ],
             "title": "Artifacts Digest"
           },
+          "attempt_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttemptFailureRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_outcome": {
+            "anyOf": [
+              {
+                "const": "failed",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Outcome"
+          },
           "can_analyze": {
             "default": false,
             "title": "Can Analyze",
@@ -10808,6 +10929,18 @@
             "title": "Rewards",
             "type": "array"
           },
+          "score_reason": {
+            "anyOf": [
+              {
+                "const": "no_answer",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Reason"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -10992,6 +11125,28 @@
               }
             ],
             "title": "Artifacts Digest"
+          },
+          "attempt_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttemptFailureRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_outcome": {
+            "anyOf": [
+              {
+                "const": "failed",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Outcome"
           },
           "can_analyze": {
             "default": false,
@@ -11188,6 +11343,18 @@
               }
             ],
             "title": "Reward Dimension"
+          },
+          "score_reason": {
+            "anyOf": [
+              {
+                "const": "no_answer",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Reason"
           },
           "started_at": {
             "anyOf": [
