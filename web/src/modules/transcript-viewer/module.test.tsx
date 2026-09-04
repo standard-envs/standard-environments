@@ -410,6 +410,12 @@ describe("per-step metadata", () => {
     expect(screen.getByText("2.4s")).toBeInTheDocument();
   });
 
+  it("shows a dash, not 0ms, when the source carried no timestamps", () => {
+    renderViewer({ ...transcriptWith(steps), durationMs: 0 });
+    expect(screen.queryByText("0ms")).not.toBeInTheDocument();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+  });
+
   it("omits token counts for a step that carries none, even when configured", () => {
     renderViewer(transcriptWith([step({ id: "n", kind: "think" })]), {
       showTokens: true,
