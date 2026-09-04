@@ -1,0 +1,434 @@
+---
+type: architecture
+title: "General Environments Threat Model"
+description: "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments."
+tags:
+  - security
+  - threat-model
+  - stride
+  - multi-tenant
+  - agentic-ai
+  - supply-chain
+status: draft
+sources:
+  - id: implementation-identity
+    resource: "packages/ge-core/src/ge_core/ports/identity.py"
+  - id: implementation-secrets
+    resource: "packages/ge-core/src/ge_core/adapters/local_secrets.py"
+  - id: implementation-evidence
+    resource: "packages/ge-core/src/ge_core/harbor/evidence.py"
+  - id: implementation-storage
+    resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+  - id: implementation-gateway
+    resource: "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - id: owasp-threat-modeling
+    resource: "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
+  - id: nist-data-centric-threat-modeling
+    resource: "https://csrc.nist.gov/pubs/sp/800/154/ipd"
+  - id: nist-generative-ai-profile
+    resource: "https://doi.org/10.6028/NIST.AI.600-1"
+  - id: mitre-atlas
+    resource: "https://atlas.mitre.org/"
+  - id: slsa-1-2
+    resource: "https://slsa.dev/spec/v1.2/"
+  - id: lifeos-threat-model
+    resource: "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
+generated:
+  by: "process:security-threat-model-research"
+  at: "2026-09-03T18:47:09-04:00"
+verified:
+  by: "codex/source-and-primary-guidance-review"
+  at: "2026-09-03T18:47:09-04:00"
+  method: "implementation inspection plus primary-source threat-model research"
+  status: pass
+stale_after: "2026-09-10T00:00:00-04:00"
+related:
+  - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/content-addressed-storage.md"
+  - "okf/architectures/self-hosted-model-relay.md"
+  - "okf/architectures/conversion-import-boundary.md"
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/temporal-orchestration.md"
+  - "okf/runbooks/agent-and-review.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# General Environments Threat Model
+
+## Review contract
+
+This file is the canonical threat-model source for repository reviews. Configure
+the review system with this repository-relative path:
+
+```text
+okf/architectures/security-threat-model.md
+```
+
+Do not regenerate the model on every review. A change must update this file in
+the same pull request when it adds or materially changes an asset, entry point,
+trust boundary, privileged operation, credential path, execution environment,
+external dependency, or security control. Review findings should cite an
+existing threat ID or propose a new one.
+
+This is a living design and risk artifact, not a claim that every listed
+mitigation exists. The threat register distinguishes:
+
+- **Implemented**: confirmed in the current repository source.
+- **Documented**: described by an accepted architecture or ADR but not fully
+  re-proven during this review.
+- **Required**: a security requirement or open treatment, not a current control.
+- **Accepted**: a named temporary risk that must retain an owner and review date.
+
+## Method and source decision
+
+The model uses OWASP's four-question process to define scope, enumerate what can
+go wrong, select treatments, and make validation explicit. STRIDE supplies the
+general threat prompts. NIST SP 800-154 supplies the data-centric view and
+qualitative likelihood/impact framing. MITRE ATLAS, the OWASP Top 10 for LLM and
+Generative AI, and NIST AI 600-1 add AI-specific abuse cases. SLSA 1.2 and NIST
+SSDF cover source, dependency, build, and artifact integrity.
+
+LifeOS is an influence, not the source of truth. Its public project site
+describes deterministic security gates as a product goal, while its security
+policy and ThreatModel skill provide the actionable detail used here. This
+model adopts its useful
+practices—map the actual path to sensitive data, treat unclassified data as
+sensitive, analyze blast radius through reachable assets, keep secrets out of
+the risk artifact, and give risks owners and review dates. It does not inherit
+LifeOS's single-principal/local-machine assumptions or its public-mirror release
+boundary. General Environments has different high-value boundaries: multiple
+users, hostile task content, autonomous agents with tools, cloud batch workers,
+provider credentials, judge isolation, and score/evidence integrity.
+
+### Assessment baseline
+
+- Repository revision inspected: `f905058f` on `main`, including the earlier
+  merged judge/harness catalog changes in its history.
+- Assessment date: September 3, 2026.
+- Evidence basis: repository source and OKF documents plus the primary public
+  references listed below. No deployed cloud IAM, bucket policy, network
+  policy, database grants, or production identity-provider configuration was
+  inspected. Controls that depend on those are Documented or Required, not
+  Implemented.
+- NIST SP 800-154 remains an initial public draft. It is used only for its
+  data-centric modeling principles, not presented as a final compliance
+  standard.
+
+## Scope
+
+### In scope
+
+- The web client, FastAPI API, PostgreSQL metadata, local and GCS
+  content-addressed storage, workers, Temporal orchestration, Harbor harnesses,
+  local Docker execution, GCP Batch execution, agent and grader images,
+  provider/model gateways, self-hosted model relay, credential storage and
+  transport, run streams, retained artifacts, scoring, and review/build supply
+  chain.
+- Local development and intended hosted multi-user operation. Controls that
+  are safe only on loopback are marked as such.
+- Confidentiality, integrity, availability, tenant isolation, evaluation
+  validity, provenance, cost containment, and operator observability.
+
+### Out of scope
+
+- Vulnerabilities inside a third-party model provider's internal systems after
+  a request has crossed the provider boundary, except provider selection,
+  disclosure, retention, and billing risks that GE can control.
+- Physical compromise of developer or cloud hardware and compromise of the
+  underlying Google Cloud control plane. Stolen developer/cloud credentials and
+  malicious dependencies remain in scope.
+- Whether benchmark content is pedagogically valuable. Malicious, poisoned, or
+  integrity-breaking benchmark content is in scope.
+
+## Security objectives
+
+1. A caller can read, mutate, run, cancel, or administer only resources allowed
+   by the server-resolved principal and capability set.
+2. One tenant's API keys, OAuth material, endpoints, tasks, private apps, logs,
+   artifacts, and costs never cross into another tenant's execution or view.
+3. An agent can receive only the credentials and task material required for its
+   phase; it cannot access judge secrets, hidden rubrics, gold answers, or the
+   grader runtime.
+4. A score is published only when the recorded agent output, verifier result,
+   identity, digest, and execution lineage agree. Infrastructure failure is
+   never presented as agent success or a meaningful zero score.
+5. Task, image, dependency, and evidence bytes are bound to immutable identities
+   and verified at every authority transition.
+6. User-controlled URLs, models, prompts, task files, logs, and artifacts remain
+   data. They cannot silently become trusted instructions, filesystem paths,
+   network destinations, HTML, shell commands, or control-plane input.
+7. Fan-out, retries, model use, cloud resources, and retained data are bounded,
+   attributable, cancellable, and observable.
+
+## Assets and classification
+
+Unclassified data defaults to **Restricted** until a path or schema assigns a
+lower class. Classification describes impact, not database access policy.
+
+| Class | Assets | Required property |
+|---|---|---|
+| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, signing/HMAC keys | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
+| Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records | Owner-scoped access; minimized provider disclosure; retention and deletion controls |
+| Integrity-critical | Scores, reward details, run/trial state, manifests, digests, image references, provenance, attestations, audit events | Authenticated origin, immutable identity, replay resistance, internally consistent lineage |
+| Availability-critical | API, queue/Temporal state, workers, CAS, database, relay, provider routes, GCP quotas/reservations | Bounded work, recovery, truthful status, cancellation, no orphaned spend |
+| Public | Explicitly published benchmark metadata, public documentation, approved images/packages | Release gates; no Restricted or Confidential residue |
+
+## Actors and attacker capabilities
+
+| Actor | Legitimate capability | Threat capability considered |
+|---|---|---|
+| Anonymous network client | Public or health routes only | Route discovery, malformed requests, credential stuffing, resource exhaustion |
+| Contributor | Author and run allowed tasks; manage own credentials/endpoints | IDOR, cross-tenant access, quota abuse, malicious tasks, prompt injection, artifact poisoning |
+| Lab user/reviewer | Read and evaluate permitted material | Premature access to hidden evidence, score manipulation, data exfiltration |
+| Administrator/operator | Catalog, infrastructure, and security operations | Accidental broad exposure, privilege misuse, unsafe emergency bypass |
+| Autonomous agent/harness | Model calls and task tools inside a sandbox | Arbitrary code, network probing, secret discovery, persistence, grader/evidence tampering |
+| Benchmark/converter author | Supplies repositories, datasets, images, tests, and apps | Poisoned source, path traversal, malicious build steps, hidden exfiltration |
+| Model/provider/relay peer | Receives prompts and returns untrusted output | Data retention, malicious output, model substitution, usage inflation, route confusion |
+| Dependency/image publisher | Supplies packages, actions, images, CLIs | Typosquatting, maintainer compromise, malicious release, provenance forgery |
+| Compromised worker/service | Holds one service identity and current workload | Lateral movement, tenant/phase credential theft, fabricated status or evidence |
+
+## System model and trust boundaries
+
+```mermaid
+flowchart LR
+  U[User or CLI]
+  WEB[Web client]
+  API[FastAPI API]
+  DB[(PostgreSQL metadata)]
+  SEC[(Secret store)]
+  CAS[(Local or GCS CAS)]
+  T[Temporal or job queue]
+  W[Worker and control plane]
+  A[Agent sandbox or Agent VM]
+  G[Grader sandbox or Grader VM]
+  M[Model provider or LiteLLM/OpenRouter]
+  R[Platform relay]
+  SH[User self-hosted model]
+  REG[Source, package, action, and OCI registries]
+
+  U -->|TB1 browser/API input| WEB
+  U -->|TB1 bearer or dev identity| API
+  WEB -->|TB1 authenticated API| API
+  API -->|TB2 owner-scoped metadata| DB
+  API -->|TB3 opaque secret refs| SEC
+  API -->|TB4 digests and objects| CAS
+  API -->|TB5 durable commands| T
+  T -->|TB5 leased work| W
+  W -->|TB6 agent-scoped task and credential| A
+  A -->|TB7 untrusted artifacts| CAS
+  CAS -->|TB7 verified handoff| G
+  SEC -->|TB6 judge-only credential| G
+  A -->|TB8 model request| M
+  G -->|TB8 judge request| M
+  M -->|untrusted response| A
+  M -->|untrusted response| G
+  M -->|TB9 upstream route| R
+  R -->|TB9 probe-pinned or authenticated relay route| SH
+  REG -->|TB10 reviewed and pinned inputs| W
+  REG -->|TB10 reviewed and pinned inputs| A
+  REG -->|TB10 reviewed and pinned inputs| G
+```
+
+| Boundary | Crossing | Required checks |
+|---|---|---|
+| TB1 Client to API | Identity, user input, browser rendering | Real authentication outside local-only mode; server-side authorization; schema/size limits; CSRF/XSS protections appropriate to auth mode |
+| TB2 API to metadata | Tenant-owned rows and state transitions | Owner/capability predicate on every operation; transaction and concurrency invariants; audit attribution |
+| TB3 API/worker to secrets | Secret material by opaque reference | Owner and role binding; least privilege; encryption/private filesystem; no value in DB/log/ref; revocation and refresh concurrency |
+| TB4 Services to CAS | Task, dataset, run, and evidence bytes | Digest and size verification; non-symlink safe paths; immutable writes; type and decompression limits |
+| TB5 API to asynchronous control plane | Durable commands, retries, cancellation | Authenticated submitter identity; idempotency; bounded retries/fan-out; truthful terminal state |
+| TB6 Control plane to execution phase | Workload, image, credentials, configuration | Digest-pinned image; per-job identity; agent/judge secret separation; expiry; cleanup |
+| TB7 Agent to grader | Files produced by hostile code | Explicit allowlist; size/count/type limits; scrub; digest; fresh grader; no executable trust inheritance |
+| TB8 Runtime to model provider | Prompts, tools, credentials, responses, usage | Explicit route and credential binding; data-egress policy; timeout/budget; response treated as untrusted |
+| TB9 Platform gateway/relay to user endpoint | User-selected network destination and model catalog | HTTPS or authenticated relay; probe-time DNS/IP validation and pinning; no probe redirects/private targets; serving-path egress enforcement required; scoped tokens; route ownership |
+| TB10 Supply chain to runtime | Source, dependencies, actions, images, harnesses | Review, exact pins, age policy, digest/provenance verification, vulnerability response |
+
+## Confirmed and documented controls
+
+| Control | State | Evidence and limit |
+|---|---|---|
+| Provider-independent `Principal`, roles, and capabilities | Implemented | `packages/ge-core/src/ge_core/ports/identity.py`; does not itself authenticate production users |
+| Development identity accepts `X-Dev-User` and guessable local keys | Implemented, local-only | `packages/ge-core/src/ge_core/adapters/dev_identity.py` explicitly calls it unsafe on a reachable network |
+| API resolves identity before route authorization | Implemented | `services/api/src/ge_api/deps.py`; individual owner/capability predicates still require continuous review |
+| Opaque filesystem secret references with mode 0700 directory, mode 0600 files, atomic writes, and reference validation | Implemented, local-only | `packages/ge-core/src/ge_core/adapters/local_secrets.py`; plaintext remains readable to the process owner |
+| KMS-backed general BYOK secret store | Required | `build_secret_store` currently refuses the KMS backend rather than silently falling back |
+| Agent/grader phase separation and phase-scoped credentials | Documented | ADR-0004 and the GCP Batch architecture; deployment evidence must prove the image, IAM, secret, and handoff configuration |
+| Content-addressed local/GCS storage, digest verification, and non-symlink materialization | Implemented | local and GCS storage adapters; availability and authorization around the bucket remain separate controls |
+| Evidence identity, HMAC/digest checks, replay handling, and symlink-resistant reads | Implemented | `packages/ge-core/src/ge_core/harbor/evidence.py`; keys and authoritative status transitions remain high-value dependencies |
+| Public self-hosted endpoint SSRF controls | Implemented for discovery probe; Required for model traffic | HTTPS-only validation, public-address resolution, pinned-IP probing, and redirect refusal protect discovery. LiteLLM subsequently re-resolves the hostname, so serving remains dependent on an enforced gateway-host egress policy or a pinned-IP serving transport. |
+| Exact direct dependency pins and 14-day package release cooldown | Implemented | `scripts/check_dependency_policy.py`, Python `exclude-newer`, and pnpm `minimumReleaseAge` |
+| Output and exact-secret redaction | Implemented in multiple read/stream paths | Redaction is defense in depth, not permission to put secrets in output; new artifact paths must opt in correctly |
+
+## Threat register
+
+Likelihood and impact use a 1–5 ordinal scale. Score is their product: Low
+1–4, Medium 5–9, High 10–14, Critical 15–25. These are conservative current
+residual estimates after confirmed Implemented controls only; an unverified
+Documented control or future Required control does not reduce a score. Scores
+prioritize review and do not prove exploitability. `Review by` is intentionally
+short for open Critical and High items.
+
+| ID | Category | Scenario and impact | Existing treatment | L | I | Score | Disposition / owner / review by |
+|---|---|---|---|---:|---:|---:|---|
+| TM-01 | Spoofing / privilege | A remotely reachable deployment trusts `X-Dev-User` or a guessable `ge-sk-*` key, allowing admin impersonation and total tenant compromise. | Local-only configuration discipline; identity port exists. | 4 | 5 | 20 Critical | **Mitigate before hosted use**: implement and enforce OIDC/session/API-key verification with issuer, audience, expiry, revocation, and secure default refusal. Owner: Identity. Review by 2026-09-17. |
+| TM-02 | Authorization / elevation | A valid user substitutes a task, job, group, credential, endpoint, artifact, or dataset ID belonging to another user. | Principal/capability dependencies and owner-scoped service queries exist on reviewed paths. | 3 | 5 | 15 Critical | **Mitigate**: centralized authorization policy plus negative cross-tenant tests for every read/mutation/stream/download. Owner: API. Review by 2026-09-17. |
+| TM-03 | Information disclosure | BYOK material is read from local plaintext storage, copied into the wrong phase, returned in an error, or retained after revocation. | Opaque refs, private modes, atomic deletion, scoped materialization, scrubbers. KMS backend absent. | 3 | 5 | 15 Critical | **Mitigate**: production Secret Manager/KMS store, per-role grants, TTL, verified deletion, exact-secret leak tests. Owner: Credentials. Review by 2026-09-17. |
+| TM-04 | Credential lifecycle | Concurrent refresh/revoke/run operations reuse an expired token, overwrite a newer refresh token, or leave a job with revoked material. | Credential health and revocation state are modeled; complete refresh serialization is not assumed. | 4 | 4 | 16 Critical | **Mitigate**: single-flight refresh, compare-and-swap token generation, provider-aware expiry, revoke fan-out, and audit events. Owner: Credentials. Review by 2026-09-17. |
+| TM-05 | Prompt injection / excessive agency | A task, webpage, MCP response, document, or tool output instructs an agent to exfiltrate credentials, attack infrastructure, or corrupt results. | Sandboxed execution and credential scoping are intended; external content is inherently untrusted. | 5 | 5 | 25 Critical | **Mitigate continuously**: least-privilege tools/network, no grader secrets, explicit egress policy, hostile fixtures, and phase isolation. Owner: Runtime. Review by 2026-09-10. |
+| TM-06 | Tampering / reward hacking | The agent reads hidden tests/gold answers, alters verifier code, or forges a score/evidence record. | Two-phase design, CAS digests, evidence binding/HMAC, clean grader design. | 4 | 5 | 20 Critical | **Mitigate and prove**: deployment-level isolation tests, attested image identity, negative forged-evidence tests, and no same-VM production fallback. Owner: Evaluation integrity. Review by 2026-09-10. |
+| TM-07 | Improper output handling | Agent/model-controlled Markdown, JSON, filenames, logs, URLs, or terminal sequences trigger XSS, command injection, unsafe downloads, log deception, or parser confusion. | Schema validation, download-name sanitization, bounded/scrubbed stream paths exist. | 4 | 4 | 16 Critical | **Mitigate**: context-aware escaping, inert rendering, strict schemas, no shell interpolation, control-character stripping, adversarial UI/API tests. Owner: Web/API. Review by 2026-09-17. |
+| TM-08 | Artifact traversal / resource exhaustion | A crafted task/archive uses traversal, symlinks, device files, decompression bombs, huge counts, or race swaps to escape materialization or exhaust disk/memory. | Path identity checks, symlink refusal, tar data filters, digest verification, some count/size bounds. | 3 | 5 | 15 Critical | **Mitigate**: uniform extraction policy, compressed/uncompressed quotas, filesystem quotas, fuzzing, TOCTOU tests. Owner: Storage/runtime. Review by 2026-09-17. |
+| TM-09 | SSRF / lateral movement | A user endpoint or provider base URL reaches metadata services, loopback, private networks, or a rebinding target. | Self-hosted public route validates HTTPS/public IP, pins the discovery probe, and refuses redirects; relay is preferred. The LiteLLM serving path can re-resolve the hostname and therefore still requires gateway-host egress enforcement or a pinned-IP transport. | 3 | 5 | 15 Critical | **Mitigate continuously**: apply one egress dialer to every user-influenced URL and test IPv4/IPv6, DNS rebinding, redirects, and proxy env. Owner: Gateway. Review by 2026-09-17. |
+| TM-10 | Route/credential confusion | Model aliases or harness rules bind the wrong provider, credential owner, protocol, or upstream model, leaking a key or invalidating evaluation identity. | Typed provider/credential models, capability catalog, retained route proofs, model aliases. | 4 | 4 | 16 Critical | **Mitigate**: immutable per-run route snapshot, exact upstream identity evidence, deny ambiguous aliases, cross-tenant/provider mutation tests. Owner: Gateway. Review by 2026-09-17. |
+| TM-11 | Sensitive data egress | Private tasks, trajectories, hidden rubrics, or personal data are sent to an unsuitable model/provider or retained against policy. | Provider selection is explicit; no repository-wide enforced data classification was confirmed. | 4 | 5 | 20 Critical | **Mitigate**: classify payloads, fail closed when unclassified, publish provider/retention/residency policy, minimize prompts, record route disclosure. Owner: Security/product. Review by 2026-09-17. |
+| TM-12 | Result-state confusion | Transport/infra failure produces a syntactically complete trial, zero reward, or green lineage and is counted as scored success. | Evidence validation and staged status models exist, but acceptance testing has observed misleading states. | 4 | 5 | 20 Critical | **Mitigate**: require meaningful agent output plus verifier authority; separate infra failure, agent failure, void, unscored, and scored; invariant tests from artifact to UI. Owner: Evaluation integrity. Review by 2026-09-10. |
+| TM-13 | Repudiation / audit gaps | A privileged action, credential use, run, cancellation, retry, model route, or evidence replacement cannot be attributed to actor and immutable request identity. | Jobs and evidence carry identifiers; comprehensive immutable audit coverage is not assumed. | 3 | 4 | 12 High | **Mitigate**: append-only audit schema with principal, tenant, request/idempotency key, route snapshot, before/after, and outcome. Owner: Platform. Review by 2026-10-01. |
+| TM-14 | Unbounded consumption / cost abuse | A user launches large fan-out, pass@N, recursive retries, expensive models, or orphaned VMs/reservations and consumes provider/cloud budget. | Concurrency settings, retry policies, cancellation, route budgets, and capacity logic exist. | 4 | 4 | 16 Critical | **Mitigate**: tenant quotas, preflight cost ceiling, atomic budget reservation, global/tenant concurrency, retry budgets, hard deadlines, orphan sweeper. Owner: Platform/FinOps. Review by 2026-09-17. |
+| TM-15 | Denial of service | Oversized requests, catalogs, streams, task sets, object listings, or slow external services exhaust API workers, DB pools, sockets, or browser memory. | Some pagination, size limits, asynchronous workflows, and bounded streams exist. | 4 | 4 | 16 Critical | **Mitigate**: admission limits before I/O, timeouts/circuit breakers, backpressure, pagination caps, per-tenant rate limits, load tests. Owner: Platform. Review by 2026-09-17. |
+| TM-16 | Cloud control drift | A Batch job is queued/stalled/cancelled remotely while GE says running; fallback/reservation cleanup fails and resources continue billing. | Multi-region/capacity/cancellation lifecycle code and reconciliation exist. | 4 | 4 | 16 Critical | **Mitigate**: remote state is authoritative, bounded reconciliation lag, terminal error propagation, kill-all operator control, orphan inventory and alert. Owner: GCP runtime. Review by 2026-09-17. |
+| TM-17 | Supply-chain compromise | A new PyPI/npm package, GitHub Action, Harbor release, converter, harness, plugin, or OCI image is malicious or replaced after review. | Exact direct pins, 14-day cooldown, pinned Git SHAs, selected image digests/checksums. | 4 | 5 | 20 Critical | **Mitigate continuously**: lockfile and transitive review, immutable action/image digests, provenance/signature verification, SBOM, vulnerability response, controlled exceptions. Owner: Build/security. Review by 2026-09-17. |
+| TM-18 | Poisoned benchmark/converter | Imported content changes task intent, embeds hostile apps/tools, leaks data, or maps one source identity to deceptive output. | Conversion/import seam, schema/digest checks, private-app ringfence, promotion gate are documented. | 4 | 5 | 20 Critical | **Mitigate**: isolate conversion, no production DB write, signed admission receipt, human review for executable content, provenance and differential re-ingest tests. Owner: Dataset platform. Review by 2026-09-17. |
+| TM-19 | CAS tampering/replay | An attacker deletes an object, serves bytes under the wrong digest, swaps a manifest, or replays valid evidence for another job/task/model. | SHA-256 addressing, immutable writes, identity-bound evidence and replay checks. | 2 | 5 | 10 High | **Mitigate**: bucket IAM/versioning/retention, conditional creates, restore drills, bind every receipt to tenant/job/task/model/image. Owner: Storage. Review by 2026-10-01. |
+| TM-20 | Image/sandbox escape | A malicious task or harness escapes a container/VM, attacks the daemon, host, adjacent jobs, or cloud metadata/control plane. | Containers locally and separate Batch VMs remotely; digest-pinned runner is configurable. | 3 | 5 | 15 Critical | **Mitigate**: rootless/least-privilege runtime, no host socket, restricted syscalls/caps, network policy, one workload identity/job, patched base images, escape tests. Owner: Runtime. Review by 2026-09-17. |
+| TM-21 | Availability/data loss | Database, CAS, secret store, Temporal, or relay loss makes runs unrecoverable or leaves metadata pointing to absent authority data. | CAS/content identity and durable workflow designs exist; complete backups/restores are not proven here. | 3 | 5 | 15 Critical | **Mitigate**: backup/restore objectives and drills, reconciliation, multi-zone service plans, fail-closed missing authority data. Owner: Reliability. Review by 2026-10-01. |
+| TM-22 | Monitoring blind spot | Secrets leak or jobs fail/spend while logs omit transitions, metrics disagree, or alerts observe only database intent rather than external state. | Structured service logs and several reconciliation paths exist. | 4 | 4 | 16 Critical | **Mitigate**: end-to-end correlation IDs, external-state metrics, secret-safe logs, stuck/cost/orphan alerts, synthetic security probes. Owner: Observability. Review by 2026-09-17. |
+| TM-23 | Admin misuse/error | An admin bypass, bulk delete, catalog promotion, retry, kill, or credential operation affects the wrong tenant or irreversibly destroys evidence. | Admin role/capabilities and some idempotent deletion semantics exist. | 2 | 5 | 10 High | **Mitigate**: narrow capabilities, scoped previews, step-up auth for destructive actions, recoverable operations, audit, dual control where warranted. Owner: Product/security. Review by 2026-10-01. |
+| TM-24 | Dependency/control bypass | A review or local hook is bypassed, tests are scoped incorrectly, generated artifacts drift, or a documented mitigation is not present in the deployed revision. | Pull-request review, impacted-surface checks, OKF validation, dependency policy. | 3 | 4 | 12 High | **Mitigate**: protected required CI on canonical commit, deployment provenance, control tests, exception ledger with expiry. Owner: Engineering. Review by 2026-10-01. |
+
+## Required security invariants and tests
+
+The following are release properties. A green build without these behaviors is
+not evidence that the threat is controlled.
+
+### Identity and tenant isolation
+
+- Production startup refuses development-header identity on any non-local bind.
+- Every resource route has an anonymous denial test and a cross-owner denial
+  test; list, detail, stream, attachment, retry, cancel, and admin variants are
+  separate surfaces.
+- Background work rehydrates the submitter's server-side principal and does not
+  trust a role, tenant, or credential ID copied from client input.
+
+### Credential containment
+
+- Database rows, API responses, logs, traces, exceptions, CAS, Temporal history,
+  container metadata, and generated configs contain opaque references only.
+- Agent and grader receive disjoint secret sets. A hostile agent fixture scans
+  environment, mounts, process metadata, network, CAS handoff, and logs and
+  cannot recover judge material.
+- Refresh, revoke, and run races have deterministic tests. Revocation deletes
+  material and makes all later resolution fail, including already queued work.
+
+### Execution and evidence integrity
+
+- Task, environment image, harness, model route, credential role, agent output,
+  verifier image/result, and evidence record are bound to one immutable run and
+  trial identity.
+- Empty output, connection errors, missing judge evidence, invalid digests, and
+  unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
+- Agent-produced artifacts cross into a fresh grader only through the declared,
+  bounded, digest-verified allowlist.
+
+### Network and provider safety
+
+- All user-influenced outbound targets share one SSRF-resistant connection
+  policy. Tests cover loopback, RFC1918, link-local/cloud metadata, IPv6 local
+  ranges, mixed DNS answers, rebinding, redirects, userinfo, proxy variables,
+  and post-validation address changes.
+- Every model call has a tenant, purpose, exact upstream model/route, credential
+  owner and role, timeout, retry budget, token/cost ceiling, and retained usage
+  receipt.
+- Model/provider responses are schema-checked and rendered/processed as
+  untrusted data.
+
+### Supply chain and operations
+
+- Direct dependencies and package managers remain exactly pinned; new package
+  releases observe the automated 14-day cooldown unless a time-bounded,
+  reviewed exception names the evidence and approver.
+- Executed actions, CLIs, converters, harnesses, and images are immutable by
+  commit or digest. Release artifacts carry verifiable source/build provenance.
+- Cancellation and timeout reconcile against the real provider state and clean
+  reservations, secrets, VMs, jobs, and temporary artifacts. An orphan sweep is
+  independently runnable.
+- Restore, credential-rotation, provider-outage, compromised-image, and leaked-
+  artifact exercises are run and recorded.
+
+## Abuse cases for security review
+
+Reviewers should actively trace at least these stories through changed code:
+
+1. A contributor changes a UUID in a request or stream URL to one owned by a
+   different user.
+2. A benchmark includes a symlink, decompression bomb, hostile filename,
+   prompt injection, MCP server, and network callback.
+3. An agent obtains root inside its own container and searches for judge keys,
+   hidden tests, host sockets, metadata credentials, and adjacent work.
+4. A model returns HTML, terminal control bytes, a shell fragment, an internal
+   URL, a fake success object, and a secret-shaped value.
+5. DNS resolves publicly during validation and privately during connection.
+6. Refresh, revoke, cancel, retry, and completion occur concurrently on the
+   same credential or run.
+7. The agent finishes while the provider says the VM failed; the grader emits a
+   partial file; the UI must show the authoritative, non-scored failure.
+8. A dependency or container tag changes upstream without a repository diff.
+9. A user requests 500 tasks, multiple harness/model targets, pass@N rounds,
+   and retries against the most expensive available route.
+10. A worker dies after allocating a cloud resource or secret but before
+    persisting the external reference.
+
+## Risk acceptance
+
+A risk may be accepted only when the record names the exact scope, rationale,
+compensating controls, owner, approver, and expiry/review date. Acceptance never
+changes an unimplemented control into an implemented one. Expired acceptances
+fail review until renewed or closed.
+
+The development-header identity acceptance record is: scope — loopback-only
+local development; rationale — permit development before production identity
+is configured; compensating controls — local bind and refusal to use this mode
+for shared deployments; owner — Identity; approver — repository principal;
+expiry — September 17, 2026. It is not accepted for a LAN-exposed, preview,
+staging, production, or other shared deployment.
+
+## Maintenance and review triggers
+
+The Platform/Security owner reviews this model at least every 90 days and after
+any security incident. Update it in the same change when any of these occur:
+
+- authentication, authorization, role, capability, tenancy, or sharing changes;
+- new credential type, OAuth flow, refresh behavior, provider, gateway, relay,
+  self-hosted endpoint, harness, tool, or model protocol;
+- new task source, converter, app/MCP surface, archive format, artifact, evidence
+  type, score state, or publication path;
+- new execution lane, region, cloud service, queue/workflow, sandbox, image,
+  network path, storage backend, database, or external callback;
+- changes to fan-out, retries, cancellation, budgets, retention, logging,
+  redaction, dependency policy, build/release, or incident response;
+- a mitigation changes state between Required, Documented, Implemented,
+  Accepted, or Removed.
+
+Each review must answer:
+
+1. Does the diagram still match deployed data flows and trust boundaries?
+2. Are all assets, actors, entry points, and privileged operations represented?
+3. Did the change invalidate an assumption or create a new abuse path?
+4. Is every threat's treatment state supported by current code, configuration,
+   tests, and deployment evidence?
+5. Are open Critical/High risks owned, current, and visible in delivery work?
+
+## Primary references
+
+- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html)
+- [NIST SP 800-154, Guide to Data-Centric System Threat Modeling](https://csrc.nist.gov/pubs/sp/800/154/ipd)
+- [Microsoft STRIDE threat categories](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats)
+- [OWASP Top 10 for LLM and Generative AI](https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/)
+- [NIST AI 600-1, Generative AI Profile](https://doi.org/10.6028/NIST.AI.600-1)
+- [MITRE ATLAS](https://atlas.mitre.org/)
+- [SLSA specification 1.2](https://slsa.dev/spec/v1.2/)
+- [NIST SP 800-218, Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final)
+- [LifeOS ThreatModel skill](https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md)
+- [LifeOS security policy and model](https://github.com/danielmiessler/LifeOS/security)
+- [LifeOS project overview](https://ourlifeos.ai/)

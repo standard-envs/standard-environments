@@ -14,15 +14,16 @@ sources:
   - resource: "docs/beast-wheel-validation.md"
   - resource: "docs/harbor-harness-provider-matrix.md"
 generated:
-  by: "process:okf-protocol-sync"
-  at: "2026-08-30T12:31:48-04:00"
+  by: "process:security-threat-model-index-sync"
+  at: "2026-09-03T18:47:09-04:00"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  at: "2026-09-03T18:47:09-04:00"
+  method: "automated-schema-and-graph-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
+  - "okf/architectures/security-threat-model.md"
   - "okf/architectures/conversion-import-boundary.md"
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -53,6 +54,7 @@ Every concept document is a UTF-8 Markdown file adhering to the [OKF v0.2 Frontm
 
 ### 1. [Architectures](architectures/)
 System blueprints, component topologies, and runtime data flows:
+- [General Environments Threat Model](architectures/security-threat-model.md)
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
