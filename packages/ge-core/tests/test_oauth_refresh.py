@@ -110,6 +110,13 @@ async def test_a_rate_limit_is_unavailable_not_a_refusal() -> None:
             await refresh_codex_auth_json(AUTH, http=http)
 
 
+async def test_a_malformed_token_url_is_unavailable_not_an_uncaught_crash() -> None:
+    """httpx raises InvalidURL (not an HTTPError) for a malformed endpoint; the
+    refresh maps it to unavailable so the sweep never dies on an unexpected type."""
+    with pytest.raises(OAuthRefreshUnavailable, match="unreachable"):
+        await refresh_codex_auth_json(AUTH, token_url="\x00://h")
+
+
 async def test_a_blob_without_a_refresh_token_is_refused_before_any_request() -> None:
     with pytest.raises(OAuthRefreshRefused, match="no refresh token"):
         await refresh_codex_auth_json(json.dumps({"tokens": {}}))

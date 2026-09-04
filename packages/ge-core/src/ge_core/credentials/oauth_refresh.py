@@ -93,7 +93,8 @@ async def refresh_codex_auth_json(
         else:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
                 response = await client.post(token_url, json=payload)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        # InvalidURL is not an HTTPError; both are unreachable, not a dead token.
         raise OAuthRefreshUnavailable(
             f"token endpoint unreachable: {type(exc).__name__}"
         ) from None
