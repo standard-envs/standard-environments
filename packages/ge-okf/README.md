@@ -23,6 +23,7 @@ retaining strict checks for repository-owned links:
 
 ```shell
 ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
+ge-okf freshness okf/ --external-root .notes
 ```
 
 The protocol profile accepts type-only concepts, unknown type strings and

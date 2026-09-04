@@ -132,7 +132,7 @@ jobs:
       - name: Validate deterministic OKF integrity
         run: |
           uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
-          uv run ge-okf freshness okf/ --no-strict
+          uv run ge-okf freshness okf/ --no-strict --external-root .notes
       - name: Require OKF updates for governed source changes
         run: >-
           uv run ge-okf impact okf/

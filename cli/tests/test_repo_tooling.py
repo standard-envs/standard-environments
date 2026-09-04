@@ -166,6 +166,7 @@ def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
     )
     assert "if: github.event_name == 'pull_request'" not in lint
     assert "github.event.pull_request.base.sha || github.event.before" in lint
+    assert "ge-okf freshness okf/ --no-strict --external-root .notes" in lint
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:

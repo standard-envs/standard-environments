@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ge_okf.external_roots import is_external_reference, normalise_external_roots
 from ge_okf.models import (
     InlineLink,
     MarkdownHeading,
@@ -78,16 +79,7 @@ class OKFValidator:
         self.strict = strict
         self.check_sources = check_sources
         self.check_anchors = check_anchors
-        configured_external_roots = tuple(Path(root) for root in (external_roots or []))
-        if any(
-            root == Path(".") or root.is_absolute() or ".." in root.parts
-            for root in configured_external_roots
-        ):
-            raise ValueError(
-                "external roots must be non-empty repository-relative paths "
-                "without '..'"
-            )
-        self.external_roots = configured_external_roots
+        self.external_roots = normalise_external_roots(external_roots)
         self.profile = ValidationProfile(profile)
         self.documents: dict[str, OKFDocument] = {}
         self.doc_headings: dict[str, set[str]] = {}
@@ -706,27 +698,10 @@ class OKFValidator:
 
     def _is_external_reference(self, source_path: Path, target_ref: str) -> bool:
         """Return whether a missing reference belongs to an excluded companion root."""
-        if not self.external_roots:
-            return False
-        clean_ref = target_ref.split("#")[0].strip()
-        if not clean_ref:
-            return False
-
         repo_root = self._ensure_repo_root(source_path)
-        candidates = [
-            Path(os.path.normpath(repo_root / clean_ref.lstrip("/"))),
-        ]
-        if not clean_ref.startswith("/"):
-            candidates.append(Path(os.path.normpath(source_path.parent / clean_ref)))
-
-        for configured_root in self.external_roots:
-            external_root = Path(os.path.normpath(repo_root / configured_root))
-            if any(
-                candidate == external_root or candidate.is_relative_to(external_root)
-                for candidate in candidates
-            ):
-                return True
-        return False
+        return is_external_reference(
+            repo_root, source_path, target_ref, self.external_roots
+        )
 
     @staticmethod
     def _heading_slugs(path: Path) -> set[str]:

@@ -70,6 +70,20 @@ def test_cli_validate_accepts_external_reference_root(tmp_path: Path):
     assert result.exit_code == 0
 
 
+def test_cli_validate_rejects_invalid_external_root_without_traceback(
+    sample_populated_kb: Path,
+):
+    result = runner.invoke(
+        app,
+        ["validate", str(sample_populated_kb), "--external-root", "/tmp"],
+    )
+
+    assert result.exit_code == 2
+    assert "invalid --external-root" in result.stderr
+    assert result.exception is not None
+    assert not isinstance(result.exception, ValueError)
+
+
 def test_cli_validate_json_mode(sample_populated_kb: Path):
     result = runner.invoke(
         app, ["validate", str(sample_populated_kb), "--json", "--no-strict"]

@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ge_okf.external_roots import normalise_external_roots
 from ge_okf.freshness import check_freshness
 from ge_okf.graph import (
     build_knowledge_graph,
@@ -163,6 +164,11 @@ def validate_cmd(
         raise typer.Exit(code=2)
 
     legacy_dirs: list[str | Path] | None = ["docs", ".notes"] if check_legacy else None
+    try:
+        validated_external_roots = normalise_external_roots(external_root)
+    except ValueError as exc:
+        err_console.print(f"[bold red]error:[/bold red] invalid --external-root: {exc}")
+        raise typer.Exit(code=2) from exc
 
     if target.is_file():
         report = validate_file(
@@ -170,7 +176,7 @@ def validate_cmd(
             strict=strict,
             check_sources=check_sources,
             check_anchors=check_anchors,
-            external_roots=external_root,
+            external_roots=validated_external_roots,
             profile=profile,
         )
     else:
@@ -179,7 +185,7 @@ def validate_cmd(
             strict=strict,
             check_sources=check_sources,
             check_anchors=check_anchors,
-            external_roots=external_root,
+            external_roots=validated_external_roots,
             legacy_dirs=legacy_dirs,
             profile=profile,
         )
@@ -425,6 +431,16 @@ def freshness_cmd(
             help="Compare committed source timestamps against concept timestamps.",
         ),
     ] = True,
+    external_root: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--external-root",
+            help=(
+                "Repository-relative companion root whose references are not "
+                "required in this checkout. Repeat for multiple roots."
+            ),
+        ),
+    ] = None,
     warn_days: Annotated[
         int,
         typer.Option(
@@ -460,12 +476,19 @@ def freshness_cmd(
             )
             raise typer.Exit(code=2) from exc
 
+    try:
+        validated_external_roots = normalise_external_roots(external_root)
+    except ValueError as exc:
+        err_console.print(f"[bold red]error:[/bold red] invalid --external-root: {exc}")
+        raise typer.Exit(code=2) from exc
+
     report = check_freshness(
         target,
         as_of=eval_dt,
         check_git=check_git,
         warn_days=warn_days,
         strict=strict,
+        external_roots=validated_external_roots,
     )
 
     if as_json:
