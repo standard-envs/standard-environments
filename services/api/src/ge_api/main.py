@@ -95,11 +95,8 @@ def _restless_request_context_factory(
             return context
 
         header_user_id = request.header(identity.dev_header)
-        user_id = (
-            identity.dev_default_user_id
-            if header_user_id is None
-            else header_user_id.strip()
-        )
+        user_id = header_user_id.strip() if header_user_id is not None else None
+        user_id = user_id or identity.dev_default_user_id
         if user_id:
             context["owner"] = {"id": user_id}
         return context

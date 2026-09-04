@@ -183,7 +183,12 @@ def test_restless_client_prefers_explicit_environment_key(
         (
             IdentitySettings(dev_default_user_id="default-user"),
             {"X-Dev-User": "   "},
-            None,
+            {"id": "default-user"},
+        ),
+        (
+            IdentitySettings(dev_default_user_id="default-user"),
+            {"X-Dev-User": ""},
+            {"id": "default-user"},
         ),
         (
             IdentitySettings(dev_header="X-Ambient-User"),
