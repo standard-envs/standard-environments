@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T17:43:40.521885+00:00",
+    "extracted_at": "2026-09-04T17:52:38.419803+00:00",
     "root_path": ".",
     "node_count": 183,
     "edge_count": 527,
@@ -156,12 +156,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-04T18:15:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a67da8a04602f835e28b2634b8ee95372fd86a4f6ea8f1086f4827a09abc3cd9",
+        "sha256": "0d3ea4a3fe673d1ccab485019f1f22517a8512e3a48022def374b642eea04bd6",
         "word_count": 320,
         "verified_count": 1
       }
@@ -360,7 +360,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "792420a855a56be745f421c46a39d97751d0e598e77333fc784d7c0154753b77",
+        "sha256": "ab9a5dc5989f9b4fe94db96ddb576c58ce042b6cce4c37724e3287a4c6ceb71a",
         "word_count": 2458,
         "verified_count": 1,
         "generated": {
@@ -592,12 +592,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-03T14:30:00Z",
+      "timestamp": "2026-09-04T18:15:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8a34164b81d0e2c363a08a0d181b8b5adb8d2968f55249bc62fb47118bde6596",
+        "sha256": "dcfa3cee6b755c1c77a553f5c14619a470c357418227e7cbd5583ece0787a92b",
         "word_count": 853,
         "verified_count": 1
       }
@@ -1093,12 +1093,12 @@
       ],
       "description": "Step-by-step operational guide for onboarding new evaluation datasets onto the two-VM GCP Batch execution lane.",
       "resource": "infra/gcpbatch/README.md",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-04T18:15:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "218c648fd51c109f70047dbe60fcfb85baf4dc76d9e2e0a8fa16b5c97d05bae6",
+        "sha256": "9620a3f4ea9094d76a3395764fee774f3fba05f1f8239021f171a30b2770e61c",
         "word_count": 373,
         "verified_count": 1
       }
@@ -1261,12 +1261,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-02T14:00:00Z",
+      "timestamp": "2026-09-04T18:15:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bcc921a3b3069252795d3154e3540fee9c3927d3b334c32bee5cc4f065c089e4",
+        "sha256": "f6851d5f9f5d512a10f39bb8ce609e4b03a9b5e7db7b7eedab8b0bc11fc6bd9c",
         "word_count": 344,
         "verified_count": 1
       }

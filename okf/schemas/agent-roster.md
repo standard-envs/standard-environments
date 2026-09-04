@@ -9,14 +9,14 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-02T14:00:00Z"
+timestamp: "2026-09-04T18:15:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-08-31T00:45:00Z"
+  at: "2026-09-04T18:15:00Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-08-31"
