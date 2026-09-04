@@ -415,3 +415,54 @@ async def test_a_gateway_whose_every_request_failed_fails_the_attempt(
     assert trial is not None
     assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
     assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+
+
+async def test_a_batch_grader_attested_incomplete_ingests_as_a_verifier_failure(
+    session, users
+) -> None:
+    """166: a Batch regrade whose grader wrote NOT SCORED with no verifier
+    result is attested `batch_grader_incomplete`; sidecars are gated off for
+    `invalid` authority, so the attestation itself must carry the failure."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(reason="batch_grader_incomplete", authority="invalid"),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 0
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "verifier_not_scored"
+    assert failure["retryable"] is True
+
+
+async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
+    session, users
+) -> None:
+    """A trial with no incomplete-grader reason must score normally."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1200, rewards={"reward": 1.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(reason=None, authority="batch_attested"),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 1
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload

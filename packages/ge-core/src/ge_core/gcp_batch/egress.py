@@ -35,3 +35,25 @@ def sidecar_local_name(platform: str = VM_PLATFORM) -> str:
     return _compute_image_name(
         DockerEnvironment._EGRESS_CONTROL_SIDECAR_DOCKER_NAME, key
     )
+
+
+def canonical_image_name(ref: str) -> str:
+    """Normalize a Docker reference for reserved-name comparison: strips a
+    docker.io/index.docker.io prefix and an official image's library/ prefix,
+    lower-cases the registry/repository but leaves the tag or digest as-is."""
+    at = ref.rfind("@")
+    colon = ref.rfind(":")
+    slash = ref.rfind("/")
+    if at != -1:
+        repo, suffix = ref[:at], ref[at:]
+    elif colon != -1 and colon > slash:
+        repo, suffix = ref[:colon], ref[colon:]
+    else:
+        repo, suffix = ref, ""
+    for prefix in ("docker.io/", "index.docker.io/"):
+        if repo.startswith(prefix):
+            repo = repo[len(prefix) :]
+            break
+    if repo.startswith("library/") and repo.count("/") == 1:
+        repo = repo[len("library/") :]
+    return repo.lower() + suffix

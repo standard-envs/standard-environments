@@ -3287,6 +3287,87 @@ async def test_replacement_uses_retained_failure_evidence_and_full_frozen_identi
     ] == [("env:latest", "env@sha256:abc")]
 
 
+async def test_a_model_route_retry_carries_the_substituted_agent_credential(
+    client, session, users
+) -> None:
+    """A frozen model-route run whose AGENT credential is revoked must clone
+    a route bound to the replacement credential, not the stale source one."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    response = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="model-route-credential-substitution",
+            max_retries=1,
+            spend_ceiling="2.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .order_by(RunGroupAttemptSlot.slot_id)
+        .limit(1)
+    )
+    assert slot is not None
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    stale = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="frozen route (old)",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-or-old",
+        revoked_at=datetime.now(UTC),
+    )
+    fresh = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="frozen route",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-or-fresh",
+        is_default=True,
+    )
+    session.add_all([stale, fresh])
+    await session.flush()
+    source.credential_source = CredentialSource.BYO_API_KEY
+    source.estimated_usd = 1.0
+    source.credentials.append(
+        JobCredential(role=CredentialRole.AGENT, credential_id=stale.credential_id)
+    )
+    source.model_route = _model_route(stale.credential_id, model="model-a")
+    now = datetime.now(UTC)
+    result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="retry-substitutes-route-credential",
+        policy=_retry_policy(1, "2.00"),
+        now=now,
+    )
+    replacement = await session.get(JobSubmission, result.execution.job_id)
+    assert replacement is not None
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.AGENT, fresh.credential_id)
+    ]
+    assert replacement.model_route is not None
+    assert replacement.model_route.credential_id == fresh.credential_id
+
+
 async def test_replacing_a_replacement_preserves_the_same_nonzero_target_slot(
     client, session, users
 ) -> None:

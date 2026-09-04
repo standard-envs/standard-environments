@@ -308,6 +308,10 @@ async def refresh_subscription_credential(
     now: datetime | None = None,
 ) -> UserCredential:
     """Rotate a Codex `auth.json` in the vault; the old material is replaced."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"ge:credential-refresh:{credential_id}"},
+    )
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -645,14 +649,21 @@ async def reresolve_for_retry(
             )
             if credential_health(row) in RUNNABLE_HEALTH
         ]
+        health = credential_health(credential)
         if not candidates:
-            health = credential_health(credential)
             raise CredentialUnusable(
                 f"{role.value} {unusable_reason(credential, health)}; no usable "
                 f"{credential.provider.value}/{credential.kind.value} "
                 "credential to retry with"
             )
-        replacement = candidates[0]
+        replacement = preferred_credential(candidates)
+        if replacement is None:
+            raise CredentialUnusable(
+                f"{role.value} {unusable_reason(credential, health)}; several "
+                f"runnable {credential.provider.value}/{credential.kind.value} "
+                "credentials could replace it and none is the default, so "
+                "the retry cannot choose"
+            )
         logger.info(
             "retry substitutes %s credential %s for %s (%s)",
             role.value,

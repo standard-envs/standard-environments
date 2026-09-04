@@ -79,6 +79,7 @@ from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
+    classify_grader_attestation,
     classify_score_reason,
     classify_verifier_phase,
     collect_agent_final_message,
@@ -969,6 +970,7 @@ async def ingest_trial_result(
             scrubbed_trial,
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
+        or classify_grader_attestation(evidence.reason)
     )
     if attempt_failure is not None and attempt_failure.message:
         attempt_failure = attempt_failure._replace(

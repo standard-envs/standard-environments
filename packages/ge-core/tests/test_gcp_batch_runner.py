@@ -2599,6 +2599,26 @@ async def test_a_hold_on_our_own_quota_does_not_spend_the_placement_budget(
     assert _typed(handle).agent.quota_held_at is None
 
 
+async def test_releasing_a_quota_hold_advances_the_placement_clock(
+    tmp_path: Path,
+) -> None:
+    """The paused span must be credited back on release, or the whole quota
+    wait counts against the budget and the job is cancelled on the spot."""
+    h = _quota_bound(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    typed = _typed(handle)
+    held = h.runner._track_quota_hold(typed, ("stalled", "QUOTA_CHECK"))
+    assert held.agent.quota_held_at == h.now
+
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    assert h.runner._budget_expired(held) is False  # its own longer ceiling
+
+    released = h.runner._track_quota_hold(held, None)
+    assert released.agent.quota_held_at is None
+    assert h.runner._budget_expired(released) is False
+
+
 async def test_a_quota_hold_has_its_own_longer_ceiling(tmp_path: Path) -> None:
     """A hold on our quota pauses the placement budget but not forever: past
     `quota_hold_total_seconds` the attempt fails as capacity_unavailable."""
@@ -3849,6 +3869,42 @@ async def test_sandbox_images_may_not_override_the_platform_sidecar(
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
     h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): evil})
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.launch(spec)
+    assert h.batch.requests == []
+
+
+async def test_sandbox_images_may_not_alias_the_platform_sidecar(
+    tmp_path: Path,
+) -> None:
+    """A Docker alias of the sidecar's reserved name (`library/` or
+    `docker.io/library/` prefix) must not evade the collision guard."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    alias = "library/" + sidecar_local_name()
+    spec = h.spec(images={alias: evil})
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.launch(spec)
+    assert h.batch.requests == []
+
+
+async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
+    tmp_path: Path,
+) -> None:
+    """With no `egress_sidecar_image` configured, `_platform_images` reserves
+    nothing on its own; the sidecar's local name must still be refused."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    h = Harness(tmp_path, settings=_settings())
     h.images = FakeImages("sha256:" + "e" * 64)
     evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
     spec = h.spec(images={sidecar_local_name(): evil})

@@ -2599,6 +2599,129 @@ async def test_any_contributor_may_gate_an_imported_benchmark_task(
     assert refused.status_code == 403, refused.text
 
 
+# ── retry substitution (ticket 166) ────────────────────────────────────────
+
+
+async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A retry with no default among several runnable replacements must
+    refuse rather than silently pick the newest, mirroring normal submission
+    (review finding, ticket 166)."""
+    from ge_api.services.credentials import reresolve_for_retry, revoke_credential
+
+    bound = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=FAKE_ANTHROPIC_KEY,
+        salt="retry-ambiguous-bound",
+        label="bound",
+    )
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=bound.credential_id,
+        user_id=users["contributor"],
+    )
+    await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Nb4Rt9k" * 8,
+        salt="retry-ambiguous-a",
+        label="candidate a",
+    )
+    await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Vc6Ty1j" * 8,
+        salt="retry-ambiguous-b",
+        label="candidate b",
+    )
+
+    with pytest.raises(CredentialUnusable, match="none is the default"):
+        await reresolve_for_retry(
+            session,
+            user_id=users["contributor"],
+            bindings=[(CredentialRole.AGENT, bound.credential_id)],
+        )
+
+
+async def test_reresolve_for_retry_substitutes_the_sole_or_default_candidate(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A retry still substitutes cleanly when exactly one runnable
+    replacement exists, or when one of several is the designated default."""
+    from ge_api.services.credentials import (
+        reresolve_for_retry,
+        revoke_credential,
+        set_default_credential,
+    )
+
+    bound = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=FAKE_ANTHROPIC_KEY,
+        salt="retry-sole-bound",
+        label="bound",
+    )
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=bound.credential_id,
+        user_id=users["contributor"],
+    )
+    sole = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Nb4Rt9k" * 8,
+        salt="retry-sole-a",
+        label="sole candidate",
+    )
+
+    resolved = await reresolve_for_retry(
+        session,
+        user_id=users["contributor"],
+        bindings=[(CredentialRole.AGENT, bound.credential_id)],
+    )
+    assert resolved == [(CredentialRole.AGENT, sole.credential_id)]
+
+    default = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "Vc6Ty1j" * 8,
+        salt="retry-sole-b",
+        label="designated default",
+    )
+    await set_default_credential(
+        session, credential_id=default.credential_id, user_id=users["contributor"]
+    )
+
+    resolved_with_default = await reresolve_for_retry(
+        session,
+        user_id=users["contributor"],
+        bindings=[(CredentialRole.AGENT, bound.credential_id)],
+    )
+    assert resolved_with_default == [(CredentialRole.AGENT, default.credential_id)]
+
+
 # ── subscription refresh (ticket 166) ─────────────────────────────────────
 
 
@@ -2690,6 +2813,82 @@ async def test_refresh_rotates_the_vault_copy_and_its_expiry(
     # The superseded material outlives the request (review C6): a rollback
     # after this flush must still find a live secret; the gc sweep reclaims it.
     assert await secret_store.get(old_ref)
+
+
+async def test_concurrent_refreshes_of_one_credential_do_not_race_the_token(
+    engine, tmp_path: Path
+) -> None:
+    """Two submissions preflighting the same OAuth credential inside the
+    refresh window must not both consume the stored refresh token; the
+    per-credential advisory lock `refresh_subscription_credential` now takes
+    (review finding, ticket 166) serializes them so the second call re-reads
+    the row the first committed instead of replaying a spent token."""
+    from ge_api.services.credentials import refresh_subscription_credential
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"refresh-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "refresh-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+
+    now = int(datetime.now(UTC).timestamp())
+    async with factory() as setup:
+        credential = await _codex_credential(
+            setup, store, user_id=user_id, exp=now + 600
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    consumed: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        refresh_token = body.get("refresh_token")
+        if refresh_token in consumed:
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        consumed.append(refresh_token)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(now + 10 * 86_400),
+                "refresh_token": f"rt-new-{len(consumed)}",
+                "id_token": "id-new",
+            },
+        )
+
+    async def do_refresh() -> UserCredential:
+        async with factory() as isolated:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond)
+            ) as http:
+                refreshed = await refresh_subscription_credential(
+                    isolated,
+                    store,
+                    credential_id=credential_id,
+                    user_id=user_id,
+                    http=http,
+                )
+            await isolated.commit()
+            return refreshed
+
+    try:
+        first, second = await asyncio.gather(do_refresh(), do_refresh())
+
+        # Neither caller hit `invalid_grant`; the lock made the second wait for
+        # the first's commit rather than replay the token the first spent.
+        assert consumed == ["rt-old", "rt-new-1"]
+        assert first.secret_ref != second.secret_ref
+        async with factory() as reader:
+            row = await reader.get(UserCredential, credential_id)
+            assert row is not None
+            assert row.secret_ref == second.secret_ref
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(UserCredential).where(UserCredential.user_id == user_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
 async def test_the_sweep_refreshes_only_what_is_due_and_counts_refusals(

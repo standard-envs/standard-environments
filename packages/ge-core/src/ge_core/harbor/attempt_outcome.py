@@ -146,6 +146,16 @@ def classify_verifier_phase(
     )
 
 
+def classify_grader_attestation(reason: str | None) -> AttemptFailure | None:
+    """A Batch grader attested incomplete never scored: the attempt failed in
+    the verifier phase, even when sidecars are not allowed to prove it."""
+    if reason != "batch_grader_incomplete":
+        return None
+    return AttemptFailure(
+        "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
+    )
+
+
 def _verifier_detail(stdout: str) -> str:
     """The judge's last ERROR line when there is one, else the NOT SCORED line."""
     lines = [line.strip(" |+-") for line in stdout.splitlines()]

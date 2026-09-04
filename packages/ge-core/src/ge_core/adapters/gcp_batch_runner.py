@@ -45,7 +45,7 @@ from ge_core.gcp_batch.client import (
     ReservationHold,
     SecretClient,
 )
-from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
@@ -708,9 +708,15 @@ class GcpBatchRunner:
                 typed, record.model_copy(update={"quota_held_at": self._clock()})
             )
         if not held and record.quota_held_at is not None:
-            return _with_record(
+            updated = _with_record(
                 typed, record.model_copy(update={"quota_held_at": None})
             )
+            if typed.placement_started_at is not None:
+                paused = self._clock() - record.quota_held_at
+                updated = updated.model_copy(
+                    update={"placement_started_at": typed.placement_started_at + paused}
+                )
+            return updated
         return typed
 
     def _try_list(
@@ -1279,7 +1285,11 @@ class GcpBatchRunner:
         ):
             raise GcpBatchRefused("sandbox kwargs images must map str -> str")
         platform_images = await self._platform_images()
-        collisions = sorted(set(images) & set(platform_images))
+        reserved = {sidecar_local_name(), *platform_images}
+        canonical_reserved = {canonical_image_name(r) for r in reserved}
+        collisions = sorted(
+            k for k in images if canonical_image_name(k) in canonical_reserved
+        )
         if collisions:
             raise GcpBatchRefused(
                 "sandbox kwargs images may not override platform image(s): "

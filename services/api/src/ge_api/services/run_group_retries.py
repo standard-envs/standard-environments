@@ -594,6 +594,7 @@ def _clone_model_route(
     source: JobModelRoute | None,
     target_ordinal: int,
     slot_estimate: Decimal | None,
+    agent_credential_id: UUID | None = None,
 ) -> JobModelRoute | None:
     if source is None:
         return None
@@ -604,7 +605,11 @@ def _clone_model_route(
         route_id=uuid4(),
         gateway_kind=source.gateway_kind,
         provider=source.provider,
-        credential_id=source.credential_id,
+        credential_id=(
+            agent_credential_id
+            if agent_credential_id is not None
+            else source.credential_id
+        ),
         credential_source=source.credential_source,
         endpoint=source.endpoint,
         api_key_env=source.api_key_env,
@@ -673,6 +678,15 @@ def _build_frozen_replacement(
     has_estimate = source.estimated_usd is not None or source.model_route is not None
     slot_estimate = _estimated_slot_spend(source) if has_estimate else None
     replacement_job_id = uuid4()
+    resolved_credentials = (
+        credentials
+        if credentials is not None
+        else [(row.role, row.credential_id) for row in source.credentials]
+    )
+    agent_credential_id = next(
+        (cid for role, cid in resolved_credentials if role is CredentialRole.AGENT),
+        None,
+    )
     return JobSubmission(
         job_id=replacement_job_id,
         kind=HARBOR_RUN_KIND,
@@ -691,14 +705,10 @@ def _build_frozen_replacement(
         env=[JobEnv(name=row.name, value=row.value) for row in source.env],
         credentials=[
             JobCredential(role=role, credential_id=credential_id)
-            for role, credential_id in (
-                credentials
-                if credentials is not None
-                else [(row.role, row.credential_id) for row in source.credentials]
-            )
+            for role, credential_id in resolved_credentials
         ],
         model_route=_clone_model_route(
-            source.model_route, target_ordinal, slot_estimate
+            source.model_route, target_ordinal, slot_estimate, agent_credential_id
         ),
         gateway_route=_clone_gateway_route(
             source.gateway_route,
