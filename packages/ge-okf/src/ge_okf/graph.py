@@ -427,6 +427,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=1.0,
                     provenance="frontmatter:depends_on",
                     weight=1.0,
+                    metadata={"raw_target": dep},
                 )
             )
 
@@ -442,6 +443,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=1.0,
                     provenance="frontmatter:implements",
                     weight=1.0,
+                    metadata={"raw_target": imp},
                 )
             )
 
@@ -457,6 +459,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=1.0,
                     provenance="frontmatter:supersedes",
                     weight=1.0,
+                    metadata={"raw_target": sup},
                 )
             )
 
@@ -522,6 +525,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=0.85,
                     provenance="frontmatter:related",
                     weight=0.5,
+                    metadata={"raw_target": rel},
                 )
             )
 

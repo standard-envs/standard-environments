@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T17:02:25.020267+00:00",
+    "extracted_at": "2026-09-04T17:07:59.737034+00:00",
     "root_path": ".",
     "node_count": 165,
     "edge_count": 465,
@@ -1178,8 +1178,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "762b6f1678d0c8740d65a6146b815a13a0711175de7d4038a70a2854c7cb70b9",
-        "word_count": 306,
+        "sha256": "7af6f07c7d231481fa32e983d6baf6c017f8098af8af33dc5f50a005a783701d",
+        "word_count": 308,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
@@ -3621,7 +3621,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/security-threat-model.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3631,7 +3633,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3641,7 +3645,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3651,7 +3657,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3661,7 +3669,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3671,7 +3681,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3681,7 +3693,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3691,7 +3705,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/ui-lab-consoles.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3701,7 +3717,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/dataset-loading-pipeline.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3711,7 +3729,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3721,7 +3741,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3731,7 +3753,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3741,7 +3765,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3751,7 +3777,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/okf-frontmatter-v02.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -4434,7 +4462,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0001-conversion-import-boundary.md",
@@ -4468,7 +4498,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0001-conversion-import-boundary.md",
@@ -4478,7 +4510,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
@@ -4488,7 +4522,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/task-store-architecture.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
@@ -4534,7 +4570,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
@@ -4544,7 +4582,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4554,7 +4594,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4600,7 +4642,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4610,7 +4654,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4620,7 +4666,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/agent-roster.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
@@ -4630,7 +4678,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
@@ -4676,7 +4726,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
@@ -4686,7 +4738,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4696,7 +4750,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4754,7 +4810,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4764,7 +4822,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/worker-loop.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4774,7 +4834,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4856,7 +4918,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4866,7 +4930,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/local-model-server-facts.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4876,7 +4942,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/relay-and-tunnel-options.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4886,7 +4954,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/ticket-144-local-endpoint-hf-probes.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4896,7 +4966,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/connect-self-hosted-server.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4906,7 +4978,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/relay-operations.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4916,7 +4990,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0002-content-addressed-task-store.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4926,7 +5002,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0002-content-addressed-task-store.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4936,7 +5014,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/task-store-architecture.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4994,7 +5074,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -5004,7 +5086,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -5014,7 +5098,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5024,7 +5110,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5034,7 +5122,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5044,7 +5134,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5054,7 +5146,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5112,7 +5206,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5122,7 +5218,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5132,7 +5230,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/dataset-taxonomy-publication.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5156,7 +5256,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5166,7 +5268,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5176,7 +5280,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5186,7 +5292,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5460,7 +5568,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5470,7 +5580,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5480,7 +5592,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5490,7 +5604,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5500,7 +5616,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/dataset-taxonomy-publication.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5510,7 +5628,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/worker-loop.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5576,7 +5696,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5586,7 +5708,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5596,7 +5720,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5642,7 +5768,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5652,7 +5780,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5662,7 +5792,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/agent-roster.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5672,7 +5804,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/acceptance-trials.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5682,7 +5816,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5692,7 +5828,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5702,7 +5840,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/138-agy-oauth-transport.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5772,7 +5912,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5782,7 +5924,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5924,7 +6068,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5934,7 +6080,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5944,7 +6092,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5954,7 +6104,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5964,7 +6116,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5974,7 +6128,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5984,7 +6140,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5994,7 +6152,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/agent-and-review.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -6158,7 +6318,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6168,7 +6330,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6178,7 +6342,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6284,7 +6450,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6294,7 +6462,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6304,7 +6474,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/agent-roster.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6314,7 +6486,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/local-model-server-facts.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6324,7 +6498,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/relay-and-tunnel-options.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6334,7 +6510,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/connect-self-hosted-server.md"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6344,7 +6522,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/relay-operations.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6354,7 +6534,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6364,7 +6546,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6434,7 +6618,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6444,7 +6630,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/worker-loop.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6454,7 +6642,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6464,7 +6654,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6474,7 +6666,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6484,7 +6678,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6578,7 +6774,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6588,7 +6786,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6598,7 +6798,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6608,7 +6810,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6618,7 +6822,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6628,7 +6834,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6638,7 +6846,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/131-authoring-ui-spec.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6708,7 +6918,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6718,7 +6930,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/agent-roster.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6728,7 +6942,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6738,7 +6954,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6748,7 +6966,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6758,7 +6978,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6828,7 +7050,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6838,7 +7062,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/benchmark-suites.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6848,7 +7074,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6918,7 +7146,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6928,7 +7158,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/apex-adapter.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6938,7 +7170,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6948,7 +7182,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6958,7 +7194,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6968,7 +7206,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6978,7 +7218,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-beast-native-publish-spec.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -7036,7 +7278,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -7046,7 +7290,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/benchmark-suites.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -7056,7 +7302,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -7066,7 +7314,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -7076,7 +7326,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/131-harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -7146,7 +7398,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -7156,7 +7410,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/benchmark-suites.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -7180,7 +7436,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -7190,7 +7448,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/FINDINGS-success.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -7200,7 +7460,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/FINDINGS-launch.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -7258,7 +7520,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -7268,7 +7532,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -7278,7 +7544,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/ctrf-test-results.md"
+      }
     },
     {
       "source": "okf/research/harbor-gateway-route-matrix.md",
@@ -7324,7 +7592,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7382,7 +7652,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/relay-and-tunnel-options.md"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7392,7 +7664,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7402,7 +7676,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/connect-self-hosted-server.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7412,7 +7688,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/AUDIT-2026-08-29.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7422,7 +7700,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7480,7 +7760,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7538,7 +7820,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/local-model-server-facts.md"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7548,7 +7832,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7558,7 +7844,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/relay-operations.md"
+      }
     },
     {
       "source": "okf/research/sandbox-providers-and-byok.md",
@@ -7568,7 +7856,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
     },
     {
       "source": "okf/research/sandbox-providers-and-byok.md",
@@ -7578,7 +7868,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/research/sandbox-providers-and-byok.md",
@@ -7612,7 +7904,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/research/sandbox-providers-and-byok.md",
@@ -7622,7 +7916,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/research/ticket-133-task-artifact-gap-matrix.md",
@@ -7632,7 +7928,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-133-task-artifacts-to-image-gap-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-133-task-artifact-gap-matrix.md",
@@ -7666,7 +7964,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/research/ticket-133-task-artifact-gap-matrix.md",
@@ -7676,7 +7976,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7686,7 +7988,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-metadata-capture-design.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7696,7 +8000,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-run-trial-metadata-inventory.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7742,7 +8048,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/ctrf-test-results.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7752,7 +8060,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7762,7 +8072,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-144-local-endpoint-hf-probe-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7796,7 +8108,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7806,7 +8120,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7816,7 +8132,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7826,7 +8144,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7836,7 +8156,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/local-model-server-facts.md"
+      }
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
@@ -7846,7 +8168,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/agent-and-review.md"
+      }
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
@@ -7892,7 +8216,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
@@ -7902,7 +8228,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/ctrf-test-results.md"
+      }
     },
     {
       "source": "okf/runbooks/archipelago-checksum-validation.md",
@@ -7912,7 +8240,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/archipelago-skills.sha256"
+      }
     },
     {
       "source": "okf/runbooks/archipelago-checksum-validation.md",
@@ -7946,7 +8276,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
     },
     {
       "source": "okf/runbooks/archipelago-checksum-validation.md",
@@ -7956,7 +8288,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/apex-adapter.md"
+      }
     },
     {
       "source": "okf/runbooks/beast-wheel-validation.md",
@@ -7966,7 +8300,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/beast-wheel-validation.md"
+      }
     },
     {
       "source": "okf/runbooks/beast-wheel-validation.md",
@@ -8012,7 +8348,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/ctrf-test-results.md"
+      }
     },
     {
       "source": "okf/runbooks/beast-wheel-validation.md",
@@ -8022,7 +8360,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/worker-loop.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -8032,7 +8372,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -8042,7 +8384,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -8052,7 +8396,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -8086,7 +8432,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -8096,7 +8444,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -8106,7 +8456,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -8116,7 +8468,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -8174,7 +8528,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -8184,7 +8540,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/local-model-server-facts.md"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -8194,7 +8552,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/relay-operations.md"
+      }
     },
     {
       "source": "okf/runbooks/isolated-worktree-dev-stack.md",
@@ -8216,7 +8576,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -8226,7 +8588,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -8308,7 +8672,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -8318,7 +8684,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/relay-and-tunnel-options.md"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -8328,7 +8696,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/connect-self-hosted-server.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -8338,7 +8708,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -8348,7 +8720,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -8358,7 +8732,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/worker-loop.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -8404,7 +8780,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -8414,7 +8792,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/task-toml.md"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8424,7 +8804,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8434,7 +8816,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8444,7 +8828,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8490,7 +8876,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8500,7 +8888,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
     },
     {
       "source": "okf/schemas/ctrf-test-results.md",
@@ -8510,7 +8900,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-metadata-capture-design.md"
+      }
     },
     {
       "source": "okf/schemas/ctrf-test-results.md",
@@ -8556,7 +8948,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/ticket-143-metadata-capture.md"
+      }
     },
     {
       "source": "okf/schemas/ctrf-test-results.md",
@@ -8566,7 +8960,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/runbooks/beast-wheel-validation.md"
+      }
     },
     {
       "source": "okf/schemas/graphify-knowledge-graph.md",
@@ -8612,7 +9008,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/okf-frontmatter-v02.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8622,7 +9020,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8632,7 +9032,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:depends_on",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0002-content-addressed-task-store.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8642,7 +9044,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0001-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8652,7 +9056,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0002-content-addressed-task-store.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8662,7 +9068,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/task-store-architecture.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8708,7 +9116,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8718,7 +9128,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/dataset-taxonomy-publication.md"
+      }
     },
     {
       "source": "okf/schemas/okf-frontmatter-v02.md",
@@ -8776,7 +9188,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/schemas/graphify-knowledge-graph.md"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8786,7 +9200,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:implements",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8796,7 +9212,9 @@
       "confidence_score": 1.0,
       "provenance": "frontmatter:supersedes",
       "weight": 1.0,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/131-harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8854,7 +9272,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/datasets/harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8864,7 +9284,9 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
     }
   ]
 }

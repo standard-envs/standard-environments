@@ -80,11 +80,11 @@ class KnowledgeGraph(BaseModel):
     edges: list[GraphEdge] = Field(default_factory=list)
 ```
 
-Source, canonical-resource, and inline-reference edges retain the author-written
-reference in `metadata.raw_target` alongside the normalized graph target.
-Consumers such as freshness validation use that lexical form to apply
-repository-boundary rules without allowing symlink resolution to erase the
-original reference context.
+Source, canonical-resource, forward relationship, and inline-reference edges
+retain the author-written reference in `metadata.raw_target` alongside the
+normalized graph target. Consumers such as freshness validation use that
+lexical form to apply repository-boundary rules without allowing symlink
+resolution to erase the original reference context.
 
 ## Export Formats
 
