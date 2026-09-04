@@ -39,7 +39,7 @@ generated:
   at: "2026-09-02T12:00:00-04:00"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-09-04T18:58:26Z"
+  at: "2026-09-04T23:27:59Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
