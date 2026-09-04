@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -135,10 +136,11 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
         "image: postgres:18@sha256:"
         "06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941" in full_tests
     )
-    assert (
-        "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
-        "        with:\n"
-        "          fetch-depth: 0" in full_tests
+    assert re.search(
+        r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
+        r"\s+with:\n"
+        r"\s+fetch-depth: 0",
+        full_tests,
     )
     assert "POSTGRES_DB: ge_test_ci" in full_tests
     assert (

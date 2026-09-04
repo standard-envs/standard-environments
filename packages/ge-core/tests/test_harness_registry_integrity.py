@@ -31,6 +31,13 @@ from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.ports.gateway_route import GatewayProtocol
 
 
+@pytest.fixture
+def fresh_registry_time(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    now = datetime(2026, 9, 2, 12, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: now)
+    return now
+
+
 def _hold_registry_refresh_lock(
     path: str,
     snapshot: dict[str, object],
@@ -62,10 +69,10 @@ def test_refresh_rebuilds_snapshot_when_retained_payload_does_not_match_digest(
 
 
 def test_refresh_rebuilds_v3_snapshot_before_gateway_preflight_reuses_it(
-    tmp_path: Path,
+    tmp_path: Path, fresh_registry_time: datetime
 ) -> None:
     path = tmp_path / "harnesses.json"
-    now = datetime(2026, 9, 2, 12, tzinfo=UTC)
+    now = fresh_registry_time
     snapshot = discover_harness_registry(generated_at=now)
     snapshot["schema_version"] = 3
     for row in snapshot["harnesses"]:
@@ -423,10 +430,10 @@ def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
     assert rederived["hermes"] != PINNED_HARNESS_PROVIDER_SUPPORT["hermes"]
 
 
-def test_codex_enters_the_gateway_workflow_on_the_forked_pin() -> None:
-    snapshot = discover_harness_registry(
-        generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
-    )
+def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
+    fresh_registry_time: datetime,
+) -> None:
+    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
     view = HarnessRegistryView.from_snapshot(snapshot)
     codex = view.row_for("codex")
 
@@ -457,10 +464,14 @@ def test_codex_enters_the_gateway_workflow_on_the_forked_pin() -> None:
     ],
 )
 def test_registry_rows_carry_each_harness_delivery_channel(
-    harness: str, api_key_env: str, harbor_model: str, kwargs_keys: set[str]
+    harness: str,
+    api_key_env: str,
+    harbor_model: str,
+    kwargs_keys: set[str],
+    fresh_registry_time: datetime,
 ) -> None:
     view = HarnessRegistryView.from_snapshot(
-        discover_harness_registry(generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC))
+        discover_harness_registry(generated_at=fresh_registry_time)
     )
     plan = view.gateway_smoke_plan(harness, _LING)
     channel = plan.delivery()
@@ -477,9 +488,11 @@ def test_registry_rows_carry_each_harness_delivery_channel(
     assert "{base_url}" not in json.dumps(kwargs)
 
 
-def test_mixed_delivery_channels_cannot_share_one_gateway_job() -> None:
+def test_mixed_delivery_channels_cannot_share_one_gateway_job(
+    fresh_registry_time: datetime,
+) -> None:
     view = HarnessRegistryView.from_snapshot(
-        discover_harness_registry(generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC))
+        discover_harness_registry(generated_at=fresh_registry_time)
     )
     with pytest.raises(ValueError, match="one delivery channel"):
         # The operator seam plans one harness; the ordered-run seam is the
