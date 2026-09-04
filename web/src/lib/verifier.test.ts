@@ -221,3 +221,31 @@ describe("presentGate — authoritative server row", () => {
     expect(gate.reading).toMatch(/unsupported/i);
   });
 });
+
+describe("deriveVerdict — a verifier that never judged", () => {
+  it("names the zero as not judged and keeps the verifier's note", () => {
+    const verdict = deriveVerdict(
+      { reward: 0, mean_score: 0 },
+      {
+        mean_score: {
+          score: 0,
+          kind: "deterministic",
+          criteria: [],
+          note: "no agent output; judge not invoked",
+        },
+      },
+    );
+    const [dimension] = verdict.dimensions;
+    expect(dimension?.notJudged).toBe(true);
+    expect(dimension?.note).toBe("no agent output; judge not invoked");
+  });
+
+  it("does not call a programmatic total not-judged", () => {
+    const verdict = deriveVerdict(
+      { reward: 1, tests: 1 },
+      { tests: { score: 1, kind: "programmatic", criteria: [] } },
+    );
+    expect(verdict.dimensions[0]?.notJudged).toBe(false);
+    expect(verdict.dimensions[0]?.note).toBeNull();
+  });
+});

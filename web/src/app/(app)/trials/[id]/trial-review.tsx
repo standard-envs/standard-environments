@@ -221,6 +221,11 @@ export function TrialReview({ trialId }: { trialId: string }) {
           </>
         ) : null}
         {transcript ? <Chip tone="cost">{formatUsd(transcript.costUsd)}</Chip> : null}
+        {verifier.data?.scoreReason === "no_answer" ? (
+          <Chip tone="warn" title="The agent produced no final output; the verifier scored 0 without judging.">
+            no answer
+          </Chip>
+        ) : null}
         <div className="flex-1" />
         {apiTrial ? (
           <TrialGradingRetryControl

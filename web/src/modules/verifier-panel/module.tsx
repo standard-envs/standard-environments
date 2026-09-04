@@ -249,7 +249,11 @@ function Dimension({
           {dimension.score.toFixed(2)}
         </span>
         <div className="flex-1" />
-        {dimension.kind ? <Chip>{dimension.kind} judge</Chip> : null}
+        {dimension.notJudged ? (
+          <Chip tone="warn">not judged · no answer</Chip>
+        ) : dimension.kind ? (
+          <Chip>{dimension.kind} judge</Chip>
+        ) : null}
         {dimension.judgeAgent ? (
           <EntityChip kind="agent" value={dimension.judgeAgent} />
         ) : null}
@@ -267,8 +271,11 @@ function Dimension({
 
       {dimension.criteria.length === 0 ? (
         <p className="px-3.5 py-4 text-[12px] text-faint">
-          Scored with no criteria breakdown — a programmatic dimension, or a judge that returned
-          only a total.
+          {dimension.notJudged
+            ? `Not judged: the agent produced no final output, so the verifier scored 0 without running the rubric (verifier note: "${dimension.note}").`
+            : dimension.note
+              ? `Scored with no criteria breakdown. Verifier note: "${dimension.note}".`
+              : "Scored with no criteria breakdown — a programmatic dimension, or a judge that returned only a total."}
         </p>
       ) : null}
     </section>

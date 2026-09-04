@@ -75,9 +75,11 @@ from ge_api.db.tables import (
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    SCORE_REASON_KEY,
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
+    classify_score_reason,
     classify_verifier_phase,
     collect_agent_final_message,
     collect_verifier_stdout,
@@ -1000,6 +1002,10 @@ async def ingest_trial_result(
     if attempt_failure is not None:
         harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
+    else:
+        score_reason = classify_score_reason(evidence.reward_details)
+        if score_reason is not None:
+            harbor_payload[SCORE_REASON_KEY] = score_reason
 
     values: dict[str, Any] = {
         "trial_id": trial_id,

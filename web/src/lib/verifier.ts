@@ -45,6 +45,10 @@ export interface DerivedDimension {
   readonly kind: string | null;
   readonly judgeAgent: string | null;
   readonly judgeModel: string | null;
+  /** The verifier's remark when it scored without criteria (e.g. judge not invoked). */
+  readonly note: string | null;
+  /** True when the verifier says it never judged: no agent output to grade. */
+  readonly notJudged: boolean;
   readonly criteria: readonly DerivedCriterion[];
   readonly passedCount: number;
   readonly totalWeight: number;
@@ -102,6 +106,8 @@ function deriveDimension(name: string, dimension: RewardDimension): DerivedDimen
     kind: dimension.kind ?? null,
     judgeAgent: dimension.judge?.agent ?? null,
     judgeModel: dimension.judge?.model ?? null,
+    note: dimension.note?.trim() || null,
+    notJudged: criteria.length === 0 && /judge not invoked|no agent output/i.test(dimension.note ?? ""),
     criteria,
     passedCount: criteria.filter((c) => c.passed).length,
     totalWeight,

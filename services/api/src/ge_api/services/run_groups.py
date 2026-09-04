@@ -68,7 +68,11 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
+)
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
@@ -149,6 +153,8 @@ class AttemptOutcomeCounts:
     unscored: int = 0
     #: Attempts the platform classified as failed before scoring (166).
     failed: int = 0
+    #: Scored attempts the verifier never judged: no agent output (166).
+    no_answer: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1169,6 +1175,9 @@ async def _run_group_reads(
                 ),
                 else_="unscored",
             ).label("outcome"),
+            (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
+                "no_answer"
+            ),
         )
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
@@ -1181,6 +1190,12 @@ async def _run_group_reads(
             sa.func.count().filter(trial_outcomes.c.outcome == "void"),
             sa.func.count().filter(trial_outcomes.c.outcome == "unscored"),
             sa.func.count().filter(trial_outcomes.c.outcome == "failed"),
+            sa.func.count().filter(
+                sa.and_(
+                    trial_outcomes.c.outcome == "scored",
+                    trial_outcomes.c.no_answer.is_(True),
+                )
+            ),
         ).group_by(trial_outcomes.c.group_id)
     )
     by_group: dict[UUID, list[ChildStateProjection]] = {
@@ -1266,9 +1281,9 @@ async def _run_group_reads(
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
             metric_jobs_by_group[row.group_id].append(retained)
-    for group_id, scored, void, unscored, failed in retained_outcomes:
+    for group_id, scored, void, unscored, failed, no_answer in retained_outcomes:
         attempts_by_group[group_id] = AttemptOutcomeCounts(
-            scored, void, unscored, failed
+            scored, void, unscored, failed, no_answer
         )
     return [
         RunGroupRead(
@@ -1344,6 +1359,7 @@ def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemp
         void_count=outcomes.void,
         unscored_count=outcomes.unscored,
         failed_count=outcomes.failed,
+        no_answer_count=outcomes.no_answer,
         total_count=group.planned_trial_count,
     )
 

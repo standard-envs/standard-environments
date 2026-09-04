@@ -254,3 +254,40 @@ async def test_a_regrade_whose_agent_vm_never_started_fails_the_agent_phase(
         "environment_image_unavailable",
     )
     assert failure["retryable"] is False
+
+
+async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reason(
+    session, users
+) -> None:
+    """goose hit its output limit and answered nothing; rewardkit wrote
+    `note: no agent output; judge not invoked` (2026-09-03). The attempt is a
+    scored zero, and the reason travels with it."""
+    from ge_api.services.results import _TrialEvidence
+    from ge_api.services.trial_projection import trial_read
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+    from ge_core.ports.identity import Principal, Role
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=7_498_504, rewards={"mean_score": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reward_details={
+                "mean_score": {
+                    "score": 0.0,
+                    "kind": "deterministic",
+                    "criteria": [],
+                    "note": "no agent output; judge not invoked",
+                }
+            },
+            reward_details_present=True,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.harbor_payload[SCORE_REASON_KEY] == NO_ANSWER
+    assert await _rows(session, trial_id) == [("mean_score", 0.0, "scored", None)]
+    read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
+    assert read.score_reason == NO_ANSWER

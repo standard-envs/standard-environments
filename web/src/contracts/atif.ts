@@ -129,6 +129,8 @@ export interface RewardDimension {
   readonly kind?: string | null;
   readonly judge?: RewardJudge | null;
   readonly judge_output?: string | null;
+  /** The verifier's own remark, e.g. "no agent output; judge not invoked". */
+  readonly note?: string | null;
 }
 
 /** `reward-details.json` — dimension name → its resolved detail. */
@@ -244,6 +246,8 @@ export interface VerifierArtifacts {
   readonly rewardDetails: RewardDetails | null;
   /** Harbor exception type when the trial raised. Void iff reward is null. */
   readonly exceptionType: string | null;
+  /** `no_answer`: the verifier scored 0 without judging because the agent gave no output (166). */
+  readonly scoreReason?: "no_answer" | null;
 }
 
 /**

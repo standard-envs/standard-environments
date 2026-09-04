@@ -3736,6 +3736,7 @@ async def test_a_failed_attempt_counts_as_failed_not_void_or_scored(
         "void_count": 0,
         "unscored_count": 0,
         "failed_count": 1,
+        "no_answer_count": 0,
         "total_count": 1,
     }
 
@@ -3904,6 +3905,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         "void_count": 0,
         "unscored_count": 0,
         "failed_count": 0,
+        "no_answer_count": 0,
         "total_count": 1,
     }
     assert detail.json()["cost_usd"] == 0.75
@@ -4058,6 +4060,7 @@ async def test_partially_replaced_source_is_excluded_from_metric_authority(
         "void_count": 0,
         "unscored_count": 0,
         "failed_count": 0,
+        "no_answer_count": 0,
         "total_count": 2,
     }
     assert {row["job_id"] for row in detail.json()["harbor_aggregates"]} == {
@@ -4444,6 +4447,7 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         "void_count": 2,
         "unscored_count": 1,
         "failed_count": 0,
+        "no_answer_count": 0,
         "total_count": 12,
     }
     assert detail["elapsed_seconds"] is None

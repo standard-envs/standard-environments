@@ -134,6 +134,8 @@ export const trialWireSchema = z.object({
   /* 166: the platform's attempt classification. `failed` means the agent
      phase never produced a gradable answer; its rewards are errored. */
   attempt_outcome: z.enum(["failed"]).nullable().optional().default(null),
+  /* 166: a scored zero the verifier never judged — the agent gave no final output. */
+  score_reason: z.enum(["no_answer"]).nullable().optional().default(null),
   attempt_failure: z
     .object({
       phase: z.enum(["agent", "verifier"]),

@@ -13,6 +13,10 @@ from typing import Any, Literal, NamedTuple
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
 ATTEMPT_OUTCOME_KEY = "_ge_attempt_outcome"
+#: Why a scored attempt scored the way it did, when the verifier said so (166).
+SCORE_REASON_KEY = "_ge_score_reason"
+NO_ANSWER = "no_answer"
+_NOT_JUDGED_MARKS = ("judge not invoked", "no agent output")
 ATTEMPT_FAILURE_KEY = "_ge_attempt_failure"
 #: Failure codes this module can prove.
 AGENT_NO_MODEL_CALLS = "agent_no_model_calls"
@@ -200,3 +204,19 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
     if not isinstance(document, Mapping):
         return None
     return trajectory_final_message(document)
+
+
+def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | None:
+    """`no_answer` when a dimension carries no criteria and the verifier's note
+    says the judge never ran: the agent produced nothing to grade."""
+    if not reward_details:
+        return None
+    for detail in reward_details.values():
+        items = detail if isinstance(detail, list) else [detail]
+        for item in items:
+            if not isinstance(item, Mapping) or item.get("criteria"):
+                continue
+            note = str(item.get("note") or "").lower()
+            if any(mark in note for mark in _NOT_JUDGED_MARKS):
+                return NO_ANSWER
+    return None

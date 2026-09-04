@@ -738,7 +738,10 @@ const rewardRowSchema = z.object({
 });
 
 const trialExceptionSchema = z
-  .object({ exception_type: z.string().nullable().optional() })
+  .object({
+    exception_type: z.string().nullable().optional(),
+    score_reason: z.enum(["no_answer"]).nullable().optional(),
+  })
   .passthrough();
 
 const trialRetryStateSchema = z.object({
@@ -845,6 +848,8 @@ export async function fetchTrialVerifier(
         : (safeJson(details.text) as RewardDetails | null),
     exceptionType:
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
+    scoreReason:
+      trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
   };
 }
 

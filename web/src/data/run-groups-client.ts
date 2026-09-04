@@ -82,6 +82,7 @@ const groupWireSchema = z.object({
     void_count: z.number().int().nonnegative(),
     unscored_count: z.number().int().nonnegative(),
     failed_count: z.number().int().nonnegative().optional().default(0),
+    no_answer_count: z.number().int().nonnegative().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
   elapsed_seconds: z.number().nonnegative().nullable(),
@@ -231,6 +232,8 @@ export interface RunGroup {
     readonly unscoredCount: number;
     /** Attempts that failed before scoring (166); distinct from void. */
     readonly failedCount: number;
+    /** Scored zeros the verifier never judged: no agent output (166). */
+    readonly noAnswerCount: number;
     readonly totalCount: number;
   };
   readonly elapsedSeconds: number | null;
@@ -389,6 +392,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       voidCount: wire.attempts.void_count,
       unscoredCount: wire.attempts.unscored_count,
       failedCount: wire.attempts.failed_count,
+      noAnswerCount: wire.attempts.no_answer_count,
       totalCount: wire.attempts.total_count,
     },
     elapsedSeconds: wire.elapsed_seconds,

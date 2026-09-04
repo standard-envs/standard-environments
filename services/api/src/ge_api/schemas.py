@@ -779,6 +779,9 @@ class RunGroupAttemptsRead(BaseModel):
     #: Attempts that failed before scoring, e.g. an agent that never reached a
     #: model; distinct from void, which is a grader that produced no verdict (166).
     failed_count: int = Field(default=0, ge=0)
+    #: Scored attempts whose verifier never judged because the agent produced
+    #: no final output; a subset of `scored_count` (166).
+    no_answer_count: int = Field(default=0, ge=0)
     total_count: int = Field(ge=0)
 
 
@@ -1421,6 +1424,9 @@ class TrialRead(ORMModel):
     #: scoring; its reward rows are errored and `reward` stays null (166).
     attempt_outcome: Literal["failed"] | None = None
     attempt_failure: AttemptFailureRead | None = None
+    #: `no_answer` when the verifier scored 0 without judging because the agent
+    #: produced no final output (166). A scored attempt, with its reason named.
+    score_reason: Literal["no_answer"] | None = None
     #: True when this is the *public* view of someone else's trial, readable
     #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,
     #: and `harbor_payload` are withheld on a redacted trial; see

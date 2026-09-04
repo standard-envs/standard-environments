@@ -28,7 +28,12 @@ from __future__ import annotations
 
 from ge_api.db.tables import Trial
 from ge_api.schemas import AttemptFailureRead, TrialRead
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
+)
 from ge_core.ports.identity import Principal
 
 #: Set to null in the public view. Named once, here, so the list and detail
@@ -71,6 +76,8 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
 def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
     """The platform's attempt classification rides in the payload projection."""
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
+    if payload.get(SCORE_REASON_KEY) == NO_ANSWER:
+        read.score_reason = NO_ANSWER
     if payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
         return
     failure = payload.get(ATTEMPT_FAILURE_KEY)

@@ -221,3 +221,28 @@ def test_any_other_agent_record_exception_is_a_retryable_agent_failure() -> None
     assert failure.message == "TimeoutError: x"
     assert classify_agent_record({"exception_info": None}) is None
     assert classify_agent_record(None) is None
+
+
+def test_a_verifier_that_never_judged_names_the_zero_as_no_answer() -> None:
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
+
+    details = {
+        "mean_score": {
+            "score": 0.0,
+            "kind": "deterministic",
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+    }
+    assert classify_score_reason(details) == NO_ANSWER
+
+
+def test_a_judged_zero_or_a_programmatic_total_has_no_score_reason() -> None:
+    from ge_core.harbor.attempt_outcome import classify_score_reason
+
+    judged = {"mean_score": {"score": 0.0, "criteria": [{"id": "c1", "value": 0}]}}
+    programmatic = {"tests": {"score": 0.0, "kind": "programmatic", "criteria": []}}
+    assert classify_score_reason(judged) is None
+    assert classify_score_reason(programmatic) is None
+    assert classify_score_reason(None) is None
+    assert classify_score_reason({}) is None
