@@ -57,6 +57,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
+from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
     CliRunInventory,
@@ -404,6 +405,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="Concurrent metadata reads (default: 8).",
+    )
+
+    outcome_backfill = sub.add_parser(
+        "attempt-outcome-backfill",
+        help="Classify stored trials that predate the 166 attempt outcome.",
+    )
+    outcome_backfill.add_argument("--limit", type=int, default=None)
+    outcome_backfill.add_argument("--job-id", type=UUID, default=None)
+    outcome_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report, change nothing."
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -1896,6 +1907,24 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
+async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await backfill_attempt_outcomes(
+            session, limit=args.limit, job_id=args.job_id, dry_run=args.dry_run
+        )
+    verb = "would reclassify" if args.dry_run else "reclassified"
+    print(
+        f"attempt outcomes: considered={report.considered} {verb}="
+        f"{report.reclassified} rewards_errored={report.rewards_errored}"
+    )
+    for trial_id in report.reclassified_trial_ids[:50]:
+        print(f"  {trial_id}")
+    return 0
+
+
 def _validate_gate_batch(
     args: argparse.Namespace,
 ) -> tuple[UUID | None, UUID | None, dict[str, str]]:
@@ -2629,6 +2658,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_cost_backfill(args)
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
+        if args.command == "attempt-outcome-backfill":
+            return await _run_attempt_outcome_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":

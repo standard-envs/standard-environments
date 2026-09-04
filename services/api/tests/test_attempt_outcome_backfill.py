@@ -1,0 +1,106 @@
+"""Review I11: trials ingested before 166 keep their masqueraded zeros unless
+the classification is applied to the stored documents."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import Trial, TrialReward
+from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+)
+from ge_core.models.market import CredentialSource
+
+FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
+
+
+def _trial(usage: int, *, payload_extra: dict | None = None) -> Trial:
+    payload = {
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": usage,
+            "cost_usd": None,
+        },
+        "agent_execution": FINISHED,
+        "verifier_result": {"rewards": {"reward": 0.0}},
+        **(payload_extra or {}),
+    }
+    return Trial(
+        trial_id=uuid4(),
+        trial_name="legacy",
+        task_name="apex-agents/world226-bs-01",
+        agent_name="goose",
+        model_name="openrouter/x:free",
+        model_provider="openai",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.UNKNOWN,
+        n_input_tokens=usage,
+        n_output_tokens=usage,
+        started_at=datetime(2026, 9, 3, 17, 32, tzinfo=UTC),
+        harbor_payload=payload,
+    )
+
+
+async def _reward_rows(session, trial_id):
+    rows = await session.execute(
+        sa.select(TrialReward.value, TrialReward.status, TrialReward.kind).where(
+            TrialReward.trial_id == trial_id
+        )
+    )
+    return [tuple(r) for r in rows]
+
+
+async def test_legacy_zero_usage_trials_are_reclassified_and_their_scores_errored(
+    session, users
+) -> None:
+    legacy = _trial(0)
+    real = _trial(412)
+    already = _trial(0, payload_extra={ATTEMPT_OUTCOME_KEY: "failed"})
+    session.add_all([legacy, real, already])
+    await session.flush()
+    for trial in (legacy, real):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+            )
+        )
+    await session.flush()
+
+    preview = await backfill_attempt_outcomes(session, dry_run=True)
+    assert preview.reclassified_trial_ids == [legacy.trial_id]
+    assert await _reward_rows(session, legacy.trial_id) == [(0.0, "scored", None)]
+
+    report = await backfill_attempt_outcomes(session)
+    assert (report.considered, report.reclassified, report.rewards_errored) == (2, 1, 1)
+    await session.refresh(legacy)
+    assert legacy.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert legacy.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+    assert await _reward_rows(session, legacy.trial_id) == [
+        (None, "errored", "agent_failed")
+    ]
+    await session.refresh(real)
+    assert ATTEMPT_OUTCOME_KEY not in real.harbor_payload
+    assert await _reward_rows(session, real.trial_id) == [(0.0, "scored", None)]
+
+    # Idempotent: a second pass finds nothing left to classify.
+    again = await backfill_attempt_outcomes(session)
+    assert again.reclassified == 0
+
+
+async def test_a_job_level_gateway_that_saw_requests_keeps_a_legacy_zero_scored(
+    session, users
+) -> None:
+    trial = _trial(
+        0, payload_extra={"_ge_gateway_usage": {"requests": 7, "scope": "job"}}
+    )
+    session.add(trial)
+    await session.flush()
+    report = await backfill_attempt_outcomes(session, job_id=None)
+    assert report.reclassified == 0

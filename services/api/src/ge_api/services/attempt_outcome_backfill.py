@@ -1,0 +1,95 @@
+"""Backfill the 166 attempt classification onto trials ingested before it existed.
+
+The stored trial document carries everything `classify_agent_phase` reads
+(agent usage, execution window, the job's gateway usage projection); the
+verifier phase needs stdout we did not retain, so only agent failures are
+recovered here and the rest stay as ingested."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Trial, TrialReward
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    classify_agent_phase,
+)
+from ge_core.models.trial import RewardStatus
+
+GATEWAY_USAGE_KEY = "_ge_gateway_usage"
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptOutcomeBackfillReport:
+    considered: int = 0
+    reclassified: int = 0
+    rewards_errored: int = 0
+    reclassified_trial_ids: list[UUID] = field(default_factory=list)
+
+
+def _gateway_requests(payload: dict) -> int | None:
+    usage = payload.get(GATEWAY_USAGE_KEY)
+    requests = usage.get("requests") if isinstance(usage, dict) else None
+    return requests if isinstance(requests, int) else None
+
+
+async def backfill_attempt_outcomes(
+    session: AsyncSession,
+    *,
+    limit: int | None = None,
+    job_id: UUID | None = None,
+    dry_run: bool = False,
+) -> AttemptOutcomeBackfillReport:
+    """Classify stored trials that predate the attempt outcome (review I11)."""
+    query = (
+        sa.select(Trial)
+        .where(~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY))
+        .order_by(Trial.started_at, Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    if limit is not None:
+        query = query.limit(limit)
+    trials = list(await session.scalars(query))
+    reclassified: list[UUID] = []
+    rewards_errored = 0
+    for trial in trials:
+        payload = dict(trial.harbor_payload or {})
+        failure = classify_agent_phase(
+            payload, gateway_requests=_gateway_requests(payload)
+        )
+        if failure is None:
+            continue
+        reclassified.append(trial.trial_id)
+        if dry_run:
+            continue
+        payload[ATTEMPT_OUTCOME_KEY] = "failed"
+        payload[ATTEMPT_FAILURE_KEY] = failure.projection()
+        trial.harbor_payload = payload
+        result = await session.execute(
+            sa.update(TrialReward)
+            .where(
+                TrialReward.trial_id == trial.trial_id,
+                TrialReward.status == RewardStatus.SCORED.value,
+            )
+            .values(
+                value=None,
+                status=RewardStatus.ERRORED.value,
+                error=failure.code,
+                kind="agent_failed",
+            )
+        )
+        rewards_errored += result.rowcount or 0
+    if not dry_run:
+        await session.flush()
+    return AttemptOutcomeBackfillReport(
+        considered=len(trials),
+        reclassified=len(reclassified),
+        rewards_errored=rewards_errored,
+        reclassified_trial_ids=reclassified,
+    )
