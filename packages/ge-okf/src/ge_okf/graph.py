@@ -427,6 +427,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=1.0,
                     provenance="frontmatter:depends_on",
                     weight=1.0,
+                    metadata={"raw_target": dep},
                 )
             )
 
@@ -442,6 +443,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=1.0,
                     provenance="frontmatter:implements",
                     weight=1.0,
+                    metadata={"raw_target": imp},
                 )
             )
 
@@ -457,6 +459,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=1.0,
                     provenance="frontmatter:supersedes",
                     weight=1.0,
+                    metadata={"raw_target": sup},
                 )
             )
 
@@ -490,6 +493,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=0.90,
                     provenance="frontmatter:sources",
                     weight=0.9,
+                    metadata={"raw_target": source_ref},
                 )
             )
 
@@ -505,6 +509,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=0.90,
                     provenance="frontmatter:resource",
                     weight=0.9,
+                    metadata={"raw_target": fm.resource},
                 )
             )
 
@@ -520,6 +525,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=0.85,
                     provenance="frontmatter:related",
                     weight=0.5,
+                    metadata={"raw_target": rel},
                 )
             )
 
@@ -533,6 +539,7 @@ class KnowledgeGraphBuilder:
             edge_meta: dict[str, Any] = {
                 "text": link.text,
                 "line_number": link.line,
+                "raw_target": target_raw,
             }
             if anchor:
                 edge_meta["anchor"] = anchor

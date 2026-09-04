@@ -18,6 +18,14 @@ ge-okf validate okf/ --profile okf-v0.2
 ge-okf validate okf/ --profile ge-graph --strict
 ```
 
+Portable checkouts may exclude an explicitly external companion tree while
+retaining strict checks for repository-owned links:
+
+```shell
+ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
+ge-okf freshness okf/ --external-root .notes
+```
+
 The protocol profile accepts type-only concepts, unknown type strings and
 extension keys, and reports broken links without rejecting the bundle. The GE
 profile remains the default during the corpus migration and keeps title,

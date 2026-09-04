@@ -16,7 +16,7 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/graph.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-08-30T12:31:48-04:00"
+  at: "2026-09-04T12:57:00-04:00"
 verified:
   by: "ge-okf/0.1.0"
   at: "2026-08-29T12:00:00Z"
@@ -79,6 +79,12 @@ class KnowledgeGraph(BaseModel):
     nodes: list[GraphNode] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
 ```
+
+Source, canonical-resource, forward relationship, and inline-reference edges
+retain the author-written reference in `metadata.raw_target` alongside the
+normalized graph target. Consumers such as freshness validation use that
+lexical form to apply repository-boundary rules without allowing symlink
+resolution to erase the original reference context.
 
 ## Export Formats
 

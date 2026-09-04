@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from ge_okf.external_roots import is_external_reference, normalise_external_roots
 from ge_okf.graph import KnowledgeGraphBuilder
 from ge_okf.models import (
     FreshnessReport,
@@ -32,10 +34,12 @@ class FreshnessAuditor:
         workspace_root: str | Path | None = None,
         max_verification_age_days: int = 90,
         warn_days: int = 14,
+        external_roots: Sequence[str | Path] | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve() if workspace_root else None
         self.max_verification_age_days = max_verification_age_days
         self.warn_days = warn_days
+        self.external_roots = normalise_external_roots(external_roots)
 
     def _ensure_workspace_root(self, graph: KnowledgeGraph) -> Path:
         if self.workspace_root is None:
@@ -191,6 +195,10 @@ class FreshnessAuditor:
 
             if node.resource:
                 res_path = ws_root / node.resource
+                if not res_path.exists() and is_external_reference(
+                    ws_root, Path(node.source_file), node.resource, self.external_roots
+                ):
+                    continue
                 if not res_path.exists():
                     msg = f"Referenced resource not on disk: {node.resource}"
                     items.append(
@@ -236,6 +244,15 @@ class FreshnessAuditor:
             if edge.target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             target_path = ws_root / edge.target
+            source_path = node_map.get(edge.source)
+            raw_target = str(edge.metadata.get("raw_target", edge.target))
+            if not target_path.exists() and is_external_reference(
+                ws_root,
+                Path(source_path.source_file) if source_path else ws_root,
+                raw_target,
+                self.external_roots,
+            ):
+                continue
             if not target_path.exists():
                 src_label = node_map.get(
                     edge.source,
@@ -401,6 +418,7 @@ def check_freshness(
     strict: bool = False,
     check_git: bool = True,
     warn_days: int = 14,
+    external_roots: Sequence[str | Path] | None = None,
 ) -> FreshnessReport:
     """Convenience helper to check freshness across a directory."""
     t_obj = Path(path).resolve()
@@ -408,7 +426,11 @@ def check_freshness(
     builder = KnowledgeGraphBuilder(workspace_root=ws, okf_root=t_obj)
     kg = builder.build_from_directory(t_obj)
 
-    auditor = FreshnessAuditor(workspace_root=ws, warn_days=warn_days)
+    auditor = FreshnessAuditor(
+        workspace_root=ws,
+        warn_days=warn_days,
+        external_roots=external_roots,
+    )
     return auditor.audit(
         kg,
         as_of=as_of,

@@ -139,7 +139,8 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
     assert re.search(
         r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
         r"\s+with:\n"
-        r"\s+fetch-depth: 0",
+        r"\s+fetch-depth: 0\n"
+        r"\s+persist-credentials: false",
         full_tests,
     )
     assert "POSTGRES_DB: ge_test_ci" in full_tests
@@ -150,6 +151,24 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
     assert "\n      - run: uv sync --locked --all-packages\n" in full_tests
     assert "\n      - run: cd web && pnpm install --frozen-lockfile\n" in full_tests
     assert "\n          make test\n" in full_tests
+
+
+def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
+    workflow = (
+        Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    lint = workflow.split("  lint:\n", maxsplit=1)[1]
+
+    assert re.search(
+        r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
+        r"\s+with:\n"
+        r"\s+fetch-depth: 0\n"
+        r"\s+persist-credentials: false",
+        lint,
+    )
+    assert "if: github.event_name == 'pull_request'" not in lint
+    assert "github.event.pull_request.base.sha || github.event.before" in lint
+    assert "ge-okf freshness okf/ --no-strict --external-root .notes" in lint
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
@@ -721,6 +740,7 @@ def test_pre_push_unions_api_and_web_test_surfaces(tmp_path: Path):
             "test-adapter-apex",
             "APEX adapter",
         ),
+        ("packages/ge-okf/src/ge_okf/impact.py", "test-okf", "OKF"),
     ),
 )
 def test_pre_push_scopes_independent_python_surfaces(
@@ -771,6 +791,20 @@ def test_pre_push_scopes_ci_workflow_change_to_repository_tooling(tmp_path: Path
 
     assert calls == ["contracts lint-py type-py test-cli"]
     assert "repository tooling Python test surface" in output
+
+
+def test_pre_push_unions_okf_and_ci_tooling_surfaces(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        (
+            "packages/ge-okf/src/ge_okf/impact.py",
+            "okf/graph.json",
+            ".github/workflows/ci.yml",
+        ),
+    )
+
+    assert calls == ["contracts lint-py type-py test-cli test-okf"]
+    assert "OKF + repository tooling Python test surface" in output
 
 
 def test_pre_push_scopes_gate_classifier_change_to_repository_tooling(tmp_path: Path):

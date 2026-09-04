@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true
@@ -89,6 +90,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true
@@ -127,5 +131,13 @@ jobs:
 
       - run: uv sync --locked --all-packages
       - run: cd web && pnpm install --frozen-lockfile
+      - name: Validate deterministic OKF integrity
+        run: |
+          uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
+          uv run ge-okf freshness okf/ --no-strict --external-root .notes
+      - name: Require OKF updates for governed source changes
+        run: >-
+          uv run ge-okf impact okf/
+          --base "${{ github.event.pull_request.base.sha || github.event.before }}"
       - name: Fast contracts and static checks
         run: make contracts lint
