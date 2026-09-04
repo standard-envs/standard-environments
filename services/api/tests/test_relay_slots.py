@@ -25,8 +25,6 @@ from ge_core.models.self_hosted import (
     gateway_alias,
 )
 
-pytestmark = pytest.mark.anyio
-
 RANGE = PortRange(20000, 20003)
 
 

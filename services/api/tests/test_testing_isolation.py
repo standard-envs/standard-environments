@@ -19,6 +19,11 @@ class _MissingDatabaseResult:
         return None
 
 
+def test_api_app_does_not_inherit_platform_gateway_configuration(api_app) -> None:
+    assert api_app.state.services.litellm_proxy is None
+    assert api_app.state.services.gateway_route_lifecycle is None
+
+
 class _DatabaseCreationConnection:
     def __init__(self, failures: list[sa.exc.SQLAlchemyError]) -> None:
         self.failures = failures

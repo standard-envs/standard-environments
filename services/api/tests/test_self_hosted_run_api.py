@@ -36,8 +36,6 @@ from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
-pytestmark = pytest.mark.anyio
-
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 LMSTUDIO_V1 = {
     "models": [

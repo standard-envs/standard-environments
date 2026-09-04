@@ -13,8 +13,6 @@ from ge_api.testing import as_user
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import RelaySettings
 
-pytestmark = pytest.mark.anyio
-
 PLUGIN = "plugin-secret-xyz"
 
 
