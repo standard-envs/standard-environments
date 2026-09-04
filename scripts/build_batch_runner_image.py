@@ -4,8 +4,9 @@ Stages three wheels into the build context -- `harbor` and `harbor-rewardkit`
 from the exactly pinned private fork commit, `ge-core` from this checkout --
 plus a `requirements.txt` exported from `uv.lock` for everything else. The
 Dockerfile installs the requirements, then the wheels with `--no-deps`, so no
-version is named twice (the 138.D lesson). Prints the pushed digest reference
-to put in `GE_GCPBATCH__RUNNER_IMAGE`.
+version is named twice (the 138.D lesson). Prints the `:main` tag to put in
+`GE_GCPBATCH__RUNNER_IMAGE` (a tag, never a digest -- ruling 2026-09-03) and
+the pushed digest for the boot-image bake.
 
     uv run python scripts/build_batch_runner_image.py --registry <host>/<proj>/ge
     uv run python scripts/build_batch_runner_image.py --print
@@ -29,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 GE_CORE = REPO_ROOT / "packages" / "ge-core"
 DOCKERFILE = REPO_ROOT / "images" / "batch-runner" / "Dockerfile"
 STAGE_DIR = REPO_ROOT / ".ge-data" / "batch-runner-stage"
-DEFAULT_IMAGE_VERSION = "0.1.0"
+DEFAULT_IMAGE_VERSION = "main"
 DEFAULT_REPOSITORY = "batch-runner"
 
 
@@ -216,9 +217,9 @@ def main(argv: list[str] | None = None) -> int:
         status = subprocess.call(command)
     if status != 0:
         return status
+    print(f"GE_GCPBATCH__RUNNER_IMAGE={tag}")
     if not args.no_push:
-        reference = pushed_digest(tag)
-        print(f"GE_GCPBATCH__RUNNER_IMAGE={reference}")
+        print(f"pushed {pushed_digest(tag)}")
     return 0
 
 

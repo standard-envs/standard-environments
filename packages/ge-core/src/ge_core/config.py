@@ -340,7 +340,8 @@ class GcpBatchSettings(BaseModel):
     #: Reserved for U14; parsed only in Phase A (R23).
     cancel_stuck_seconds: int = Field(default=3600, gt=0)
     runner_service_account: str | None = None
-    #: The in-VM runner image, pinned by digest. A tag is refused.
+    #: The in-VM runner image as a registry tag (resolved to its digest at
+    #: every launch) or an explicit digest (principal ruling, 2026-09-03).
     runner_image: str | None = None
     #: Our build of Harbor's egress-control sidecar, staged on every VM under
     #: Harbor's content-addressed name so a no-network verifier never builds it.
