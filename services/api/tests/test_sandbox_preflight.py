@@ -63,6 +63,38 @@ def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -
     ]
 
 
+def test_local_image_references_includes_compose_service_images(tmp_path) -> None:
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "hil-bench-env:0.1.0"\n'
+    )
+    (tmp_path / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  main:\n    build: .\n"
+        "  sql-tools:\n    image: hil-bench-sql-tools:0.1.0\n"
+        "  business-info:\n    image: hil-bench-business-info:0.1.0\n"
+        "  templated:\n    image: ${LOCAL_IMAGE}\n"
+    )
+    assert local_image_references(tmp_path) == [
+        "hil-bench-env:0.1.0",
+        "hil-bench-sql-tools:0.1.0",
+        "hil-bench-business-info:0.1.0",
+    ]
+
+
+def test_malformed_compose_yields_no_images(tmp_path) -> None:
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "ge-minimal:0.1.0"\n'
+    )
+    (tmp_path / "environment" / "docker-compose.yml").write_text("services: [\n")
+    assert local_image_references(tmp_path) == ["ge-minimal:0.1.0"]
+
+
 async def test_registry_image_map_reads_only_registry_digest_rows(session) -> None:
     from ge_api.db.tables.catalog import EnvironmentImage
     from ge_api.services.sandbox import registry_image_map

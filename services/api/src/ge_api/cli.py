@@ -389,6 +389,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=None, help="Inspect at most this many tasks."
     )
     runtime_backfill.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-inspect indexed tasks too (after the indexer learns a new source).",
+    )
+    runtime_backfill.add_argument(
         "--dataset-id",
         type=UUID,
         default=None,
@@ -1883,6 +1888,7 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
             limit=args.limit,
             dataset_id=args.dataset_id,
             concurrency=args.concurrency,
+            force=args.force,
         )
     print(f"runtime metadata updated: {report.updated}")
     for failure in report.failures:

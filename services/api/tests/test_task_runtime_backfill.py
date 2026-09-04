@@ -27,6 +27,7 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         b'[verifier.environment]\ndocker_image = "grader:latest"\n'
     )
     dockerfile = b"FROM verifier:latest\n"
+    compose = b"services:\n  sql-tools:\n    image: sql-tools:latest\n"
     archive_digest = _digest("archive")
     manifest = encode_layer_manifest(
         [
@@ -38,12 +39,18 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
                 digest=digest_bytes(dockerfile),
                 size=len(dockerfile),
             ),
+            LayerEntry(
+                path="environment/docker-compose.yaml",
+                digest=digest_bytes(compose),
+                size=len(compose),
+            ),
         ]
     )
     payloads = {
         archive_digest: manifest,
         digest_bytes(task_toml): task_toml,
         digest_bytes(dockerfile): dockerfile,
+        digest_bytes(compose): compose,
     }
 
     class Storage:
@@ -79,7 +86,20 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         "example:latest",
         "grader:latest",
         "verifier:latest",
+        "sql-tools:latest",
     ]
+
+    # An indexed task is skipped by default and re-inspected only under force.
+    task.runtime_image_references = ["example:latest"]
+    await session.flush()
+    assert (
+        await backfill_task_runtime(session, Storage(), tmp_path / "cache")
+    ).updated == 0
+    forced = await backfill_task_runtime(
+        session, Storage(), tmp_path / "cache", force=True
+    )
+    assert forced.updated == 1
+    assert task.runtime_image_references[-1] == "sql-tools:latest"
 
 
 async def test_legacy_archive_is_materialised_without_a_whole_object_read(

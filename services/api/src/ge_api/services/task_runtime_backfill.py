@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
 from ge_api.services.task_runtime import (
+    COMPOSE_FILES,
     TaskRuntimeRequirements,
     inspect_task_runtime,
     inspect_task_runtime_files,
@@ -35,11 +36,11 @@ async def runtime_from_storage(
         return inspect_task_runtime(root)
     raw = await storage.get_bytes(archive_digest)
     entries = decode_layer_manifest(raw)
+    wanted = {"task.toml", "tests/Dockerfile", "environment/Dockerfile", *COMPOSE_FILES}
     selected = {
         entry.path: entry.digest
         for entry in entries
-        if entry.path in {"task.toml", "tests/Dockerfile", "environment/Dockerfile"}
-        and entry.digest is not None
+        if entry.path in wanted and entry.digest is not None
     }
     task_digest = selected.get("task.toml")
     if task_digest is None:
@@ -48,9 +49,14 @@ async def runtime_from_storage(
     dockerfiles = [
         (await storage.get_bytes(digest)).decode("utf-8")
         for path, digest in selected.items()
-        if path != "task.toml"
+        if path.endswith("Dockerfile")
     ]
-    return inspect_task_runtime_files(task_toml, dockerfiles)
+    compose_files = [
+        (await storage.get_bytes(digest)).decode("utf-8")
+        for path, digest in selected.items()
+        if path in COMPOSE_FILES
+    ]
+    return inspect_task_runtime_files(task_toml, dockerfiles, compose_files)
 
 
 async def backfill_task_runtime(
@@ -61,19 +67,19 @@ async def backfill_task_runtime(
     limit: int | None = None,
     dataset_id: UUID | None = None,
     concurrency: int = 8,
+    force: bool = False,
 ) -> TaskRuntimeBackfillReport:
-    """Populate missing runtime facts outside the HTTP admission path."""
-    query = (
-        sa.select(Task)
-        .where(
+    """Populate missing runtime facts outside the HTTP admission path.
+    `force` re-inspects indexed tasks too (the indexer learned a new source)."""
+    query = sa.select(Task).order_by(Task.created_at, Task.task_id)
+    if not force:
+        query = query.where(
             sa.or_(
                 Task.runtime_verifier_environment_mode.is_(None),
                 Task.runtime_has_explicit_steps.is_(None),
                 Task.runtime_image_references.is_(None),
             )
         )
-        .order_by(Task.created_at, Task.task_id)
-    )
     if dataset_id is not None:
         query = query.where(
             Task.task_id.in_(
