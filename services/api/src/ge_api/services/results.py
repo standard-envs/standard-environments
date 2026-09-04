@@ -1122,6 +1122,7 @@ async def ingest_trial_result(
             reward_details=reward_details if details_allowed else None,
             has_sidecar=evidence.reward_details_present and details_allowed,
             exception_type=exception_info.get("exception_type"),
+            attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )
 
@@ -1171,12 +1172,15 @@ async def _ingest_criterion_results(
     reward_details: Mapping[str, Any] | None,
     has_sidecar: bool,
     exception_type: object,
+    attempt_failed: bool = False,
     scrub: Callable[[str], str],
 ) -> None:
     """Replace criterion rows only from typed terminal evidence."""
     verifier_result = trial_result.get("verifier_result")
     explicit_void = bool(exception_type) and verifier_result is None
-    if not has_sidecar and not explicit_void:
+    # A failed attempt (166) still runs the delete so a prior scored ingest's
+    # criterion rows do not survive a failed retry or regrade.
+    if not has_sidecar and not explicit_void and not attempt_failed:
         return
 
     rows = []
