@@ -137,7 +137,12 @@ indexed (`gcpbatch refused at submit: task runtime metadata is not indexed`).
 With the default, a task with a stored archive is admitted and nothing needs
 to run. In strict mode, index the dataset from an artifact-capable
 environment with `uv run ge-ingest task-runtime-backfill --dataset-id <uuid>`;
-480 tasks took about 20 s.
+480 tasks took about 20 s. The index covers task.toml `docker_image`,
+Dockerfile `FROM` lines, and `services.*.image` in the bundle's compose files;
+a task whose compose stack names an image the index missed fails on the VM
+with `No such image` and surfaces as `environment_image_unavailable`. When the
+indexer learns a new source, re-index with `--force` (default runs skip
+already-indexed tasks).
 
 **Worker service account cannot read capacity.** Placement eligibility reads
 regional quotas, machine types, and project quotas, so the reserver role
