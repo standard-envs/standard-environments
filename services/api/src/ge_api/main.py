@@ -69,7 +69,7 @@ from ge_api.services.task_share_invalidation import TaskShareAuthorizationListen
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_services
-from ge_core.config import IdentityBackend, IdentitySettings, get_settings
+from ge_core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -85,44 +85,44 @@ restless_client = _build_restless_client()
 
 
 def _restless_request_context_factory(
-    client: restless.Restless, identity: IdentitySettings
+    client: restless.Restless,
 ) -> Callable[[restless.RequestInfo], dict[str, object]]:
     def request_context(request: restless.RequestInfo) -> dict[str, object]:
         authorization = request.header("authorization")
-        context: dict[str, object] = {
+        return {
             "api_key": client.mask(authorization),
         }
-        if identity.backend is not IdentityBackend.DEV_HEADER or authorization:
-            return context
-
-        header_user_id = request.header(identity.dev_header)
-        user_id = header_user_id.strip() if header_user_id is not None else None
-        user_id = user_id or identity.dev_default_user_id
-        if user_id:
-            context["owner"] = {"id": user_id}
-        return context
 
     return request_context
 
 
-restless_client.setup(
-    _restless_request_context_factory(restless_client, get_settings().identity)
+restless_client.setup(_restless_request_context_factory(restless_client))
+
+
+_RESTLESS_CAPTURE_ALLOWLIST = frozenset(
+    {
+        ("GET", "/health"),
+        ("GET", "/health/ready"),
+    }
 )
 
 
 class _RestlessCaptureBoundary:
-    """Keep relay plugin credentials outside the Restless capture boundary."""
+    """Capture only explicitly reviewed low-sensitivity HTTP routes."""
 
     def __init__(self, application: ASGIApp, monitored_application: ASGIApp) -> None:
         self.application = application
         self.monitored_application = monitored_application
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        application = self.monitored_application
-        if scope["type"] == "http" and scope.get("path", "").startswith(
-            "/relay/plugin/"
+        capture_key = (scope.get("method", ""), scope.get("path", ""))
+        application = self.application
+        if (
+            scope["type"] == "http"
+            and capture_key in _RESTLESS_CAPTURE_ALLOWLIST
+            and not scope.get("query_string")
         ):
-            application = self.application
+            application = self.monitored_application
         await application(scope, receive, send)
 
 

@@ -16,7 +16,7 @@ from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import IdentityBackend, IdentitySettings, get_settings
+from ge_core.config import get_settings
 
 GCS_BUCKET = "ticket-119-cas"
 GCS_KWARGS: dict[str, object] = {
@@ -51,7 +51,13 @@ class RecordingRestlessClient:
         return f"masked:{value}" if value is not None else None
 
 
-async def _invoke_asgi_path(application: ASGIApp, path: str) -> None:
+async def _invoke_asgi_path(
+    application: ASGIApp,
+    path: str,
+    *,
+    method: str = "GET",
+    query_string: bytes = b"",
+) -> None:
     messages = [{"type": "http.request", "body": b"", "more_body": False}]
 
     async def receive() -> Message:
@@ -60,7 +66,15 @@ async def _invoke_asgi_path(application: ASGIApp, path: str) -> None:
     async def send(_message: Message) -> None:
         return None
 
-    scope = cast(Scope, {"type": "http", "path": path})
+    scope = cast(
+        Scope,
+        {
+            "type": "http",
+            "method": method,
+            "path": path,
+            "query_string": query_string,
+        },
+    )
     await application(scope, cast(Receive, receive), cast(Send, send))
 
 
@@ -176,7 +190,14 @@ def test_restless_client_prefers_explicit_environment_key(
     assert captured == ["environment-secret"]
 
 
-async def test_restless_capture_boundary_excludes_relay_plugin_paths() -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/health",
+        "/health/ready",
+    ],
+)
+async def test_restless_capture_boundary_monitors_allowlisted_paths(path: str) -> None:
     calls: list[str] = []
 
     async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
@@ -189,80 +210,58 @@ async def test_restless_capture_boundary_excludes_relay_plugin_paths() -> None:
 
     boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
 
-    await _invoke_asgi_path(boundary, "/relay/plugin/restricted-operator-secret")
-
-    assert calls == ["application"]
-
-
-async def test_restless_capture_boundary_monitors_ordinary_paths() -> None:
-    calls: list[str] = []
-
-    async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
-        calls.append("application")
-
-    async def monitored_application(
-        _scope: Scope, _receive: Receive, _send: Send
-    ) -> None:
-        calls.append("monitored")
-
-    boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
-
-    await _invoke_asgi_path(boundary, "/health")
+    await _invoke_asgi_path(boundary, path)
 
     assert calls == ["monitored"]
 
 
 @pytest.mark.parametrize(
-    ("identity", "headers", "expected_owner"),
+    ("path", "method", "query_string"),
     [
-        (
-            IdentitySettings(dev_header="X-Ambient-User"),
-            {"X-Ambient-User": "configured-user"},
-            {"id": "configured-user"},
-        ),
-        (
-            IdentitySettings(dev_default_user_id="default-user"),
-            {},
-            {"id": "default-user"},
-        ),
-        (
-            IdentitySettings(dev_default_user_id=None),
-            {},
-            None,
-        ),
-        (
-            IdentitySettings(dev_default_user_id="default-user"),
-            {"X-Dev-User": "   "},
-            {"id": "default-user"},
-        ),
-        (
-            IdentitySettings(dev_default_user_id="default-user"),
-            {"X-Dev-User": ""},
-            {"id": "default-user"},
-        ),
-        (
-            IdentitySettings(dev_header="X-Ambient-User"),
-            {
-                "Authorization": "Bearer ge-sk-bearer-user",
-                "X-Ambient-User": "header-user",
-            },
-            None,
-        ),
-        (
-            IdentitySettings(backend=IdentityBackend.OIDC),
-            {"X-Dev-User": "dev-user"},
-            None,
-        ),
+        ("/settings/endpoints", "POST", b""),
+        ("/relay/plugin/restricted-operator-secret", "POST", b""),
+        ("/health/whoami", "GET", b""),
+        ("/health", "POST", b""),
+        ("/health", "GET", b"diagnostic=private"),
     ],
 )
-def test_restless_owner_follows_configured_identity(
-    identity: IdentitySettings,
-    headers: dict[str, str],
-    expected_owner: dict[str, str] | None,
+async def test_restless_capture_boundary_bypasses_unreviewed_requests(
+    path: str, method: str, query_string: bytes
 ) -> None:
+    calls: list[str] = []
+
+    async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        calls.append("application")
+
+    async def monitored_application(
+        _scope: Scope, _receive: Receive, _send: Send
+    ) -> None:
+        calls.append("monitored")
+
+    boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
+
+    await _invoke_asgi_path(
+        boundary,
+        path,
+        method=method,
+        query_string=query_string,
+    )
+
+    assert calls == ["application"]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Dev-User": "dev-user"},
+        {"Authorization": "Basic opaque", "X-Dev-User": "dev-user"},
+        {"Authorization": "Bearer ge-sk-bearer-user"},
+    ],
+)
+def test_restless_context_does_not_infer_owner(headers: dict[str, str]) -> None:
     request_context = main_module._restless_request_context_factory(
         RecordingRestlessClient(),  # type: ignore[arg-type]
-        identity,
     )
 
     context = request_context(RestlessRequest(headers))  # type: ignore[arg-type]
@@ -270,7 +269,7 @@ def test_restless_owner_follows_configured_identity(
     assert context["api_key"] == (
         f"masked:{headers['Authorization']}" if "Authorization" in headers else None
     )
-    assert context.get("owner") == expected_owner
+    assert "owner" not in context
 
 
 async def test_api_process_starts_with_configured_gcs_storage(

@@ -113,8 +113,8 @@ class ApiSettings(BaseSettings):
     dataset_envelope_root: Path = Path.home() / "HDD14TB/envelopes"
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
-    #: Restless uses an unprefixed key shared with its CLI. Keep it secret and
-    #: out of serialized settings while still loading it from the repo `.env`.
+    #: Optional for local Restless experiments; the hosted default stays unset.
+    #: Keep it secret and out of serialized settings while loading repo `.env`.
     restless_key: SecretStr | None = Field(
         default=None,
         validation_alias="RESTLESS_KEY",

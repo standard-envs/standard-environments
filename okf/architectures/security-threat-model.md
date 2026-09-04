@@ -247,27 +247,27 @@ flowchart LR
 | TB8 Runtime to model provider | Prompts, tools, credentials, responses, usage | Explicit route and credential binding; data-egress policy; timeout/budget; response treated as untrusted |
 | TB9 Platform gateway/relay to user endpoint | User-selected network destination and model catalog | HTTPS or authenticated relay; probe-time DNS/IP validation and pinning; no probe redirects/private targets; serving-path egress enforcement required; scoped tokens; route ownership |
 | TB10 Supply chain to runtime | Source, dependencies, actions, images, harnesses | Review, exact pins, age policy, digest/provenance verification, vulnerability response |
-| TB11 API to Restless telemetry | HTTP URLs, headers, request/response bodies, route and timing metadata, request ID, and development-user identifier | Redact before egress; treat captures as at least Confidential and any missed credentials as Restricted; minimize fields; restrict vendor/project access; define and verify retention and deletion; monitor upload failure without making telemetry authoritative |
+| TB11 API to Restless telemetry | Allowlisted health-check URLs, headers, request/response bodies, route and timing metadata, and request ID | Default-deny route capture; redact before egress; treat captures as at least Confidential and any missed credentials as Restricted; minimize fields; restrict vendor/project access; define and verify retention and deletion; monitor upload failure without making telemetry authoritative |
 
 ### Restless telemetry data handling
 
-The API is wrapped by `restless-sdk==0.1.0` and, when `RESTLESS_KEY` is set,
-uploads captured HTTP request and response data to the external Restless ingress.
+The API selectively wraps `GET /health` and `GET /health/ready` without query
+strings in `restless-sdk==0.1.0`. When `RESTLESS_KEY` is set, those captures are
+uploaded to the external Restless ingress. Every other request bypasses the SDK.
 The capture includes URLs, headers, bodies, method, status, timing, route/request
-identifiers, and the configured development-identity value used for grouping.
-Sanitized captures are therefore **Confidential** even when no credential is
-present; any credential or other secret that redaction misses remains
-**Restricted**.
+identifiers. Sanitized captures are therefore **Confidential** even when no
+credential is present; any credential or other secret that redaction misses
+remains **Restricted**.
 
 The pinned SDK implements pre-upload, name-based redaction for a default set of
 authentication headers, sensitive query parameters, and keys in JSON request
 and response bodies. The integration also passes the `Authorization` header
-through `restless_client.mask` for its grouping value. Bodies are truncated
-after redaction. These controls do not guarantee removal of secrets under
-unrecognized names, embedded in ordinary string values, or carried in
-non-JSON bodies, and no repository-owned allowlist limits capture to specific
-routes or fields generally. The `/relay/plugin/{plugin_token}` route is a narrow
-exception: its Restricted path credential bypasses Restless capture entirely.
+through `restless_client.mask` for its grouping value. It does not infer an
+owner before authentication has resolved a principal. Bodies are truncated
+after redaction. The repository-owned allowlist limits capture to the two
+health-check requests above; secret-bearing and principal-scoped routes,
+including endpoint connector bootstrap and `/relay/plugin/{plugin_token}`, are
+outside the capture boundary.
 
 No Restless retention period, deletion workflow, tenant/project access policy,
 residency commitment, or vendor-side purge evidence is confirmed in this
@@ -295,7 +295,7 @@ authoritative monitoring whose upload, access, and alerting can fail).
 | Public self-hosted endpoint SSRF controls | Implemented for discovery probe; Required for model traffic | HTTPS-only validation, public-address resolution, pinned-IP probing, and redirect refusal protect discovery. LiteLLM subsequently re-resolves the hostname, so serving remains dependent on an enforced gateway-host egress policy or a pinned-IP serving transport. |
 | Exact direct dependency pins and 14-day package release cooldown | Implemented | `scripts/check_dependency_policy.py`, Python `exclude-newer`, and pnpm `minimumReleaseAge` |
 | Output and exact-secret redaction | Implemented in multiple read/stream paths | Redaction is defense in depth, not permission to put secrets in output; new artifact paths must opt in correctly |
-| Restless SDK telemetry redaction | Implemented in pinned SDK; vendor lifecycle controls Required | `services/api/src/ge_api/main.py` excludes `/relay/plugin/{plugin_token}` from capture and masks the grouping credential; `restless-sdk==0.1.0` applies default header, query-parameter, and JSON body-key redaction before upload. Arbitrary-value redaction, general route allowlisting, vendor access control, retention, deletion, and purge verification are not confirmed. |
+| Restless SDK telemetry redaction | Implemented in pinned SDK; vendor lifecycle controls Required | `services/api/src/ge_api/main.py` default-denies capture except for query-free `GET /health` and `GET /health/ready`, does not infer owner identity, and masks the grouping credential; `restless-sdk==0.1.0` applies default header and JSON body-key redaction before upload. Arbitrary-value redaction, vendor access control, retention, deletion, and purge verification are not confirmed. |
 
 ## Threat register
 
