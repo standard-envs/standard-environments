@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T18:54:13.336512+00:00",
+    "extracted_at": "2026-09-04T19:00:26.971346+00:00",
     "root_path": ".",
     "node_count": 183,
     "edge_count": 527,
@@ -241,12 +241,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-04T19:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f5bc064311a01f34ddfa907bfb2a90ef524614334be31813c16e3779ccc1f487",
+        "sha256": "f118171584c574b1d91e9db94d801e2e8e2f9700953b1141671fd266cf7574e7",
         "word_count": 760,
         "verified_count": 1
       }
@@ -360,7 +360,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "acfd04c5d4d795c71cd27c60342409e1e98cc720017a474ff960cf14169e561b",
+        "sha256": "4d29a7563ce29019ca8aa8586520a69ebe47dce27f351ed4777eadc6af2d4d0d",
         "word_count": 2458,
         "verified_count": 1,
         "generated": {
@@ -446,12 +446,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-04T19:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ea2e5f1c731053b2e5a1eac6a252b1c3fb304ab28514cc5906d65b5cc8e07fd8",
+        "sha256": "aabf0674ab17439b8989f0e34e5b7a8ffb13333c41d83ee642bd6ccc00ae8d70",
         "word_count": 609,
         "verified_count": 1
       }
@@ -592,12 +592,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-04T19:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f16bfdd44474443181d5eac77b4b10681847edfdd29271caf7c267a219bbd598",
+        "sha256": "031fdd10bcaf72780290bfe85613df78d730cdc7534a57d295935048c388f8ea",
         "word_count": 853,
         "verified_count": 1
       }
@@ -1179,12 +1179,12 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-04T19:00:00Z",
+      "timestamp": "2026-09-04T18:58:26Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "human_reviewed",
       "metadata": {
-        "sha256": "84e46c4b4d6c3004b6ee2ade1bf34cd5e79f07d297898fcdfb0d2345a947cfc8",
+        "sha256": "cae059d63bae717538cc89c9fcda45ba030fe2c9256f5cc87be2f3afc0decdc7",
         "word_count": 940,
         "verified_count": 1
       }
