@@ -58,6 +58,7 @@ System blueprints, component topologies, and runtime data flows:
 - [General Environments Threat Model](architectures/security-threat-model.md)
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
+- [Run Outcome Classification](architectures/run-outcome-classification.md) — how a trial's outcome is decided at ingest and partitioned by a run group.
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
 - [Self-Hosted Model Relay Architecture](architectures/self-hosted-model-relay.md)
 - [Content-Addressed Storage Architecture](architectures/content-addressed-storage.md)
