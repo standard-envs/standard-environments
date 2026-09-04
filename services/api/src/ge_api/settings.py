@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
@@ -113,6 +113,13 @@ class ApiSettings(BaseSettings):
     dataset_envelope_root: Path = Path.home() / "HDD14TB/envelopes"
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
+    #: Optional for local Restless experiments; the hosted default stays unset.
+    #: Keep it secret and out of serialized settings while loading repo `.env`.
+    restless_key: SecretStr | None = Field(
+        default=None,
+        validation_alias="RESTLESS_KEY",
+        exclude=True,
+    )
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
     #: with docker, the catalog and gcloud auth; None means this machine.
     image_build_host: str | None = None

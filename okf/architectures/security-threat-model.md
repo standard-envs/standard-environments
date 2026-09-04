@@ -125,8 +125,8 @@ provider credentials, judge isolation, and score/evidence integrity.
   content-addressed storage, workers, Temporal orchestration, Harbor harnesses,
   local Docker execution, GCP Batch execution, agent and grader images,
   provider/model gateways, self-hosted model relay, credential storage and
-  transport, run streams, retained artifacts, scoring, and review/build supply
-  chain.
+  transport, Restless request telemetry, run streams, retained artifacts,
+  scoring, and review/build supply chain.
 - Local development and intended hosted multi-user operation. Controls that
   are safe only on loopback are marked as such.
 - Confidentiality, integrity, availability, tenant isolation, evaluation
@@ -170,8 +170,8 @@ lower class. Classification describes impact, not database access policy.
 
 | Class | Assets | Required property |
 |---|---|---|
-| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, signing/HMAC keys | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
-| Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records | Owner-scoped access; minimized provider disclosure; retention and deletion controls |
+| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, signing/HMAC keys, and any such values missed by telemetry redaction | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
+| Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records, and captured HTTP URLs, headers, bodies, user identifiers, and request metadata | Owner-scoped access; minimized provider disclosure; retention and deletion controls |
 | Integrity-critical | Scores, reward details, run/trial state, manifests, digests, image references, provenance, attestations, audit events | Authenticated origin, immutable identity, replay resistance, internally consistent lineage |
 | Availability-critical | API, queue/Temporal state, workers, CAS, database, relay, provider routes, GCP quotas/reservations | Bounded work, recovery, truthful status, cancellation, no orphaned spend |
 | Public | Explicitly published benchmark metadata, public documentation, approved images/packages | Release gates; no Restricted or Confidential residue |
@@ -187,6 +187,7 @@ lower class. Classification describes impact, not database access policy.
 | Autonomous agent/harness | Model calls and task tools inside a sandbox | Arbitrary code, network probing, secret discovery, persistence, grader/evidence tampering |
 | Benchmark/converter author | Supplies repositories, datasets, images, tests, and apps | Poisoned source, path traversal, malicious build steps, hidden exfiltration |
 | Model/provider/relay peer | Receives prompts and returns untrusted output | Data retention, malicious output, model substitution, usage inflation, route confusion |
+| Restless telemetry service | Receives sanitized API request and response captures | Confidential-data retention, missed-secret disclosure, unauthorized dashboard access, telemetry loss or tampering |
 | Dependency/image publisher | Supplies packages, actions, images, CLIs | Typosquatting, maintainer compromise, malicious release, provenance forgery |
 | Compromised worker/service | Holds one service identity and current workload | Lateral movement, tenant/phase credential theft, fabricated status or evidence |
 
@@ -207,6 +208,7 @@ flowchart LR
   M[Model provider or LiteLLM/OpenRouter]
   R[Platform relay]
   SH[User self-hosted model]
+  RT[Restless telemetry service]
   REG[Source, package, action, and OCI registries]
 
   U -->|TB1 browser/API input| WEB
@@ -227,6 +229,7 @@ flowchart LR
   M -->|untrusted response| G
   M -->|TB9 upstream route| R
   R -->|TB9 probe-pinned or authenticated relay route| SH
+  API -->|TB11 sanitized request and response telemetry| RT
   REG -->|TB10 reviewed and pinned inputs| W
   REG -->|TB10 reviewed and pinned inputs| A
   REG -->|TB10 reviewed and pinned inputs| G
@@ -244,6 +247,38 @@ flowchart LR
 | TB8 Runtime to model provider | Prompts, tools, credentials, responses, usage | Explicit route and credential binding; data-egress policy; timeout/budget; response treated as untrusted |
 | TB9 Platform gateway/relay to user endpoint | User-selected network destination and model catalog | HTTPS or authenticated relay; probe-time DNS/IP validation and pinning; no probe redirects/private targets; serving-path egress enforcement required; scoped tokens; route ownership |
 | TB10 Supply chain to runtime | Source, dependencies, actions, images, harnesses | Review, exact pins, age policy, digest/provenance verification, vulnerability response |
+| TB11 API to Restless telemetry | Allowlisted health-check URLs, headers, request/response bodies, route and timing metadata, and request ID | Default-deny route capture; redact before egress; treat captures as at least Confidential and any missed credentials as Restricted; minimize fields; restrict vendor/project access; define and verify retention and deletion; monitor upload failure without making telemetry authoritative |
+
+### Restless telemetry data handling
+
+The API selectively wraps `GET /health` and `GET /health/ready` without query
+strings in `restless-sdk==0.1.0`. When `RESTLESS_KEY` is set, those captures are
+uploaded to the external Restless ingress. Every other request bypasses the SDK.
+The capture includes URLs, headers, bodies, method, status, timing, route/request
+identifiers. Sanitized captures are therefore **Confidential** even when no
+credential is present; any credential or other secret that redaction misses
+remains **Restricted**.
+
+The pinned SDK implements pre-upload, name-based redaction for a default set of
+authentication headers, sensitive query parameters, and keys in JSON request
+and response bodies. The integration also passes the `Authorization` header
+through `restless_client.mask` for its grouping value. It does not infer an
+owner before authentication has resolved a principal. Bodies are truncated
+after redaction. The repository-owned allowlist limits capture to the two
+health-check requests above; secret-bearing and principal-scoped routes,
+including endpoint connector bootstrap and `/relay/plugin/{plugin_token}`, are
+outside the capture boundary.
+
+No Restless retention period, deletion workflow, tenant/project access policy,
+residency commitment, or vendor-side purge evidence is confirmed in this
+repository. Before enabling `RESTLESS_KEY` for hosted or Confidential workloads,
+the Security/Platform owner must approve the data sent, establish least-
+privilege dashboard and vendor access, set a bounded retention period, document
+deletion triggers, and verify deletion (including backups) with the provider.
+Until then, leaving `RESTLESS_KEY` unset is the required hosted default. This
+boundary is part of TM-03 (a missed or retained credential), TM-11 (external
+Confidential-data disclosure and retention), and TM-22 (useful but non-
+authoritative monitoring whose upload, access, and alerting can fail).
 
 ## Confirmed and documented controls
 
@@ -260,6 +295,7 @@ flowchart LR
 | Public self-hosted endpoint SSRF controls | Implemented for discovery probe; Required for model traffic | HTTPS-only validation, public-address resolution, pinned-IP probing, and redirect refusal protect discovery. LiteLLM subsequently re-resolves the hostname, so serving remains dependent on an enforced gateway-host egress policy or a pinned-IP serving transport. |
 | Exact direct dependency pins and 14-day package release cooldown | Implemented | `scripts/check_dependency_policy.py`, Python `exclude-newer`, and pnpm `minimumReleaseAge` |
 | Output and exact-secret redaction | Implemented in multiple read/stream paths | Redaction is defense in depth, not permission to put secrets in output; new artifact paths must opt in correctly |
+| Restless SDK telemetry redaction | Implemented in pinned SDK; vendor lifecycle controls Required | `services/api/src/ge_api/main.py` default-denies capture except for query-free `GET /health` and `GET /health/ready`, does not infer owner identity, and masks the grouping credential; `restless-sdk==0.1.0` applies default header and JSON body-key redaction before upload. Arbitrary-value redaction, vendor access control, retention, deletion, and purge verification are not confirmed. |
 
 ## Threat register
 
@@ -274,7 +310,7 @@ short for open Critical and High items.
 |---|---|---|---|---:|---:|---:|---|
 | TM-01 | Spoofing / privilege | A remotely reachable deployment trusts `X-Dev-User` or a guessable `ge-sk-*` key, allowing admin impersonation and total tenant compromise. | Local-only configuration discipline; identity port exists. | 4 | 5 | 20 Critical | **Mitigate before hosted use**: implement and enforce OIDC/session/API-key verification with issuer, audience, expiry, revocation, and secure default refusal. Owner: Identity. Review by 2026-09-17. |
 | TM-02 | Authorization / elevation | A valid user substitutes a task, job, group, credential, endpoint, artifact, or dataset ID belonging to another user. | Principal/capability dependencies and owner-scoped service queries exist on reviewed paths. | 3 | 5 | 15 Critical | **Mitigate**: centralized authorization policy plus negative cross-tenant tests for every read/mutation/stream/download. Owner: API. Review by 2026-09-17. |
-| TM-03 | Information disclosure | BYOK material is read from local plaintext storage, copied into the wrong phase, returned in an error, or retained after revocation. | Opaque refs, private modes, atomic deletion, scoped materialization, scrubbers. KMS backend absent. | 3 | 5 | 15 Critical | **Mitigate**: production Secret Manager/KMS store, per-role grants, TTL, verified deletion, exact-secret leak tests. Owner: Credentials. Review by 2026-09-17. |
+| TM-03 | Information disclosure | BYOK material is read from local plaintext storage, copied into the wrong phase, returned in an error or telemetry capture, or retained after revocation. | Opaque refs, private modes, atomic deletion, scoped materialization, scrubbers, and Restless's default name-based redaction. KMS backend and vendor-side deletion evidence are absent. | 3 | 5 | 15 Critical | **Mitigate**: production Secret Manager/KMS store, per-role grants, TTL, verified local and telemetry-provider deletion, exact-secret leak tests including Restless capture. Owner: Credentials. Review by 2026-09-17. |
 | TM-04 | Credential lifecycle | Concurrent refresh/revoke/run operations reuse an expired token, overwrite a newer refresh token, or leave a job with revoked material. | Credential health and revocation state are modeled; complete refresh serialization is not assumed. | 4 | 4 | 16 Critical | **Mitigate**: single-flight refresh, compare-and-swap token generation, provider-aware expiry, revoke fan-out, and audit events. Owner: Credentials. Review by 2026-09-17. |
 | TM-05 | Prompt injection / excessive agency | A task, webpage, MCP response, document, or tool output instructs an agent to exfiltrate credentials, attack infrastructure, or corrupt results. | Sandboxed execution and credential scoping are intended; external content is inherently untrusted. | 5 | 5 | 25 Critical | **Mitigate continuously**: least-privilege tools/network, no grader secrets, explicit egress policy, hostile fixtures, and phase isolation. Owner: Runtime. Review by 2026-09-10. |
 | TM-06 | Tampering / reward hacking | The agent reads hidden tests/gold answers, alters verifier code, or forges a score/evidence record. | Two-phase design, CAS digests, evidence binding/HMAC, clean grader design. | 4 | 5 | 20 Critical | **Mitigate and prove**: deployment-level isolation tests, attested image identity, negative forged-evidence tests, and no same-VM production fallback. Owner: Evaluation integrity. Review by 2026-09-10. |
@@ -282,7 +318,7 @@ short for open Critical and High items.
 | TM-08 | Artifact traversal / resource exhaustion | A crafted task/archive uses traversal, symlinks, device files, decompression bombs, huge counts, or race swaps to escape materialization or exhaust disk/memory. | Path identity checks, symlink refusal, tar data filters, digest verification, some count/size bounds. | 3 | 5 | 15 Critical | **Mitigate**: uniform extraction policy, compressed/uncompressed quotas, filesystem quotas, fuzzing, TOCTOU tests. Owner: Storage/runtime. Review by 2026-09-17. |
 | TM-09 | SSRF / lateral movement | A user endpoint or provider base URL reaches metadata services, loopback, private networks, or a rebinding target. | Self-hosted public route validates HTTPS/public IP, pins the discovery probe, and refuses redirects; relay is preferred. The LiteLLM serving path can re-resolve the hostname and therefore still requires gateway-host egress enforcement or a pinned-IP transport. | 3 | 5 | 15 Critical | **Mitigate continuously**: apply one egress dialer to every user-influenced URL and test IPv4/IPv6, DNS rebinding, redirects, and proxy env. Owner: Gateway. Review by 2026-09-17. |
 | TM-10 | Route/credential confusion | Model aliases or harness rules bind the wrong provider, credential owner, protocol, or upstream model, leaking a key or invalidating evaluation identity. | Typed provider/credential models, capability catalog, retained route proofs, model aliases. | 4 | 4 | 16 Critical | **Mitigate**: immutable per-run route snapshot, exact upstream identity evidence, deny ambiguous aliases, cross-tenant/provider mutation tests. Owner: Gateway. Review by 2026-09-17. |
-| TM-11 | Sensitive data egress | Private tasks, trajectories, hidden rubrics, or personal data are sent to an unsuitable model/provider or retained against policy. | Provider selection is explicit; no repository-wide enforced data classification was confirmed. | 4 | 5 | 20 Critical | **Mitigate**: classify payloads, fail closed when unclassified, publish provider/retention/residency policy, minimize prompts, record route disclosure. Owner: Security/product. Review by 2026-09-17. |
+| TM-11 | Sensitive data egress | Private tasks, trajectories, hidden rubrics, personal data, or captured HTTP traffic are sent to an unsuitable model or telemetry provider or retained against policy. | Model-provider selection is explicit. Restless applies default name-based redaction, but no repository-owned route/field allowlist or approved vendor retention, deletion, access, or residency policy was confirmed. | 4 | 5 | 20 Critical | **Mitigate**: classify payloads, fail closed when unclassified, publish provider/retention/residency policy, minimize prompts and telemetry, record route disclosure, and keep hosted Restless upload disabled until its access and data-lifecycle policy is approved and verified. Owner: Security/product. Review by 2026-09-17. |
 | TM-12 | Result-state confusion | Transport/infra failure produces a syntactically complete trial, zero reward, or green lineage and is counted as scored success. | Evidence validation and staged status models exist, but acceptance testing has observed misleading states. | 4 | 5 | 20 Critical | **Mitigate**: require meaningful agent output plus verifier authority; separate infra failure, agent failure, void, unscored, and scored; invariant tests from artifact to UI. Owner: Evaluation integrity. Review by 2026-09-10. |
 | TM-13 | Repudiation / audit gaps | A privileged action, credential use, run, cancellation, retry, model route, or evidence replacement cannot be attributed to actor and immutable request identity. | Jobs and evidence carry identifiers; comprehensive immutable audit coverage is not assumed. | 3 | 4 | 12 High | **Mitigate**: append-only audit schema with principal, tenant, request/idempotency key, route snapshot, before/after, and outcome. Owner: Platform. Review by 2026-10-01. |
 | TM-14 | Unbounded consumption / cost abuse | A user launches large fan-out, pass@N, recursive retries, expensive models, or orphaned VMs/reservations and consumes provider/cloud budget. | Concurrency settings, retry policies, cancellation, route budgets, and capacity logic exist. | 4 | 4 | 16 Critical | **Mitigate**: tenant quotas, preflight cost ceiling, atomic budget reservation, global/tenant concurrency, retry budgets, hard deadlines, orphan sweeper. Owner: Platform/FinOps. Review by 2026-09-17. |
@@ -293,7 +329,7 @@ short for open Critical and High items.
 | TM-19 | CAS tampering/replay | An attacker deletes an object, serves bytes under the wrong digest, swaps a manifest, or replays valid evidence for another job/task/model. | SHA-256 addressing, immutable writes, identity-bound evidence and replay checks. | 2 | 5 | 10 High | **Mitigate**: bucket IAM/versioning/retention, conditional creates, restore drills, bind every receipt to tenant/job/task/model/image. Owner: Storage. Review by 2026-10-01. |
 | TM-20 | Image/sandbox escape | A malicious task or harness escapes a container/VM, attacks the daemon, host, adjacent jobs, or cloud metadata/control plane. | Containers locally and separate Batch VMs remotely; digest-pinned runner is configurable. | 3 | 5 | 15 Critical | **Mitigate**: rootless/least-privilege runtime, no host socket, restricted syscalls/caps, network policy, one workload identity/job, patched base images, escape tests. Owner: Runtime. Review by 2026-09-17. |
 | TM-21 | Availability/data loss | Database, CAS, secret store, Temporal, or relay loss makes runs unrecoverable or leaves metadata pointing to absent authority data. | CAS/content identity and durable workflow designs exist; complete backups/restores are not proven here. | 3 | 5 | 15 Critical | **Mitigate**: backup/restore objectives and drills, reconciliation, multi-zone service plans, fail-closed missing authority data. Owner: Reliability. Review by 2026-10-01. |
-| TM-22 | Monitoring blind spot | Secrets leak or jobs fail/spend while logs omit transitions, metrics disagree, or alerts observe only database intent rather than external state. | Structured service logs and several reconciliation paths exist. | 4 | 4 | 16 Critical | **Mitigate**: end-to-end correlation IDs, external-state metrics, secret-safe logs, stuck/cost/orphan alerts, synthetic security probes. Owner: Observability. Review by 2026-09-17. |
+| TM-22 | Monitoring blind spot | Secrets leak or jobs fail/spend while logs or Restless captures omit transitions, uploads fail, telemetry is accessed improperly, metrics disagree, or alerts observe only database intent rather than external state. | Structured service logs and several reconciliation paths exist; Restless adds request IDs and sanitized request/response capture but is best-effort and external. | 4 | 4 | 16 Critical | **Mitigate**: end-to-end correlation IDs, external-state metrics, secret-safe logs and telemetry, upload-health signals, least-privilege telemetry access, stuck/cost/orphan alerts, synthetic security probes, and independent authoritative audit/reconciliation. Owner: Observability. Review by 2026-09-17. |
 | TM-23 | Admin misuse/error | An admin bypass, bulk delete, catalog promotion, retry, kill, or credential operation affects the wrong tenant or irreversibly destroys evidence. | Admin role/capabilities and some idempotent deletion semantics exist. | 2 | 5 | 10 High | **Mitigate**: narrow capabilities, scoped previews, step-up auth for destructive actions, recoverable operations, audit, dual control where warranted. Owner: Product/security. Review by 2026-10-01. |
 | TM-24 | Dependency/control bypass | A review or local hook is bypassed, tests are scoped incorrectly, generated artifacts drift, or a documented mitigation is not present in the deployed revision. | Pull-request review, impacted-surface checks, OKF validation, dependency policy. | 3 | 4 | 12 High | **Mitigate**: protected required CI on canonical commit, deployment provenance, control tests, exception ledger with expiry. Owner: Engineering. Review by 2026-10-01. |
 

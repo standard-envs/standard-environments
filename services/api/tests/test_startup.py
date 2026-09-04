@@ -1,10 +1,12 @@
 """The HTTP control plane does not require the optional execution binary."""
 
+import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
 import ge_api.main as main_module
@@ -34,6 +36,46 @@ class RecordingGcsStorage:
     def __init__(self, bucket: str, **kwargs: object) -> None:
         self.bucket = bucket
         self.kwargs = kwargs
+
+
+class RestlessRequest:
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = {name.lower(): value for name, value in headers.items()}
+
+    def header(self, name: str) -> str | None:
+        return self.headers.get(name.lower())
+
+
+class RecordingRestlessClient:
+    def mask(self, value: str | None) -> str | None:
+        return f"masked:{value}" if value is not None else None
+
+
+async def _invoke_asgi_path(
+    application: ASGIApp,
+    path: str,
+    *,
+    method: str = "GET",
+    query_string: bytes = b"",
+) -> None:
+    messages = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive() -> Message:
+        return messages.pop()
+
+    async def send(_message: Message) -> None:
+        return None
+
+    scope = cast(
+        Scope,
+        {
+            "type": "http",
+            "method": method,
+            "path": path,
+            "query_string": query_string,
+        },
+    )
+    await application(scope, cast(Receive, receive), cast(Send, send))
 
 
 def configure_gcs_environment(
@@ -110,6 +152,124 @@ def test_api_mcp_catalog_root_is_explicit_configuration(
     monkeypatch.setenv("GE_API_MCP_CATALOG_ROOT", str(tmp_path))
 
     assert ApiSettings().mcp_catalog_root == tmp_path
+
+
+def test_restless_key_loads_from_dotenv_without_leaking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "restless-dotenv-secret"
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"RESTLESS_KEY={key}\n")
+    monkeypatch.delenv("RESTLESS_KEY", raising=False)
+
+    settings = ApiSettings(_env_file=env_file)
+
+    assert settings.restless_key is not None
+    assert settings.restless_key.get_secret_value() == key
+    assert "RESTLESS_KEY" not in os.environ
+    assert key not in repr(settings)
+    assert "restless_key" not in settings.model_dump()
+
+
+def test_restless_client_prefers_explicit_environment_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("RESTLESS_KEY=dotenv-secret\n")
+    monkeypatch.setenv("RESTLESS_KEY", "environment-secret")
+    captured: list[str | None] = []
+    monkeypatch.setattr(
+        main_module.restless,
+        "Restless",
+        lambda key: captured.append(key),
+    )
+
+    settings = ApiSettings(_env_file=env_file)
+    main_module._build_restless_client(settings)
+
+    assert captured == ["environment-secret"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/health",
+        "/health/ready",
+    ],
+)
+async def test_restless_capture_boundary_monitors_allowlisted_paths(path: str) -> None:
+    calls: list[str] = []
+
+    async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        calls.append("application")
+
+    async def monitored_application(
+        _scope: Scope, _receive: Receive, _send: Send
+    ) -> None:
+        calls.append("monitored")
+
+    boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
+
+    await _invoke_asgi_path(boundary, path)
+
+    assert calls == ["monitored"]
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "query_string"),
+    [
+        ("/settings/endpoints", "POST", b""),
+        ("/relay/plugin/restricted-operator-secret", "POST", b""),
+        ("/health/whoami", "GET", b""),
+        ("/health", "POST", b""),
+        ("/health", "GET", b"diagnostic=private"),
+    ],
+)
+async def test_restless_capture_boundary_bypasses_unreviewed_requests(
+    path: str, method: str, query_string: bytes
+) -> None:
+    calls: list[str] = []
+
+    async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        calls.append("application")
+
+    async def monitored_application(
+        _scope: Scope, _receive: Receive, _send: Send
+    ) -> None:
+        calls.append("monitored")
+
+    boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
+
+    await _invoke_asgi_path(
+        boundary,
+        path,
+        method=method,
+        query_string=query_string,
+    )
+
+    assert calls == ["application"]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Dev-User": "dev-user"},
+        {"Authorization": "Basic opaque", "X-Dev-User": "dev-user"},
+        {"Authorization": "Bearer ge-sk-bearer-user"},
+    ],
+)
+def test_restless_context_does_not_infer_owner(headers: dict[str, str]) -> None:
+    request_context = main_module._restless_request_context_factory(
+        RecordingRestlessClient(),  # type: ignore[arg-type]
+    )
+
+    context = request_context(RestlessRequest(headers))  # type: ignore[arg-type]
+
+    assert context["api_key"] == (
+        f"masked:{headers['Authorization']}" if "Authorization" in headers else None
+    )
+    assert "owner" not in context
 
 
 async def test_api_process_starts_with_configured_gcs_storage(
