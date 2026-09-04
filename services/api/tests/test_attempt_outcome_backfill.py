@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import Trial, TrialReward
+from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
@@ -144,3 +144,44 @@ async def test_a_gateway_whose_every_request_failed_reclassifies_a_legacy_zero(
     await session.flush()
     report = await backfill_attempt_outcomes(session, job_id=None)
     assert report.reclassified_trial_ids == [trial.trial_id]
+
+
+async def test_backfilling_a_failed_attempt_clears_its_stale_scored_criteria(
+    session, users
+) -> None:
+    """A legacy zero-call trial with old pass/fail criterion rows must not keep
+    them once the backfill marks the attempt failed, matching live ingest (166)."""
+    legacy = _trial(0)
+    session.add(legacy)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=legacy.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    session.add(
+        TrialCriterionResult(
+            trial_id=legacy.trial_id,
+            dimension="reward",
+            criterion_id="c1",
+            criterion_name="correct",
+            score=1.0,
+            weight=1.0,
+            passed=True,
+            status="scored",
+        )
+    )
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(session)
+    assert report.reclassified == 1
+    await session.refresh(legacy)
+    assert legacy.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    remaining = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == legacy.trial_id
+            )
+        )
+    )
+    assert remaining == []

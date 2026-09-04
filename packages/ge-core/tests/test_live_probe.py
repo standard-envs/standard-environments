@@ -23,8 +23,14 @@ def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
     ("status", "verdict"),
     [
         (200, ProbeVerdict.ACCEPTED),
+        (204, ProbeVerdict.ACCEPTED),
         (401, ProbeVerdict.REJECTED),
         (403, ProbeVerdict.REJECTED),
+        # A non-auth 3xx/4xx does not prove the credential authenticated, so it
+        # is inconclusive rather than accepted (166).
+        (302, ProbeVerdict.UNAVAILABLE),
+        (400, ProbeVerdict.UNAVAILABLE),
+        (404, ProbeVerdict.UNAVAILABLE),
         (429, ProbeVerdict.UNAVAILABLE),
         (503, ProbeVerdict.UNAVAILABLE),
     ],

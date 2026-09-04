@@ -41,7 +41,9 @@ def _verdict_for(response: httpx.Response) -> ProbeResult:
         return ProbeResult(
             ProbeVerdict.REJECTED, f"provider answered {response.status_code}"
         )
-    if response.status_code < 500 and response.status_code != 429:
+    # Only a 2xx proves the credential authenticated; a 3xx/4xx (endpoint or
+    # request-contract problem) says nothing, so it stays inconclusive.
+    if 200 <= response.status_code < 300:
         return ProbeResult(
             ProbeVerdict.ACCEPTED, f"provider answered {response.status_code}"
         )

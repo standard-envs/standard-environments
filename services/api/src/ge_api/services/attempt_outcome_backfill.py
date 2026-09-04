@@ -13,7 +13,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial, TrialReward
+from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -96,6 +96,13 @@ async def backfill_attempt_outcomes(
             )
         )
         rewards_errored += int(getattr(result, "rowcount", 0) or 0)
+        # A failed attempt has no scored criteria; clear stale rows so /trials
+        # never renders pass/fail rows for it, matching the live ingest path.
+        await session.execute(
+            sa.delete(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
     if not dry_run:
         await session.flush()
     return AttemptOutcomeBackfillReport(
