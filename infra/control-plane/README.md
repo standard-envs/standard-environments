@@ -1,0 +1,75 @@
+# GE control-plane infrastructure
+
+This root owns the hosted GE control plane. It does not own LiteLLM. GE and
+LiteLLM must always use separate Cloud SQL instances, state roots, identities,
+backups, and maintenance lifecycles.
+
+The first slice creates only the development GE database:
+
+- instance `ge-dev-pg`, PostgreSQL 18 Enterprise, `us-east1`;
+- zonal `db-custom-2-8192` with 20 GiB SSD and automatic growth;
+- daily backups, seven-day backup retention, and seven-day PITR;
+- connector-only encrypted access and IAM database authentication;
+- GCP and Terraform deletion protection;
+- separate runtime and migrator service accounts.
+
+No configuration in this root references `ge-litellm-poc-pg`.
+
+## Plan without creating resources
+
+```sh
+mise run control-plane:tf:init
+mise run control-plane:tf:validate
+mise run control-plane:tf:plan
+```
+
+`backend.hcl` names the existing state bucket; Terraform uses the independent
+`control-plane/dev` prefix. Only an intentional `terraform apply` in
+`infra/control-plane/dev` creates billable resources.
+
+## Connect through automatic IAM authentication
+
+After apply, impersonate the migrator and start the pinned proxy:
+
+```sh
+gcloud auth application-default login \
+  --impersonate-service-account="$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)"
+mise run control-plane:db:proxy
+```
+
+The proxy binds only `127.0.0.1:55432`. Its IAM identity must match the
+database username used by the client. Generate correctly percent-encoded API
+URLs and libpq settings without a static password:
+
+```sh
+mise run control-plane:db:env
+# Review the output, then export those exact values in the cutover shell.
+```
+
+## Offline development cutover
+
+Stop the API, every worker, and the orchestrator before running the cutover.
+The command refuses any other source database session and requires an exact
+confirmation value. It snapshots the target, dumps the source, restores in one
+transaction, applies Alembic, grants runtime DML, compares every public table's
+row count, and checks index validity.
+
+```sh
+export SOURCE_DATABASE_URL='postgresql://ge:ge@localhost:5432/ge'
+export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
+mise run control-plane:db:cutover
+```
+
+On failure, the command prints the protected directory holding both the source
+dump and the pre-cutover target snapshot. On success it removes them unless
+`KEEP_CUTOVER_DUMPS=1`. Dumps contain platform data and must never be committed.
+
+After verification, restart the API with the runtime service account's proxy
+and `GE_API_DATABASE_URL` using its matching IAM database username. Never run
+the application through the migrator identity.
+
+## Production split
+
+Production gets a new root, backend prefix, regional instance, and identities.
+The development instance remains development; it is never renamed, promoted,
+or shared with production or LiteLLM.

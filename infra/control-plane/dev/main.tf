@@ -1,0 +1,29 @@
+locals {
+  required_apis = toset([
+    "iam.googleapis.com",
+    "sqladmin.googleapis.com",
+  ])
+}
+
+resource "google_project_service" "required" {
+  for_each           = local.required_apis
+  project            = var.project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+module "ge_database" {
+  source = "../modules/cloud-sql"
+
+  project_id        = var.project_id
+  region            = var.region
+  environment_name  = "dev"
+  database_name     = "ge"
+  database_version  = "POSTGRES_18"
+  tier              = var.tier
+  disk_size_gb      = var.disk_size_gb
+  availability_type = "ZONAL"
+  backup_start_time = var.backup_start_time
+
+  depends_on = [google_project_service.required]
+}

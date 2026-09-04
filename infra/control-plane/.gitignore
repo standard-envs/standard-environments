@@ -1,0 +1,5 @@
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfplan
+**/ge-cloud-sql-cutover.*

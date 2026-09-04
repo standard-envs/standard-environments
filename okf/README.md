@@ -67,6 +67,7 @@ System blueprints, component topologies, and runtime data flows:
 - [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
 - [Platform Gateway Architecture](architectures/platform-gateway.md)
+- [GCP Control Plane Architecture](architectures/gcp-control-plane.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:

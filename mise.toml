@@ -9,6 +9,7 @@
 
 [tools]
 temporal = "1.31.2"
+"aqua:GoogleCloudPlatform/cloud-sql-proxy" = "2.25.0"
 
 [tasks.dev]
 description = "API on :8001 (uvicorn --reload, logs/api-<date>.log)"
@@ -89,3 +90,44 @@ uv run --project infra/litellm litellm --config infra/litellm/config.yaml \
   --enforce_prisma_migration_check --use_v2_migration_resolver \
   2>&1 | tee -a "logs/litellm-$(date +%F).log"
 """
+
+[tasks."control-plane:tf:init"]
+description = "Initialize the independent GE dev control-plane Terraform state"
+dir = "infra/control-plane/dev"
+run = "terraform init -backend-config=backend.hcl"
+
+[tasks."control-plane:tf:validate"]
+description = "Validate and test the GE dev control-plane Terraform"
+dir = "infra/control-plane/dev"
+shell = "bash -c"
+run = """
+set -euo pipefail
+terraform fmt -check -recursive ..
+terraform validate
+terraform test
+../tests/test_migrate_ge_database.sh
+"""
+
+[tasks."control-plane:tf:plan"]
+description = "Plan the dedicated GE dev Cloud SQL instance without applying"
+dir = "infra/control-plane/dev"
+run = "terraform plan"
+
+[tasks."control-plane:db:proxy"]
+description = "Cloud SQL Auth Proxy for the GE dev migrator on :55432"
+dir = "infra/control-plane/dev"
+shell = "bash -c"
+run = """
+set -euo pipefail
+instance_connection_name="$(terraform output -raw instance_connection_name)"
+proxy_port="${GE_CLOUD_SQL_PROXY_PORT:-55432}"
+cloud-sql-proxy --address 127.0.0.1 --port "${proxy_port}" --auto-iam-authn "${instance_connection_name}"
+"""
+
+[tasks."control-plane:db:env"]
+description = "Print correctly encoded GE dev Cloud SQL connection exports"
+run = "infra/control-plane/scripts/print_database_env.sh"
+
+[tasks."control-plane:db:cutover"]
+description = "Offline, guarded migration of local GE data to Cloud SQL"
+run = "infra/control-plane/scripts/migrate_ge_database.sh"

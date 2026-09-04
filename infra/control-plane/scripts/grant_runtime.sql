@@ -1,0 +1,23 @@
+\set ON_ERROR_STOP on
+
+DO $block$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ge_runtime') THEN
+        CREATE ROLE ge_runtime NOLOGIN;
+    END IF;
+END
+$block$;
+
+GRANT CONNECT ON DATABASE :"database_name" TO ge_runtime;
+GRANT USAGE ON SCHEMA public TO ge_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ge_runtime;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ge_runtime;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO ge_runtime;
+GRANT ge_runtime TO :"runtime_user";
+
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_user" IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ge_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_user" IN SCHEMA public
+    GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ge_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_user" IN SCHEMA public
+    GRANT EXECUTE ON FUNCTIONS TO ge_runtime;
