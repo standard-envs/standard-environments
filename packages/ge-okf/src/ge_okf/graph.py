@@ -490,6 +490,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=0.90,
                     provenance="frontmatter:sources",
                     weight=0.9,
+                    metadata={"raw_target": source_ref},
                 )
             )
 
@@ -505,6 +506,7 @@ class KnowledgeGraphBuilder:
                     confidence_score=0.90,
                     provenance="frontmatter:resource",
                     weight=0.9,
+                    metadata={"raw_target": fm.resource},
                 )
             )
 

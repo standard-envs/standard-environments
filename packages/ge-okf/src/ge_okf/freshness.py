@@ -245,10 +245,11 @@ class FreshnessAuditor:
                 continue
             target_path = ws_root / edge.target
             source_path = node_map.get(edge.source)
+            raw_target = str(edge.metadata.get("raw_target", edge.target))
             if not target_path.exists() and is_external_reference(
                 ws_root,
                 Path(source_path.source_file) if source_path else ws_root,
-                edge.target,
+                raw_target,
                 self.external_roots,
             ):
                 continue

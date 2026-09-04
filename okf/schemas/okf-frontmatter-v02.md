@@ -104,7 +104,9 @@ coverage. The GE-only `covers` extension adds repository-relative glob coverage
 for a concept whose boundary spans multiple files. Absolute paths, parent
 traversal, URLs, empty entries, and backslashes are rejected by the impact gate.
 Unmapped files remain outside deterministic coverage and are reported rather
-than silently treated as governed.
+than silently treated as governed. Portable `okf-v0.2` parsing preserves
+`covers` without imposing a shape because it is an extension; the `ge-graph`
+profile and the impact gate require it to be a list of non-empty strings.
 
 ## Validation Profiles
 

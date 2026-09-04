@@ -252,6 +252,41 @@ def test_workspace_root_can_be_the_okf_root(repository: Path) -> None:
     assert report.is_current
 
 
+def test_workspace_root_okf_still_checks_source_only_changes(repository: Path) -> None:
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository, base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "services/api/src/service.py"
+
+
+def test_exact_coverage_ignores_reference_fragment(repository: Path) -> None:
+    _write_concept(repository, "resource: services/api/src/service.py#handler\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+
+
+def test_scalar_covers_extension_fails_closed_in_impact(repository: Path) -> None:
+    _write_concept(repository, "covers: services/api/src/service.py\n")
+    base = _commit(repository, "baseline")
+
+    with pytest.raises(ImpactConfigurationError, match="covers.*list"):
+        check_impact(repository / "okf", base=base, workspace_root=repository)
+
+
 def test_branch_diff_uses_merge_base_not_current_base_tip(repository: Path) -> None:
     _write_concept(repository, "covers:\n  - services/api/src/**/*.py\n")
     base_only = repository / "services/api/src/base_only.py"

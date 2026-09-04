@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T16:33:26.237332+00:00",
+    "extracted_at": "2026-09-04T16:56:20.956580+00:00",
     "root_path": ".",
     "node_count": 165,
     "edge_count": 465,
@@ -1173,17 +1173,17 @@
       ],
       "description": "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML).",
       "resource": "packages/ge-okf/src/ge_okf/graph.py",
-      "timestamp": "2026-08-30T12:31:48-04:00",
+      "timestamp": "2026-09-04T12:57:00-04:00",
       "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f06487672722b5d8c5711c578613b18910b854c9ef0ff48f923bcfec6c36554e",
-        "word_count": 267,
+        "sha256": "e054d4b7bcd61b22851267865b6c056a4c331623f46038f33ee4f13e02d0fb70",
+        "word_count": 305,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
-          "at": "2026-08-30T12:31:48-04:00",
+          "at": "2026-09-04T12:57:00-04:00",
           "tool": null,
           "metadata": {}
         }
@@ -1238,8 +1238,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9fd87acd7dbee18016cee49205c5717e4664b1ccbe980f3aab8e5cb17e0246e0",
-        "word_count": 588,
+        "sha256": "9e9ea80a01afc6008826d3392f5c0d0973725b31cc2f9cf2bf7454a2f6ecb492",
+        "word_count": 618,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
@@ -3585,7 +3585,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3595,7 +3597,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/beast-wheel-validation.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -3605,7 +3609,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/README.md",
@@ -4390,7 +4396,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0001-conversion-import-boundary.md",
@@ -4400,7 +4408,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0001-conversion-import-boundary.md",
@@ -4440,7 +4450,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/task-store-architecture.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
@@ -4450,7 +4462,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
@@ -4460,7 +4474,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
@@ -4500,7 +4516,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/ports/model_gateway.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4510,7 +4528,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4520,7 +4540,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/ports/model_gateway.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
@@ -4570,7 +4592,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
@@ -4580,7 +4604,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
@@ -4590,7 +4616,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
@@ -4630,7 +4658,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4640,7 +4670,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-dataset-import-admin-ui-design.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4650,7 +4682,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/154-multi-task-run-groups.md"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4660,7 +4694,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/run_workflow.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
@@ -4700,7 +4736,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/self_hosted.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4710,7 +4748,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/model_providers.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4720,7 +4760,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/endpoints.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4730,7 +4772,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/relay_plugin.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4740,7 +4784,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/frps.toml"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4750,7 +4796,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/self_hosted.py"
+      }
     },
     {
       "source": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
@@ -4850,7 +4898,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/task-store-architecture.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4860,7 +4910,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/gcs.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4870,7 +4922,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4880,7 +4934,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+      }
     },
     {
       "source": "okf/architectures/content-addressed-storage.md",
@@ -4960,7 +5016,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -4970,7 +5028,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/116-m3-private-apps-design.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -4980,7 +5040,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-dataset-import-admin-ui-design.md"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -4990,7 +5052,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/dataset_pipeline.py"
+      }
     },
     {
       "source": "okf/architectures/conversion-import-boundary.md",
@@ -5083,7 +5147,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5093,7 +5159,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5103,7 +5171,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/settings.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5113,7 +5183,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/dataset_catalog.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5123,7 +5195,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/dataset_admission.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5133,7 +5207,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/dataset_pipelines.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5143,7 +5219,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/dataset_pipelines.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5153,7 +5231,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/db/tables/dataset_pipelines.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5163,7 +5243,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/cli.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5173,7 +5255,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/dataset_pipeline.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5183,7 +5267,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/config.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5193,7 +5279,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/ports/runner.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5203,7 +5291,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5213,7 +5303,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/main.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5223,7 +5315,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/service.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5233,7 +5327,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/ingest.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5243,7 +5339,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/davidbzyk/plugins/blob/main/plugins/harbor-portfolio/scripts/hp_emit_completed.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5253,7 +5351,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/build-admission-receipt"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5263,7 +5363,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/davidbzyk/harbor-workspace/blob/main/bin/harbor-catalog"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5273,7 +5375,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5283,7 +5387,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5293,7 +5399,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+      }
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
@@ -5445,7 +5553,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5455,7 +5565,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/152-harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5465,7 +5577,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/provider_support.py"
+      }
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
@@ -5545,7 +5659,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5555,7 +5671,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/138-agy-oauth-transport.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5565,7 +5683,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5575,7 +5695,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5585,7 +5707,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/credential.py"
+      }
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
@@ -5615,7 +5739,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/ports/identity.py"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5625,7 +5751,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/local_secrets.py"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5635,7 +5763,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/evidence.py"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5645,7 +5775,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5655,7 +5787,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5665,7 +5799,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5675,7 +5811,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5685,7 +5823,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5695,7 +5835,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://atlas.mitre.org/"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5705,7 +5847,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://slsa.dev/spec/v1.2/"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5715,7 +5859,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
+      }
     },
     {
       "source": "okf/architectures/security-threat-model.md",
@@ -5978,7 +6124,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/endpoints.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -5988,7 +6136,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/relay_slots.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -5998,7 +6148,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/relay_plugin.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6008,7 +6160,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/db/tables/endpoints.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6018,7 +6172,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6028,7 +6184,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/self_hosted_judge.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6038,7 +6196,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6048,7 +6208,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/endpoints.py"
+      }
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
@@ -6148,7 +6310,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6158,7 +6322,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-dataset-import-admin-ui-design.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6168,7 +6334,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/retry_policy.py"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6178,7 +6346,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/154-multi-task-run-groups.md"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6188,7 +6358,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/run_workflow.py"
+      }
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
@@ -6258,7 +6430,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6268,7 +6442,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/cloud-provider.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6278,7 +6454,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/138-run-flow-architecture.md"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6288,7 +6466,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/config.py"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6298,7 +6478,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/sandbox.py"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6308,7 +6490,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/task_runtime_backfill.py"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6318,7 +6502,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
+      }
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
@@ -6398,7 +6584,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/131-authoring-ui-spec.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6408,7 +6596,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-dataset-import-admin-ui-design.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6418,7 +6608,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/137-streaming-everywhere.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6428,7 +6620,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6438,7 +6632,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "web/src/app/(app)/tasks/page.tsx"
+      }
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
@@ -6508,7 +6704,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6518,7 +6716,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6528,7 +6728,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6538,7 +6740,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/conversion_failures.jsonl"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6548,7 +6752,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/conversion_failures.jsonl"
+      }
     },
     {
       "source": "okf/datasets/apex-adapter.md",
@@ -6588,7 +6794,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6598,7 +6806,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/README.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6608,7 +6818,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6618,7 +6830,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/dataset_inventory.jsonl"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6628,7 +6842,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/dataset_inventory.jsonl"
+      }
     },
     {
       "source": "okf/datasets/benchmark-suites.md",
@@ -6708,7 +6924,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-beast-native-publish-spec.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6718,7 +6936,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-dataset-import-admin-ui-design.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6728,7 +6948,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/117-dataset-import-admin-ui-plan.md"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6738,7 +6960,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/datasets.py"
+      }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
@@ -6798,7 +7022,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/131-harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -6808,7 +7034,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a2-pg/task.toml"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -6818,7 +7046,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a2-sep/task.toml"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -6828,7 +7058,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a3-mcp/task.toml"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -6838,7 +7070,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a2-sep/task.toml"
+      }
     },
     {
       "source": "okf/datasets/harbor-task-shape.md",
@@ -6911,7 +7145,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -6921,7 +7157,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/FINDINGS-success.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -6931,7 +7169,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/FINDINGS-launch.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -6941,7 +7181,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
     },
     {
       "source": "okf/research/acceptance-trials.md",
@@ -6981,7 +7223,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/provider_support.py"
+      }
     },
     {
       "source": "okf/research/harbor-gateway-route-matrix.md",
@@ -6991,7 +7235,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+      }
     },
     {
       "source": "okf/research/harbor-gateway-route-matrix.md",
@@ -7001,7 +7247,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/provider_support.py"
+      }
     },
     {
       "source": "okf/research/harbor-gateway-route-matrix.md",
@@ -7021,7 +7269,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7031,7 +7281,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/tests/test_self_hosted_probe.py"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7041,7 +7293,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "okf/research/ticket-144-local-endpoint-hf-probes.md"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7051,7 +7305,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
+      }
     },
     {
       "source": "okf/research/local-model-server-facts.md",
@@ -7111,7 +7367,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/AUDIT-2026-08-29.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7121,7 +7379,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7131,7 +7391,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/master-plan-2026-08-27.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7141,7 +7403,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/AUDIT-2026-08-29.md"
+      }
     },
     {
       "source": "okf/research/milestone-ticket-history.md",
@@ -7161,7 +7425,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/frp-release.toml"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7171,7 +7437,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/frps.toml"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7181,7 +7449,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/relay/plugin_protocol.py"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7191,7 +7461,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/frp-release.toml"
+      }
     },
     {
       "source": "okf/research/relay-and-tunnel-options.md",
@@ -7251,7 +7523,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/research/sandbox-providers-and-byok.md",
@@ -7261,7 +7535,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/sandbox-providers-and-byok.md"
+      }
     },
     {
       "source": "okf/research/sandbox-providers-and-byok.md",
@@ -7301,7 +7577,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-133-task-artifacts-to-image-gap-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-133-task-artifact-gap-matrix.md",
@@ -7311,7 +7589,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-133-task-artifacts-to-image-gap-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-133-task-artifact-gap-matrix.md",
@@ -7361,7 +7641,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-metadata-capture-design.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7371,7 +7653,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-run-trial-metadata-inventory.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7381,7 +7665,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-metadata-capture-design.md"
+      }
     },
     {
       "source": "okf/research/ticket-143-metadata-capture.md",
@@ -7421,7 +7707,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-144-local-endpoint-hf-probe-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7431,7 +7719,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-144-local-endpoint-hf-probe-matrix.md"
+      }
     },
     {
       "source": "okf/research/ticket-144-local-endpoint-hf-probes.md",
@@ -7501,7 +7791,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/agent-and-review.md"
+      }
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
@@ -7511,7 +7803,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/tickets/PROGRESS.md"
+      }
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
@@ -7521,7 +7815,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/agent-and-review.md"
+      }
     },
     {
       "source": "okf/runbooks/agent-and-review.md",
@@ -7561,7 +7857,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/archipelago-skills.sha256"
+      }
     },
     {
       "source": "okf/runbooks/archipelago-checksum-validation.md",
@@ -7571,7 +7869,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/archipelago-skills.sha256"
+      }
     },
     {
       "source": "okf/runbooks/archipelago-checksum-validation.md",
@@ -7611,7 +7911,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/beast-wheel-validation.md"
+      }
     },
     {
       "source": "okf/runbooks/beast-wheel-validation.md",
@@ -7621,7 +7923,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "scripts/validate_beast_wheel.py"
+      }
     },
     {
       "source": "okf/runbooks/beast-wheel-validation.md",
@@ -7631,7 +7935,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "scripts/validate_beast_wheel.py"
+      }
     },
     {
       "source": "okf/runbooks/beast-wheel-validation.md",
@@ -7691,7 +7997,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/benchmark-onboarding.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -7701,7 +8009,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/gcpbatch/README.md"
+      }
     },
     {
       "source": "okf/runbooks/benchmark-onboarding.md",
@@ -7751,7 +8061,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "web/src/modules/self-hosted-servers/module.tsx"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -7761,7 +8073,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/endpoints.py"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -7771,7 +8085,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/relay/connector_config.py"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -7781,7 +8097,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "web/src/modules/self-hosted-servers/module.tsx"
+      }
     },
     {
       "source": "okf/runbooks/connect-self-hosted-server.md",
@@ -7821,7 +8139,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "web/next.config.ts"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7851,7 +8171,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/README.md"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7861,7 +8183,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/frps.toml"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7871,7 +8195,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/ge-relay.service"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7881,7 +8207,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/litellm/config.yaml"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7891,7 +8219,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/relay_plugin.py"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7901,7 +8231,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "infra/relay/README.md"
+      }
     },
     {
       "source": "okf/runbooks/relay-operations.md",
@@ -7971,7 +8303,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/runbooks/worker-loop.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -7981,7 +8315,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/running/note.md"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -7991,7 +8327,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/main.py"
+      }
     },
     {
       "source": "okf/runbooks/worker-loop.md",
@@ -8051,7 +8389,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/harbor-harness-provider-matrix.md"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8061,7 +8401,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "services/api/openapi.json"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8071,7 +8413,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/agent_roster.py"
+      }
     },
     {
       "source": "okf/schemas/agent-roster.md",
@@ -8111,7 +8455,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/Research/ticket-143-metadata-capture-design.md"
+      }
     },
     {
       "source": "okf/schemas/ctrf-test-results.md",
@@ -8121,7 +8467,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/beast-wheel-validation.md"
+      }
     },
     {
       "source": "okf/schemas/ctrf-test-results.md",
@@ -8131,7 +8479,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/grading.py"
+      }
     },
     {
       "source": "okf/schemas/ctrf-test-results.md",
@@ -8161,7 +8511,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/models.py"
+      }
     },
     {
       "source": "okf/schemas/graphify-knowledge-graph.md",
@@ -8171,7 +8523,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/graph.py"
+      }
     },
     {
       "source": "okf/schemas/graphify-knowledge-graph.md",
@@ -8181,7 +8535,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/graph.py"
+      }
     },
     {
       "source": "okf/schemas/graphify-knowledge-graph.md",
@@ -8251,7 +8607,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/task-store-architecture.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8261,7 +8619,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/adr/0001-dataset-conversion-import-boundary.md"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8271,7 +8631,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/dataset_pipeline.py"
+      }
     },
     {
       "source": "okf/schemas/harbor-dataset-manifest-v1.md",
@@ -8301,7 +8663,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md"
+      }
     },
     {
       "source": "okf/schemas/okf-frontmatter-v02.md",
@@ -8311,7 +8675,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/models.py"
+      }
     },
     {
       "source": "okf/schemas/okf-frontmatter-v02.md",
@@ -8321,7 +8687,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/validator.py"
+      }
     },
     {
       "source": "okf/schemas/okf-frontmatter-v02.md",
@@ -8331,7 +8699,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/models.py"
+      }
     },
     {
       "source": "okf/schemas/okf-frontmatter-v02.md",
@@ -8371,7 +8741,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": ".notes/planning/131-harbor-task-shape.md"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8381,7 +8753,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a2-pg/task.toml"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8391,7 +8765,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a2-sep/task.toml"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",
@@ -8401,7 +8777,9 @@
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
-      "metadata": {}
+      "metadata": {
+        "raw_target": "docs/spike/a2-sep/task.toml"
+      }
     },
     {
       "source": "okf/schemas/task-toml.md",

@@ -45,6 +45,12 @@ class _CoverageRule:
     concept_path: str
 
 
+@dataclass(frozen=True)
+class _CoverageIndex:
+    rules: tuple[_CoverageRule, ...]
+    concept_paths: frozenset[str]
+
+
 def _git_merge_base(workspace_root: Path, base: str) -> str:
     merge_base = subprocess.run(
         ["git", "merge-base", base, "HEAD"],
@@ -121,7 +127,7 @@ def _validate_pattern(pattern: str, concept_path: str) -> str:
 
 
 def _local_exact_path(value: str) -> str | None:
-    candidate = value.strip()
+    candidate = value.strip().split("#", 1)[0]
     if not candidate or any(char.isspace() for char in candidate):
         return None
     parsed = urlparse(candidate)
@@ -133,7 +139,19 @@ def _local_exact_path(value: str) -> str | None:
     return candidate
 
 
-def _coverage_rules(okf_root: Path, workspace_root: Path) -> tuple[_CoverageRule, ...]:
+def _coverage_patterns(value: object, concept_path: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or any(
+        not isinstance(item, str) or not item.strip() for item in value
+    ):
+        raise ImpactConfigurationError(
+            f"{concept_path} field 'covers' must be a list of non-empty strings"
+        )
+    return tuple(item.strip() for item in value)
+
+
+def _coverage_index(okf_root: Path, workspace_root: Path) -> _CoverageIndex:
     try:
         documents = OKFParser(workspace_root).parse_directory(okf_root)
     except ParserError as exc:
@@ -151,11 +169,14 @@ def _coverage_rules(okf_root: Path, workspace_root: Path) -> tuple[_CoverageRule
             source_path = _local_exact_path(value)
             if source_path:
                 rules.add(_CoverageRule(source_path, concept_path))
-        for pattern in frontmatter.covers:
+        for pattern in _coverage_patterns(frontmatter.covers, concept_path):
             rules.add(
                 _CoverageRule(_validate_pattern(pattern, concept_path), concept_path)
             )
-    return tuple(sorted(rules, key=lambda rule: (rule.pattern, rule.concept_path)))
+    return _CoverageIndex(
+        rules=tuple(sorted(rules, key=lambda rule: (rule.pattern, rule.concept_path))),
+        concept_paths=frozenset(document.relative_path for document in documents),
+    )
 
 
 def _matches(path: str, pattern: str) -> bool:
@@ -184,7 +205,7 @@ def _coverage_rules_at_revision(
     workspace_root: Path,
     okf_relative: Path,
     revision: str,
-) -> tuple[_CoverageRule, ...]:
+) -> _CoverageIndex:
     """Load coverage metadata from the merge-base tree."""
     pathspec = okf_relative.as_posix()
     command = ["git", "ls-tree", "-r", "--name-only", "-z", revision, "--"]
@@ -224,7 +245,7 @@ def _coverage_rules_at_revision(
             destination.write_bytes(content.stdout)
         snapshot_okf = snapshot_root / okf_relative
         snapshot_okf.mkdir(parents=True, exist_ok=True)
-        return _coverage_rules(snapshot_okf, snapshot_root)
+        return _coverage_index(snapshot_okf, snapshot_root)
 
 
 def check_impact(
@@ -244,18 +265,15 @@ def check_impact(
         okf_relative = target.relative_to(workspace)
     except ValueError as exc:
         raise ImpactConfigurationError("OKF root must be inside the workspace") from exc
-    okf_prefix = (
-        "" if okf_relative == Path(".") else okf_relative.as_posix().rstrip("/") + "/"
-    )
-
     merge_base = _git_merge_base(workspace, base)
     changed = _git_changed_paths(workspace, merge_base, base)
-    changed_concepts = frozenset(
-        path for path in changed if path.startswith(okf_prefix)
-    )
-    source_changes = tuple(path for path in changed if not path.startswith(okf_prefix))
-    rules = _coverage_rules(target, workspace)
-    base_rules = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
+    current_coverage = _coverage_index(target, workspace)
+    base_coverage = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
+    known_concepts = current_coverage.concept_paths | base_coverage.concept_paths
+    changed_concepts = frozenset(path for path in changed if path in known_concepts)
+    source_changes = tuple(path for path in changed if path not in known_concepts)
+    rules = current_coverage.rules
+    base_rules = base_coverage.rules
 
     missing: list[MissingConceptUpdate] = []
     unmapped: list[str] = []

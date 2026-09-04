@@ -37,6 +37,30 @@ def test_v02_profile_accepts_type_only_unknown_type_and_extensions(tmp_path: Pat
     assert report.valid
 
 
+def test_v02_profile_preserves_permissive_covers_extension(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "minimal.md"
+    concept.write_text(
+        "---\ntype: Bespoke Knowledge\ncovers:\n  query: anything\n---\n\nBody.\n",
+        encoding="utf-8",
+    )
+
+    portable = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    ge_graph = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.GE_GRAPH,
+    )
+
+    assert portable.valid
+    assert any(item.rule_id == "VAL-S08" for item in ge_graph.errors)
+
+
 def test_v02_profile_reports_broken_links_without_failing(tmp_path: Path):
     okf_dir = tmp_path / "okf"
     okf_dir.mkdir()
@@ -706,6 +730,63 @@ def test_validator_allows_missing_references_below_declared_external_root(
 
     assert report.valid
     assert not any(item.rule_id in {"LNK-001", "LNK-002"} for item in report.errors)
+
+
+def test_v02_bundle_absolute_reference_is_not_repository_external_root(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        "---\ntype: Concept\nsources:\n  - resource: /.notes/missing.md\n---\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        external_roots=[".notes"],
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert any(item.rule_id == "LNK-001" for item in report.warnings)
+
+
+def test_validator_public_positional_profile_order_is_preserved(tmp_path: Path):
+    concept = tmp_path / "concept.md"
+    concept.write_text("---\ntype: Custom\n---\n", encoding="utf-8")
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text("---\ntype: Custom\n---\n", encoding="utf-8")
+
+    validator = OKFValidator(
+        tmp_path,
+        False,
+        True,
+        True,
+        ValidationProfile.OKF_V02,
+    )
+    report = validate_file(
+        concept,
+        tmp_path,
+        False,
+        True,
+        True,
+        ValidationProfile.OKF_V02,
+    )
+    directory_report = validate_directory(
+        okf_dir,
+        tmp_path,
+        False,
+        True,
+        True,
+        None,
+        ValidationProfile.OKF_V02,
+    )
+
+    assert validator.profile == ValidationProfile.OKF_V02
+    assert report.valid
+    assert directory_report.valid
 
 
 def test_validator_still_rejects_missing_references_outside_external_root(

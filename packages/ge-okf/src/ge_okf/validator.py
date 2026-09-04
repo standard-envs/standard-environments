@@ -72,8 +72,8 @@ class OKFValidator:
         strict: bool = False,
         check_sources: bool = True,
         check_anchors: bool = True,
-        external_roots: Sequence[str | Path] | None = None,
         profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
+        external_roots: Sequence[str | Path] | None = None,
     ) -> None:
         self.repo_root = Path(repo_root).resolve() if repo_root else None
         self.strict = strict
@@ -137,6 +137,17 @@ class OKFValidator:
             }
             if frontmatter.status not in legacy_statuses:
                 finding("VAL-S07", f"Invalid status: '{frontmatter.status}'")
+            if frontmatter.covers is not None and (
+                not isinstance(frontmatter.covers, (list, tuple))
+                or any(
+                    not isinstance(item, str) or not item.strip()
+                    for item in frontmatter.covers
+                )
+            ):
+                finding(
+                    "VAL-S08",
+                    "Field 'covers' must be a list of non-empty strings",
+                )
             return items
 
         warning = ValidationSeverity.WARNING
@@ -696,11 +707,23 @@ class OKFValidator:
             bundle_root=bundle_root,
         )
 
-    def _is_external_reference(self, source_path: Path, target_ref: str) -> bool:
+    def _is_external_reference(
+        self,
+        source_path: Path,
+        target_ref: str,
+        bundle_root: Path | None = None,
+    ) -> bool:
         """Return whether a missing reference belongs to an excluded companion root."""
         repo_root = self._ensure_repo_root(source_path)
+        canonical_root = (
+            bundle_root if self.profile == ValidationProfile.OKF_V02 else None
+        )
         return is_external_reference(
-            repo_root, source_path, target_ref, self.external_roots
+            repo_root,
+            source_path,
+            target_ref,
+            self.external_roots,
+            bundle_root=canonical_root,
         )
 
     @staticmethod
@@ -848,7 +871,7 @@ class OKFValidator:
                         bundle_root=bundle_root,
                     )
                     if not resolved and not self._is_external_reference(
-                        doc.path, target
+                        doc.path, target, bundle_root
                     ):
                         errors.append(
                             ValidationErrorItem(
@@ -882,7 +905,7 @@ class OKFValidator:
                         bundle_root=bundle_root,
                     )
                     if not resolved and not self._is_external_reference(
-                        doc.path, link.target_path
+                        doc.path, link.target_path, bundle_root
                     ):
                         errors.append(
                             ValidationErrorItem(
@@ -1233,8 +1256,8 @@ def validate_file(
     strict: bool = False,
     check_sources: bool = True,
     check_anchors: bool = True,
-    external_roots: Sequence[str | Path] | None = None,
     profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
+    external_roots: Sequence[str | Path] | None = None,
 ) -> ValidationReport:
     """Validate a single OKF document."""
     validator = OKFValidator(
@@ -1254,9 +1277,9 @@ def validate_directory(
     strict: bool = False,
     check_sources: bool = True,
     check_anchors: bool = True,
-    external_roots: Sequence[str | Path] | None = None,
     legacy_dirs: list[str | Path] | None = None,
     profile: ValidationProfile | str = ValidationProfile.GE_GRAPH,
+    external_roots: Sequence[str | Path] | None = None,
 ) -> ValidationReport:
     """Validate an entire OKF directory."""
     validator = OKFValidator(

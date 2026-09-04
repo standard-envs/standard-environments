@@ -252,8 +252,8 @@ class OKFFrontmatter(BaseModel):
         default_factory=list,
         description="Provenance sources (legacy files, tickets, repos)",
     )
-    covers: list[str] = Field(
-        default_factory=list,
+    covers: object | None = Field(
+        default=None,
         description="Repository-relative paths or globs governed by this concept",
     )
     generated: GeneratedRecord | None = Field(
@@ -347,17 +347,6 @@ class OKFFrontmatter(BaseModel):
         return [
             str(item).strip() for item in v if item is not None and str(item).strip()
         ]
-
-    @field_validator("covers", mode="before")
-    @classmethod
-    def validate_covers(cls, v: Any) -> list[str]:
-        if v is None:
-            return []
-        if isinstance(v, str) or not isinstance(v, (list, tuple)):
-            raise ValueError("Field 'covers' must be a list of strings")
-        if any(not isinstance(item, str) or not item.strip() for item in v):
-            raise ValueError("Field 'covers' entries must be non-empty strings")
-        return [item.strip() for item in v]
 
     @field_validator("sources", mode="before")
     @classmethod

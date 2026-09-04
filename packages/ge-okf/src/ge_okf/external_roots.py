@@ -26,6 +26,7 @@ def is_external_reference(
     source_path: Path,
     target_ref: str,
     external_roots: Sequence[Path],
+    bundle_root: Path | None = None,
 ) -> bool:
     """Return whether a reference is beneath an explicit companion root."""
     if not external_roots:
@@ -34,10 +35,13 @@ def is_external_reference(
     if not clean_ref:
         return False
 
-    candidates = [
-        Path(os.path.normpath(workspace_root / clean_ref.lstrip("/"))),
-    ]
-    if not clean_ref.startswith("/"):
+    if clean_ref.startswith("/"):
+        absolute_root = bundle_root or workspace_root
+        candidates = [
+            Path(os.path.normpath(absolute_root / clean_ref.lstrip("/"))),
+        ]
+    else:
+        candidates = [Path(os.path.normpath(workspace_root / clean_ref))]
         absolute_source = (
             source_path if source_path.is_absolute() else workspace_root / source_path
         )
