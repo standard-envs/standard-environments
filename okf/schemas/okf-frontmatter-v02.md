@@ -104,6 +104,9 @@ coverage; glob metacharacters in those paths remain literal. The GE-only
 `covers` extension adds repository-relative glob coverage for a concept whose
 boundary spans multiple files. Absolute paths, parent traversal, URLs, empty
 entries, and backslashes are rejected by the impact gate.
+Use an explicit `./` prefix when a local path's first segment contains `:` so it
+is not interpreted as a URI. OKF concept files may themselves be governed
+sources; changing one then requires its separate covering concept to change.
 Unmapped files remain outside deterministic coverage and are reported rather
 than silently treated as governed. Portable `okf-v0.2` parsing preserves
 `covers` without imposing a shape because it is an extension; the `ge-graph`

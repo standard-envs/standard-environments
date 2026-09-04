@@ -283,9 +283,15 @@ def check_impact(
     base_coverage = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
     known_concepts = current_coverage.concept_paths | base_coverage.concept_paths
     changed_concepts = frozenset(path for path in changed if path in known_concepts)
-    source_changes = tuple(path for path in changed if path not in known_concepts)
     rules = current_coverage.rules
     base_rules = base_coverage.rules
+    all_rules = rules + base_rules
+    source_changes = tuple(
+        path
+        for path in changed
+        if path not in known_concepts
+        or any(_rule_matches(path, rule) for rule in all_rules)
+    )
 
     missing: list[MissingConceptUpdate] = []
     unmapped: list[str] = []

@@ -260,6 +260,28 @@ def test_moving_covering_concept_preserves_acknowledged_coverage(
     assert moved.relative_to(repository).as_posix() in report.changed_concepts
 
 
+def test_governed_concept_change_requires_governing_concept_update(
+    repository: Path,
+) -> None:
+    governing = _write_concept(repository, "resource: okf/schemas/governed.md\n")
+    governed = repository / "okf" / "schemas" / "governed.md"
+    governed.parent.mkdir(parents=True)
+    governed.write_text(
+        "---\ntype: schema\ntitle: Governed\ndescription: Nested concept.\n---\n",
+        encoding="utf-8",
+    )
+    base = _commit(repository, "baseline")
+    governed.write_text(governed.read_text() + "\nUpdated.\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "okf/schemas/governed.md"
+    assert report.missing_updates[0].concept_paths == (
+        governing.relative_to(repository).as_posix(),
+    )
+
+
 def test_workspace_root_can_be_the_okf_root(repository: Path) -> None:
     concept = _write_concept(repository, "resource: services/api/src/service.py\n")
     source = repository / "services/api/src/service.py"
@@ -327,6 +349,20 @@ def test_exact_coverage_normalizes_current_directory_prefix(repository: Path) ->
 
     assert not report.is_current
     assert report.missing_updates[0].source_path == "services/api.py"
+
+
+def test_exact_coverage_accepts_explicit_local_colon_path(repository: Path) -> None:
+    _write_concept(repository, "resource: ./docs/plan:final.md\n")
+    source = repository / "docs/plan:final.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "docs/plan:final.md"
 
 
 @pytest.mark.parametrize("filename", ["plan*.md", "plan?.md", "plan[final].md"])
