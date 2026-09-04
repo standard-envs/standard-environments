@@ -151,6 +151,14 @@ async def resolve_trial_stream(
     )
 
 
+async def current_attempt_failure(
+    session: AsyncSession, trial_id: UUID
+) -> dict[str, Any] | None:
+    """Re-read the attempt failure fresh: ingest can commit after resolve (166)."""
+    trial = await session.get(Trial, trial_id)
+    return _attempt_failure(trial)
+
+
 def _attempt_failure(trial: Trial | None) -> dict[str, Any] | None:
     """A failed attempt streams as `failed`, never as `complete` (166)."""
     if trial is None or not isinstance(trial.harbor_payload, dict):

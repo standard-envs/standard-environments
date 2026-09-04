@@ -114,6 +114,10 @@ class RegistryImageResolver:
         http = self._http or httpx.AsyncClient(timeout=20.0)
         try:
             response = await http.head(url, headers=headers)
+        except httpx.HTTPError as exc:
+            raise ImageResolveError(
+                f"{host}/{path}:{tag}: registry unreachable ({type(exc).__name__})"
+            ) from exc
         finally:
             if owned:
                 await http.aclose()

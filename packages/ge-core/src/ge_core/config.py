@@ -284,6 +284,11 @@ class MeterSettings(BaseModel):
             return None
         if address.is_loopback or address.is_link_local or address.is_unspecified:
             return host
+        mapped = getattr(address, "ipv4_mapped", None)
+        if mapped is not None and (
+            mapped.is_loopback or mapped.is_link_local or mapped.is_unspecified
+        ):
+            return host
         return None
 
 

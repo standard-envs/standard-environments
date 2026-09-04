@@ -49,6 +49,14 @@ terraform plan
 terraform apply
 ```
 
+> The OpenRouter key reaches Terraform as a variable and is written into the
+> `google_secret_manager_secret_version` resource, so it is persisted in the
+> plan and the state that lands in the `<project>-tfstate` bucket and its
+> version history. Anyone who can read that state can read the key. Keep the
+> state bucket locked down (uniform access, no public reads, restricted IAM),
+> treat a leaked state as a key rotation, and prefer injecting the secret
+> version out of band once the estate is past POC.
+
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
 met on the first deploy, each with its fix already in `main.tf`:
 
@@ -88,8 +96,12 @@ unset GE_METER__LITELLM_RUNTIME_BASE_URL GE_METER__LITELLM_RUNTIME_BASE_URLS
 Restart only when `job_submissions` has no non-terminal rows: virtual keys are
 minted on the control plane a job started on, and a key minted on the laptop
 gateway is unknown to the Cloud Run one. To keep old routes closable during a
-switch, list the previous control plane under
-`GE_METER__LITELLM_RETIRED_GATEWAYS` until they release.
+switch, set `GE_METER__LITELLM_RETIRED_GATEWAYS` to a JSON list of objects,
+each with both the previous `base_url` and its `master_key` (settings
+validation requires both, and closing a virtual key needs the old key to
+authenticate), for example
+`[{"base_url":"https://old-gateway.example","master_key":"<old-master-key>"}]`.
+Keep the old master key available until every old route releases.
 
 Never echo the master key into a log or a transcript; copy it between
 processes with `ps eww` + `export`, or fetch it from Secret Manager in the
@@ -139,7 +151,13 @@ handful of instances.
 - Rotate the master key: `terraform taint random_password.master_key`,
   `terraform apply`, then repeat section 2 on every stack. All existing virtual
   keys survive; only the master changes.
-- Rotate the OpenRouter key: change `TF_VAR_openrouter_api_key` and apply; the
-  new secret version is picked up on the next instance start (`latest`).
+- Rotate the OpenRouter key: change `TF_VAR_openrouter_api_key` and apply. Both
+  the master key and the OpenRouter key are resolved only when an instance
+  starts, so a warm revision keeps serving the old secret: force a new revision
+  and drain the old one (`gcloud run services update <svc> --region <r>
+  --update-labels rotate=$(date +%s)`, or redeploy) and verify section 3
+  against the new revision before you update stacks to the new master key.
+  Until the new revision is live, mint/read/revoke on the new key fails and the
+  revoked OpenRouter key can still be used.
 - Tear down: `terraform destroy` removes the database too; there are no backups
   and `deletion_protection` is off by design for the POC estate.

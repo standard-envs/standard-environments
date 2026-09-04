@@ -23,7 +23,7 @@ Runtime settings, all names:
 | `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` | `runner_service_account` |
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
-| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest at every launch |
+| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest when the resolver cache expires (`RegistryImageResolver`, 300 s TTL), so a rebuild is picked up within five minutes, not necessarily on the very next launch |
 | `GE_GCPBATCH__WORKER_CREDENTIAL_REF` | `SecretStore` ref of the worker key |
 
 The runner sets `allocationPolicy.serviceAccount` to the runner SA. The worker

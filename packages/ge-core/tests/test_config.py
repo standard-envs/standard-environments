@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ge_core.config import GcpBatchSettings, Settings
+from ge_core.config import GcpBatchSettings, MeterSettings, Settings
 
 
 def _settings_from_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
@@ -191,3 +191,9 @@ def test_the_egress_sidecar_image_follows_the_same_tag_or_digest_rule() -> None:
     assert GcpBatchSettings(**base, egress_sidecar_image=f"{repo}:main")
     with pytest.raises(ValueError, match="<repository>:<tag>"):
         GcpBatchSettings(**base, egress_sidecar_image=repo)
+
+
+def test_an_ipv4_mapped_loopback_is_unreachable_from_a_gcpbatch_vm() -> None:
+    url = "http://[::ffff:127.0.0.1]:4000"
+    meter = MeterSettings(litellm_runtime_base_url=url)
+    assert meter.cloud_unreachable_host("gcpbatch") == "::ffff:127.0.0.1"

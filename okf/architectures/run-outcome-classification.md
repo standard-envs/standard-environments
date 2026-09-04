@@ -45,7 +45,7 @@ list, the run-group panel, the trial page and the persisted rows all agree.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored 0 without judging because the agent gave no output (rewardkit note "judge not invoked") | `score_reason = no_answer`; "no answer" chip |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (a criteria-less dimension whose score is 0 and whose note says "judge not invoked"); a nonzero dimension is never `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
 | void | Harbor raised and no reward exists | `exception_type` set, reward null |

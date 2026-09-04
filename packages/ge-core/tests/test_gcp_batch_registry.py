@@ -91,3 +91,11 @@ async def test_a_registry_error_or_missing_digest_is_named() -> None:
         await _resolver(denied).digest_for(REF)
     with pytest.raises(ImageResolveError, match="no digest"):
         await _resolver(bare).digest_for(REF)
+
+
+async def test_a_transport_failure_is_wrapped_as_an_image_resolve_error() -> None:
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("boom")
+
+    with pytest.raises(ImageResolveError, match="registry unreachable"):
+        await _resolver(unreachable).digest_for(REF)

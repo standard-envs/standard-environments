@@ -81,6 +81,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
+    current_attempt_failure,
     may_continue_trial_stream,
     resolve_trial_stream,
 )
@@ -238,34 +239,45 @@ async def stream_trial(
                                     "detail": "authoritative trajectory unavailable",
                                 },
                             )
-                        elif resolved.attempt_failure is not None:
-                            # 166: the process finished, the attempt did not.
-                            failure = resolved.attempt_failure
-                            yield _sse(
-                                "failed",
-                                {
-                                    "state": "failed",
-                                    "detail": failure.get("message")
-                                    or failure.get("code")
-                                    or "attempt failed",
-                                    "attempt_failure": failure,
-                                    "trial_id": (
-                                        str(meta.trial_id) if meta.trial_id else None
-                                    ),
-                                    "trajectory": trajectory,
-                                },
-                            )
                         else:
-                            yield _sse(
-                                "complete",
-                                {
-                                    "state": "complete",
-                                    "trial_id": (
-                                        str(meta.trial_id) if meta.trial_id else None
-                                    ),
-                                    "trajectory": trajectory,
-                                },
-                            )
+                            # 166: ingest can commit after resolve, so a
+                            # frozen attempt_failure would miss the failure.
+                            failure = resolved.attempt_failure
+                            if meta.trial_id is not None:
+                                async with stream_sessionmaker() as attempt_session:
+                                    failure = await current_attempt_failure(
+                                        attempt_session, meta.trial_id
+                                    )
+                            if failure is not None:
+                                yield _sse(
+                                    "failed",
+                                    {
+                                        "state": "failed",
+                                        "detail": failure.get("message")
+                                        or failure.get("code")
+                                        or "attempt failed",
+                                        "attempt_failure": failure,
+                                        "trial_id": (
+                                            str(meta.trial_id)
+                                            if meta.trial_id
+                                            else None
+                                        ),
+                                        "trajectory": trajectory,
+                                    },
+                                )
+                            else:
+                                yield _sse(
+                                    "complete",
+                                    {
+                                        "state": "complete",
+                                        "trial_id": (
+                                            str(meta.trial_id)
+                                            if meta.trial_id
+                                            else None
+                                        ),
+                                        "trajectory": trajectory,
+                                    },
+                                )
                         return
                     if meta.state in {
                         LiveStreamState.FAILED,

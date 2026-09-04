@@ -207,14 +207,16 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
 
 
 def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | None:
-    """`no_answer` when a dimension carries no criteria and the verifier's note
-    says the judge never ran: the agent produced nothing to grade."""
+    """`no_answer` when a dimension carries no criteria, scored zero, and the
+    verifier's note says the judge never ran: the agent produced nothing to grade."""
     if not reward_details:
         return None
     for detail in reward_details.values():
         items = detail if isinstance(detail, list) else [detail]
         for item in items:
             if not isinstance(item, Mapping) or item.get("criteria"):
+                continue
+            if item.get("score"):
                 continue
             note = str(item.get("note") or "").lower()
             if any(mark in note for mark in _NOT_JUDGED_MARKS):

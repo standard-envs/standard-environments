@@ -246,3 +246,24 @@ def test_a_judged_zero_or_a_programmatic_total_has_no_score_reason() -> None:
     assert classify_score_reason(programmatic) is None
     assert classify_score_reason(None) is None
     assert classify_score_reason({}) is None
+
+
+def test_a_nonzero_score_with_the_not_judged_note_has_no_score_reason() -> None:
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
+
+    nonzero = {
+        "mean_score": {
+            "score": 0.7,
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+    }
+    zero = {
+        "mean_score": {
+            "score": 0.0,
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+    }
+    assert classify_score_reason(nonzero) is None
+    assert classify_score_reason(zero) == NO_ANSWER

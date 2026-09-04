@@ -100,8 +100,12 @@ tunnel while developing:
 GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<tunnel-host>"}'
 ```
 
-The durable answer is the Cloud Run gateway in `infra/litellm/gcp`: one public
-origin for control plane and runtime alike, so the map is not needed.
+Put it in the environment file both the API and the worker load, or export it
+in each shell before starting them: the value is read at process start, and a
+worker without it keeps the Docker-only runtime URL and refuses the lane's
+gateway jobs. The durable answer is the Cloud Run gateway in
+`infra/litellm/gcp`: one public origin for control plane and runtime alike, so
+the map is not needed.
 
 ## 5. Every worker serves every registered lane
 
