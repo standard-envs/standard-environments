@@ -86,7 +86,7 @@ def classify_agent_phase(
 
 
 _JUDGE_AUTH_MARKS = (
-    "401",
+    "401 unauthorized",
     "unauthorized",
     "token is expired",
     "refresh token",

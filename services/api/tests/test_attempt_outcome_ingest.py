@@ -291,3 +291,75 @@ async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reaso
     assert await _rows(session, trial_id) == [("mean_score", 0.0, "scored", None)]
     read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
     assert read.score_reason == NO_ANSWER
+
+
+async def test_a_failed_attempt_with_an_aggregate_error_sidecar_ingests(
+    session, users
+) -> None:
+    """Review C3: the scored→errored rewrite met the aggregate sidecar guard and
+    raised "duplicate reward dimension has conflicting values"; the sidecar is
+    redundant once the attempt failure already owns the dimension."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reward_errors={
+                "reward": {
+                    "status": "errored",
+                    "error": "judge skipped: no agent output",
+                    "kind": "aggregate",
+                }
+            }
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert n_rewards == 1
+    assert await _rows(session, trial_id) == [
+        ("reward", None, "errored", "agent_failed")
+    ]
+
+
+async def test_the_agent_record_failure_detail_is_scrubbed(session, users) -> None:
+    """Review: classify_agent_record's message was the one failure detail that
+    bypassed scrub(); a VM exception echoing a token must not reach the row."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    token = "sk-ant-api03-" + "q" * 60
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1200, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            agent_record={
+                "exception_info": {
+                    "exception_type": "RuntimeError",
+                    "exception_message": f"docker: pull failed with key {token}",
+                }
+            }
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    message = trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"]
+    assert token not in message and "RuntimeError" in message
+
+
+def test_gateway_usage_is_owned_by_a_single_trial_only() -> None:
+    """Review C2: with rounds ≥ 2 the job-level usage landed on every trial and
+    cost multiplied; a multi-trial job keeps it at the job level."""
+    from ge_api.services.results import _per_trial_gateway_usage
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    usage = GatewayUsage(
+        requests=2, prompt_tokens=10, completion_tokens=5, spend_usd=1.25
+    )
+    assert _per_trial_gateway_usage(usage, 1) is usage
+    assert _per_trial_gateway_usage(usage, 2) is None
+    assert _per_trial_gateway_usage(None, 1) is None

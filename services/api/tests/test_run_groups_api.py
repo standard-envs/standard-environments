@@ -5396,3 +5396,116 @@ async def test_a_retry_with_no_usable_replacement_credential_is_refused(
             user_id=USER,
             bindings=[(CredentialRole.JUDGE, stale.credential_id)],
         )
+
+
+async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
+    client, session, users
+) -> None:
+    """Review I12/C1: one scored trial, one failed attempt, one job that never
+    produced a trial. The attempt axis counts trials; the task axis counts
+    jobs; neither borrows from the other."""
+    dataset_id, tasks = await _benchmark(session, count=3)
+    request = _request(dataset_id, tasks, key="mixed-outcomes-group")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    children = {
+        UUID(c["task_id"]): UUID(c["job_id"]) for c in created.json()["children"]
+    }
+    started = datetime(2026, 9, 4, 5, 0, tzinfo=UTC)
+    finished = datetime(2026, 9, 4, 5, 9, tzinfo=UTC)
+
+    async def terminal(job_id: UUID, status: RunStatus, *, reason: str | None = None):
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = status
+        job.terminal_status = status
+        job.finished_at = finished
+        if reason is not None:
+            job.failure_stage = "agent"
+            job.failure_reason = reason
+        session.add(
+            Job(
+                job_id=job_id,
+                n_total_trials=1,
+                n_completed_trials=1 if status is RunStatus.SUCCEEDED else 0,
+                started_at=started,
+                finished_at=finished,
+                harbor_payload={},
+            )
+        )
+
+    def trial(job_id: UUID, task, *, payload: dict) -> Trial:
+        return Trial(
+            trial_id=uuid4(),
+            job_id=job_id,
+            trial_name=f"trial-{job_id}",
+            task_id=task.task_id,
+            task_name=task.name,
+            task_digest=task.digest,
+            agent_name="goose",
+            model_name="openrouter/x:free",
+            model_provider="openai",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            n_input_tokens=100,
+            n_output_tokens=10,
+            harbor_payload=payload,
+        )
+
+    scored_job, failed_attempt_job, capacity_job = (children[t.task_id] for t in tasks)
+    await terminal(scored_job, RunStatus.SUCCEEDED)
+    scored = trial(scored_job, tasks[0], payload={})
+    session.add(scored)
+    await terminal(failed_attempt_job, RunStatus.FAILED, reason="agent_no_model_calls")
+    failed = trial(
+        failed_attempt_job,
+        tasks[1],
+        payload={
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+                "message": None,
+                "retryable": True,
+            },
+        },
+    )
+    session.add(failed)
+    await terminal(capacity_job, RunStatus.FAILED, reason="capacity_unavailable")
+    await session.flush()
+    session.add_all(
+        [
+            TrialReward(
+                trial_id=scored.trial_id, dimension="reward", value=1.0, status="scored"
+            ),
+            TrialReward(
+                trial_id=failed.trial_id,
+                dimension="reward",
+                value=None,
+                status="errored",
+                error="agent_no_model_calls",
+                kind="agent_failed",
+            ),
+        ]
+    )
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["attempts"] == {
+        "complete_count": 2,
+        "scored_count": 1,
+        "void_count": 0,
+        "unscored_count": 0,
+        "failed_count": 1,
+        "no_answer_count": 0,
+        "total_count": 3,
+    }
+    assert body["progress"]["succeeded_count"] == 1
+    assert body["progress"]["failed_count"] == 2
+    assert body["progress"]["terminal_count"] == 3

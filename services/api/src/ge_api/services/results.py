@@ -760,6 +760,13 @@ async def ingest_job_result(
     n_trials = 0
     quarantined: list[QuarantinedTrial] = []
     quality_run = await session.scalar(_quality_run_query(job_id))
+    per_trial_usage = _per_trial_gateway_usage(gateway_usage, len(trial_candidates))
+    if gateway_usage is not None and per_trial_usage is None:
+        logger.info(
+            "job %s has %s trials; gateway usage stays at the job level",
+            job_id,
+            len(trial_candidates),
+        )
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -786,7 +793,7 @@ async def ingest_job_result(
                     ),
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
-                    _gateway_usage=gateway_usage,
+                    _gateway_usage=per_trial_usage,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -964,6 +971,10 @@ async def ingest_trial_result(
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
     )
+    if attempt_failure is not None and attempt_failure.message:
+        attempt_failure = attempt_failure._replace(
+            message=scrub(attempt_failure.message)
+        )
 
     agent_id = await _intern_agent(session, agent_info)
     model_id = await _intern_model(session, model_info)
@@ -1365,7 +1376,11 @@ async def _ingest_rewards(
             kind == "aggregate"
             and raw_dimensions.get(safe_dimension) == dimension
             and existing is not None
-            and existing["status"] == RewardStatus.SCORED.value
+            and (
+                existing["status"] == RewardStatus.SCORED.value
+                # A failed attempt already rewrote this score to errored (166).
+                or existing.get("kind") == "agent_failed"
+            )
         ):
             continue
         add(
@@ -1492,6 +1507,14 @@ def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
+
+
+def _per_trial_gateway_usage(
+    usage: GatewayUsage | None, n_trials: int
+) -> GatewayUsage | None:
+    """The gateway logs usage per job key; only a one-trial job can own it (166).
+    Review C2: applying it per trial multiplied cost by the round count."""
+    return usage if usage is not None and n_trials == 1 else None
 
 
 def _merge_gateway_usage(

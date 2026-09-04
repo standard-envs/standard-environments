@@ -635,12 +635,14 @@ class JobService:
 
     async def _refresh_expiring_credentials(self, session: AsyncSession) -> int:
         """Rotate subscription tokens before they expire; failures log, never raise.
-        Once per reconcile interval, and six hours of silence after a refusal."""
+        Once per reconcile interval; a refused credential rests for six hours."""
         now = time.monotonic()
         if now < getattr(self, "_next_credential_sweep_at", 0.0):
             return 0
         interval = float(self._settings.reconcile_interval_seconds)
         self._next_credential_sweep_at = now + interval
+        backoff: dict[UUID, float] = getattr(self, "_credential_backoff", {})
+        self._credential_backoff = {k: v for k, v in backoff.items() if v > now}
         try:
             sweep = await refresh_expiring_subscription_credentials(
                 session,
@@ -648,12 +650,13 @@ class JobService:
                 within=timedelta(
                     seconds=self._settings.credential_refresh_lead_seconds
                 ),
+                exclude=tuple(self._credential_backoff),
             )
         except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
             logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
             return 0
-        if sweep.refused or sweep.unavailable:
-            self._next_credential_sweep_at = now + max(interval, 6 * 3600.0)
+        for credential_id in (*sweep.refused_ids, *sweep.unavailable_ids):
+            self._credential_backoff[credential_id] = now + max(interval, 6 * 3600.0)
         if sweep.considered:
             logger.info(
                 "credential refresh sweep: refreshed=%s refused=%s unavailable=%s",
@@ -2191,9 +2194,9 @@ class JobService:
             return current
         failures = list(
             await session.scalars(
-                sa.select(Trial.harbor_payload[ATTEMPT_FAILURE_KEY]).where(
-                    Trial.job_id == job.job_id
-                )
+                sa.select(Trial.harbor_payload[ATTEMPT_FAILURE_KEY])
+                .where(Trial.job_id == job.job_id)
+                .order_by(Trial.started_at, Trial.trial_id)
             )
         )
         if not failures or not all(isinstance(item, dict) for item in failures):
