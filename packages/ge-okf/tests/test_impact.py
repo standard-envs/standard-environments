@@ -293,6 +293,20 @@ def test_exact_coverage_accepts_path_with_whitespace(repository: Path) -> None:
     assert report.missing_updates[0].source_path == "docs/design notes.md"
 
 
+def test_exact_coverage_normalizes_current_directory_prefix(repository: Path) -> None:
+    _write_concept(repository, "resource: ./services/api.py\n")
+    source = repository / "services/api.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "services/api.py"
+
+
 @pytest.mark.parametrize("filename", ["plan*.md", "plan?.md", "plan[final].md"])
 def test_exact_coverage_treats_glob_characters_literally(
     repository: Path, filename: str

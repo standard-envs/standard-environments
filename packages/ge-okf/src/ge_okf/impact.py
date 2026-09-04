@@ -137,7 +137,7 @@ def _local_exact_path(value: str) -> str | None:
     path = PurePosixPath(candidate)
     if ".." in path.parts:
         return None
-    return candidate
+    return path.as_posix()
 
 
 def _coverage_patterns(value: object, concept_path: str) -> tuple[str, ...]:
