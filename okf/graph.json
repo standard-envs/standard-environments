@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T21:29:20.093328+00:00",
+    "extracted_at": "2026-09-04T21:29:34.173712+00:00",
     "root_path": ".",
-    "node_count": 188,
-    "edge_count": 538,
-    "density": 0.015303,
+    "node_count": 191,
+    "edge_count": 548,
+    "density": 0.015101,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -46,8 +46,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6d07fbac42bea434e6f17427228ca63b868751964d5773e3813c72cd4354a5c5",
-        "word_count": 659,
+        "sha256": "0f559c0ff768cd890bc8368deb7c4b314391779dec2eca43684c1e364e6d5471",
+        "word_count": 665,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -393,8 +393,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8e63592602ed842c2aed39943e87f11b0613bfef7752657e42f010fd8a2faffe",
-        "word_count": 464,
+        "sha256": "3a5b0b38864b50d1edcc309594db88ccfc56739c7010dc3b4c9ddeed448214dc",
+        "word_count": 497,
         "verified_count": 1
       }
     },
@@ -528,17 +528,17 @@
       ],
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
-      "timestamp": "2026-09-04T18:30:00Z",
+      "timestamp": "2026-09-04T20:00:00Z",
       "stale_after": "2026-09-10T00:00:00-04:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "231f80ddbfaf6ceff8a016c382600e2b644eca948d105f638862842d453c4027",
-        "word_count": 5146,
+        "sha256": "37e42f11e37ec67dfde0957879cc25553062e3b581e255870ff021c02cf2d1ab",
+        "word_count": 5150,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-cloud-sql-update",
-          "at": "2026-09-04T18:30:00Z",
+          "at": "2026-09-04T20:00:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -1127,6 +1127,34 @@
       "metadata": {
         "sha256": "9620a3f4ea9094d76a3395764fee774f3fba05f1f8239021f171a30b2770e61c",
         "word_count": 373,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/cloud-sql-database-cutover.md",
+      "label": "Runbook: GE Development Database Cloud SQL Cutover",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/cloud-sql-database-cutover.md",
+      "status": "draft",
+      "tags": [
+        "runbook",
+        "gcp",
+        "cloud-sql",
+        "database",
+        "migration",
+        "rollback"
+      ],
+      "description": "Provision, rehearse, execute, verify, and roll back the offline transfer from the local GE PostgreSQL database to its dedicated Cloud SQL instance.",
+      "resource": "infra/control-plane/scripts/migrate_ge_database.sh",
+      "timestamp": "2026-09-04T00:00:00Z",
+      "stale_after": "2026-10-04T00:00:00Z",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "bd55d17f23bde61e4a3387bd1c8a3d714f15484ec6d5a96ecee30bb8d2283216",
+        "word_count": 793,
         "verified_count": 1
       }
     },
@@ -3765,6 +3793,44 @@
       "metadata": {}
     },
     {
+      "id": "infra/control-plane/scripts/verify_database_copy.sh",
+      "label": "Verify Database Copy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/scripts/verify_database_copy.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/scripts/verify_database_copy.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/scripts/restore_database_snapshot.sh",
+      "label": "Restore Database Snapshot",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/scripts/restore_database_snapshot.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/scripts/restore_database_snapshot.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "web/src/modules/self-hosted-servers/module.tsx",
       "label": "Module",
       "concept_type": "SourceCode",
@@ -4499,6 +4565,20 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/runbooks/cloud-sql-database-cutover.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Cloud SQL Database Cutover Runbook",
+        "line_number": 71,
+        "raw_target": "runbooks/cloud-sql-database-cutover.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/adrs",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -4507,7 +4587,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 72,
+        "line_number": 73,
         "raw_target": "adrs/"
       }
     },
@@ -4521,7 +4601,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 74,
+        "line_number": 75,
         "raw_target": "adrs/adr-0001-conversion-import-boundary.md"
       }
     },
@@ -4535,7 +4615,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 75,
+        "line_number": 76,
         "raw_target": "adrs/adr-0002-content-addressed-task-store.md"
       }
     },
@@ -4549,7 +4629,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 76,
+        "line_number": 77,
         "raw_target": "adrs/adr-0003-provider-neutral-model-gateway.md"
       }
     },
@@ -4563,7 +4643,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 77,
+        "line_number": 78,
         "raw_target": "adrs/adr-0004-two-vm-isolated-execution.md"
       }
     },
@@ -4577,7 +4657,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 78,
+        "line_number": 79,
         "raw_target": "adrs/adr-0005-temporal-workflow-orchestration.md"
       }
     },
@@ -4591,7 +4671,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 79,
+        "line_number": 80,
         "raw_target": "adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
       }
     },
@@ -4605,7 +4685,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
-        "line_number": 80,
+        "line_number": 81,
         "raw_target": "adrs/adr-0007-platform-gateway-on-cloud-run.md"
       }
     },
@@ -4619,7 +4699,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform",
-        "line_number": 81,
+        "line_number": 82,
         "raw_target": "adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -4633,7 +4713,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 83,
+        "line_number": 84,
         "raw_target": "runbooks/"
       }
     },
@@ -4647,7 +4727,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 85,
+        "line_number": 86,
         "raw_target": "runbooks/benchmark-onboarding.md"
       }
     },
@@ -4661,7 +4741,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 86,
+        "line_number": 87,
         "raw_target": "runbooks/beast-wheel-validation.md"
       }
     },
@@ -4675,7 +4755,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 87,
+        "line_number": 88,
         "raw_target": "runbooks/worker-loop.md"
       }
     },
@@ -4689,7 +4769,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 88,
+        "line_number": 89,
         "raw_target": "runbooks/agent-and-review.md"
       }
     },
@@ -4703,7 +4783,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 89,
+        "line_number": 90,
         "raw_target": "runbooks/archipelago-checksum-validation.md"
       }
     },
@@ -4717,7 +4797,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 90,
+        "line_number": 91,
         "raw_target": "runbooks/connect-self-hosted-server.md"
       }
     },
@@ -4731,7 +4811,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 91,
+        "line_number": 92,
         "raw_target": "runbooks/relay-operations.md"
       }
     },
@@ -4745,7 +4825,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
-        "line_number": 92,
+        "line_number": 93,
         "raw_target": "runbooks/isolated-worktree-dev-stack.md"
       }
     },
@@ -4759,7 +4839,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Platform Gateway on Cloud Run",
-        "line_number": 93,
+        "line_number": 94,
         "raw_target": "runbooks/platform-gateway-cloud-run.md"
       }
     },
@@ -4773,7 +4853,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 95,
+        "line_number": 96,
         "raw_target": "datasets/"
       }
     },
@@ -4787,7 +4867,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 97,
+        "line_number": 98,
         "raw_target": "datasets/harbor-task-shape.md"
       }
     },
@@ -4801,7 +4881,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 98,
+        "line_number": 99,
         "raw_target": "datasets/dataset-taxonomy-publication.md"
       }
     },
@@ -4815,7 +4895,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 99,
+        "line_number": 100,
         "raw_target": "datasets/benchmark-suites.md"
       }
     },
@@ -4829,7 +4909,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 100,
+        "line_number": 101,
         "raw_target": "datasets/apex-adapter.md"
       }
     },
@@ -4843,7 +4923,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 102,
+        "line_number": 103,
         "raw_target": "research/"
       }
     },
@@ -4857,7 +4937,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 104,
+        "line_number": 105,
         "raw_target": "research/sandbox-providers-and-byok.md"
       }
     },
@@ -4871,7 +4951,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 105,
+        "line_number": 106,
         "raw_target": "research/ticket-133-task-artifact-gap-matrix.md"
       }
     },
@@ -4885,7 +4965,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 106,
+        "line_number": 107,
         "raw_target": "research/ticket-143-metadata-capture.md"
       }
     },
@@ -4899,7 +4979,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 107,
+        "line_number": 108,
         "raw_target": "research/ticket-144-local-endpoint-hf-probes.md"
       }
     },
@@ -4913,7 +4993,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 108,
+        "line_number": 109,
         "raw_target": "research/local-model-server-facts.md"
       }
     },
@@ -4927,7 +5007,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 109,
+        "line_number": 110,
         "raw_target": "research/relay-and-tunnel-options.md"
       }
     },
@@ -4941,7 +5021,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 110,
+        "line_number": 111,
         "raw_target": "research/acceptance-trials.md"
       }
     },
@@ -4955,7 +5035,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 111,
+        "line_number": 112,
         "raw_target": "research/milestone-ticket-history.md"
       }
     },
@@ -4969,7 +5049,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 113,
+        "line_number": 114,
         "raw_target": "schemas/"
       }
     },
@@ -4983,7 +5063,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 115,
+        "line_number": 116,
         "raw_target": "schemas/task-toml.md"
       }
     },
@@ -4997,7 +5077,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 116,
+        "line_number": 117,
         "raw_target": "schemas/harbor-dataset-manifest-v1.md"
       }
     },
@@ -5011,7 +5091,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 117,
+        "line_number": 118,
         "raw_target": "schemas/ctrf-test-results.md"
       }
     },
@@ -5025,7 +5105,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 118,
+        "line_number": 119,
         "raw_target": "schemas/agent-roster.md"
       }
     },
@@ -5039,7 +5119,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 120,
+        "line_number": 121,
         "raw_target": "schemas/graphify-knowledge-graph.md"
       }
     },
@@ -6579,6 +6659,18 @@
     },
     {
       "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/cloud-sql-database-cutover.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/runbooks/cloud-sql-database-cutover.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
       "target": ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -6635,6 +6727,18 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/security-threat-model.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/cloud-sql-database-cutover.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/cloud-sql-database-cutover.md"
       }
     },
     {
@@ -9719,6 +9823,90 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/schemas/task-toml.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "infra/control-plane/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/README.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "infra/control-plane/scripts/verify_database_copy.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/scripts/verify_database_copy.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "infra/control-plane/scripts/restore_database_snapshot.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/scripts/restore_database_snapshot.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "infra/control-plane/scripts/migrate_ge_database.sh",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/scripts/migrate_ge_database.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "okf/architectures/security-threat-model.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/security-threat-model.md"
       }
     },
     {

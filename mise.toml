@@ -111,10 +111,27 @@ terraform test
 [tasks."control-plane:tf:plan"]
 description = "Plan the dedicated GE dev Cloud SQL instance without applying"
 dir = "infra/control-plane/dev"
-run = "terraform plan"
+run = "terraform plan -out=ge-dev.tfplan"
+
+[tasks."control-plane:tf:apply"]
+description = "Apply the reviewed GE dev Cloud SQL saved plan"
+dir = "infra/control-plane/dev"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+if [[ "${GE_CONTROL_PLANE_APPLY_CONFIRM:-}" != "create-ge-dev-pg" ]]; then
+  echo "refusing apply: set GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg" >&2
+  exit 2
+fi
+if [[ ! -f ge-dev.tfplan ]]; then
+  echo "refusing apply: run mise run control-plane:tf:plan first" >&2
+  exit 2
+fi
+terraform apply ge-dev.tfplan
+'''
 
 [tasks."control-plane:db:proxy"]
-description = "Cloud SQL Auth Proxy for the GE dev migrator on :55432"
+description = "Cloud SQL Auth Proxy for the active GE dev IAM identity on :55432"
 dir = "infra/control-plane/dev"
 shell = "bash -c"
 run = """
@@ -131,3 +148,15 @@ run = "infra/control-plane/scripts/print_database_env.sh"
 [tasks."control-plane:db:cutover"]
 description = "Offline, guarded migration of local GE data to Cloud SQL"
 run = "infra/control-plane/scripts/migrate_ge_database.sh"
+
+[tasks."control-plane:db:verify"]
+description = "Compare source and Cloud SQL data/schema invariants"
+run = "infra/control-plane/scripts/verify_database_copy.sh"
+
+[tasks."control-plane:db:rollback"]
+description = "Restore the guarded pre-cutover Cloud SQL snapshot"
+run = "infra/control-plane/scripts/restore_database_snapshot.sh"
+
+[tasks."control-plane:db:test-transfer"]
+description = "Exercise transfer and rollback on disposable PostgreSQL 18 databases"
+run = "infra/control-plane/tests/test_database_transfer_integration.sh"

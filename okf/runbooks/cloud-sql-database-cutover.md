@@ -1,0 +1,196 @@
+---
+type: runbook
+title: "Runbook: GE Development Database Cloud SQL Cutover"
+description: "Provision, rehearse, execute, verify, and roll back the offline transfer from the local GE PostgreSQL database to its dedicated Cloud SQL instance."
+resource: "infra/control-plane/scripts/migrate_ge_database.sh"
+tags:
+  - runbook
+  - gcp
+  - cloud-sql
+  - database
+  - migration
+  - rollback
+timestamp: "2026-09-04T00:00:00Z"
+status: draft
+sources:
+  - resource: "infra/control-plane/README.md"
+  - resource: "infra/control-plane/scripts/verify_database_copy.sh"
+  - resource: "infra/control-plane/scripts/restore_database_snapshot.sh"
+covers:
+  - "infra/control-plane/scripts/**"
+  - "infra/control-plane/dev/**"
+verified:
+  by: "terraform/1.16.0, PostgreSQL 18 clients, and shell guard tests"
+  at: "2026-09-04T18:20:00Z"
+  method: "mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  status: pass
+stale_after: "2026-10-04T00:00:00Z"
+related:
+  - "okf/architectures/gcp-control-plane.md"
+  - "okf/architectures/security-threat-model.md"
+depends_on:
+  - "okf/architectures/gcp-control-plane.md"
+implements: []
+supersedes: []
+---
+
+# Runbook: GE Development Database Cloud SQL Cutover
+
+## Safety boundary
+
+This procedure moves only GE control-plane PostgreSQL data. It never targets
+the LiteLLM database and never moves CAS/GCS artifacts. Provisioning and data
+cutover are separate confirmations; neither happens during CI or a repository
+pull.
+
+The first transfer is offline. Stop every writer, retain the local source, and
+admit no Cloud SQL writer until verification passes. A rollback after target
+writes begin requires reconciliation; never point back to the stale source and
+discard accepted Cloud SQL writes.
+
+## 1. Prepare and review the infrastructure
+
+Start from a clean, current `main`. Initialize state, validate the module, and
+save a plan:
+
+```sh
+mise run control-plane:tf:init
+mise run control-plane:tf:validate
+mise run control-plane:tf:plan
+terraform -chdir=infra/control-plane/dev show ge-dev.tfplan
+```
+
+Before any cloud operation, run `mise run control-plane:db:test-transfer` to
+exercise the full path against disposable PostgreSQL 18 databases.
+
+The reviewed plan must create `ge-dev-pg` and separate runtime/migrator service
+accounts. It must not reference `ge-litellm-poc-pg`, contain a database
+password, disable either deletion-protection control, or move the backend from
+`control-plane/dev`.
+
+Apply only the reviewed saved plan:
+
+```sh
+export GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg
+mise run control-plane:tf:apply
+terraform -chdir=infra/control-plane/dev plan -detailed-exitcode
+```
+
+An empty follow-up plan exits zero. Exit two means drift remains and blocks the
+cutover.
+
+## 2. Open the migrator connection
+
+Authenticate as the migrator service account, then start the pinned proxy in a
+dedicated terminal:
+
+```sh
+gcloud auth application-default login \
+  --impersonate-service-account="$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)"
+mise run control-plane:db:proxy
+```
+
+In the cutover terminal, generate and review the IAM usernames and connection
+strings before exporting them:
+
+```sh
+mise run control-plane:db:env
+eval "$(mise run control-plane:db:env)"
+export SOURCE_DATABASE_URL='postgresql://ge:ge@127.0.0.1:5432/ge'
+```
+
+Do not paste credentials into the repository. The generated URLs contain IAM
+usernames and no static password. `pg_dump` and `pg_restore` must be major 18
+or newer; the cutover refuses clients older than either database server.
+
+## 3. Rehearse before the quiet window
+
+Run the complete transfer once before Cloud SQL has live writers. Stop the API,
+all workers, and the orchestrator, then confirm PostgreSQL reports no other
+source sessions:
+
+```sql
+SELECT pid, application_name, client_addr, state
+FROM pg_stat_activity
+WHERE datname = current_database() AND pid <> pg_backend_pid();
+```
+
+Run the guarded transfer; its protected artifacts are retained by default:
+
+```sh
+export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
+mise run control-plane:db:cutover
+mise run control-plane:db:verify
+```
+
+Record elapsed time, source size, Alembic revision, verified table count, and
+the protected artifact directory in Ticket 173. Do not commit either dump.
+Resume the local stack against the local database after rehearsal; the final
+cutover repeats the transfer to capture newer local writes.
+
+## 4. Execute the final cutover
+
+Announce the quiet window and stop every source writer. Confirm the source is at
+the repository's single Alembic head and has no other sessions. Then run:
+
+```sh
+export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
+mise run control-plane:db:cutover
+```
+
+The command creates a target rollback snapshot, creates a consistent custom
+source dump, restores in one transaction, applies Alembic, grants the runtime
+role, and invokes the reusable verifier. It retains both dumps on any failure.
+
+## 5. Switch to the runtime identity
+
+Stop the migrator proxy. Authenticate as the runtime service account and start
+a new proxy session. Generate only the runtime environment and use its
+`GE_API_DATABASE_URL` for the API, worker, and orchestrator:
+
+```sh
+gcloud auth application-default login \
+  --impersonate-service-account="$(terraform -chdir=infra/control-plane/dev output -raw runtime_service_account)"
+mise run control-plane:db:proxy
+eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"
+```
+
+Start the API first. Verify health/readiness, open the benchmark and run views,
+and confirm known pre-cutover records are present. Start the orchestrator and
+workers only after reads pass. Submit one reversible smoke run and verify its
+state is visible from a fresh API read.
+
+## 6. Rollback
+
+Before Cloud SQL writers are admitted, the safest rollback is to stop the new
+stack and restore every service's original local `GE_API_DATABASE_URL`. The
+source database was never modified by the transfer.
+
+To restore the pre-cutover Cloud SQL contents, keep all target clients stopped
+and use the artifact path printed by the failed cutover:
+
+```sh
+export GE_DB_ROLLBACK_DUMP=/protected/path/target-before.dump
+export GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target
+mise run control-plane:db:rollback
+```
+
+After any Cloud SQL write is accepted, freeze both databases and export the
+target before deciding a recovery direction. Do not use the rollback command
+or reactivate the local database until those writes are reconciled.
+
+## Evidence to retain
+
+- reviewed plan and zero-drift follow-up result;
+- instance connection name, tier, disk, backup/PITR, and deletion protection;
+- source size and Alembic revision;
+- rehearsal and final durations;
+- verifier output for table counts/content, sequences, constraints, indexes,
+  and revision;
+- API readiness plus one read and one reversible write smoke result;
+- rollback artifact location and deletion date.
+
+Record summaries in Ticket 173. Store dumps and raw logs only in an encrypted,
+non-repository location and delete them after the rollback window closes. A
+verified rehearsal may set `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` when no
+rollback artifact needs to survive.

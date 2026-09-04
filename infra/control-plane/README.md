@@ -24,8 +24,19 @@ mise run control-plane:tf:plan
 ```
 
 `backend.hcl` names the existing state bucket; Terraform uses the independent
-`control-plane/dev` prefix. Only an intentional `terraform apply` in
-`infra/control-plane/dev` creates billable resources.
+`control-plane/dev` prefix. Review `ge-dev.tfplan`, then set
+`GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg` and run
+`mise run control-plane:tf:apply`. Only that confirmed task creates billable
+resources.
+
+Exercise the complete data path locally before any cloud operation:
+
+```sh
+mise run control-plane:db:test-transfer
+```
+
+The task creates and removes a disposable PostgreSQL 18 cluster. It verifies
+copy integrity, runtime least privilege, and snapshot rollback.
 
 ## Connect through automatic IAM authentication
 
@@ -46,13 +57,17 @@ mise run control-plane:db:env
 # Review the output, then export those exact values in the cutover shell.
 ```
 
+The cutover requires PostgreSQL 18 or newer `pg_dump` and `pg_restore`
+clients. The script verifies the client against both server major versions.
+
 ## Offline development cutover
 
 Stop the API, every worker, and the orchestrator before running the cutover.
 The command refuses any other source database session and requires an exact
 confirmation value. It snapshots the target, dumps the source, restores in one
-transaction, applies Alembic, grants runtime DML, compares every public table's
-row count, and checks index validity.
+transaction, applies Alembic, grants runtime DML, and checks table counts and
+content fingerprints, sequence positions, Alembic revision, constraints, and
+indexes.
 
 ```sh
 export SOURCE_DATABASE_URL='postgresql://ge:ge@localhost:5432/ge'
@@ -60,13 +75,17 @@ export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 mise run control-plane:db:cutover
 ```
 
-On failure, the command prints the protected directory holding both the source
-dump and the pre-cutover target snapshot. On success it removes them unless
-`KEEP_CUTOVER_DUMPS=1`. Dumps contain platform data and must never be committed.
+The command prints the protected directory holding both the source dump and
+the pre-cutover target snapshot. It retains them by default for rollback;
+`DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` removes them after successful
+verification. Dumps contain platform data and must never be committed.
 
 After verification, restart the API with the runtime service account's proxy
 and `GE_API_DATABASE_URL` using its matching IAM database username. Never run
 the application through the migrator identity.
+
+The complete rehearsal, cutover, runtime switch, evidence, and executable
+rollback procedure is in `okf/runbooks/cloud-sql-database-cutover.md`.
 
 ## Production split
 

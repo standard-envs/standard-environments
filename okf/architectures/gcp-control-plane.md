@@ -14,19 +14,21 @@ status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
+  - resource: "okf/runbooks/cloud-sql-database-cutover.md"
   - resource: ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md"
 covers:
   - "infra/control-plane/**"
 verified:
   by: "terraform/1.16.0"
   at: "2026-09-04T18:20:00Z"
-  method: "provider-schema validation, mocked plan assertions, and cutover guard tests"
+  method: "provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/architectures/temporal-orchestration.md"
   - "okf/architectures/security-threat-model.md"
+  - "okf/runbooks/cloud-sql-database-cutover.md"
 depends_on:
   - "okf/architectures/content-addressed-storage.md"
 implements: []
@@ -87,12 +89,17 @@ The first cutover is deliberately offline because the current database is
 small. API, worker, and orchestrator stop; the cutover refuses other source
 sessions; `pg_dump` captures a consistent source; `pg_restore` replaces the
 target in one transaction; Alembic advances exactly once; runtime grants,
-table counts, and index validity are verified before readers move.
+table counts and content fingerprints, sequence positions, constraints, and
+index validity are verified before readers move.
 
 The pre-cutover target snapshot is the rollback artifact. A failed transactional
 restore leaves the old target intact; a later verification failure can restore
-the snapshot before any writers are admitted. LiteLLM's Prisma migrations are
-never run against GE, and GE Alembic is never run against LiteLLM.
+the snapshot before any writers are admitted. Verification compares table
+counts and content fingerprints, sequence positions, Alembic revision,
+constraints, and indexes. After a target write, both databases remain frozen
+until that write is reconciled.
+LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
+run against LiteLLM.
 
 ## Later control-plane slices
 

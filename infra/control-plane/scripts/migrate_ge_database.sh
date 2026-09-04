@@ -48,6 +48,31 @@ if [[ "${target_database}" != "ge" ]]; then
   exit 2
 fi
 
+pg_dump_version="$(pg_dump --version)"
+pg_restore_version="$(pg_restore --version)"
+if [[ ! "${pg_dump_version}" =~ ([0-9]+)\.[0-9]+ ]]; then
+  echo "cannot parse pg_dump version: ${pg_dump_version}" >&2
+  exit 2
+fi
+pg_dump_major="${BASH_REMATCH[1]}"
+if [[ ! "${pg_restore_version}" =~ ([0-9]+)\.[0-9]+ ]]; then
+  echo "cannot parse pg_restore version: ${pg_restore_version}" >&2
+  exit 2
+fi
+pg_restore_major="${BASH_REMATCH[1]}"
+source_server_major="$(psql "${SOURCE_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
+  'SELECT current_setting('\''server_version_num'\'')::integer / 10000')"
+target_server_major="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
+  'SELECT current_setting('\''server_version_num'\'')::integer / 10000')"
+required_client_major="${source_server_major}"
+if ((target_server_major > required_client_major)); then
+  required_client_major="${target_server_major}"
+fi
+if ((pg_dump_major < required_client_major || pg_restore_major < required_client_major)); then
+  echo "refusing cutover: PostgreSQL client major ${required_client_major} or newer is required" >&2
+  exit 2
+fi
+
 source_revision="$(psql "${SOURCE_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT version_num FROM alembic_version')"
 if [[ "${source_revision}" != "${repository_head}" ]]; then
   echo "refusing cutover: source revision ${source_revision} is not repository head ${repository_head}" >&2
@@ -68,7 +93,7 @@ target_rollback_dump="${cutover_dir}/target-before.dump"
 cutover_succeeded=false
 
 cleanup() {
-  if [[ "${cutover_succeeded}" == "true" && "${KEEP_CUTOVER_DUMPS:-0}" != "1" ]]; then
+  if [[ "${cutover_succeeded}" == "true" && "${DELETE_CUTOVER_DUMPS_AFTER_SUCCESS:-0}" == "1" ]]; then
     rm -f "${source_dump}" "${target_rollback_dump}"
     rmdir "${cutover_dir}"
   else
@@ -110,39 +135,14 @@ psql "${TARGET_DATABASE_URL}" -X \
   -v migrator_user="${GE_DB_MIGRATOR_USER}" \
   -f "${repo_root}/infra/control-plane/scripts/grant_runtime.sql"
 
-source_counts="${cutover_dir}/source-counts.tsv"
-target_counts="${cutover_dir}/target-counts.tsv"
-
-compare_counts() {
-  local database_url="$1"
-  local output_file="$2"
-  psql "${database_url}" -XAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
-SELECT format(
-  'SELECT %L || E''\t'' || count(*) FROM %I.%I',
-  tablename,
-  schemaname,
-  tablename
-)
-FROM pg_catalog.pg_tables
-WHERE schemaname = 'public'
-ORDER BY tablename
-\gexec
-SQL
-}
-
-compare_counts "${SOURCE_DATABASE_URL}" "${source_counts}"
-compare_counts "${TARGET_DATABASE_URL}" "${target_counts}"
-if ! diff -u "${source_counts}" "${target_counts}"; then
-  echo "row-count verification failed; target can be restored from ${target_rollback_dump}" >&2
-  exit 1
-fi
-
-invalid_indexes="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
-  "SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready")"
-if [[ "${invalid_indexes}" != "0" ]]; then
-  echo "verification failed: ${invalid_indexes} invalid or unready index(es)" >&2
-  exit 1
-fi
+echo "verifying restored data and schema state"
+SOURCE_DATABASE_URL="${SOURCE_DATABASE_URL}" \
+  TARGET_DATABASE_URL="${TARGET_DATABASE_URL}" \
+  "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
 
 cutover_succeeded=true
-echo "cutover verified: table row counts match and all indexes are valid"
+if [[ "${DELETE_CUTOVER_DUMPS_AFTER_SUCCESS:-0}" == "1" ]]; then
+  echo "cutover verified; protected dumps will be deleted"
+else
+  echo "cutover verified; rollback snapshot is ${target_rollback_dump}"
+fi

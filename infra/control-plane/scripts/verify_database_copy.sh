@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+require_env() {
+  local name="$1"
+  if [[ -z "${!name:-}" ]]; then
+    echo "missing required environment variable: ${name}" >&2
+    exit 2
+  fi
+}
+
+for command_name in diff mktemp psql; do
+  if ! command -v "${command_name}" >/dev/null 2>&1; then
+    echo "required command is unavailable: ${command_name}" >&2
+    exit 2
+  fi
+done
+
+require_env SOURCE_DATABASE_URL
+require_env TARGET_DATABASE_URL
+
+if [[ "${SOURCE_DATABASE_URL}" == "${TARGET_DATABASE_URL}" ]]; then
+  echo "source and target database URLs must differ" >&2
+  exit 2
+fi
+
+verification_dir="$(mktemp -d "${TMPDIR:-/tmp}/ge-cloud-sql-verify.XXXXXX")"
+cleanup() {
+  rm -f "${verification_dir}"/*.tsv
+  rmdir "${verification_dir}"
+}
+trap cleanup EXIT
+
+query_to_file() {
+  local database_url="$1"
+  local output_file="$2"
+  local query="$3"
+  psql "${database_url}" -XAt -v ON_ERROR_STOP=1 -c "${query}" >"${output_file}"
+}
+
+table_fingerprints_to_file() {
+  local database_url="$1"
+  local output_file="$2"
+  psql "${database_url}" -XAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
+SELECT format(
+  $query$SELECT %L || E'\t' || count(*) || E'\t' ||
+    md5(COALESCE(string_agg(row_hash, '' ORDER BY row_hash), ''))
+  FROM (
+    SELECT md5(row_to_json(source_row)::text) AS row_hash
+    FROM %I.%I AS source_row
+  ) AS row_hashes$query$,
+  tablename,
+  schemaname,
+  tablename
+)
+FROM pg_catalog.pg_tables
+WHERE schemaname = 'public'
+ORDER BY tablename
+\gexec
+SQL
+}
+
+sequence_query="$(cat <<'SQL'
+SELECT sequencename || E'\t' || COALESCE(last_value::text, '')
+FROM pg_catalog.pg_sequences
+WHERE schemaname = 'public'
+ORDER BY sequencename
+SQL
+)"
+
+table_fingerprints_to_file "${SOURCE_DATABASE_URL}" "${verification_dir}/source-counts.tsv"
+table_fingerprints_to_file "${TARGET_DATABASE_URL}" "${verification_dir}/target-counts.tsv"
+if ! diff -u "${verification_dir}/source-counts.tsv" "${verification_dir}/target-counts.tsv"; then
+  echo "verification failed: public table counts or content fingerprints differ" >&2
+  exit 1
+fi
+
+query_to_file "${SOURCE_DATABASE_URL}" "${verification_dir}/source-sequences.tsv" "${sequence_query}"
+query_to_file "${TARGET_DATABASE_URL}" "${verification_dir}/target-sequences.tsv" "${sequence_query}"
+if ! diff -u "${verification_dir}/source-sequences.tsv" "${verification_dir}/target-sequences.tsv"; then
+  echo "verification failed: public sequence positions differ" >&2
+  exit 1
+fi
+
+source_revision="$(psql "${SOURCE_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT version_num FROM alembic_version')"
+target_revision="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT version_num FROM alembic_version')"
+if [[ "${source_revision}" != "${target_revision}" ]]; then
+  echo "verification failed: Alembic revisions differ" >&2
+  exit 1
+fi
+
+invalid_indexes="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
+  "SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready")"
+if [[ "${invalid_indexes}" != "0" ]]; then
+  echo "verification failed: ${invalid_indexes} invalid or unready index(es)" >&2
+  exit 1
+fi
+
+unvalidated_constraints="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
+  "SELECT count(*) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND NOT convalidated")"
+if [[ "${unvalidated_constraints}" != "0" ]]; then
+  echo "verification failed: ${unvalidated_constraints} unvalidated constraint(s)" >&2
+  exit 1
+fi
+
+table_total="$(wc -l <"${verification_dir}/target-counts.tsv" | tr -d ' ')"
+echo "database copy verified: ${table_total} public table counts/content fingerprints, sequences, constraints, indexes, and Alembic revision match"

@@ -68,6 +68,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
 - [Platform Gateway Architecture](architectures/platform-gateway.md)
 - [GCP Control Plane Architecture](architectures/gcp-control-plane.md)
+- [Cloud SQL Database Cutover Runbook](runbooks/cloud-sql-database-cutover.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:
