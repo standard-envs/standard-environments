@@ -7,6 +7,12 @@ from ge_okf.graph import (
     export_all,
     export_graph_report,
 )
+from ge_okf.impact import (
+    ImpactConfigurationError,
+    ImpactReport,
+    MissingConceptUpdate,
+    check_impact,
+)
 from ge_okf.models import (
     AttesterRecord,
     ComputationParameter,
@@ -74,10 +80,13 @@ __all__ = [
     "GraphEdge",
     "GraphNode",
     "InlineLink",
+    "ImpactConfigurationError",
+    "ImpactReport",
     "KnowledgeGraph",
     "KnowledgeGraphBuilder",
     "KnowledgeGraphMetadata",
     "MarkdownHeading",
+    "MissingConceptUpdate",
     "NodeType",
     "OKFConceptType",
     "OKFDocument",
@@ -102,6 +111,7 @@ __all__ = [
     "UsageWindow",
     "build_knowledge_graph",
     "check_freshness",
+    "check_impact",
     "export_all",
     "export_graph_report",
     "extract_frontmatter_raw",

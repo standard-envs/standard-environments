@@ -37,6 +37,30 @@ def test_v02_profile_accepts_type_only_unknown_type_and_extensions(tmp_path: Pat
     assert report.valid
 
 
+def test_v02_profile_preserves_permissive_covers_extension(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    concept = okf_dir / "minimal.md"
+    concept.write_text(
+        "---\ntype: Bespoke Knowledge\ncovers:\n  query: anything\n---\n\nBody.\n",
+        encoding="utf-8",
+    )
+
+    portable = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.OKF_V02,
+    )
+    ge_graph = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        profile=ValidationProfile.GE_GRAPH,
+    )
+
+    assert portable.valid
+    assert any(item.rule_id == "VAL-S08" for item in ge_graph.errors)
+
+
 def test_v02_profile_reports_broken_links_without_failing(tmp_path: Path):
     okf_dir = tmp_path / "okf"
     okf_dir.mkdir()
@@ -672,6 +696,155 @@ def test_validator_link_rule_lnk001_and_lnk002_missing_targets(
     rule_ids = {e.rule_id for e in report.errors}
     assert "LNK-001" in rule_ids
     assert "LNK-002" in rule_ids
+
+
+def test_validator_allows_missing_references_below_declared_external_root(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: External companion references
+        description: References knowledge stored outside this checkout.
+        sources:
+          - resource: .notes/research/source.md
+        supersedes:
+          - .notes/tickets/old.md
+        ---
+        # External companion references
+
+        See [supporting notes](../.notes/research/source.md).
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        strict=False,
+        external_roots=[".notes"],
+    )
+
+    assert report.valid
+    assert not any(item.rule_id in {"LNK-001", "LNK-002"} for item in report.errors)
+
+
+def test_v02_bundle_absolute_reference_is_not_repository_external_root(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        "---\ntype: Concept\nsources:\n  - resource: /.notes/missing.md\n---\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        external_roots=[".notes"],
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert any(item.rule_id == "LNK-001" for item in report.warnings)
+
+
+def test_v02_relative_reference_uses_source_directory_for_external_boundary(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        "---\ntype: Concept\nsources:\n  - resource: .notes/missing.md\n---\n",
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        external_roots=[".notes"],
+        profile=ValidationProfile.OKF_V02,
+    )
+
+    assert any(item.rule_id == "LNK-001" for item in report.warnings)
+
+
+def test_validator_public_positional_profile_order_is_preserved(tmp_path: Path):
+    concept = tmp_path / "concept.md"
+    concept.write_text("---\ntype: Custom\n---\n", encoding="utf-8")
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text("---\ntype: Custom\n---\n", encoding="utf-8")
+
+    validator = OKFValidator(
+        tmp_path,
+        False,
+        True,
+        True,
+        ValidationProfile.OKF_V02,
+    )
+    report = validate_file(
+        concept,
+        tmp_path,
+        False,
+        True,
+        True,
+        ValidationProfile.OKF_V02,
+    )
+    directory_report = validate_directory(
+        okf_dir,
+        tmp_path,
+        False,
+        True,
+        True,
+        None,
+        ValidationProfile.OKF_V02,
+    )
+
+    assert validator.profile == ValidationProfile.OKF_V02
+    assert report.valid
+    assert directory_report.valid
+
+
+def test_validator_still_rejects_missing_references_outside_external_root(
+    tmp_path: Path,
+):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "concept.md").write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Broken repository reference
+        description: Repository-owned references remain mandatory.
+        sources:
+          - resource: docs/missing.md
+        ---
+        # Broken repository reference
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = validate_directory(
+        okf_dir,
+        repo_root=tmp_path,
+        external_roots=[".notes"],
+    )
+
+    assert not report.valid
+    assert any(item.rule_id == "LNK-001" for item in report.errors)
+
+
+def test_validator_rejects_repository_root_as_external_root(tmp_path: Path):
+    try:
+        OKFValidator(repo_root=tmp_path, external_roots=["."])
+    except ValueError as exc:
+        assert "non-empty repository-relative paths" in str(exc)
+    else:
+        raise AssertionError("repository root must not disable all link validation")
 
 
 def test_validator_link_rule_lnk003_anchor_target(

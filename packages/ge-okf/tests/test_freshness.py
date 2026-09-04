@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from ge_okf.freshness import FreshnessAuditor, check_freshness
 from ge_okf.graph import KnowledgeGraphBuilder
 
@@ -171,6 +173,153 @@ def test_freshness_broken_reference_frs005(temp_okf_workspace: Path, tmp_path: P
     )
     assert not report.is_fresh
     assert any(it.reason == "BROKEN_REFERENCE" for it in report.items)
+
+
+def test_freshness_allows_missing_declared_external_root(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    concept = temp_okf_workspace / "architectures" / "external_source.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: External Source
+        description: Source is stored in a companion repository.
+        timestamp: 2026-08-01T00:00:00Z
+        stale_after: 2027-01-01T00:00:00Z
+        sources:
+          - resource: .notes/research/source.md
+        ---
+        # External Source
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        external_roots=[".notes"],
+    )
+
+    assert not any(
+        item.reason == "BROKEN_REFERENCE"
+        and item.concept_id.endswith("external_source.md")
+        for item in report.items
+    )
+
+
+def test_freshness_matches_external_root_before_symlink_resolution(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    (tmp_path / ".notes").symlink_to(
+        tmp_path.parent / "missing-external-notes",
+        target_is_directory=True,
+    )
+    concept = temp_okf_workspace / "architectures" / "external_relative.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: External Relative
+        description: Source is relative to a companion symlink.
+        timestamp: 2026-08-01T00:00:00Z
+        stale_after: 2027-01-01T00:00:00Z
+        sources:
+          - resource: ../../.notes/research/source.md
+        ---
+        # External Relative
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        external_roots=[".notes"],
+    )
+
+    assert not any(
+        item.reason == "BROKEN_REFERENCE"
+        and item.concept_id.endswith("external_relative.md")
+        for item in report.items
+    )
+
+
+def test_freshness_matches_inline_external_link_before_symlink_resolution(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    (tmp_path / ".notes").symlink_to(
+        tmp_path.parent / "missing-external-notes",
+        target_is_directory=True,
+    )
+    concept = temp_okf_workspace / "architectures" / "external_link.md"
+    concept.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: External Link
+        description: Body link is relative to a companion symlink.
+        timestamp: 2026-08-01T00:00:00Z
+        stale_after: 2027-01-01T00:00:00Z
+        ---
+        # External Link
+
+        See [research](../../.notes/research/source.md).
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        external_roots=[".notes"],
+    )
+
+    assert not any(
+        item.reason == "BROKEN_REFERENCE"
+        and item.concept_id.endswith("external_link.md")
+        for item in report.items
+    )
+
+
+@pytest.mark.parametrize(
+    "relation", ["depends_on", "implements", "supersedes", "related"]
+)
+def test_freshness_preserves_external_relationship_target(
+    temp_okf_workspace: Path, tmp_path: Path, relation: str
+):
+    concept = temp_okf_workspace / "architectures" / f"external_{relation}.md"
+    concept.write_text(
+        textwrap.dedent(f"""
+        ---
+        type: architecture
+        title: External {relation}
+        description: Relationship points into a repository companion root.
+        timestamp: 2026-08-01T00:00:00Z
+        stale_after: 2027-01-01T00:00:00Z
+        {relation}:
+          - /.notes/research/source.md
+        ---
+        # External {relation}
+        """).strip(),
+        encoding="utf-8",
+    )
+
+    report = check_freshness(
+        temp_okf_workspace,
+        as_of="2026-08-29T16:00:00Z",
+        workspace_root=tmp_path,
+        external_roots=[".notes"],
+    )
+
+    assert not any(
+        item.reason == "BROKEN_REFERENCE"
+        and item.concept_id.endswith(f"external_{relation}.md")
+        for item in report.items
+    )
 
 
 def test_freshness_ignores_source_scope_descriptors(

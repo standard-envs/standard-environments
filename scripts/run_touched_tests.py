@@ -247,13 +247,19 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
         "packages/ge-core/",
         "packages/ge-criteria/",
         "packages/ge-adapter-apex/",
+        "packages/ge-okf/",
+        "okf/",
         *gate_tooling,
     )
     if any(path.startswith("packages/ge-core/") for path in production) and all(
         path.startswith(allowed_core) for path in production
     ):
         return "contracts check-py", "full Python"
-    allowed_focused = (*allowed_core[:4], *allowed_core[5:], "web/")
+    allowed_focused = (
+        *allowed_core[:4],
+        *allowed_core[5:],
+        "web/",
+    )
     if any(path.startswith("packages/ge-core/") for path in production) or not all(
         path.startswith(allowed_focused) or path in gate_scripts for path in production
     ):
@@ -289,6 +295,11 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
     if any(path.startswith("packages/ge-adapter-apex/") for path in production):
         targets.append("test-adapter-apex")
         label = "APEX adapter"
+    has_okf = any(path.startswith(("packages/ge-okf/", "okf/")) for path in production)
+    has_gate_tooling = any(path.startswith(gate_tooling) for path in production)
+    if has_okf:
+        targets.append("test-okf")
+        label = "OKF + repository tooling" if has_gate_tooling else "OKF"
     has_web = any(path.startswith("web/") for path in production)
     if has_web:
         targets.extend(("lint-web", "test-web"))

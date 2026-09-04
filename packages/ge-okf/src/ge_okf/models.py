@@ -252,6 +252,10 @@ class OKFFrontmatter(BaseModel):
         default_factory=list,
         description="Provenance sources (legacy files, tickets, repos)",
     )
+    covers: object | None = Field(
+        default=None,
+        description="Repository-relative paths or globs governed by this concept",
+    )
     generated: GeneratedRecord | None = Field(
         None, description="Record of generation actor and timestamp"
     )
