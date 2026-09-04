@@ -26,6 +26,7 @@ related:
   - "okf/architectures/security-threat-model.md"
   - "okf/architectures/conversion-import-boundary.md"
   - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/run-outcome-classification.md"
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/architectures/content-addressed-storage.md"
   - "okf/architectures/oidc-byok-vaulting.md"

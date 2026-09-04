@@ -1,0 +1,92 @@
+---
+type: architecture
+title: "Run Outcome Classification"
+description: "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting."
+resource: "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
+tags:
+  - architecture
+  - run-groups
+  - ingest
+  - outcome-truth
+  - failure-fidelity
+timestamp: "2026-09-04T11:00:00Z"
+status: stable
+sources:
+  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+  - resource: "services/api/src/ge_api/services/results.py"
+  - resource: "services/api/src/ge_api/services/run_groups.py"
+  - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - resource: "services/worker/src/ge_worker/service.py"
+verified:
+  by: "tool:ge-okf-validator"
+  at: "2026-09-04T11:00:00Z"
+  method: "automated-schema-check"
+  status: pass
+stale_after: "2027-09-04"
+related:
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/platform-gateway.md"
+  - "okf/runbooks/isolated-worktree-dev-stack.md"
+depends_on:
+  - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+---
+
+# Run Outcome Classification
+
+Harbor reports a job as succeeded when its pipeline ran. That is not the same
+as "the agent answered and the grader judged it". Ticket 166 introduced one
+classification, decided once at ingest and read everywhere else, so the run
+list, the run-group panel, the trial page and the persisted rows all agree.
+
+## The classification (decided at ingest)
+
+`ge_core.harbor.attempt_outcome` reads the trial document and its evidence:
+
+| Outcome | Meaning | Where it shows |
+| --- | --- | --- |
+| scored | the verifier produced reward dimensions | reward rows `scored` |
+| scored + `no_answer` | the verifier scored 0 without judging because the agent gave no output (rewardkit note "judge not invoked") | `score_reason = no_answer`; "no answer" chip |
+| failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
+| failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
+| void | Harbor raised and no reward exists | `exception_type` set, reward null |
+
+Rules that keep it honest:
+
+- **Unknown proves nothing.** Zero usage counters conclude "no model calls"
+  only when every counter is present and zero, or when the gateway's own
+  request count for the job is zero. A gateway that saw requests wins.
+- **Gateway usage belongs to one trial only.** The gateway meters a job key;
+  a job with more than one trial keeps that usage at the job level so cost is
+  never multiplied by the round count.
+- **A failed attempt's numbers are retained, not scored.** The verifier's
+  values stay in the document; the reward rows become `errored` with kind
+  `agent_failed`, and an aggregate reward-error sidecar for the same
+  dimension is redundant, never a conflict.
+- **Every failure detail is scrubbed** before it is persisted or shown.
+- **The job follows its trials.** A Harbor-succeeded job whose every trial
+  failed its attempt is demoted to `failed` at that attempt's stage, using
+  the first trial by start time.
+
+## Two axes, never summed
+
+A run group reports two partitions of the same children:
+
+- **Task axis** (`progress`): jobs by status. `failed_count` counts jobs,
+  including jobs that never produced a trial (capacity, configuration) and
+  jobs demoted by their trials.
+- **Trial axis** (`attempts`): trials by outcome (`scored`, `no_answer`,
+  `failed`, `void`, `unscored`). `complete_count` is their sum; `total_count`
+  is the planned trial count.
+
+A demoted job appears in both axes once each. The UI shows each axis's own
+failed count and never adds them. Drill-down from a child or a lineage entry
+goes to the exact run (`/tasks/<task>?job=<job>`), and a lineage chip is toned
+by the execution's status, not by current/replaced.
+
+## Backfill
+
+Trials ingested before the classification existed keep their stored document.
+`ge-ingest attempt-outcome-backfill [--dry-run] [--job-id] [--limit]` applies
+`classify_agent_phase` to those documents (agent phase only: verifier stdout
+was not retained), rewrites their scored rewards to `errored`, and is
+idempotent. It was run once for the d29caaad group that motivated the ticket.

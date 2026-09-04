@@ -225,3 +225,13 @@ sidecar. The VM stages our build of it from `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`
 on beast) under Harbor's content-addressed name, so nothing is built on the VM
 and Docker Hub is never contacted. Registry tags are mutable on purpose: both
 this and the runner tag are resolved to digests at every launch.
+
+## Quota holds
+
+A `QUOTA_CHECK` stall on the project's own quota is queueing behind sibling
+VMs, not absent capacity: the attempt records `quota_held_at`, the placement
+budget (`placement_total_seconds`) pauses, and `quota_hold_total_seconds`
+(default 4 h) bounds the hold before the attempt fails as
+`capacity_unavailable`. Raise `CPUS_ALL_REGIONS` in the console to widen the
+wave; the cap (32 vCPUs) allows eight n2-standard-4 VMs at once.
+

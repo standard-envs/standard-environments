@@ -293,3 +293,17 @@ publish nobody here would run. The shared `.env` now pins
 `temporal server start-dev --ip 127.0.0.1 --port 7234 --ui-port 8234` and the
 orchestrator (`uv run python -m ge_orchestrator.main`) from the worktree. Both
 must be running for "publishing images now" to be true.
+
+## 13. Two backfills and one ceiling worth knowing
+
+- `uv run ge-ingest task-runtime-backfill [--dataset-id <uuid>] [--force]`
+  indexes runtime facts (verifier mode, image references including compose
+  services) for stored tasks; `--force` re-inspects indexed tasks after the
+  indexer learns a new source.
+- `uv run ge-ingest attempt-outcome-backfill [--dry-run]` applies the 166
+  attempt classification to trials ingested before it existed (see
+  `okf/architectures/run-outcome-classification.md`).
+- `GE_GCPBATCH__QUOTA_HOLD_TOTAL_SECONDS` (default 14400): an attempt held by
+  the project's own quota does not spend the 1800 s placement budget; this is
+  its own ceiling before it fails as `capacity_unavailable`.
+
