@@ -3954,3 +3954,45 @@ async def test_a_tag_the_registry_will_not_resolve_still_launches_by_tag(
     assert handle.status is RunStatus.RUNNING
     [request] = h.batch.requests
     assert request.image == tag
+
+
+async def test_a_bare_valueerror_from_split_reference_still_launches_by_tag(
+    tmp_path: Path,
+) -> None:
+    """`split_reference` raises a plain `ValueError` (not `ImageResolveError`)
+    for a malformed reference; that must degrade to the tag too."""
+
+    class Malformed:
+        async def digest_for(self, reference: str) -> str:
+            raise ValueError(f"reference {reference!r} has no tag")
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = Malformed()  # type: ignore[assignment]
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    [request] = h.batch.requests
+    assert request.image == tag
+
+
+async def test_a_bare_valueerror_from_the_sidecar_lookup_refuses_the_submit(
+    tmp_path: Path,
+) -> None:
+    """A plain `ValueError` resolving the sidecar image must still end in
+    `GcpBatchRefused`, not escape `submit` uncaught."""
+
+    class Malformed:
+        async def digest_for(self, reference: str) -> str:
+            raise ValueError(f"reference {reference!r} has no tag")
+
+    h = Harness(
+        tmp_path,
+        settings=_settings(
+            egress_sidecar_image="us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+        ),
+    )
+    h.images = Malformed()
+    with pytest.raises(GcpBatchRefused, match="egress sidecar image"):
+        await h.launch(h.spec())
+    assert h.batch.requests == []

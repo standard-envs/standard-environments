@@ -254,9 +254,9 @@ class GcpBatchRunner:
             return reference
         try:
             return await clients.images.digest_for(reference)
-        except ImageResolveError as exc:
-            # The launch must not wait on a lookup the worker's own role may
-            # not allow (403 on 2026-09-03); callers decide what a tag means.
+        except (ImageResolveError, ValueError) as exc:
+            # The launch must not wait on a lookup the worker's own role may not
+            # allow (403 on 2026-09-03); also catches split_reference's bare ValueError.
             logger.warning("image tag not resolved: %s", exc)
             return reference
 

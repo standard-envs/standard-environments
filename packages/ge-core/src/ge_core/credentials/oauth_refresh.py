@@ -50,7 +50,11 @@ def jwt_expiry(token: str) -> datetime | None:
     exp = claims.get("exp") if isinstance(claims, dict) else None
     if isinstance(exp, bool) or not isinstance(exp, (int, float)):
         return None
-    return datetime.fromtimestamp(exp, UTC)
+    try:
+        return datetime.fromtimestamp(exp, UTC)
+    except (OverflowError, OSError, ValueError):
+        # An out-of-range `exp` is unreadable, not a crash for the sweep.
+        return None
 
 
 def codex_refresh_token(blob: str) -> str | None:

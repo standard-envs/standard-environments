@@ -95,6 +95,14 @@ def test_final_message_is_the_last_step_text_bounded(tmp_path: Path) -> None:
     assert collect_agent_final_message(tmp_path / "missing") is None
 
 
+def test_invalid_utf8_in_the_trajectory_artifact_is_tolerated(tmp_path: Path) -> None:
+    """The trajectory file is an optional display artifact; corrupt bytes must
+    not abort ingest of an otherwise-complete result (166)."""
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_bytes(b"\xff\xfe not utf8")
+    assert collect_agent_final_message(tmp_path) is None
+
+
 NOT_SCORED_CODEX = (
     "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
     "  | ValueError: Agent CLI 'codex' exited with code 1: Reading stdin...\n"

@@ -209,7 +209,7 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
         if not path.is_file() or path.stat().st_size > _MAX_TRAJECTORY_BYTES:
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError):
+    except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
         return None
     if not isinstance(document, Mapping):
         return None

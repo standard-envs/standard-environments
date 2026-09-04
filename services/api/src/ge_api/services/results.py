@@ -955,10 +955,14 @@ async def ingest_trial_result(
 
     # 166: an agent phase that finished without one model call failed before
     # scoring; its verifier output is recorded, never counted as a score.
+    # On a regrade, scrubbed_trial is the grader result, not the source agent
+    # execution, so classify_agent_phase reads the agent record when present.
     attempt_failure = (
         classify_agent_record(evidence.agent_record)
         or classify_agent_phase(
-            scrubbed_trial,
+            evidence.agent_record
+            if evidence.agent_record is not None
+            else scrubbed_trial,
             final_message=(
                 scrub(evidence.agent_final_message)
                 if evidence.agent_final_message

@@ -256,6 +256,42 @@ async def test_a_regrade_whose_agent_vm_never_started_fails_the_agent_phase(
     assert failure["retryable"] is False
 
 
+async def test_a_regrade_whose_source_agent_made_no_model_calls_fails_the_agent_phase(
+    session, users
+) -> None:
+    """The grader payload shows model usage (it's the grading call, not the
+    source agent's), so the agent phase must be classified from agent_record."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=999, rewards={"reward": 0.0})
+    agent_record = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+            "cost_usd": None,
+        },
+        "agent_execution": FINISHED,
+        "exception_info": None,
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert (failure["phase"], failure["code"]) == ("agent", AGENT_NO_MODEL_CALLS)
+    assert failure["retryable"] is True
+
+
 async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reason(
     session, users
 ) -> None:

@@ -103,9 +103,9 @@ authenticate), for example
 `[{"base_url":"https://old-gateway.example","master_key":"<old-master-key>"}]`.
 Keep the old master key available until every old route releases.
 
-Never echo the master key into a log or a transcript; copy it between
-processes with `ps eww` + `export`, or fetch it from Secret Manager in the
-launching shell.
+Never echo the master key into a log or a transcript, and do not read it from
+another process with `ps eww` (its environment is visible in the output and
+any recording of it); fetch it from Secret Manager in the launching shell.
 
 ## 3. Verify
 

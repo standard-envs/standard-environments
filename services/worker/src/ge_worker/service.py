@@ -2145,6 +2145,11 @@ class JobService:
         await self._record_retained_evidence_digests(session, job)
         await self._record_terminal_failure(session, job, current, demoted=demoted)
 
+        # A demotion (166) flips `current` after terminal_status was committed
+        # in `_claim_and_finish_observed_terminal`; keep the row in agreement.
+        job.terminal_status = current.status
+        job.terminal_error = current.error
+
         # Receipt publication and relational replacement must be durable before
         # irreversible cleanup begins. A crash after this boundary re-enters
         # terminalization and converges idempotently; it never reopens launch.
@@ -2744,9 +2749,10 @@ class JobService:
                 await session.commit()
                 touched += swept_routes
             refreshed = await self._refresh_expiring_credentials(session)
-            if refreshed:
-                await session.commit()
-                touched += refreshed
+            # Commit even when nothing refreshed: the sweep's FOR UPDATE rows
+            # stay locked until this releases, blocking concurrent preflights.
+            await session.commit()
+            touched += refreshed
             indexed = await self._index_task_runtime(session)
             if indexed:
                 await session.commit()

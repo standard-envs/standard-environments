@@ -2239,3 +2239,54 @@ async def test_a_job_with_one_graded_trial_keeps_harbor_success(
     handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
 
     assert await service._demote_failed_attempts(session, job, handle) is handle
+
+
+async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The commit in `_claim_and_finish_observed_terminal` fixes `terminal_status`
+    at Harbor's raw SUCCEEDED before demotion runs; `_finish_terminal` must
+    overwrite it so a rebuilt handle never re-acks a failed run as succeeded."""
+    zero_usage = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+        "cost_usd": None,
+    }
+    finished = {
+        "started_at": "2026-09-03T17:32:58Z",
+        "finished_at": "2026-09-03T17:33:38Z",
+    }
+    failed_trials = [
+        trial_result(
+            task_name=ingested_task.qualified_name,
+            agent_result=zero_usage,
+            agent_execution=finished,
+            verifier_result=None,
+            exception_info=None,
+        )
+        for _ in range(2)
+    ]
+    data_dir = tmp_path / "durable-demote"
+    runner = FakeRunner(job_result(failed_trials))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    assert job.kind == HARBOR_RUN_KIND
+
+    await service.tick()  # claim + materialise + launch
+    await service.tick()  # poll -> terminal -> ingest -> demote -> ack
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminal_status is RunStatus.FAILED
+    assert job.failure_reason == "agent_no_model_calls"

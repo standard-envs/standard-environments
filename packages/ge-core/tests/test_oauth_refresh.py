@@ -106,3 +106,10 @@ async def test_a_blob_without_a_refresh_token_is_refused_before_any_request() ->
 def test_jwt_expiry_reads_the_claim_and_tolerates_junk() -> None:
     assert jwt_expiry(_jwt(1_700_000_000)) == datetime.fromtimestamp(1_700_000_000, UTC)
     assert jwt_expiry("not-a-jwt") is None
+
+
+def test_jwt_expiry_tolerates_an_out_of_range_exp() -> None:
+    """An exp beyond datetime's range is unreadable, never a raised OverflowError
+    that would abort the whole sweep."""
+    assert jwt_expiry(_jwt(10**20)) is None
+    assert jwt_expiry(_jwt(-(10**20))) is None
