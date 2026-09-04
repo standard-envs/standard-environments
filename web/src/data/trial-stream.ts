@@ -690,6 +690,10 @@ export type RecordedTrajectory =
  * the principal's requirement, "even if it doesnt grade it should show the
  * trajectory if it completed".
  */
+/** Largest trajectory the page will download whole; a 24.7 MB single-step file
+ * froze the tab (2026-09-03). Above this the retained tail is shown instead. */
+export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
+
 export async function fetchRecordedTrajectory(
   trialId: string,
   devUserId: string,
@@ -706,7 +710,7 @@ export async function fetchRecordedTrajectory(
     devUserId,
   );
   if (artifact === null) return null;
-  if (artifact.truncated) {
+  if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
       const full = await fetchTrialTraceDownload(
         trialId,
@@ -718,6 +722,9 @@ export async function fetchRecordedTrajectory(
     } catch {
       // The retained tail still explains that evidence exists when download fails.
     }
+    return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
+  }
+  if (artifact.truncated) {
     return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
   }
   const trajectory = parseRecordedTrajectoryText(artifact.text);

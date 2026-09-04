@@ -17,6 +17,8 @@ import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import {
+  MAX_STEP_CHARS,
+  boundedStepText,
   queryKeys,
   transcriptFromAtif,
   useAgentRoster,
@@ -2526,5 +2528,18 @@ describe("invalidation", () => {
         )?.groundTruth,
       ).toBe(0.5),
     );
+  });
+});
+
+describe("boundedStepText", () => {
+  it("passes ordinary step text through untouched", () => {
+    expect(boundedStepText("hello")).toBe("hello");
+  });
+
+  it("clamps a runaway step before redaction and render", () => {
+    const huge = "x".repeat(MAX_STEP_CHARS + 5_000);
+    const out = boundedStepText(huge);
+    expect(out.length).toBeLessThan(MAX_STEP_CHARS + 200);
+    expect(out).toContain("5,000 more characters not shown");
   });
 });
