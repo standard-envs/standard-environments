@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from ge_core.credentials.live_probe import (
+    ANTHROPIC_OAUTH_BETA,
+    ProbeVerdict,
+    probe_credential,
+)
+from ge_core.models.credential import CredentialKind, CredentialProvider
+
+
+def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status, json={})
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+@pytest.mark.parametrize(
+    ("status", "verdict"),
+    [
+        (200, ProbeVerdict.ACCEPTED),
+        (401, ProbeVerdict.REJECTED),
+        (403, ProbeVerdict.REJECTED),
+        (429, ProbeVerdict.UNAVAILABLE),
+        (503, ProbeVerdict.UNAVAILABLE),
+    ],
+)
+async def test_anthropic_status_codes_map_to_verdicts(status, verdict) -> None:
+    seen: list[httpx.Request] = []
+    async with _client(status, seen) as http:
+        result = await probe_credential(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            "sk-ant-oat01-example",
+            http=http,
+        )
+    assert result is not None and result.verdict is verdict
+    request = seen[0]
+    assert request.headers["authorization"] == "Bearer sk-ant-oat01-example"
+    assert request.headers["anthropic-beta"] == ANTHROPIC_OAUTH_BETA
+    assert "x-api-key" not in request.headers
+
+
+async def test_anthropic_api_keys_go_in_the_api_key_header() -> None:
+    seen: list[httpx.Request] = []
+    async with _client(200, seen) as http:
+        await probe_credential(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.API_KEY,
+            "sk-ant-api03-example",
+            http=http,
+        )
+    assert seen[0].headers["x-api-key"] == "sk-ant-api03-example"
+    assert "authorization" not in seen[0].headers
+
+
+async def test_network_trouble_is_unavailable_not_rejected() -> None:
+    def explode(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(explode)) as http:
+        result = await probe_credential(
+            CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, "k", http=http
+        )
+    assert result is not None and result.verdict is ProbeVerdict.UNAVAILABLE
+
+
+async def test_unregistered_pairs_have_no_probe() -> None:
+    async with httpx.AsyncClient() as http:
+        assert (
+            await probe_credential(
+                CredentialProvider.OPENROUTER, CredentialKind.API_KEY, "k", http=http
+            )
+            is None
+        )

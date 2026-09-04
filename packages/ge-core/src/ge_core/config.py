@@ -502,6 +502,8 @@ class RelaySettings(BaseModel):
 
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
+    #: Ask the provider whether a credential still works before a run spends a VM.
+    live_probe: bool = True
     #: Unset means "under `data_dir`" -- read it through `Settings.secrets_root`
     #: so moving `data_dir` moves the secret tree with it.
     root: Path | None = None

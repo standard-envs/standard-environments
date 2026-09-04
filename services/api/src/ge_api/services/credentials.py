@@ -40,6 +40,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.db.tables import JobGatewayRoute, ModelEndpoint, UserCredential
+from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
@@ -443,6 +444,56 @@ async def preflight_refresh(
         ) as exc:
             logger.warning("preflight refresh of %s skipped: %s", credential_id, exc)
     return refreshed
+
+
+async def preflight_probe(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    user_id: str,
+    credential_ids: Sequence[UUID | None],
+    now: datetime | None = None,
+    http: httpx.AsyncClient | None = None,
+    enabled: bool = True,
+) -> list[UUID]:
+    """Ask each provider whether the named material still works before a run
+    spends a VM on it; a rejected credential is marked revoked and refused."""
+    moment = now or datetime.now(UTC)
+    probed: list[UUID] = []
+    if not enabled:
+        return probed
+    async with contextlib.AsyncExitStack() as stack:
+        client = http or await stack.enter_async_context(httpx.AsyncClient())
+        for credential_id in dict.fromkeys(credential_ids):
+            if credential_id is None:
+                continue
+            try:
+                credential = await read_credential(
+                    session, credential_id=credential_id, user_id=user_id
+                )
+                secret = await store.get(credential.secret_ref)
+            except Exception:  # noqa: BLE001 -- the health check owns these refusals
+                continue
+            if credential_health(credential, now=moment) not in RUNNABLE_HEALTH:
+                continue
+            result = await probe_credential(
+                credential.provider, credential.kind, secret, http=client
+            )
+            if result is None:
+                continue
+            probed.append(credential_id)
+            if result.verdict is ProbeVerdict.REJECTED:
+                credential.revoked_at = moment
+                await session.flush()
+                raise CredentialUnusable(
+                    f"credential {credential.label!r} was rejected by "
+                    f"{credential.provider.value} ({result.detail}); re-register it"
+                )
+            if result.verdict is ProbeVerdict.UNAVAILABLE:
+                logger.warning(
+                    "live probe of %s inconclusive: %s", credential_id, result.detail
+                )
+    return probed
 
 
 async def reresolve_for_retry(

@@ -230,6 +230,15 @@ CODEX_HOME=~/.codex-platform codex login
 then import `~/.codex-platform/auth.json` on the credentials page. The laptop
 CLI keeps `~/.codex` and never rotates the platform's token.
 
+An imported Claude Code token has the same failure with no refresh path at
+all: `ge-ingest credentials import` takes `claudeAiOauth.accessToken`, which
+Claude Code rotates within hours, and Anthropic then answers `401 OAuth access
+token has been revoked` on the VM. The row shows `unknown` health because no
+expiry is recorded. Submit now asks the provider first (`GE_SECRETS__LIVE_PROBE`,
+default on): a 401/403 marks the credential revoked and refuses the run by
+name before any VM is spent. Register a long-lived token instead:
+`claude setup-token`, pasted into Settings → Credentials.
+
 ## 11. A dataset nobody indexed launches VMs that cannot pull their image
 
 `resolve_run_group_sandboxes` used to admit a task with no runtime metadata

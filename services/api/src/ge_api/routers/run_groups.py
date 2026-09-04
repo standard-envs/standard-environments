@@ -38,6 +38,7 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    preflight_probe,
     preflight_refresh,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
@@ -190,6 +191,13 @@ async def create_run_group(
             services.secrets,
             user_id=principal.user_id,
             credential_ids=[body.run.credential_id, body.run.judge_credential_id],
+        )
+        await preflight_probe(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            credential_ids=[body.run.credential_id, body.run.judge_credential_id],
+            enabled=services.settings.secrets.live_probe,
         )
         resolved_sandboxes = await resolve_run_group_sandboxes(
             body.run.sandbox,

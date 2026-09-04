@@ -2747,6 +2747,85 @@ async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
     assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)
 
 
+async def test_preflight_probe_marks_a_provider_rejected_token_revoked(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Anthropic said 401 for a token the row still called healthy (hil-bench,
+    2026-09-03): submit must refuse and the row must stop lying."""
+    from ge_api.services.credentials import CredentialUnusable, preflight_probe
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret="sk-ant-oat01-" + "r" * 40,
+        salt="anthropic-revoked",
+        label="main sub",
+    )
+    assert credential.revoked_at is None
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(CredentialUnusable, match="rejected by anthropic"):
+            await preflight_probe(
+                session,
+                secret_store,
+                user_id=users["contributor"],
+                credential_ids=[credential.credential_id, credential.credential_id],
+                http=http,
+            )
+    assert credential.revoked_at is not None
+
+
+async def test_preflight_probe_passes_live_tokens_and_skips_unprobed_kinds(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import preflight_probe
+
+    live = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret="sk-ant-api03-" + "l" * 40,
+        salt="anthropic-live",
+        label="key",
+    )
+    other = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret="sk-or-v1-" + "o" * 40,
+        salt="openrouter",
+        label="router",
+    )
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"data": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        probed = await preflight_probe(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[live.credential_id, other.credential_id, None],
+            http=http,
+        )
+    assert probed == [live.credential_id]
+    assert calls == 1
+    assert live.revoked_at is None and other.revoked_at is None
+
+
 async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:

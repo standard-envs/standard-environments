@@ -56,6 +56,7 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    preflight_probe,
     preflight_refresh,
 )
 from ge_api.services.jobs import (
@@ -232,6 +233,13 @@ async def create_job(
             services.secrets,
             user_id=principal.user_id,
             credential_ids=[body.credential_id, body.judge_credential_id],
+        )
+        await preflight_probe(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            credential_ids=[body.credential_id, body.judge_credential_id],
+            enabled=services.settings.secrets.live_probe,
         )
         environment, environment_kwargs = await resolve_sandbox(
             body.sandbox,
