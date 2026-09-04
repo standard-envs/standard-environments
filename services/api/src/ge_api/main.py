@@ -27,6 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.session import dispose_engine, get_sessionmaker
@@ -107,6 +108,22 @@ def _restless_request_context_factory(
 restless_client.setup(
     _restless_request_context_factory(restless_client, get_settings().identity)
 )
+
+
+class _RestlessCaptureBoundary:
+    """Keep relay plugin credentials outside the Restless capture boundary."""
+
+    def __init__(self, application: ASGIApp, monitored_application: ASGIApp) -> None:
+        self.application = application
+        self.monitored_application = monitored_application
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        application = self.monitored_application
+        if scope["type"] == "http" and scope.get("path", "").startswith(
+            "/relay/plugin/"
+        ):
+            application = self.application
+        await application(scope, receive, send)
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -401,4 +418,5 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     return app
 
 
-app = restless_client.asgi(create_app())
+fastapi_app = create_app()
+app = _RestlessCaptureBoundary(fastapi_app, restless_client.asgi(fastapi_app))

@@ -2,10 +2,11 @@
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
 import ge_api.main as main_module
@@ -48,6 +49,19 @@ class RestlessRequest:
 class RecordingRestlessClient:
     def mask(self, value: str | None) -> str | None:
         return f"masked:{value}" if value is not None else None
+
+
+async def _invoke_asgi_path(application: ASGIApp, path: str) -> None:
+    messages = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive() -> Message:
+        return messages.pop()
+
+    async def send(_message: Message) -> None:
+        return None
+
+    scope = cast(Scope, {"type": "http", "path": path})
+    await application(scope, cast(Receive, receive), cast(Send, send))
 
 
 def configure_gcs_environment(
@@ -160,6 +174,42 @@ def test_restless_client_prefers_explicit_environment_key(
     main_module._build_restless_client(settings)
 
     assert captured == ["environment-secret"]
+
+
+async def test_restless_capture_boundary_excludes_relay_plugin_paths() -> None:
+    calls: list[str] = []
+
+    async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        calls.append("application")
+
+    async def monitored_application(
+        _scope: Scope, _receive: Receive, _send: Send
+    ) -> None:
+        calls.append("monitored")
+
+    boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
+
+    await _invoke_asgi_path(boundary, "/relay/plugin/restricted-operator-secret")
+
+    assert calls == ["application"]
+
+
+async def test_restless_capture_boundary_monitors_ordinary_paths() -> None:
+    calls: list[str] = []
+
+    async def application(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        calls.append("application")
+
+    async def monitored_application(
+        _scope: Scope, _receive: Receive, _send: Send
+    ) -> None:
+        calls.append("monitored")
+
+    boundary = main_module._RestlessCaptureBoundary(application, monitored_application)
+
+    await _invoke_asgi_path(boundary, "/health")
+
+    assert calls == ["monitored"]
 
 
 @pytest.mark.parametrize(

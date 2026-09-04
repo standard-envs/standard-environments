@@ -266,7 +266,8 @@ through `restless_client.mask` for its grouping value. Bodies are truncated
 after redaction. These controls do not guarantee removal of secrets under
 unrecognized names, embedded in ordinary string values, or carried in
 non-JSON bodies, and no repository-owned allowlist limits capture to specific
-routes or fields.
+routes or fields generally. The `/relay/plugin/{plugin_token}` route is a narrow
+exception: its Restricted path credential bypasses Restless capture entirely.
 
 No Restless retention period, deletion workflow, tenant/project access policy,
 residency commitment, or vendor-side purge evidence is confirmed in this
@@ -294,7 +295,7 @@ authoritative monitoring whose upload, access, and alerting can fail).
 | Public self-hosted endpoint SSRF controls | Implemented for discovery probe; Required for model traffic | HTTPS-only validation, public-address resolution, pinned-IP probing, and redirect refusal protect discovery. LiteLLM subsequently re-resolves the hostname, so serving remains dependent on an enforced gateway-host egress policy or a pinned-IP serving transport. |
 | Exact direct dependency pins and 14-day package release cooldown | Implemented | `scripts/check_dependency_policy.py`, Python `exclude-newer`, and pnpm `minimumReleaseAge` |
 | Output and exact-secret redaction | Implemented in multiple read/stream paths | Redaction is defense in depth, not permission to put secrets in output; new artifact paths must opt in correctly |
-| Restless SDK telemetry redaction | Implemented in pinned SDK; vendor lifecycle controls Required | `services/api/src/ge_api/main.py` masks the grouping credential and wraps the API; `restless-sdk==0.1.0` applies default header, query-parameter, and JSON body-key redaction before upload. Arbitrary-value redaction, route allowlisting, vendor access control, retention, deletion, and purge verification are not confirmed. |
+| Restless SDK telemetry redaction | Implemented in pinned SDK; vendor lifecycle controls Required | `services/api/src/ge_api/main.py` excludes `/relay/plugin/{plugin_token}` from capture and masks the grouping credential; `restless-sdk==0.1.0` applies default header, query-parameter, and JSON body-key redaction before upload. Arbitrary-value redaction, general route allowlisting, vendor access control, retention, deletion, and purge verification are not confirmed. |
 
 ## Threat register
 
