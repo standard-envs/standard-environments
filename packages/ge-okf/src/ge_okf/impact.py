@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import fnmatch
 import subprocess
+import tempfile
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
@@ -43,7 +46,7 @@ class _CoverageRule:
     concept_path: str
 
 
-def _git_changed_paths(workspace_root: Path, base: str) -> tuple[str, ...]:
+def _git_merge_base(workspace_root: Path, base: str) -> str:
     merge_base = subprocess.run(
         ["git", "merge-base", base, "HEAD"],
         cwd=workspace_root,
@@ -56,6 +59,19 @@ def _git_changed_paths(workspace_root: Path, base: str) -> tuple[str, ...]:
         raise ImpactConfigurationError(
             f"cannot find merge base for OKF impact against {base!r}: {message}"
         )
+    return merge_base.stdout.strip()
+
+
+def _decode_git_paths(output: bytes) -> tuple[str, ...]:
+    """Decode NUL-delimited Git paths without rejecting filesystem bytes."""
+    return tuple(
+        path for path in output.decode(errors="surrogateescape").split("\0") if path
+    )
+
+
+def _git_changed_paths(
+    workspace_root: Path, merge_base: str, display_base: str
+) -> tuple[str, ...]:
     result = subprocess.run(
         [
             "git",
@@ -63,7 +79,7 @@ def _git_changed_paths(workspace_root: Path, base: str) -> tuple[str, ...]:
             "--no-renames",
             "--name-only",
             "-z",
-            merge_base.stdout.strip(),
+            merge_base,
             "--",
         ],
         cwd=workspace_root,
@@ -73,7 +89,7 @@ def _git_changed_paths(workspace_root: Path, base: str) -> tuple[str, ...]:
     if result.returncode != 0:
         message = result.stderr.decode(errors="replace").strip()
         raise ImpactConfigurationError(
-            f"cannot compare OKF impact against {base!r}: {message}"
+            f"cannot compare OKF impact against {display_base!r}: {message}"
         )
     untracked = subprocess.run(
         ["git", "ls-files", "--others", "--exclude-standard", "-z"],
@@ -84,8 +100,7 @@ def _git_changed_paths(workspace_root: Path, base: str) -> tuple[str, ...]:
     paths = {
         path
         for output in (result.stdout, untracked.stdout)
-        for path in output.decode().split("\0")
-        if path
+        for path in _decode_git_paths(output)
     }
     return tuple(sorted(paths))
 
@@ -145,7 +160,72 @@ def _coverage_rules(okf_root: Path, workspace_root: Path) -> tuple[_CoverageRule
 
 
 def _matches(path: str, pattern: str) -> bool:
-    return PurePosixPath(path).full_match(pattern)
+    path_parts = PurePosixPath(path).parts
+    pattern_parts = PurePosixPath(pattern).parts
+
+    @cache
+    def match(pattern_index: int, path_index: int) -> bool:
+        if pattern_index == len(pattern_parts):
+            return path_index == len(path_parts)
+        part = pattern_parts[pattern_index]
+        if part == "**":
+            return match(pattern_index + 1, path_index) or (
+                path_index < len(path_parts) and match(pattern_index, path_index + 1)
+            )
+        return (
+            path_index < len(path_parts)
+            and fnmatch.fnmatchcase(path_parts[path_index], part)
+            and match(pattern_index + 1, path_index + 1)
+        )
+
+    return match(0, 0)
+
+
+def _coverage_rules_at_revision(
+    workspace_root: Path,
+    okf_relative: Path,
+    revision: str,
+) -> tuple[_CoverageRule, ...]:
+    """Load coverage metadata from the merge-base tree."""
+    pathspec = okf_relative.as_posix()
+    command = ["git", "ls-tree", "-r", "--name-only", "-z", revision, "--"]
+    if pathspec != ".":
+        command.append(pathspec)
+    listed = subprocess.run(
+        command,
+        cwd=workspace_root,
+        capture_output=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        message = listed.stderr.decode(errors="replace").strip()
+        raise ImpactConfigurationError(
+            f"cannot read OKF coverage at {revision!r}: {message}"
+        )
+
+    markdown_paths = tuple(
+        path for path in _decode_git_paths(listed.stdout) if path.endswith(".md")
+    )
+    with tempfile.TemporaryDirectory(prefix="ge-okf-impact-") as temp_dir:
+        snapshot_root = Path(temp_dir)
+        for repo_path in markdown_paths:
+            content = subprocess.run(
+                ["git", "show", f"{revision}:{repo_path}"],
+                cwd=workspace_root,
+                capture_output=True,
+                check=False,
+            )
+            if content.returncode != 0:
+                message = content.stderr.decode(errors="replace").strip()
+                raise ImpactConfigurationError(
+                    f"cannot read {repo_path!r} at {revision!r}: {message}"
+                )
+            destination = snapshot_root / repo_path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content.stdout)
+        snapshot_okf = snapshot_root / okf_relative
+        snapshot_okf.mkdir(parents=True, exist_ok=True)
+        return _coverage_rules(snapshot_okf, snapshot_root)
 
 
 def check_impact(
@@ -162,16 +242,21 @@ def check_impact(
     if not target.is_dir():
         raise ImpactConfigurationError(f"OKF root is not a directory: {target}")
     try:
-        okf_prefix = target.relative_to(workspace).as_posix().rstrip("/") + "/"
+        okf_relative = target.relative_to(workspace)
     except ValueError as exc:
         raise ImpactConfigurationError("OKF root must be inside the workspace") from exc
+    okf_prefix = (
+        "" if okf_relative == Path(".") else okf_relative.as_posix().rstrip("/") + "/"
+    )
 
-    changed = _git_changed_paths(workspace, base)
+    merge_base = _git_merge_base(workspace, base)
+    changed = _git_changed_paths(workspace, merge_base, base)
     changed_concepts = frozenset(
         path for path in changed if path.startswith(okf_prefix)
     )
     source_changes = tuple(path for path in changed if not path.startswith(okf_prefix))
     rules = _coverage_rules(target, workspace)
+    base_rules = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
 
     missing: list[MissingConceptUpdate] = []
     unmapped: list[str] = []
@@ -185,7 +270,18 @@ def check_impact(
                 }
             )
         )
-        if not covering:
+        base_covering = tuple(
+            sorted(
+                {
+                    rule.concept_path
+                    for rule in base_rules
+                    if _matches(source_path, rule.pattern)
+                }
+            )
+        )
+        if base_covering and not covering:
+            missing.append(MissingConceptUpdate(source_path, base_covering))
+        elif not covering:
             unmapped.append(source_path)
         elif changed_concepts.isdisjoint(covering):
             missing.append(MissingConceptUpdate(source_path, covering))

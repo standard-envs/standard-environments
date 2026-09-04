@@ -152,6 +152,22 @@ def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
     assert "\n          make test\n" in full_tests
 
 
+def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
+    workflow = (
+        Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
+    ).read_text(encoding="utf-8")
+    lint = workflow.split("  lint:\n", maxsplit=1)[1]
+
+    assert re.search(
+        r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
+        r"\s+with:\n"
+        r"\s+fetch-depth: 0",
+        lint,
+    )
+    assert "if: github.event_name == 'pull_request'" not in lint
+    assert "github.event.pull_request.base.sha || github.event.before" in lint
+
+
 def test_full_python_suite_excludes_machine_local_markers() -> None:
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(["make", "-n", "test-py"], cwd=repo, text=True)

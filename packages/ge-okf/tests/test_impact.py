@@ -3,20 +3,21 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from typer.testing import CliRunner
 
+from ge_okf import impact as impact_module
 from ge_okf.cli import app
-from ge_okf.impact import ImpactConfigurationError, check_impact
+from ge_okf.impact import ImpactConfigurationError, _decode_git_paths, check_impact
 
 runner = CliRunner()
 
 
 def _write_concept(root: Path, extra: str = "") -> Path:
     concept = root / "okf" / "architectures" / "service.md"
-    concept.parent.mkdir(parents=True)
+    concept.parent.mkdir(parents=True, exist_ok=True)
     concept.write_text(
         "---\n"
         "type: architecture\n"
@@ -154,6 +155,63 @@ def test_untracked_governed_source_is_included(repository: Path) -> None:
 
     assert not report.is_current
     assert report.missing_updates[0].source_path == "services/api/src/new_service.py"
+
+
+def test_non_utf8_git_path_is_decoded_without_crashing() -> None:
+    paths = _decode_git_paths(b"ordinary.txt\0unmapped-\xff.txt\0")
+
+    assert paths[0] == "ordinary.txt"
+    assert paths[1].encode(errors="surrogateescape") == b"unmapped-\xff.txt"
+
+
+def test_matcher_does_not_require_python_313_full_match(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Python312PurePosixPath:
+        def __init__(self, value: str) -> None:
+            self.parts = PurePosixPath(value).parts
+
+    _write_concept(repository, "covers:\n  - services/api/src/**/*.py\n")
+    base = _commit(repository, "baseline")
+    source = repository / "services/api/src/nested/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("new\n", encoding="utf-8")
+    monkeypatch.setattr(impact_module, "PurePosixPath", Python312PurePosixPath)
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+
+
+def test_removing_coverage_does_not_disable_enforcement(repository: Path) -> None:
+    concept = _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    _write_concept(repository)
+    source.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert concept.relative_to(repository).as_posix() in report.changed_concepts
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "services/api/src/service.py"
+
+
+def test_workspace_root_can_be_the_okf_root(repository: Path) -> None:
+    concept = _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+    concept.write_text(concept.read_text() + "\nUpdated.\n", encoding="utf-8")
+
+    report = check_impact(repository, base=base, workspace_root=repository)
+
+    assert report.is_current
 
 
 def test_branch_diff_uses_merge_base_not_current_base_tip(repository: Path) -> None:
