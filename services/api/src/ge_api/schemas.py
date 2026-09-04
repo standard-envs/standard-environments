@@ -747,6 +747,8 @@ class RunGroupLaneReadinessRead(BaseModel):
 class RunGroupChildRead(BaseModel):
     task_id: UUID
     job_id: UUID
+    #: The one current execution behind `status`; None when several are current.
+    current_job_id: UUID | None = None
     status: RunStatus
     #: What a running child is doing right now (placing, scheduled, running, grading).
     stage: SandboxStage | None = None

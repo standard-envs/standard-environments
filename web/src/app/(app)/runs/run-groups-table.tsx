@@ -464,12 +464,18 @@ function GroupRow({
                 <Link href={`/tasks/${child.taskId}`} className="hover:underline">
                   task {child.taskId.slice(0, 8)}
                 </Link>
-                <Link
-                  href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.jobId)}`}
-                  className="hover:underline"
-                >
-                  job {child.jobId.slice(0, 8)}
-                </Link>
+                {child.currentJobId === null ? (
+                  <Link href={`/tasks/${child.taskId}`} className="hover:underline">
+                    executions of {child.jobId.slice(0, 8)}
+                  </Link>
+                ) : (
+                  <Link
+                    href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
+                    className="hover:underline"
+                  >
+                    job {child.currentJobId.slice(0, 8)}
+                  </Link>
+                )}
                 <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
                   {child.stage ?? child.status}
                 </Chip>

@@ -416,6 +416,12 @@ def build_parser() -> argparse.ArgumentParser:
     outcome_backfill.add_argument(
         "--dry-run", action="store_true", help="Report, change nothing."
     )
+    outcome_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this trial id (see 'next page' from a prior run).",
+    )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
     # and touches neither Postgres nor object storage, so `--dry-run`,
@@ -1913,7 +1919,11 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         return 2
     async with session_scope() as session:
         report = await backfill_attempt_outcomes(
-            session, limit=args.limit, job_id=args.job_id, dry_run=args.dry_run
+            session,
+            limit=args.limit,
+            job_id=args.job_id,
+            dry_run=args.dry_run,
+            after=args.after,
         )
     verb = "would reclassify" if args.dry_run else "reclassified"
     print(
@@ -1922,6 +1932,8 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")
+    if report.last_trial_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_trial_id}")
     return 0
 
 

@@ -246,7 +246,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
     plannedTrialCount: 4,
     environment: "gcpbatch",
     targets: [{ harness: "grok-build", modelName: "openrouter/acme/model" }],
-    children: [{ taskId: TASK_ID, jobId: JOB_ID, status: "running" }],
+    children: [{ taskId: TASK_ID, jobId: JOB_ID, currentJobId: null, status: "running" }],
     progress: { runningCount: 1, terminalCount: 0 },
   });
 });

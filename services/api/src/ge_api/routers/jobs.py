@@ -54,10 +54,9 @@ from ge_api.schemas import (
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
-    preflight_probe,
-    preflight_refresh,
 )
 from ge_api.services.jobs import (
     ActiveJobInvariantError,
@@ -228,19 +227,13 @@ async def create_job(
     try:
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
-        await preflight_refresh(
+        credential_preflight = CredentialPreflight(
             session,
             services.secrets,
             user_id=principal.user_id,
-            credential_ids=[body.credential_id, body.judge_credential_id],
-        )
-        await preflight_probe(
-            session,
-            services.secrets,
-            user_id=principal.user_id,
-            credential_ids=[body.credential_id, body.judge_credential_id],
             enabled=services.settings.secrets.live_probe,
         )
+        await credential_preflight([body.credential_id, body.judge_credential_id])
         environment, environment_kwargs = await resolve_sandbox(
             body.sandbox,
             settings=services.settings,
@@ -273,6 +266,7 @@ async def create_job(
             catalogs=catalogs,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
+            credential_preflight=credential_preflight,
             env=body.env.as_mapping(),
             models=body.models,
             model_catalogs=settings.credential_model_catalogs,

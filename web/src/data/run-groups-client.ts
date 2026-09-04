@@ -33,6 +33,7 @@ export type OperatorRunGroupRetryReason =
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
   job_id: z.string().uuid(),
+  current_job_id: z.string().uuid().nullable().optional().default(null),
   status: runStatusSchema,
   error: z.string().nullable().default(null),
   stage: z
@@ -182,6 +183,8 @@ export type SandboxStage = "placing" | "scheduled" | "running" | "grading";
 export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
+  /** The one current execution behind `status`; null when several are current. */
+  readonly currentJobId: string | null;
   readonly status: RunStatus;
   /** What a running child is doing right now; null when not running. */
   readonly stage?: SandboxStage | null;
@@ -371,6 +374,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     children: wire.children.map((child) => ({
       taskId: child.task_id,
       jobId: child.job_id,
+      currentJobId: child.current_job_id ?? null,
       status: child.status,
       stage: child.stage ?? null,
       error: child.error,

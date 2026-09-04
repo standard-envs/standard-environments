@@ -1218,11 +1218,12 @@ async def _run_group_reads(
         tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
     ] = {}
     child_stages: dict[tuple[UUID, UUID], list[SandboxStage | None]] = {}
+    current_job_ids: dict[tuple[UUID, UUID], list[UUID]] = {}
     for (
         group_id,
         task_id,
         representative_job_id,
-        _,
+        current_job_id,
         status,
         terminal_status,
         last_error,
@@ -1236,13 +1237,17 @@ async def _run_group_reads(
         child_stages.setdefault((group_id, task_id), []).append(
             sandbox_stage(environment, status, external_ref)
         )
+        current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
+        current = current_job_ids[(group_id, task_id)]
         by_group[group_id].append(
             ChildStateProjection(
                 read=RunGroupChildRead(
                     task_id=task_id,
                     job_id=representative_job_id,
+                    # The drill-down opens the execution the status describes (166).
+                    current_job_id=current[0] if len(current) == 1 else None,
                     status=child_status,
                     stage=(
                         earliest_stage(child_stages[(group_id, task_id)])

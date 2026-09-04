@@ -1278,7 +1278,14 @@ class GcpBatchRunner:
             isinstance(k, str) and isinstance(v, str) for k, v in images.items()
         ):
             raise GcpBatchRefused("sandbox kwargs images must map str -> str")
-        images = {**await self._platform_images(), **images}
+        platform_images = await self._platform_images()
+        collisions = sorted(set(images) & set(platform_images))
+        if collisions:
+            raise GcpBatchRefused(
+                "sandbox kwargs images may not override platform image(s): "
+                + ", ".join(collisions)
+            )
+        images = {**platform_images, **images}
         route = (
             _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
             if spec.model_route is not None

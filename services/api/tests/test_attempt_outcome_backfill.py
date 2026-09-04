@@ -4,7 +4,7 @@ the classification is applied to the stored documents."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
@@ -20,7 +20,9 @@ from ge_core.models.market import CredentialSource
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
 
-def _trial(usage: int, *, payload_extra: dict | None = None) -> Trial:
+def _trial(
+    usage: int, *, trial_id: UUID | None = None, payload_extra: dict | None = None
+) -> Trial:
     payload = {
         "agent_result": {
             "n_input_tokens": usage,
@@ -33,7 +35,7 @@ def _trial(usage: int, *, payload_extra: dict | None = None) -> Trial:
         **(payload_extra or {}),
     }
     return Trial(
-        trial_id=uuid4(),
+        trial_id=trial_id or uuid4(),
         trial_name="legacy",
         task_name="apex-agents/world226-bs-01",
         agent_name="goose",
@@ -104,3 +106,41 @@ async def test_a_job_level_gateway_that_saw_requests_keeps_a_legacy_zero_scored(
     await session.flush()
     report = await backfill_attempt_outcomes(session, job_id=None)
     assert report.reclassified == 0
+
+
+async def test_limit_pages_through_scored_trials_to_reach_a_later_failure(
+    session, users
+) -> None:
+    """A `--limit` page of leading scored trials must not hide a later failure."""
+    first = _trial(100, trial_id=UUID(int=1))
+    second = _trial(200, trial_id=UUID(int=2))
+    third = _trial(0, trial_id=UUID(int=3))
+    session.add_all([first, second, third])
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(session, limit=2)
+    assert report.reclassified == 0
+    assert report.last_trial_id == second.trial_id
+    assert report.page_exhausted is False
+
+    report = await backfill_attempt_outcomes(
+        session, limit=2, after=report.last_trial_id
+    )
+    assert report.reclassified_trial_ids == [third.trial_id]
+    assert report.page_exhausted is True
+
+
+async def test_a_gateway_whose_every_request_failed_reclassifies_a_legacy_zero(
+    session, users
+) -> None:
+    """Codex review: a refused request reached no model, so it is not evidence."""
+    trial = _trial(
+        0,
+        payload_extra={
+            "_ge_gateway_usage": {"requests": 3, "failed_requests": 3, "scope": "job"}
+        },
+    )
+    session.add(trial)
+    await session.flush()
+    report = await backfill_attempt_outcomes(session, job_id=None)
+    assert report.reclassified_trial_ids == [trial.trial_id]

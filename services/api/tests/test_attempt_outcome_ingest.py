@@ -363,3 +363,55 @@ def test_gateway_usage_is_owned_by_a_single_trial_only() -> None:
     assert _per_trial_gateway_usage(usage, 1) is usage
     assert _per_trial_gateway_usage(usage, 2) is None
     assert _per_trial_gateway_usage(None, 1) is None
+
+
+async def test_a_multi_trial_gateway_job_keeps_its_zero_counter_trials_scored(
+    session, users
+) -> None:
+    """Codex review: cost stays at the job level, but the gateway's request
+    count is still the evidence that the job reached a model."""
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    usage = GatewayUsage(
+        requests=29, prompt_tokens=2306656, completion_tokens=55778, spend_usd=1.25
+    )
+
+    n_rewards, _ = await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=usage,
+        _trials_in_job=3,
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert n_rewards == 1
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.cost_usd is None
+    assert trial.n_input_tokens != 2306656
+    assert trial.harbor_payload["_ge_gateway_usage"]["scope"] == "job"
+
+
+async def test_a_gateway_whose_every_request_failed_fails_the_attempt(
+    session, users
+) -> None:
+    """Codex review: a refused request reached no model; four failures and no
+    success is not evidence of a model call."""
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 0.0}),
+        submitted_by="dev-admin",
+        _gateway_usage=GatewayUsage(4, 0, 0, 0.0, failed_requests=4),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS

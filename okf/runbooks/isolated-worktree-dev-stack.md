@@ -239,6 +239,15 @@ default on): a 401/403 marks the credential revoked and refuses the run by
 name before any VM is spent. Register a long-lived token instead:
 `claude setup-token`, pasted into Settings → Credentials.
 
+Three edges the Codex review of PR 224 closed: the probe (and the refresh)
+run on the credential auto-selection picked, not only on ids the request
+named; the revocation is committed on its own connection, so the 409 that
+rolls the request back does not undo it; and a refresh the provider refuses
+outright for a named, due credential refuses the run instead of letting a
+token with thirty minutes left start a multi-hour job. The sweep locks only a
+bounded batch of due rows (`SWEEP_BATCH_LIMIT`, 25) and treats a token whose
+expiry it cannot decode as due rather than skipping it forever.
+
 ## 11. A dataset nobody indexed launches VMs that cannot pull their image
 
 `resolve_run_group_sandboxes` used to admit a task with no runtime metadata
@@ -300,9 +309,10 @@ must be running for "publishing images now" to be true.
   indexes runtime facts (verifier mode, image references including compose
   services) for stored tasks; `--force` re-inspects indexed tasks after the
   indexer learns a new source.
-- `uv run ge-ingest attempt-outcome-backfill [--dry-run]` applies the 166
-  attempt classification to trials ingested before it existed (see
-  `okf/architectures/run-outcome-classification.md`).
+- `uv run ge-ingest attempt-outcome-backfill [--dry-run] [--limit N] [--after
+  <trial-id>]` applies the 166 attempt classification to trials ingested
+  before it existed; a bounded run prints the `--after` cursor for the next
+  page (see `okf/architectures/run-outcome-classification.md`).
 - `GE_GCPBATCH__QUOTA_HOLD_TOTAL_SECONDS` (default 14400): an attempt held by
   the project's own quota does not spend the 1800 s placement budget; this is
   its own ceiling before it fails as `capacity_unavailable`.

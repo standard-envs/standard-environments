@@ -7659,6 +7659,18 @@
       },
       "RunGroupChildRead": {
         "properties": {
+          "current_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Job Id"
+          },
           "error": {
             "anyOf": [
               {

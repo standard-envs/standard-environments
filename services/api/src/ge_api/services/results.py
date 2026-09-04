@@ -760,10 +760,9 @@ async def ingest_job_result(
     n_trials = 0
     quarantined: list[QuarantinedTrial] = []
     quality_run = await session.scalar(_quality_run_query(job_id))
-    per_trial_usage = _per_trial_gateway_usage(gateway_usage, len(trial_candidates))
-    if gateway_usage is not None and per_trial_usage is None:
+    if gateway_usage is not None and len(trial_candidates) != 1:
         logger.info(
-            "job %s has %s trials; gateway usage stays at the job level",
+            "job %s has %s trials; gateway cost stays at the job level",
             job_id,
             len(trial_candidates),
         )
@@ -793,7 +792,8 @@ async def ingest_job_result(
                     ),
                     _quality_run=quality_run,
                     _evidence=candidate.evidence,
-                    _gateway_usage=per_trial_usage,
+                    _gateway_usage=gateway_usage,
+                    _trials_in_job=len(trial_candidates),
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -865,6 +865,7 @@ async def ingest_trial_result(
     _quality_run: DraftQualityCheckRun | None | bool = False,
     _evidence: _TrialEvidence | None = None,
     _gateway_usage: GatewayUsage | None = None,
+    _trials_in_job: int = 1,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -962,9 +963,7 @@ async def ingest_trial_result(
                 if evidence.agent_final_message
                 else None
             ),
-            gateway_requests=(
-                _gateway_usage.requests if _gateway_usage is not None else None
-            ),
+            gateway_requests=_successful_gateway_requests(_gateway_usage),
         )
         or classify_verifier_phase(
             scrubbed_trial,
@@ -1002,7 +1001,11 @@ async def ingest_trial_result(
         evidence.atif_final_metrics,
     )
     n_input, n_output, cost, cost_source = _merge_gateway_usage(
-        n_input, n_output, cost, cost_source, _gateway_usage
+        n_input,
+        n_output,
+        cost,
+        cost_source,
+        _per_trial_gateway_usage(_gateway_usage, _trials_in_job),
     )
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
@@ -1512,9 +1515,17 @@ def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
 def _per_trial_gateway_usage(
     usage: GatewayUsage | None, n_trials: int
 ) -> GatewayUsage | None:
-    """The gateway logs usage per job key; only a one-trial job can own it (166).
+    """The gateway logs cost per job key; only a one-trial job can own it (166).
     Review C2: applying it per trial multiplied cost by the round count."""
     return usage if usage is not None and n_trials == 1 else None
+
+
+def _successful_gateway_requests(usage: GatewayUsage | None) -> int | None:
+    """Requests a model answered: a request the provider refused reached none.
+    Job-scoped on purpose, so a sibling trial's calls never fail this one."""
+    if usage is None:
+        return None
+    return max(usage.requests - usage.failed_requests, 0)
 
 
 def _merge_gateway_usage(

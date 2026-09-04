@@ -64,6 +64,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import (
+    CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
     credential_health,
@@ -1356,6 +1357,7 @@ async def submit_task_job(
     harness_registry: HarnessRegistryView | None = None,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
+    credential_preflight: CredentialPreflight | None = None,
     env: dict[str, str] | None = None,
     run_group_id: UUID | None = None,
 ) -> JobSubmission:
@@ -1508,6 +1510,9 @@ async def submit_task_job(
                 raise JobSubmissionRefused("judge credential is not runnable")
             selected[CredentialRole.JUDGE] = judge
         bindings = {role: c.credential_id for role, c in selected.items()}
+        if credential_preflight is not None:
+            # Probe what selection picked, not only what the caller named (166).
+            await credential_preflight(list(bindings.values()))
     if gateway_model is None:
         await _validate_models_for_selected_credential(
             models=models,

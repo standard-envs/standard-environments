@@ -2147,6 +2147,83 @@ async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
     assert demoted.error == "ERROR: Your access token could not be refreshed."
 
 
+AGENT_NO_MODEL_CALLS_FAILURE = {
+    "_ge_attempt_outcome": "failed",
+    "_ge_attempt_failure": {
+        "phase": "agent",
+        "code": "agent_no_model_calls",
+        "message": "agent made no model calls",
+        "retryable": True,
+    },
+}
+
+
+async def test_a_demoted_job_keeps_the_attempts_own_retryability(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A demoted job's retryability comes from the attempt classification,
+    not the runner-reason override `_record_terminal_failure` otherwise
+    applies (Codex review on ticket 166)."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "demote-retryable",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(
+        session,
+        ingested_task,
+        service,
+        [AGENT_NO_MODEL_CALLS_FAILURE, AGENT_NO_MODEL_CALLS_FAILURE],
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    current = await service._demote_failed_attempts(session, job, handle)
+    demoted = current is not handle
+    await service._record_terminal_failure(session, job, current, demoted=demoted)
+
+    assert demoted is True
+    assert job.failure_reason == "agent_no_model_calls"
+    assert job.failure_retryable is True
+
+
+async def test_a_runner_reason_stays_non_retryable_when_not_demoted(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Without demotion, a runner-classified reason's own retryability is
+    still overridden to False (164 Phase A)."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "runner-reason",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="capacity_unavailable",
+            failure_retryable=True,
+        ),
+    )
+
+    assert job.failure_reason == "capacity_unavailable"
+    assert job.failure_retryable is False
+
+
 async def test_a_job_with_one_graded_trial_keeps_harbor_success(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

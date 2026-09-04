@@ -2924,3 +2924,200 @@ async def test_the_sweep_skips_credentials_a_caller_is_backing_off(
             exclude=first.refused_ids,
         )
     assert second.considered == 0 and calls == 1
+
+
+# ── Codex review of PR 224 (2026-09-04) ───────────────────────────────────────
+
+
+async def test_preflight_refresh_refuses_the_run_when_the_provider_refuses_the_token(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A named credential due for refresh whose refresh token is revoked would
+    die mid-run; the refusal belongs to the run, not to a log line."""
+    from ge_api.services.credentials import CredentialUnusable, preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    dying = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 1800
+    )
+    async with _token_endpoint(exp=0, status=401) as http:
+        with pytest.raises(CredentialUnusable, match="could not be refreshed"):
+            await preflight_refresh(
+                session,
+                secret_store,
+                user_id=users["contributor"],
+                credential_ids=[dying.credential_id],
+                http=http,
+            )
+
+
+async def test_the_sweep_rotates_a_token_whose_expiry_cannot_be_decoded(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """An opaque access token has no `exp` to read; treating it as due rotates
+    it instead of skipping the same row on every pass until it dies."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    opaque = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "id-old",
+                "access_token": "opaque-" + "o" * 48,
+                "refresh_token": "rt-old",
+                "account_id": "acct-1",
+            },
+            "last_refresh": "2026-08-26T16:25:00Z",
+        }
+    )
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=opaque,
+        salt="codex-opaque",
+        label="Opaque Sub",
+    )
+    assert credential.expires_at is None
+    far = int(datetime.now(UTC).timestamp()) + 10 * 86_400
+
+    async with _token_endpoint(exp=far) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+
+    assert (sweep.considered, sweep.refreshed) == (1, 1)
+    assert credential.expires_at == datetime.fromtimestamp(far, UTC)
+
+
+async def test_the_sweep_locks_only_a_bounded_batch_of_due_credentials(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """One pass takes `limit` due rows and leaves the rest for the next; a
+    credential that is not due is never selected, so never locked."""
+    from ge_api.services.credentials import (
+        refresh_expiring_subscription_credentials,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    for offset in (600, 1200, 1800):
+        await _codex_credential(
+            session, secret_store, user_id=users["contributor"], exp=now + offset
+        )
+    fresh = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    )
+    fresh_ref = fresh.secret_ref
+
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        first = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=2
+        )
+        second = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=2
+        )
+    assert (first.considered, first.refreshed) == (2, 2)
+    assert (second.considered, second.refreshed) == (1, 1)
+    assert fresh.secret_ref == fresh_ref
+
+
+async def test_a_probe_rejection_outlives_the_request_rollback(
+    engine, tmp_path: Path
+) -> None:
+    """The 409 that follows a rejected probe rolls the request back; the
+    revocation is committed on its own so the row stops lying anyway."""
+    from ge_api.services.credentials import CredentialUnusable, preflight_probe
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"probe-rollback-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "probe-rollback")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+    try:
+        async with factory() as setup:
+            credential = await register_credential(
+                setup,
+                store,
+                user_id=user_id,
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                secret="sk-ant-oat01-" + "q" * 40,
+                salt="anthropic-rollback",
+                label="main sub",
+            )
+            await setup.commit()
+            credential_id = credential.credential_id
+
+        def respond(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+        async with factory() as request_session:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond)
+            ) as http:
+                with pytest.raises(CredentialUnusable, match="rejected by anthropic"):
+                    await preflight_probe(
+                        request_session,
+                        store,
+                        user_id=user_id,
+                        credential_ids=[credential_id],
+                        http=http,
+                    )
+            await request_session.rollback()
+
+        async with factory() as reader:
+            row = await reader.get(UserCredential, credential_id)
+            assert row is not None and row.revoked_at is not None
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(UserCredential).where(UserCredential.user_id == user_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
+async def test_the_preflight_gate_probes_the_credential_selection_picked(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A submit that names no credential is served by auto-selection; the
+    provider probe must run on what selection picked, not only on named ids."""
+    from ge_api.routers import jobs as jobs_router
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    probed: list[str] = []
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001
+        probed.append(provider.value)
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    class Forced(credentials_module.CredentialPreflight):
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    monkeypatch.setattr(jobs_router, "CredentialPreflight", Forced)
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    created = await client.post("/settings/credentials", json=_body(), headers=headers)
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 409, response.text
+    assert "rejected by anthropic" in response.json()["detail"]
+    assert probed == ["anthropic"]

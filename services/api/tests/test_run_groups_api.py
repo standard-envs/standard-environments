@@ -955,6 +955,15 @@ async def test_automatic_retry_replaces_each_current_failed_slot_once(
     replacement = await session.get(JobSubmission, current.job_id)
     assert replacement is not None
     assert replacement.status is RunStatus.PENDING
+    await session.flush()
+    shown = await client.get(
+        f"/run-groups/{response.json()['group_id']}", headers=as_user(USER)
+    )
+    assert shown.status_code == 200, shown.text
+    [child] = shown.json()["children"]
+    # The drill-down follows the execution the status describes (Codex review).
+    assert child["job_id"] == str(source_id)
+    assert child["current_job_id"] == str(current.job_id)
 
 
 async def test_automatic_retry_records_zero_authority_without_rescanning(
@@ -2471,6 +2480,8 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
     assert task_child == {
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
+        # Two current executions (the source's other slot and the replacement).
+        "current_job_id": None,
         "status": "pending",
         "stage": None,
         "error": None,
@@ -2492,6 +2503,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
     assert task_child == {
         "task_id": str(tasks[0].task_id),
         "job_id": str(source_id),
+        "current_job_id": None,
         "status": "failed",
         "stage": None,
         "error": None,
@@ -3883,6 +3895,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         {
             "task_id": str(tasks[0].task_id),
             "job_id": str(source_id),
+            "current_job_id": str(replacement_id),
             "status": "succeeded",
             "stage": None,
             "error": None,

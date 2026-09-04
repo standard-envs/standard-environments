@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T15:04:47.930679+00:00",
+    "extracted_at": "2026-09-04T15:40:03.152601+00:00",
     "root_path": ".",
     "node_count": 183,
-    "edge_count": 526,
-    "density": 0.015793,
+    "edge_count": 527,
+    "density": 0.015823,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -46,8 +46,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "739d81641177f3b8d160d6dffea1a067746980b6514d9170c00f87e6675e9aef",
-        "word_count": 569,
+        "sha256": "f8eca689ca112b2ff231b566aa9301412b02420cbc3203b2729ab9c69b2e0407",
+        "word_count": 588,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -478,8 +478,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e6e5459626459d4c780066aa7d9ddd4c5adb57533d43a3e62e9fe360d4a98814",
-        "word_count": 523,
+        "sha256": "f720a780bac8f8fdb09ee8851db7fefa705b629df7ad04df4a11c01d4b904b59",
+        "word_count": 593,
         "verified_count": 1
       }
     },
@@ -1155,8 +1155,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "29eced11236fd54e77fd43bb9a7c00f8dba5203621f3763aaf7e01842ec729f2",
-        "word_count": 2201,
+        "sha256": "0eb37827e169d3e2425acd3960d987862db10179311baddb1842dc9042e11131",
+        "word_count": 2319,
         "verified_count": 0
       }
     },
@@ -4215,6 +4215,19 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/architectures/run-outcome-classification.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Run Outcome Classification",
+        "line_number": 61
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/architectures/harbor-harness-matrix.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -4223,7 +4236,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 61
+        "line_number": 62
       }
     },
     {
@@ -4236,7 +4249,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Self-Hosted Model Relay Architecture",
-        "line_number": 62
+        "line_number": 63
       }
     },
     {
@@ -4249,7 +4262,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 63
+        "line_number": 64
       }
     },
     {
@@ -4262,7 +4275,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 64
+        "line_number": 65
       }
     },
     {
@@ -4275,7 +4288,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 65
+        "line_number": 66
       }
     },
     {
@@ -4288,7 +4301,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 66
+        "line_number": 67
       }
     },
     {
@@ -4301,7 +4314,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Loading Pipeline Architecture",
-        "line_number": 67
+        "line_number": 68
       }
     },
     {
@@ -4314,7 +4327,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Platform Gateway Architecture",
-        "line_number": 68
+        "line_number": 69
       }
     },
     {
@@ -4327,7 +4340,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 70
+        "line_number": 71
       }
     },
     {
@@ -4340,7 +4353,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 72
+        "line_number": 73
       }
     },
     {
@@ -4353,7 +4366,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 73
+        "line_number": 74
       }
     },
     {
@@ -4366,7 +4379,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 74
+        "line_number": 75
       }
     },
     {
@@ -4379,7 +4392,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 75
+        "line_number": 76
       }
     },
     {
@@ -4392,7 +4405,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 76
+        "line_number": 77
       }
     },
     {
@@ -4405,7 +4418,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 77
+        "line_number": 78
       }
     },
     {
@@ -4418,7 +4431,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
-        "line_number": 78
+        "line_number": 79
       }
     },
     {
@@ -4431,7 +4444,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform",
-        "line_number": 79
+        "line_number": 80
       }
     },
     {
@@ -4444,7 +4457,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 81
+        "line_number": 82
       }
     },
     {
@@ -4457,7 +4470,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 83
+        "line_number": 84
       }
     },
     {
@@ -4470,7 +4483,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 84
+        "line_number": 85
       }
     },
     {
@@ -4483,7 +4496,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 85
+        "line_number": 86
       }
     },
     {
@@ -4496,7 +4509,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 86
+        "line_number": 87
       }
     },
     {
@@ -4509,7 +4522,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 87
+        "line_number": 88
       }
     },
     {
@@ -4522,7 +4535,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 88
+        "line_number": 89
       }
     },
     {
@@ -4535,7 +4548,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 89
+        "line_number": 90
       }
     },
     {
@@ -4548,7 +4561,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
-        "line_number": 90
+        "line_number": 91
       }
     },
     {
@@ -4561,7 +4574,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Platform Gateway on Cloud Run",
-        "line_number": 91
+        "line_number": 92
       }
     },
     {
@@ -4574,7 +4587,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 93
+        "line_number": 94
       }
     },
     {
@@ -4587,7 +4600,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 95
+        "line_number": 96
       }
     },
     {
@@ -4600,7 +4613,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 96
+        "line_number": 97
       }
     },
     {
@@ -4613,7 +4626,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 97
+        "line_number": 98
       }
     },
     {
@@ -4626,7 +4639,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 98
+        "line_number": 99
       }
     },
     {
@@ -4639,7 +4652,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 100
+        "line_number": 101
       }
     },
     {
@@ -4652,7 +4665,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 102
+        "line_number": 103
       }
     },
     {
@@ -4665,7 +4678,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 103
+        "line_number": 104
       }
     },
     {
@@ -4678,7 +4691,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 104
+        "line_number": 105
       }
     },
     {
@@ -4691,7 +4704,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 105
+        "line_number": 106
       }
     },
     {
@@ -4704,7 +4717,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 106
+        "line_number": 107
       }
     },
     {
@@ -4717,7 +4730,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 107
+        "line_number": 108
       }
     },
     {
@@ -4730,7 +4743,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 108
+        "line_number": 109
       }
     },
     {
@@ -4743,7 +4756,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 109
+        "line_number": 110
       }
     },
     {
@@ -4756,7 +4769,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 111
+        "line_number": 112
       }
     },
     {
@@ -4769,7 +4782,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 113
+        "line_number": 114
       }
     },
     {
@@ -4782,7 +4795,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 114
+        "line_number": 115
       }
     },
     {
@@ -4795,7 +4808,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 115
+        "line_number": 116
       }
     },
     {
@@ -4808,7 +4821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 116
+        "line_number": 117
       }
     },
     {
@@ -4821,7 +4834,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 118
+        "line_number": 119
       }
     },
     {

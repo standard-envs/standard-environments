@@ -32,7 +32,7 @@ from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from ge_api.adapters.harbor_roster import (
     AgentCredentialMappingUnavailable,
@@ -77,6 +77,8 @@ __all__ = [
     "lock_secret_registry",
     "SPENDLESS_AGENTS",
     "assert_usable_for_run",
+    "CredentialPreflight",
+    "SWEEP_BATCH_LIMIT",
     "CredentialConflict",
     "CredentialRolesConflict",
     "CredentialSelectionAmbiguous",
@@ -281,6 +283,8 @@ REFRESHABLE = frozenset(
 )
 #: Submit refreshes a token expiring this soon instead of launching on it.
 PREFLIGHT_REFRESH_LEAD = timedelta(hours=1)
+#: Due credentials one sweep locks and rotates; the next pass takes the rest.
+SWEEP_BATCH_LIMIT = 25
 
 
 def refresh_due(
@@ -357,34 +361,37 @@ async def refresh_expiring_subscription_credentials(
     now: datetime | None = None,
     http: httpx.AsyncClient | None = None,
     exclude: Collection[UUID] = (),
+    limit: int = SWEEP_BATCH_LIMIT,
 ) -> RefreshSweep:
-    """One pass: every refreshable credential due inside `within` is rotated.
-    Rows are locked (skip-locked): a refresh token is single-use at the provider."""
+    """One bounded pass over the refreshable credentials due inside `within`.
+    Only due rows are locked (skip-locked): a refresh token is single-use."""
     moment = now or datetime.now(UTC)
-    rows = list(
-        await session.scalars(
-            sa.select(UserCredential)
-            .where(
-                UserCredential.revoked_at.is_(None),
-                UserCredential.provider == CredentialProvider.OPENAI,
-                UserCredential.kind == CredentialKind.OAUTH_SUBSCRIPTION,
-            )
-            .with_for_update(skip_locked=True)
+    query = (
+        sa.select(UserCredential)
+        .where(
+            UserCredential.revoked_at.is_(None),
+            UserCredential.provider == CredentialProvider.OPENAI,
+            UserCredential.kind == CredentialKind.OAUTH_SUBSCRIPTION,
+            sa.or_(
+                UserCredential.expires_at.is_(None),
+                UserCredential.expires_at <= moment + within,
+            ),
         )
+        .order_by(UserCredential.expires_at.asc().nulls_first())
+        .limit(limit)
+        .with_for_update(skip_locked=True)
     )
+    if exclude:
+        query = query.where(UserCredential.credential_id.not_in(tuple(exclude)))
+    rows = list(await session.scalars(query))
     considered = refreshed = refused = unavailable = 0
     refused_ids: list[UUID] = []
     unavailable_ids: list[UUID] = []
-    skip = set(exclude)
     for row in rows:
-        if row.credential_id in skip:
-            continue
         if row.expires_at is None:
-            # Recorded without an expiry: read it from the stored token before
-            # deciding, rather than refreshing blindly on every pass.
+            # Recorded without an expiry: the stored token's own `exp` decides;
+            # an undecodable token stays due so it is rotated, not skipped forever.
             row.expires_at = await _stored_token_expiry(store, row)
-            if row.expires_at is None:
-                continue
         if not refresh_due(row, within=within, now=moment):
             continue
         considered += 1
@@ -432,10 +439,11 @@ async def preflight_refresh(
     http: httpx.AsyncClient | None = None,
 ) -> list[UUID]:
     """Before a run spends a VM, rotate any named refreshable credential that is
-    expired or about to be; failures fall through to the health check's refusal."""
+    expired or about to be. A provider that refuses the refresh token refuses
+    the run: the access token would die mid-run, which is what this prevents."""
     moment = now or datetime.now(UTC)
     refreshed: list[UUID] = []
-    for credential_id in credential_ids:
+    for credential_id in dict.fromkeys(credential_ids):
         if credential_id is None:
             continue
         try:
@@ -456,11 +464,15 @@ async def preflight_refresh(
                 now=moment,
             )
             refreshed.append(credential_id)
-        except (
-            OAuthRefreshRefused,
-            OAuthRefreshUnavailable,
-            CredentialUnusable,
-        ) as exc:
+        except OAuthRefreshRefused as exc:
+            if credential.expires_at is not None:
+                raise CredentialUnusable(
+                    f"credential {credential.label!r} could not be refreshed "
+                    f"before the run ({exc}); log in again and re-register it"
+                ) from exc
+            # Unknown expiry: nothing proves the token dies mid-run.
+            logger.warning("preflight refresh of %s refused: %s", credential_id, exc)
+        except (OAuthRefreshUnavailable, CredentialUnusable) as exc:
             logger.warning("preflight refresh of %s skipped: %s", credential_id, exc)
     return refreshed
 
@@ -506,6 +518,9 @@ async def preflight_probe(
                 continue
             probed.append(credential_id)
             if result.verdict is ProbeVerdict.REJECTED:
+                # Independent write first: the in-session flush would hold the
+                # row lock the independent connection has to wait on.
+                await _persist_revocation(session, credential_id, moment)
                 credential.revoked_at = moment
                 await session.flush()
                 raise CredentialUnusable(
@@ -517,6 +532,85 @@ async def preflight_probe(
                     "live probe of %s inconclusive: %s", credential_id, result.detail
                 )
     return probed
+
+
+async def _persist_revocation(
+    session: AsyncSession, credential_id: UUID, moment: datetime
+) -> None:
+    """The refusal raised next rolls the request back; the revocation must not
+    go with it. A caller-owned transaction (tests) keeps the flushed row."""
+    bind = session.bind
+    if not isinstance(bind, AsyncEngine):
+        return
+    async with bind.connect() as connection:
+        try:
+            await connection.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            await connection.execute(
+                sa.update(UserCredential)
+                .where(
+                    UserCredential.credential_id == credential_id,
+                    UserCredential.revoked_at.is_(None),
+                )
+                .values(revoked_at=moment)
+            )
+            await connection.commit()
+        except sa.exc.DBAPIError as exc:
+            await connection.rollback()
+            logger.warning(
+                "revocation of %s not persisted independently: %s",
+                credential_id,
+                type(exc).__name__,
+            )
+
+
+class CredentialPreflight:
+    """Refresh, then probe, each credential a run will use, once per request:
+    the named ids up front and whatever selection picked afterwards (166)."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        store: SecretStore,
+        *,
+        user_id: str,
+        enabled: bool = True,
+        http: httpx.AsyncClient | None = None,
+        now: datetime | None = None,
+    ) -> None:
+        self._session = session
+        self._store = store
+        self._user_id = user_id
+        self._enabled = enabled
+        self._http = http
+        self._now = now
+        self._done: set[UUID] = set()
+
+    async def __call__(self, credential_ids: Sequence[UUID | None]) -> None:
+        pending = [
+            credential_id
+            for credential_id in dict.fromkeys(credential_ids)
+            if credential_id is not None and credential_id not in self._done
+        ]
+        if not pending:
+            return
+        self._done.update(pending)
+        await preflight_refresh(
+            self._session,
+            self._store,
+            user_id=self._user_id,
+            credential_ids=pending,
+            now=self._now,
+            http=self._http,
+        )
+        await preflight_probe(
+            self._session,
+            self._store,
+            user_id=self._user_id,
+            credential_ids=pending,
+            now=self._now,
+            http=self._http,
+            enabled=self._enabled,
+        )
 
 
 async def reresolve_for_retry(

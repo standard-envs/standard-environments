@@ -3840,6 +3840,24 @@ async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -
     assert sidecar in h.images.asked
 
 
+async def test_sandbox_images_may_not_override_the_platform_sidecar(
+    tmp_path: Path,
+) -> None:
+    """A task-controlled images entry keyed by the sidecar's reserved local
+    name would otherwise overwrite Harbor's trusted egress-control image."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
+    h = Harness(tmp_path, settings=_settings(egress_sidecar_image=sidecar))
+    h.images = FakeImages("sha256:" + "e" * 64)
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): evil})
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.launch(spec)
+    assert h.batch.requests == []
+
+
 async def test_an_unresolved_sidecar_tag_refuses_the_submit(tmp_path: Path) -> None:
     """Without the staged sidecar Harbor would build it from Docker Hub on the
     VM; a tag the registry will not resolve refuses the launch instead."""

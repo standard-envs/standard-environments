@@ -54,10 +54,13 @@ Rules that keep it honest:
 
 - **Unknown proves nothing.** Zero usage counters conclude "no model calls"
   only when every counter is present and zero, or when the gateway's own
-  request count for the job is zero. A gateway that saw requests wins.
-- **Gateway usage belongs to one trial only.** The gateway meters a job key;
-  a job with more than one trial keeps that usage at the job level so cost is
-  never multiplied by the round count.
+  count of *answered* requests for the job is zero. A request the provider
+  refused (`failed_requests`) reached no model and is not evidence.
+- **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
+  gateway meters a job key. Every trial of the job reads the job's request
+  count as evidence that a model was reached (so a multi-round job with
+  zero-counter harnesses is not failed wholesale), but tokens and spend are
+  merged into a trial only when the job has exactly one.
 - **A failed attempt's numbers are retained, not scored.** The verifier's
   values stay in the document; the reward rows become `errored` with kind
   `agent_failed`, and an aggregate reward-error sidecar for the same
@@ -86,7 +89,10 @@ by the execution's status, not by current/replaced.
 ## Backfill
 
 Trials ingested before the classification existed keep their stored document.
-`ge-ingest attempt-outcome-backfill [--dry-run] [--job-id] [--limit]` applies
-`classify_agent_phase` to those documents (agent phase only: verifier stdout
-was not retained), rewrites their scored rewards to `errored`, and is
-idempotent. It was run once for the d29caaad group that motivated the ticket.
+`ge-ingest attempt-outcome-backfill [--dry-run] [--job-id] [--limit] [--after
+<trial-id>]` applies `classify_agent_phase` to those documents (agent phase
+only: verifier stdout was not retained), rewrites their scored rewards to
+`errored`, and is idempotent. Pages are keyed on `trial_id`: a bounded run
+prints the `--after` cursor for the next page, because scored trials never
+gain the outcome key and would otherwise pin `--limit` to the same first page.
+It was run once for the d29caaad group that motivated the ticket.

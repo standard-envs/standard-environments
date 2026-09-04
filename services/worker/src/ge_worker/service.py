@@ -2127,7 +2127,9 @@ class JobService:
                 cause=exc,
             )
 
+        before_demotion = current
         current = await self._demote_failed_attempts(session, job, current)
+        demoted = current is not before_demotion
         await self._reconcile_terminal_previews(
             session,
             job,
@@ -2141,7 +2143,7 @@ class JobService:
 
         self._record_provider_metadata(job)
         await self._record_retained_evidence_digests(session, job)
-        await self._record_terminal_failure(session, job, current)
+        await self._record_terminal_failure(session, job, current, demoted=demoted)
 
         # Receipt publication and relational replacement must be durable before
         # irreversible cleanup begins. A crash after this boundary re-enters
@@ -2215,21 +2217,26 @@ class JobService:
         )
 
     async def _record_terminal_failure(
-        self, session: AsyncSession, job: JobSubmission, current: RunHandle
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        current: RunHandle,
+        *,
+        demoted: bool = False,
     ) -> None:
         """Promote Harbor's terminal outcome into the explicit retry vocabulary."""
         if current.status is not RunStatus.FAILED:
             return
         if current.failure_reason is not None:
-            # Phase A records the runner's reason truthfully; the delayed
-            # automatic capacity retry lands in plan unit U15 (164 KTD11).
+            # Phase A keeps runner reasons non-retryable (164 KTD11, U15); a job
+            # demoted by its attempts (166) keeps the attempt's retryability.
             job.failure_stage = (
                 current.failure_stage
                 if current.failure_stage in ("agent", "grader")
                 else _retry_failure_stage(job)
             )
             job.failure_reason = current.failure_reason
-            job.failure_retryable = False
+            job.failure_retryable = current.failure_retryable if demoted else False
             return
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False

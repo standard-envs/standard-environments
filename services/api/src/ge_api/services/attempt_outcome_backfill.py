@@ -30,12 +30,20 @@ class AttemptOutcomeBackfillReport:
     reclassified: int = 0
     rewards_errored: int = 0
     reclassified_trial_ids: list[UUID] = field(default_factory=list)
+    last_trial_id: UUID | None = None
+    page_exhausted: bool = True
 
 
 def _gateway_requests(payload: dict) -> int | None:
+    """Requests a model answered; a refused request is not evidence of a call."""
     usage = payload.get(GATEWAY_USAGE_KEY)
-    requests = usage.get("requests") if isinstance(usage, dict) else None
-    return requests if isinstance(requests, int) else None
+    if not isinstance(usage, dict):
+        return None
+    requests = usage.get("requests")
+    failed = usage.get("failed_requests", 0)
+    if not isinstance(requests, int):
+        return None
+    return max(requests - (failed if isinstance(failed, int) else 0), 0)
 
 
 async def backfill_attempt_outcomes(
@@ -44,15 +52,18 @@ async def backfill_attempt_outcomes(
     limit: int | None = None,
     job_id: UUID | None = None,
     dry_run: bool = False,
+    after: UUID | None = None,
 ) -> AttemptOutcomeBackfillReport:
     """Classify stored trials that predate the attempt outcome (review I11)."""
     query = (
         sa.select(Trial)
         .where(~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY))
-        .order_by(Trial.started_at, Trial.trial_id)
+        .order_by(Trial.trial_id)
     )
     if job_id is not None:
         query = query.where(Trial.job_id == job_id)
+    if after is not None:
+        query = query.where(Trial.trial_id > after)
     if limit is not None:
         query = query.limit(limit)
     trials = list(await session.scalars(query))
@@ -92,4 +103,6 @@ async def backfill_attempt_outcomes(
         reclassified=len(reclassified),
         rewards_errored=rewards_errored,
         reclassified_trial_ids=reclassified,
+        last_trial_id=trials[-1].trial_id if trials else None,
+        page_exhausted=limit is None or len(trials) < limit,
     )

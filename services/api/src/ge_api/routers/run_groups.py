@@ -36,10 +36,9 @@ from ge_api.schemas import (
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
-    preflight_probe,
-    preflight_refresh,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import require_local_docker
@@ -186,18 +185,14 @@ async def create_run_group(
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if body.run.sandbox.provider == "docker":
             await _require_local_docker_lane(services)
-        await preflight_refresh(
+        credential_preflight = CredentialPreflight(
             session,
             services.secrets,
             user_id=principal.user_id,
-            credential_ids=[body.run.credential_id, body.run.judge_credential_id],
-        )
-        await preflight_probe(
-            session,
-            services.secrets,
-            user_id=principal.user_id,
-            credential_ids=[body.run.credential_id, body.run.judge_credential_id],
             enabled=services.settings.secrets.live_probe,
+        )
+        await credential_preflight(
+            [body.run.credential_id, body.run.judge_credential_id]
         )
         resolved_sandboxes = await resolve_run_group_sandboxes(
             body.run.sandbox,
@@ -253,6 +248,7 @@ async def create_run_group(
                 catalogs=catalogs,
                 credential_id=body.run.credential_id,
                 judge_credential_id=body.run.judge_credential_id,
+                credential_preflight=credential_preflight,
                 env=body.run.env.as_mapping(),
                 models=body.run.models,
                 model_catalogs=settings.credential_model_catalogs,
