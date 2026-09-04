@@ -63,7 +63,6 @@ from ge_api.services.regrade import (
     task_regrade_refusal_reason,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -90,6 +89,7 @@ from ge_api.services.trial_stream_auth_cache import (
     trial_stream_authorization_cache,
 )
 from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
