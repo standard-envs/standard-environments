@@ -142,7 +142,7 @@ uv run ge-okf impact okf/ --base origin/main
 The command compares the complete working tree with the merge base of the
 selected Git revision. A changed governed source requires at least one covering
 concept to change in the same diff. Coverage is evaluated in both the merge-base
-and current trees, so deleting a concept or coverage declaration cannot silently
-turn a governed source into an unmapped path. CI runs the check for pull requests
-and again for pushes to `main`. It exits `1` for missing concept updates and `2`
-for invalid coverage or Git configuration.
+and current trees, so deleting a concept or removing any of its coverage
+declarations cannot silently weaken governance for a changed source. CI runs the
+check for pull requests and again for pushes to `main`. It exits `1` for missing
+concept updates and `2` for invalid coverage or Git configuration.

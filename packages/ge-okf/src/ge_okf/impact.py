@@ -6,7 +6,6 @@ import fnmatch
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
@@ -162,23 +161,23 @@ def _coverage_rules(okf_root: Path, workspace_root: Path) -> tuple[_CoverageRule
 def _matches(path: str, pattern: str) -> bool:
     path_parts = PurePosixPath(path).parts
     pattern_parts = PurePosixPath(pattern).parts
+    reachable = [False] * (len(path_parts) + 1)
+    reachable[0] = True
 
-    @cache
-    def match(pattern_index: int, path_index: int) -> bool:
-        if pattern_index == len(pattern_parts):
-            return path_index == len(path_parts)
-        part = pattern_parts[pattern_index]
+    for part in pattern_parts:
+        following = [False] * (len(path_parts) + 1)
         if part == "**":
-            return match(pattern_index + 1, path_index) or (
-                path_index < len(path_parts) and match(pattern_index, path_index + 1)
-            )
-        return (
-            path_index < len(path_parts)
-            and fnmatch.fnmatchcase(path_parts[path_index], part)
-            and match(pattern_index + 1, path_index + 1)
-        )
+            can_reach = False
+            for index in range(len(path_parts) + 1):
+                can_reach = can_reach or reachable[index]
+                following[index] = can_reach
+        else:
+            for index, path_part in enumerate(path_parts):
+                if reachable[index] and fnmatch.fnmatchcase(path_part, part):
+                    following[index + 1] = True
+        reachable = following
 
-    return match(0, 0)
+    return reachable[-1]
 
 
 def _coverage_rules_at_revision(
@@ -279,8 +278,9 @@ def check_impact(
                 }
             )
         )
-        if base_covering and not covering:
-            missing.append(MissingConceptUpdate(source_path, base_covering))
+        removed_covering = tuple(sorted(set(base_covering) - set(covering)))
+        if removed_covering:
+            missing.append(MissingConceptUpdate(source_path, removed_covering))
         elif not covering:
             unmapped.append(source_path)
         elif changed_concepts.isdisjoint(covering):
