@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T01:19:03.742186+00:00",
+    "extracted_at": "2026-09-04T02:04:31.065720+00:00",
     "root_path": ".",
     "node_count": 165,
     "edge_count": 465,
@@ -388,12 +388,12 @@
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
       "timestamp": "2026-09-03T18:47:09-04:00",
-      "stale_after": "2026-12-02T17:47:09-05:00",
+      "stale_after": "2026-09-10T00:00:00-04:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bc9f2ee9cb3090a7329fbbf2b4bbda31acc53de93116a26e0e8b2a7b1a63a0b",
-        "word_count": 4508,
+        "sha256": "7cda060b5da22fbaa22e706066409c0dba86b49ab0b159216028a43a35a6f43b",
+        "word_count": 4584,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-research",

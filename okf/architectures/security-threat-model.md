@@ -41,7 +41,7 @@ verified:
   at: "2026-09-03T18:47:09-04:00"
   method: "implementation inspection plus primary-source threat-model research"
   status: pass
-stale_after: "2026-12-02T17:47:09-05:00"
+stale_after: "2026-09-10T00:00:00-04:00"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/two-vm-gcp-batch.md"
@@ -170,7 +170,7 @@ lower class. Classification describes impact, not database access policy.
 
 | Class | Assets | Required property |
 |---|---|---|
-| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, signing/HMAC keys | Never committed, logged, returned, or exposed across tenants/phases; encrypted or held in a private local store; revocable |
+| Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, signing/HMAC keys | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
 | Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records | Owner-scoped access; minimized provider disclosure; retention and deletion controls |
 | Integrity-critical | Scores, reward details, run/trial state, manifests, digests, image references, provenance, attestations, audit events | Authenticated origin, immutable identity, replay resistance, internally consistent lineage |
 | Availability-critical | API, queue/Temporal state, workers, CAS, database, relay, provider routes, GCP quotas/reservations | Bounded work, recovery, truthful status, cancellation, no orphaned spend |
@@ -226,7 +226,7 @@ flowchart LR
   M -->|untrusted response| A
   M -->|untrusted response| G
   M -->|TB9 upstream route| R
-  R -->|TB9 pinned endpoint route| SH
+  R -->|TB9 probe-pinned or authenticated relay route| SH
   REG -->|TB10 reviewed and pinned inputs| W
   REG -->|TB10 reviewed and pinned inputs| A
   REG -->|TB10 reviewed and pinned inputs| G
@@ -242,7 +242,7 @@ flowchart LR
 | TB6 Control plane to execution phase | Workload, image, credentials, configuration | Digest-pinned image; per-job identity; agent/judge secret separation; expiry; cleanup |
 | TB7 Agent to grader | Files produced by hostile code | Explicit allowlist; size/count/type limits; scrub; digest; fresh grader; no executable trust inheritance |
 | TB8 Runtime to model provider | Prompts, tools, credentials, responses, usage | Explicit route and credential binding; data-egress policy; timeout/budget; response treated as untrusted |
-| TB9 Platform gateway/relay to user endpoint | User-selected network destination and model catalog | HTTPS or authenticated relay; DNS/IP revalidation; no redirects/private targets; scoped tokens; route ownership |
+| TB9 Platform gateway/relay to user endpoint | User-selected network destination and model catalog | HTTPS or authenticated relay; probe-time DNS/IP validation and pinning; no probe redirects/private targets; serving-path egress enforcement required; scoped tokens; route ownership |
 | TB10 Supply chain to runtime | Source, dependencies, actions, images, harnesses | Review, exact pins, age policy, digest/provenance verification, vulnerability response |
 
 ## Confirmed and documented controls
@@ -257,7 +257,7 @@ flowchart LR
 | Agent/grader phase separation and phase-scoped credentials | Documented | ADR-0004 and the GCP Batch architecture; deployment evidence must prove the image, IAM, secret, and handoff configuration |
 | Content-addressed local/GCS storage, digest verification, and non-symlink materialization | Implemented | local and GCS storage adapters; availability and authorization around the bucket remain separate controls |
 | Evidence identity, HMAC/digest checks, replay handling, and symlink-resistant reads | Implemented | `packages/ge-core/src/ge_core/harbor/evidence.py`; keys and authoritative status transitions remain high-value dependencies |
-| Public self-hosted endpoint SSRF controls | Implemented design | HTTPS-only validation, public-address resolution, connection pinning, and redirect refusal in ADR-0006 and gateway code |
+| Public self-hosted endpoint SSRF controls | Implemented for discovery probe; Required for model traffic | HTTPS-only validation, public-address resolution, pinned-IP probing, and redirect refusal protect discovery. LiteLLM subsequently re-resolves the hostname, so serving remains dependent on an enforced gateway-host egress policy or a pinned-IP serving transport. |
 | Exact direct dependency pins and 14-day package release cooldown | Implemented | `scripts/check_dependency_policy.py`, Python `exclude-newer`, and pnpm `minimumReleaseAge` |
 | Output and exact-secret redaction | Implemented in multiple read/stream paths | Redaction is defense in depth, not permission to put secrets in output; new artifact paths must opt in correctly |
 
@@ -280,7 +280,7 @@ short for open Critical and High items.
 | TM-06 | Tampering / reward hacking | The agent reads hidden tests/gold answers, alters verifier code, or forges a score/evidence record. | Two-phase design, CAS digests, evidence binding/HMAC, clean grader design. | 4 | 5 | 20 Critical | **Mitigate and prove**: deployment-level isolation tests, attested image identity, negative forged-evidence tests, and no same-VM production fallback. Owner: Evaluation integrity. Review by 2026-09-10. |
 | TM-07 | Improper output handling | Agent/model-controlled Markdown, JSON, filenames, logs, URLs, or terminal sequences trigger XSS, command injection, unsafe downloads, log deception, or parser confusion. | Schema validation, download-name sanitization, bounded/scrubbed stream paths exist. | 4 | 4 | 16 Critical | **Mitigate**: context-aware escaping, inert rendering, strict schemas, no shell interpolation, control-character stripping, adversarial UI/API tests. Owner: Web/API. Review by 2026-09-17. |
 | TM-08 | Artifact traversal / resource exhaustion | A crafted task/archive uses traversal, symlinks, device files, decompression bombs, huge counts, or race swaps to escape materialization or exhaust disk/memory. | Path identity checks, symlink refusal, tar data filters, digest verification, some count/size bounds. | 3 | 5 | 15 Critical | **Mitigate**: uniform extraction policy, compressed/uncompressed quotas, filesystem quotas, fuzzing, TOCTOU tests. Owner: Storage/runtime. Review by 2026-09-17. |
-| TM-09 | SSRF / lateral movement | A user endpoint or provider base URL reaches metadata services, loopback, private networks, or a rebinding target. | Self-hosted public route validates HTTPS/public IP, re-resolves, pins, and refuses redirects; relay is preferred. | 3 | 5 | 15 Critical | **Mitigate continuously**: apply one egress dialer to every user-influenced URL and test IPv4/IPv6, DNS rebinding, redirects, and proxy env. Owner: Gateway. Review by 2026-09-17. |
+| TM-09 | SSRF / lateral movement | A user endpoint or provider base URL reaches metadata services, loopback, private networks, or a rebinding target. | Self-hosted public route validates HTTPS/public IP, pins the discovery probe, and refuses redirects; relay is preferred. The LiteLLM serving path can re-resolve the hostname and therefore still requires gateway-host egress enforcement or a pinned-IP transport. | 3 | 5 | 15 Critical | **Mitigate continuously**: apply one egress dialer to every user-influenced URL and test IPv4/IPv6, DNS rebinding, redirects, and proxy env. Owner: Gateway. Review by 2026-09-17. |
 | TM-10 | Route/credential confusion | Model aliases or harness rules bind the wrong provider, credential owner, protocol, or upstream model, leaking a key or invalidating evaluation identity. | Typed provider/credential models, capability catalog, retained route proofs, model aliases. | 4 | 4 | 16 Critical | **Mitigate**: immutable per-run route snapshot, exact upstream identity evidence, deny ambiguous aliases, cross-tenant/provider mutation tests. Owner: Gateway. Review by 2026-09-17. |
 | TM-11 | Sensitive data egress | Private tasks, trajectories, hidden rubrics, or personal data are sent to an unsuitable model/provider or retained against policy. | Provider selection is explicit; no repository-wide enforced data classification was confirmed. | 4 | 5 | 20 Critical | **Mitigate**: classify payloads, fail closed when unclassified, publish provider/retention/residency policy, minimize prompts, record route disclosure. Owner: Security/product. Review by 2026-09-17. |
 | TM-12 | Result-state confusion | Transport/infra failure produces a syntactically complete trial, zero reward, or green lineage and is counted as scored success. | Evidence validation and staged status models exist, but acceptance testing has observed misleading states. | 4 | 5 | 20 Critical | **Mitigate**: require meaningful agent output plus verifier authority; separate infra failure, agent failure, void, unscored, and scored; invariant tests from artifact to UI. Owner: Evaluation integrity. Review by 2026-09-10. |
