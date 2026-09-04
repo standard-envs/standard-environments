@@ -1,0 +1,236 @@
+"""Tests for the public diff-aware OKF impact contract."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from ge_okf.cli import app
+from ge_okf.impact import ImpactConfigurationError, check_impact
+
+runner = CliRunner()
+
+
+def _write_concept(root: Path, extra: str = "") -> Path:
+    concept = root / "okf" / "architectures" / "service.md"
+    concept.parent.mkdir(parents=True)
+    concept.write_text(
+        "---\n"
+        "type: architecture\n"
+        "title: Service\n"
+        "description: Governs the service.\n"
+        f"{extra}"
+        "---\n"
+        "# Service\n",
+        encoding="utf-8",
+    )
+    return concept
+
+
+def _commit(root: Path, message: str) -> str:
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=OKF Test",
+            "-c",
+            "user.email=okf@example.invalid",
+            "commit",
+            "-m",
+            message,
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "metadata,source",
+    [
+        ("resource: services/api/src/service.py\n", "services/api/src/service.py"),
+        (
+            "sources:\n  - resource: services/api/src/service.py\n",
+            "services/api/src/service.py",
+        ),
+        ("covers:\n  - services/api/src/**/*.py\n", "services/api/src/nested/job.py"),
+    ],
+)
+def test_governed_source_requires_covering_concept_change(
+    repository: Path, metadata: str, source: str
+) -> None:
+    _write_concept(repository, metadata)
+    source_path = repository / source
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source_path.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.changed_paths == (source,)
+    assert report.missing_updates[0].source_path == source
+    assert report.missing_updates[0].concept_paths == ("okf/architectures/service.md",)
+
+
+def test_covering_concept_change_satisfies_impact(repository: Path) -> None:
+    concept = _write_concept(repository, "covers:\n  - services/api/src/**/*.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.write_text("after\n", encoding="utf-8")
+    concept.write_text(concept.read_text() + "\nUpdated.\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
+def test_deleted_governed_source_still_requires_concept_change(
+    repository: Path,
+) -> None:
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "services/api/src/service.py"
+
+
+def test_renamed_governed_source_preserves_deleted_path(repository: Path) -> None:
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    renamed = source.with_name("renamed.py")
+    source.rename(renamed)
+    _commit(repository, "rename")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert tuple(item.source_path for item in report.missing_updates) == (
+        "services/api/src/service.py",
+    )
+    assert "services/api/src/renamed.py" in report.unmapped_paths
+
+
+def test_untracked_governed_source_is_included(repository: Path) -> None:
+    _write_concept(repository, "covers:\n  - services/api/src/**/*.py\n")
+    base = _commit(repository, "baseline")
+    source = repository / "services/api/src/new_service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("new\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+    assert report.missing_updates[0].source_path == "services/api/src/new_service.py"
+
+
+def test_branch_diff_uses_merge_base_not_current_base_tip(repository: Path) -> None:
+    _write_concept(repository, "covers:\n  - services/api/src/**/*.py\n")
+    base_only = repository / "services/api/src/base_only.py"
+    feature_only = repository / "services/api/src/feature_only.py"
+    base_only.parent.mkdir(parents=True)
+    base_only.write_text("initial\n", encoding="utf-8")
+    feature_only.write_text("initial\n", encoding="utf-8")
+    initial = _commit(repository, "initial")
+    subprocess.run(["git", "branch", "feature", initial], cwd=repository, check=True)
+
+    base_only.write_text("base branch\n", encoding="utf-8")
+    _commit(repository, "base change")
+    subprocess.run(["git", "checkout", "-q", "feature"], cwd=repository, check=True)
+    feature_only.write_text("feature branch\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base="main", workspace_root=repository)
+
+    assert report.changed_paths == ("services/api/src/feature_only.py",)
+
+
+def test_unmapped_change_is_outside_deterministic_proof(repository: Path) -> None:
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    governed = repository / "services/api/src/service.py"
+    governed.parent.mkdir(parents=True)
+    governed.write_text("stable\n", encoding="utf-8")
+    other = repository / "web/src/unmapped.ts"
+    other.parent.mkdir(parents=True)
+    other.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    other.write_text("after\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.unmapped_paths == ("web/src/unmapped.ts",)
+
+
+@pytest.mark.parametrize("pattern", ["/etc/passwd", "../outside.py", ""])
+def test_invalid_coverage_pattern_fails_closed(repository: Path, pattern: str) -> None:
+    _write_concept(repository, f"covers:\n  - {pattern!r}\n")
+    _commit(repository, "baseline")
+
+    with pytest.raises(ImpactConfigurationError):
+        check_impact(repository / "okf", base="HEAD", workspace_root=repository)
+
+
+def test_missing_okf_root_fails_closed(repository: Path) -> None:
+    (repository / "README.md").write_text("repository\n", encoding="utf-8")
+    _commit(repository, "baseline")
+
+    with pytest.raises(ImpactConfigurationError, match="not a directory"):
+        check_impact(repository / "okf", base="HEAD", workspace_root=repository)
+
+
+def test_impact_cli_exits_nonzero_with_actionable_paths(repository: Path) -> None:
+    _write_concept(repository, "resource: services/api/src/service.py\n")
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+    source.write_text("after\n", encoding="utf-8")
+
+    result = runner.invoke(
+        app,
+        [
+            "impact",
+            str(repository / "okf"),
+            "--workspace-root",
+            str(repository),
+            "--base",
+            base,
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "services/api/src/service.py" in result.stdout
+    assert "okf/architectures/service.md" in result.stdout

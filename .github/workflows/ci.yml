@@ -127,5 +127,14 @@ jobs:
 
       - run: uv sync --locked --all-packages
       - run: cd web && pnpm install --frozen-lockfile
+      - name: Validate deterministic OKF integrity
+        run: |
+          uv run ge-okf validate okf/ --profile ge-graph --strict
+          uv run ge-okf freshness okf/ --no-strict
+      - name: Require OKF updates for governed source changes
+        if: github.event_name == 'pull_request'
+        run: >-
+          uv run ge-okf impact okf/
+          --base "${{ github.event.pull_request.base.sha }}"
       - name: Fast contracts and static checks
         run: make contracts lint

@@ -721,6 +721,7 @@ def test_pre_push_unions_api_and_web_test_surfaces(tmp_path: Path):
             "test-adapter-apex",
             "APEX adapter",
         ),
+        ("packages/ge-okf/src/ge_okf/impact.py", "test-okf", "OKF"),
     ),
 )
 def test_pre_push_scopes_independent_python_surfaces(
@@ -771,6 +772,20 @@ def test_pre_push_scopes_ci_workflow_change_to_repository_tooling(tmp_path: Path
 
     assert calls == ["contracts lint-py type-py test-cli"]
     assert "repository tooling Python test surface" in output
+
+
+def test_pre_push_unions_okf_and_ci_tooling_surfaces(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        (
+            "packages/ge-okf/src/ge_okf/impact.py",
+            "okf/graph.json",
+            ".github/workflows/ci.yml",
+        ),
+    )
+
+    assert calls == ["contracts lint-py type-py test-cli test-okf"]
+    assert "OKF + repository tooling Python test surface" in output
 
 
 def test_pre_push_scopes_gate_classifier_change_to_repository_tooling(tmp_path: Path):

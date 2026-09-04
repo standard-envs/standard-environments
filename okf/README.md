@@ -126,4 +126,7 @@ uv run ge-okf graph okf/ -o okf/ --format all
 
 # Run deterministic freshness audit
 uv run ge-okf freshness okf/
+
+# Require governed source changes to update a covering concept
+uv run ge-okf impact okf/ --base origin/main
 ```

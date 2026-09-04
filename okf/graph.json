@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-04T02:04:31.065720+00:00",
+    "extracted_at": "2026-09-04T15:54:23.436056+00:00",
     "root_path": ".",
     "node_count": 165,
     "edge_count": 465,
@@ -46,8 +46,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cc5b4fff81c9d36f22e4b75bab52e4074781973cffeb90fcd6574f299b79c39b",
-        "word_count": 530,
+        "sha256": "16eca7573859cec51bd96c1d23b3cbf355ed50ffc1b8e7c511340b523ea0f629",
+        "word_count": 547,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -1233,17 +1233,17 @@
       ],
       "description": "Google OKF v0.2 interoperability fields plus the separate General Environments graph validation profile.",
       "resource": "packages/ge-okf/src/ge_okf/models.py",
-      "timestamp": "2026-08-30T12:53:00-04:00",
+      "timestamp": "2026-09-04T11:50:00-04:00",
       "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3c41668e2c8c2114fe70a685bc52d88989f63db56d29a1cdadd8e31f6c2ab319",
-        "word_count": 420,
+        "sha256": "7c1a5f23ad83f4165ca8b78a908c8dc755369000a7e84a93650fc831d3da10e6",
+        "word_count": 546,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
-          "at": "2026-08-30T12:53:00-04:00",
+          "at": "2026-09-04T11:50:00-04:00",
           "tool": null,
           "metadata": {}
         }

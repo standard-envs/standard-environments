@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -18,6 +19,7 @@ from ge_okf.graph import (
     export_all,
     export_graph_report,
 )
+from ge_okf.impact import ImpactConfigurationError, check_impact
 from ge_okf.validator import ValidationProfile, validate_directory, validate_file
 
 app = typer.Typer(
@@ -33,6 +35,54 @@ app = typer.Typer(
 
 console = Console(stderr=False)
 err_console = Console(stderr=True)
+
+
+@app.command("impact")
+def impact_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the OKF knowledge base root directory."),
+    ] = Path("okf"),
+    base: Annotated[
+        str,
+        typer.Option("--base", help="Git revision to compare with the working tree."),
+    ] = "HEAD^",
+    workspace_root: Annotated[
+        Path,
+        typer.Option(
+            "--workspace-root",
+            help="Repository root containing the OKF directory and governed sources.",
+        ),
+    ] = Path("."),
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit the impact report as JSON."),
+    ] = False,
+) -> None:
+    """Require changed governed sources to update a covering OKF concept."""
+    try:
+        report = check_impact(path, base=base, workspace_root=workspace_root)
+    except ImpactConfigurationError as exc:
+        err_console.print(f"[bold red]error:[/bold red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    if as_json:
+        typer.echo(json.dumps(asdict(report), indent=2))
+    else:
+        console.print("\n[bold cyan]OKF Impact Check[/bold cyan]")
+        console.print(f"Base: [bold]{base}[/bold]")
+        console.print(f"Changed paths: {len(report.changed_paths)}")
+        console.print(f"Unmapped paths: {len(report.unmapped_paths)}")
+        for item in report.missing_updates:
+            concepts = ", ".join(item.concept_paths)
+            console.print(f"[red]{item.source_path}[/red] requires: {concepts}")
+        if report.is_current:
+            console.print("[bold green]PASSED[/bold green]")
+        else:
+            console.print("[bold red]FAILED[/bold red]")
+
+    if not report.is_current:
+        raise typer.Exit(code=1)
 
 
 @app.command("validate")

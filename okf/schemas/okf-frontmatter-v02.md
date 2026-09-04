@@ -16,10 +16,10 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/validator.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-08-30T12:53:00-04:00"
+  at: "2026-09-04T11:50:00-04:00"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-08-29T12:00:00Z"
+  at: "2026-09-04T11:50:00-04:00"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
@@ -65,6 +65,8 @@ status: stable                   # draft | stable | deprecated
 sources:
   - id: implementation
     resource: packages/core/example.py
+covers:                         # GE extension: governed source paths or globs
+  - packages/core/src/**/*.py
 generated:
   by: process:documentation-sync
   at: "2026-08-30T12:31:48-04:00"
@@ -97,6 +99,13 @@ normalizes to a one-element list. Every timestamp-valued v0.2 field uses an ISO
 8601 datetime with an explicit UTC offset. `index.md` and `log.md` are reserved
 files and follow their own structures.
 
+`resource` and local `sources[].resource` entries establish exact source
+coverage. The GE-only `covers` extension adds repository-relative glob coverage
+for a concept whose boundary spans multiple files. Absolute paths, parent
+traversal, URLs, empty entries, and backslashes are rejected by the impact gate.
+Unmapped files remain outside deterministic coverage and are reported rather
+than silently treated as governed.
+
 ## Validation Profiles
 
 `okf-v0.2` rejects only violations of the portable conformance floor:
@@ -123,3 +132,14 @@ Malformed optional families remain consumable and are surfaced as guidance:
 - **`LNK-004`**: Orphan concept detection (warns on isolated concepts).
 - **`LNK-005`**: Cycle detection in `depends_on` directed graph (must be DAG).
 - **`LNK-006`**: Legacy document redirection verification.
+
+## Diff-aware impact check
+
+```bash
+uv run ge-okf impact okf/ --base origin/main
+```
+
+The command compares the complete working tree with the merge base of the
+selected Git revision. A changed governed source requires at least one covering
+concept to change in the same diff. It exits `1` for missing concept updates and
+`2` for invalid coverage or Git configuration.
