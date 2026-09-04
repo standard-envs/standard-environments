@@ -34,6 +34,7 @@ common_env=(
   TARGET_API_DATABASE_URL=postgresql+asyncpg://target.invalid/ge
   GE_DB_RUNTIME_USER=ge-runtime@example.iam
   GE_DB_MIGRATOR_USER=ge-migrator@example.iam
+  GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test
 )
 
 run_failure "refusing destructive cutover" "${common_env[@]}"
@@ -43,6 +44,11 @@ run_failure "source and target database URLs must differ" \
   TARGET_API_DATABASE_URL=postgresql+asyncpg://same.invalid/ge \
   GE_DB_RUNTIME_USER=ge-runtime@example.iam \
   GE_DB_MIGRATOR_USER=ge-migrator@example.iam \
+  GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+  GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
+
+run_failure "missing required environment variable: GE_DB_CUTOVER_ARTIFACT_ROOT" \
+  "${common_env[@]}" \
   GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 
 run_script_failure "${verify}" \
@@ -57,10 +63,12 @@ touch "${test_dir}/target-before.dump"
 run_script_failure "${rollback}" \
   "refusing rollback" \
   TARGET_DATABASE_URL=postgresql://target.invalid/ge \
+  GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
   GE_DB_ROLLBACK_DUMP="${test_dir}/target-before.dump"
 run_script_failure "${rollback}" \
   "rollback dump is not readable" \
   TARGET_DATABASE_URL=postgresql://target.invalid/ge \
+  GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
   GE_DB_ROLLBACK_DUMP="${test_dir}/absent.dump" \
   GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target
 
@@ -68,12 +76,27 @@ terraform() {
   local last=""
   for last in "$@"; do :; done
   case "${last}" in
+    instance_connection_name) printf '%s\n' 'example:us-east1:ge-dev-pg' ;;
     runtime_database_user) printf '%s\n' 'ge-dev-runtime@example.iam' ;;
     migrator_database_user) printf '%s\n' 'ge-dev-migrator@example.iam' ;;
     *) return 1 ;;
   esac
 }
 export -f terraform
+
+ps() {
+  printf '%s\n' 'cloud-sql-proxy --port 6000 example:us-east1:ge-dev-pg'
+}
+export -f ps
+
+printf '%s %s %s\n' 4242 example:us-east1:ge-dev-pg 6000 >"${test_dir}/proxy.identity"
+source "${repo_root}/infra/control-plane/scripts/database_target.sh"
+GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity" \
+GE_CLOUD_SQL_PROXY_PORT=6000 \
+  bind_ge_dev_target cutover
+[[ "${TARGET_DATABASE_URL}" == *'port=6000 dbname=ge user=ge-dev-migrator@example.iam' ]]
+[[ "${TARGET_API_DATABASE_URL}" == *'ge-dev-migrator%40example.iam@127.0.0.1:6000/ge' ]]
+
 database_env="$(GE_CLOUD_SQL_PROXY_PORT=6000 \
   "${repo_root}/infra/control-plane/scripts/print_database_env.sh")"
 grep -Fq 'GE_CLOUD_SQL_PROXY_PORT=6000' <<<"${database_env}"

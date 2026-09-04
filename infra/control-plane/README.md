@@ -48,9 +48,11 @@ gcloud auth application-default login \
 mise run control-plane:db:proxy
 ```
 
-The proxy binds only `127.0.0.1:55432`. Its IAM identity must match the
-database username used by the client. Generate correctly percent-encoded API
-URLs and libpq settings without a static password:
+The proxy binds only `127.0.0.1:55432` and writes a private identity record
+containing its PID, port, and Terraform-derived instance connection name. The
+cutover and rollback commands refuse a stale proxy or one that is not bound to
+the protected `ge-dev-pg` target. Generate correctly percent-encoded API URLs
+and libpq settings without a static password:
 
 ```sh
 mise run control-plane:db:env
@@ -63,19 +65,25 @@ clients. The script verifies the client against both server major versions.
 ## Offline development cutover
 
 Stop the API, every worker, and the orchestrator before running the cutover.
-The command refuses any other source database session and requires an exact
-confirmation value. It snapshots the target, dumps the source, restores in one
+The command refuses any other source database session, requires an exact
+confirmation value, and holds a database-wide source read-only fence through
+verification. It snapshots the target, dumps the source, restores in one
 transaction, applies Alembic, grants runtime DML, and checks table counts and
 content fingerprints, sequence positions, Alembic revision, constraints, and
 indexes.
 
 ```sh
-export SOURCE_DATABASE_URL='postgresql://ge:ge@localhost:5432/ge'
+# Set SOURCE_DATABASE_URL externally; do not commit its credential.
+export SOURCE_DATABASE_URL
+export GE_DB_CUTOVER_ARTIFACT_ROOT='/absolute/path/on/encrypted-storage'
+export GE_DB_ARTIFACT_ROOT_CONFIRMED_ENCRYPTED=1
 export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 mise run control-plane:db:cutover
 ```
 
-The command prints the protected directory holding both the source dump and
+The artifact root must be an explicitly selected absolute directory on
+encrypted storage; the command never falls back to `/tmp`. It prints the
+protected directory holding both the source dump and
 the pre-cutover target snapshot. It retains them by default for rollback;
 `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` removes them after successful
 verification. Dumps contain platform data and must never be committed.

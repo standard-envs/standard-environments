@@ -138,7 +138,10 @@ run = """
 set -euo pipefail
 instance_connection_name="$(terraform output -raw instance_connection_name)"
 proxy_port="${GE_CLOUD_SQL_PROXY_PORT:-55432}"
-cloud-sql-proxy --address 127.0.0.1 --port "${proxy_port}" --auto-iam-authn "${instance_connection_name}"
+identity_file=".terraform/ge-cloud-sql-proxy.identity"
+umask 077
+printf '%s %s %s\n' "$$" "${instance_connection_name}" "${proxy_port}" >"${identity_file}"
+exec cloud-sql-proxy --address 127.0.0.1 --port "${proxy_port}" --auto-iam-authn "${instance_connection_name}"
 """
 
 [tasks."control-plane:db:env"]

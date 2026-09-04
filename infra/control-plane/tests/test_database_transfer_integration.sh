@@ -25,7 +25,7 @@ pg_ctl -D "${cluster_dir}" -o "-h 127.0.0.1 -p ${cluster_port}" -w start >/dev/n
 createdb -h 127.0.0.1 -p "${cluster_port}" ge_source
 createdb -h 127.0.0.1 -p "${cluster_port}" ge
 psql -h 127.0.0.1 -p "${cluster_port}" -d postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE ge_transfer_runtime LOGIN" >/dev/null
+  -c "CREATE ROLE ge_transfer_runtime LOGIN; CREATE ROLE ge_transfer_outsider LOGIN" >/dev/null
 
 source_url="postgresql://${database_user}@127.0.0.1:${cluster_port}/ge_source"
 target_url="postgresql://${database_user}@127.0.0.1:${cluster_port}/ge"
@@ -51,6 +51,8 @@ TARGET_DATABASE_URL="${target_url}" \
 TARGET_API_DATABASE_URL="${target_api_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
 GE_DB_MIGRATOR_USER="${database_user}" \
+GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_CUTOVER_ARTIFACT_ROOT="${cluster_dir}" \
 GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target \
 DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1 \
   "${repo_root}/infra/control-plane/scripts/migrate_ge_database.sh"
@@ -69,11 +71,24 @@ if psql "${runtime_url}" -v ON_ERROR_STOP=1 \
   echo "runtime role unexpectedly created a table" >&2
   exit 1
 fi
+public_connect="$(psql "${target_url}" -XAt -c "SELECT has_database_privilege('ge_transfer_outsider', current_database(), 'CONNECT')")"
+if [[ "${public_connect}" != "f" ]]; then
+  echo "PUBLIC retained database CONNECT" >&2
+  exit 1
+fi
+if psql "postgresql://ge_transfer_outsider@127.0.0.1:${cluster_port}/ge" \
+  -XAt -c 'SELECT 1' >/dev/null 2>&1; then
+  echo "unprivileged role unexpectedly connected to the target" >&2
+  exit 1
+fi
 
 pg_dump "${target_url}" --format=custom --no-owner --no-acl --file="${rollback_dump}"
 psql "${target_url}" -v ON_ERROR_STOP=1 \
   -c "INSERT INTO cutover_probe (payload) VALUES ('must disappear')" >/dev/null
 TARGET_DATABASE_URL="${target_url}" \
+GE_DB_RUNTIME_USER=ge_transfer_runtime \
+GE_DB_MIGRATOR_USER="${database_user}" \
+GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
 GE_DB_ROLLBACK_DUMP="${rollback_dump}" \
 GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target \
   "${repo_root}/infra/control-plane/scripts/restore_database_snapshot.sh"
@@ -81,6 +96,17 @@ GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target \
 rollback_count="$(psql "${target_url}" -XAt -c 'SELECT count(*) FROM cutover_probe')"
 if [[ "${rollback_count}" != "3" ]]; then
   echo "rollback did not restore the verified snapshot" >&2
+  exit 1
+fi
+rollback_runtime_count="$(psql "${runtime_url}" -XAt -c 'SELECT count(*) FROM cutover_probe')"
+if [[ "${rollback_runtime_count}" != "3" ]]; then
+  echo "rollback did not restore runtime DML grants" >&2
+  exit 1
+fi
+
+source_read_only="$(psql "${source_url}" -XAt -c 'SHOW default_transaction_read_only')"
+if [[ "${source_read_only}" != "off" ]]; then
+  echo "source write fence was not released" >&2
   exit 1
 fi
 

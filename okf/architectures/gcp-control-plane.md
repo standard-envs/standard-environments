@@ -62,9 +62,10 @@ consume database sessions. Before adding replicas, measure live connection
 high-water marks and keep headroom for Alembic and operator sessions. Managed
 transaction pooling is not placed in front of the dedicated `LISTEN` session.
 
-Development is zonal and restores from daily backups plus seven-day PITR.
-Production is a new regional instance with its own recovery objectives,
-identity, state root, and migration rehearsal.
+Development will be zonal with daily backups and seven-day PITR after the
+reviewed Terraform plan is applied. The first Cloud SQL restore drill remains
+pending. Production is a new regional instance with its own recovery
+objectives, identity, state root, and migration rehearsal.
 
 ## Access boundary
 
@@ -87,7 +88,8 @@ VPC path when that slice lands.
 
 The first cutover is deliberately offline because the current database is
 small. API, worker, and orchestrator stop; the cutover refuses other source
-sessions; `pg_dump` captures a consistent source; `pg_restore` replaces the
+sessions and holds a database-wide read-only fence; `pg_dump` captures a
+consistent source; `pg_restore` replaces the
 target in one transaction; Alembic advances exactly once; runtime grants,
 table counts and content fingerprints, sequence positions, constraints, and
 index validity are verified before readers move.

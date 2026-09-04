@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+
 require_env() {
   local name="$1"
   if [[ -z "${!name:-}" ]]; then
@@ -16,7 +18,6 @@ for command_name in pg_restore psql; do
   fi
 done
 
-require_env TARGET_DATABASE_URL
 require_env GE_DB_ROLLBACK_DUMP
 
 if [[ "${GE_DB_ROLLBACK_CONFIRM:-}" != "restore-ge-dev-target" ]]; then
@@ -29,9 +30,17 @@ if [[ ! -r "${GE_DB_ROLLBACK_DUMP}" ]]; then
   exit 2
 fi
 
+source "${repo_root}/infra/control-plane/scripts/database_target.sh"
+bind_ge_dev_target rollback
+
 target_database="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
+target_user="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT current_user')"
 if [[ "${target_database}" != "ge" ]]; then
   echo "refusing target database '${target_database}'; expected ge" >&2
+  exit 2
+fi
+if [[ "${target_user}" != "${GE_DB_MIGRATOR_USER}" ]]; then
+  echo "refusing target user '${target_user}'; expected ${GE_DB_MIGRATOR_USER}" >&2
   exit 2
 fi
 
@@ -45,6 +54,13 @@ fi
 pg_restore "${GE_DB_ROLLBACK_DUMP}" \
   --dbname="${TARGET_DATABASE_URL}" \
   --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction
+
+psql "${TARGET_DATABASE_URL}" -X \
+  -v ON_ERROR_STOP=1 \
+  -v database_name="${target_database}" \
+  -v runtime_user="${GE_DB_RUNTIME_USER}" \
+  -v migrator_user="${GE_DB_MIGRATOR_USER}" \
+  -f "${repo_root}/infra/control-plane/scripts/grant_runtime.sql"
 
 invalid_indexes="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
   "SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready")"

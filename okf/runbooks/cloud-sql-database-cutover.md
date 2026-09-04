@@ -91,12 +91,15 @@ mise run control-plane:db:proxy
 ```
 
 In the cutover terminal, generate and review the IAM usernames and connection
-strings before exporting them:
+strings. Supply the source URL from the operator environment; never write its
+credential into the repository:
 
 ```sh
 mise run control-plane:db:env
 eval "$(mise run control-plane:db:env)"
-export SOURCE_DATABASE_URL='postgresql://ge:ge@127.0.0.1:5432/ge'
+export SOURCE_DATABASE_URL
+export GE_DB_CUTOVER_ARTIFACT_ROOT='/absolute/path/on/encrypted-storage'
+export GE_DB_ARTIFACT_ROOT_CONFIRMED_ENCRYPTED=1
 ```
 
 Do not paste credentials into the repository. The generated URLs contain IAM
@@ -138,9 +141,29 @@ export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 mise run control-plane:db:cutover
 ```
 
-The command creates a target rollback snapshot, creates a consistent custom
-source dump, restores in one transaction, applies Alembic, grants the runtime
-role, and invokes the reusable verifier. It retains both dumps on any failure.
+The command verifies that the live proxy PID, port, and instance name match the
+Terraform `ge-dev-pg` output and that the database session uses the migrator
+identity. It then installs a database-wide source read-only fence, creates a
+target rollback snapshot and consistent custom source dump, restores in one
+transaction, applies Alembic, grants the runtime role, and invokes the reusable
+verifier. The exit trap releases the source fence on success or failure. Both
+dumps are retained on any failure.
+
+If the cutover process is forcibly killed after fencing and cannot run its exit
+trap, keep every source service stopped and release the fence explicitly:
+
+```sh
+PGOPTIONS='-c default_transaction_read_only=off' \
+  psql "${SOURCE_DATABASE_URL}" -X -v ON_ERROR_STOP=1 <<'SQL'
+SELECT format(
+  'ALTER DATABASE %I RESET default_transaction_read_only',
+  current_database()
+) \gexec
+SQL
+```
+
+Confirm `SHOW default_transaction_read_only` returns `off` before restarting a
+source writer.
 
 ## 5. Switch to the runtime identity
 
@@ -164,7 +187,8 @@ state is visible from a fresh API read.
 
 Before Cloud SQL writers are admitted, the safest rollback is to stop the new
 stack and restore every service's original local `GE_API_DATABASE_URL`. The
-source database was never modified by the transfer.
+transfer changes no source data; it only holds and then removes the temporary
+database-wide read-only default used as the write fence.
 
 To restore the pre-cutover Cloud SQL contents, keep all target clients stopped
 and use the artifact path printed by the failed cutover:
@@ -190,7 +214,9 @@ or reactivate the local database until those writes are reconciled.
 - API readiness plus one read and one reversible write smoke result;
 - rollback artifact location and deletion date.
 
-Record summaries in Ticket 173. Store dumps and raw logs only in an encrypted,
-non-repository location and delete them after the rollback window closes. A
+Record summaries in Ticket 173. `GE_DB_CUTOVER_ARTIFACT_ROOT` must identify an
+explicit absolute directory on encrypted, non-repository storage; the cutover
+refuses an implicit `/tmp` location. Store dumps and raw logs there and delete
+them after the rollback window closes. A
 verified rehearsal may set `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` when no
 rollback artifact needs to survive.
