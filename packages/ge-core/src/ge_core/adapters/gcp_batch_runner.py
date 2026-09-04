@@ -680,8 +680,33 @@ class GcpBatchRunner:
         started = typed.placement_started_at
         if started is None:
             return False
+        if typed.live().quota_held_at is not None:
+            # Our own quota is queueing behind siblings, not absent capacity:
+            # 4 of 23 jobs failed at the 32 vCPU cap on 2026-09-04 (ticket 166).
+            return False
         limit = self._settings.placement_total_seconds
         return (self._clock() - started).total_seconds() >= limit
+
+    def _track_quota_hold(
+        self, typed: GcpBatchHandle, stall: tuple[str, str] | None
+    ) -> GcpBatchHandle:
+        """Mark the live attempt quota-held while Batch reports our quota check."""
+        record = typed.live()
+        held = stall is not None and stall[1] == "QUOTA_CHECK"
+        if held and record.quota_held_at is None:
+            logger.warning(
+                "batch %s %s held by project quota; placement budget paused",
+                typed.job_id,
+                typed.phase.value,
+            )
+            return _with_record(
+                typed, record.model_copy(update={"quota_held_at": self._clock()})
+            )
+        if not held and record.quota_held_at is not None:
+            return _with_record(
+                typed, record.model_copy(update={"quota_held_at": None})
+            )
+        return typed
 
     def _try_list(
         self, candidate: PlacementCandidate, requested: str, *, override: bool = True
@@ -1736,6 +1761,8 @@ class GcpBatchRunner:
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
+            stall = self._stall_reason(typed, view)
+            typed = self._track_quota_hold(typed, stall)
             if typed.advance_pending is not None:
                 # Intent is durable; a cancel that never reached Batch is retried,
                 # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
@@ -1750,7 +1777,6 @@ class GcpBatchRunner:
                 # queued job is cancelled and follows before it holds a VM.
                 typed = await self._follow_settled(typed, moved, observer)
             else:
-                stall = self._stall_reason(typed, view)
                 if stall is not None:
                     try:
                         typed = await self._request_advance(typed, *stall, observer)

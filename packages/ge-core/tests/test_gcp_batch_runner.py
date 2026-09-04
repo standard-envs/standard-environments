@@ -2545,6 +2545,44 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     assert typed.agent.attempt == 2 and not typed.agent.skip_quota_check
 
 
+async def test_a_hold_on_our_own_quota_does_not_spend_the_placement_budget(
+    tmp_path: Path,
+) -> None:
+    """Behind the project's CPU cap the job is queued behind its siblings, not
+    without capacity: 4 of 23 jobs failed at the 32 vCPU cap (2026-09-04)."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    h.batch.set_state(first.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+    second_name = h.batch._name(h.batch.requests[1].job_id)
+
+    # The labelled attempt is still quota-held with no zone left to try.
+    h.batch.set_state(second_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).agent.quota_held_at == h.now
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).terminal_status is None
+
+    # Quota frees and the VM runs: the hold is over.
+    h.batch.set_state(second_name, RUNNING, at=h.now)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.quota_held_at is None
+
+
 async def test_runtime_state_is_active_while_an_advance_is_pending(
     tmp_path: Path,
 ) -> None:
