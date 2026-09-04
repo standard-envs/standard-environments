@@ -127,6 +127,7 @@ describe("fetchRuns", () => {
       agent: "codex",
       model: "gpt-5.4",
       status: "succeeded",
+      stage: null,
       cancelRequestedAt: null,
       reward: 1,
       costUsd: 0.36,
