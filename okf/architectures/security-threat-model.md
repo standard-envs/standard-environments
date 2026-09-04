@@ -2,7 +2,6 @@
 type: architecture
 title: "General Environments Threat Model"
 description: "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments."
-resource: "okf/architectures/security-threat-model.md"
 tags:
   - security
   - threat-model
@@ -42,7 +41,7 @@ verified:
   at: "2026-09-03T18:47:09-04:00"
   method: "implementation inspection plus primary-source threat-model research"
   status: pass
-stale_after: "2026-12-03T18:47:09-05:00"
+stale_after: "2026-12-02T17:47:09-05:00"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/two-vm-gcp-batch.md"
@@ -387,9 +386,12 @@ compensating controls, owner, approver, and expiry/review date. Acceptance never
 changes an unimplemented control into an implemented one. Expired acceptances
 fail review until renewed or closed.
 
-The current development-header identity is accepted only for loopback/local
-development. It is not accepted for a shared, LAN-exposed, preview, staging, or
-production deployment.
+The development-header identity acceptance record is: scope — loopback-only
+local development; rationale — permit development before production identity
+is configured; compensating controls — local bind and refusal to use this mode
+for shared deployments; owner — Identity; approver — repository principal;
+expiry — September 17, 2026. It is not accepted for a LAN-exposed, preview,
+staging, production, or other shared deployment.
 
 ## Maintenance and review triggers
 

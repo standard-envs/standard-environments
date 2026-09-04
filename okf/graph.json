@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-03T01:53:28.355841+00:00",
+    "extracted_at": "2026-09-04T01:19:03.742186+00:00",
     "root_path": ".",
-    "node_count": 145,
-    "edge_count": 428,
-    "density": 0.020498,
+    "node_count": 165,
+    "edge_count": 465,
+    "density": 0.017184,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -41,17 +41,17 @@
       ],
       "description": "Graph-validated OKF foundation for selected general-environments architecture, operations, dataset, and research knowledge.",
       "resource": null,
-      "timestamp": "2026-08-30T12:31:48-04:00",
+      "timestamp": "2026-09-03T18:47:09-04:00",
       "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "50f3da19b41f3cf3cc124fd5f8f8f62d48f62d5d4cfca873bbeb1c14dc31e4fc",
-        "word_count": 516,
+        "sha256": "cc5b4fff81c9d36f22e4b75bab52e4074781973cffeb90fcd6574f299b79c39b",
+        "word_count": 530,
         "verified_count": 1,
         "generated": {
-          "by": "process:okf-protocol-sync",
-          "at": "2026-08-30T12:31:48-04:00",
+          "by": "process:security-threat-model-index-sync",
+          "at": "2026-09-03T18:47:09-04:00",
           "tool": null,
           "metadata": {}
         }
@@ -370,6 +370,40 @@
       }
     },
     {
+      "id": "okf/architectures/security-threat-model.md",
+      "label": "General Environments Threat Model",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/security-threat-model.md",
+      "status": "draft",
+      "tags": [
+        "security",
+        "threat-model",
+        "stride",
+        "multi-tenant",
+        "agentic-ai",
+        "supply-chain"
+      ],
+      "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
+      "resource": null,
+      "timestamp": "2026-09-03T18:47:09-04:00",
+      "stale_after": "2026-12-02T17:47:09-05:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "7bc9f2ee9cb3090a7329fbbf2b4bbda31acc53de93116a26e0e8b2a7b1a63a0b",
+        "word_count": 4508,
+        "verified_count": 1,
+        "generated": {
+          "by": "process:security-threat-model-research",
+          "at": "2026-09-03T18:47:09-04:00",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
       "id": "okf/architectures/self-hosted-model-relay.md",
       "label": "Self-Hosted Model Relay Architecture",
       "concept_type": "architecture",
@@ -444,13 +478,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-03T14:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fcb364a3397497e94cce1ac8018d1e9a1d27d83529bba049ac19ebd848e587b2",
-        "word_count": 652,
+        "sha256": "8a34164b81d0e2c363a08a0d181b8b5adb8d2968f55249bc62fb47118bde6596",
+        "word_count": 853,
         "verified_count": 1
       }
     },
@@ -981,6 +1015,35 @@
         "sha256": "f4baf03112a6b22bd307c8ad0a209a26b08c1b1f53c846a5a6e494c3235875e6",
         "word_count": 750,
         "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "label": "Runbook: Isolated Worktree Dev Stack for Real Trials",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "dev-stack",
+        "worktree",
+        "cors",
+        "dev-identity",
+        "litellm-gateway",
+        "worker-lanes"
+      ],
+      "description": "Bring up a second API, web, and worker from a git worktree against the shared local database without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken.",
+      "resource": "web/next.config.ts",
+      "timestamp": "2026-09-03T06:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "5e2763e6709ea5f37cf82335e072aace5daf4413a6c7134151a14517fb0cacc7",
+        "word_count": 1210,
+        "verified_count": 0
       }
     },
     {
@@ -2183,6 +2246,291 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/ports/identity.py",
+      "label": "Identity",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/ports/identity.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/ports/identity.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/local_secrets.py",
+      "label": "Local Secrets",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/local_secrets.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/local_secrets.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/evidence.py",
+      "label": "Evidence",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/evidence.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/evidence.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+      "label": "Direct Openrouter Gateway",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "label": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://csrc.nist.gov/pubs/sp/800/154/ipd",
+      "label": "https://csrc.nist.gov/pubs/sp/800/154/ipd",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://csrc.nist.gov/pubs/sp/800/154/ipd",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://csrc.nist.gov/pubs/sp/800/154/ipd",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://doi.org/10.6028/NIST.AI.600-1",
+      "label": "https://doi.org/10.6028/NIST.AI.600-1",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://doi.org/10.6028/NIST.AI.600-1",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://doi.org/10.6028/NIST.AI.600-1",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://atlas.mitre.org/",
+      "label": "https://atlas.mitre.org/",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://atlas.mitre.org/",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://atlas.mitre.org/",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://slsa.dev/spec/v1.2/",
+      "label": "https://slsa.dev/spec/v1.2/",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://slsa.dev/spec/v1.2/",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://slsa.dev/spec/v1.2/",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md",
+      "label": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats",
+      "label": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/",
+      "label": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://csrc.nist.gov/pubs/sp/800/218/final",
+      "label": "https://csrc.nist.gov/pubs/sp/800/218/final",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://csrc.nist.gov/pubs/sp/800/218/final",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://csrc.nist.gov/pubs/sp/800/218/final",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/danielmiessler/LifeOS/security",
+      "label": "https://github.com/danielmiessler/LifeOS/security",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/danielmiessler/LifeOS/security",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/danielmiessler/LifeOS/security",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://ourlifeos.ai/",
+      "label": "https://ourlifeos.ai/",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://ourlifeos.ai/",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://ourlifeos.ai/",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "services/api/src/ge_api/services/relay_slots.py",
       "label": "Relay Slots",
       "concept_type": "SourceCode",
@@ -2327,6 +2675,44 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/tickets/functional/138-run-flow-architecture.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/sandbox.py",
+      "label": "Sandbox",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/sandbox.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/sandbox.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/task_runtime_backfill.py",
+      "label": "Task Runtime Backfill",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/task_runtime_backfill.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/task_runtime_backfill.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2943,6 +3329,25 @@
       "metadata": {}
     },
     {
+      "id": "web/next.config.ts",
+      "label": "Next.Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/next.config.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/next.config.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "infra/relay/README.md",
       "label": "Readme",
       "concept_type": "SourceCode",
@@ -3204,6 +3609,16 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/architectures/security-threat-model.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/architectures/conversion-import-boundary.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -3342,7 +3757,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OKF v0.2 Frontmatter Specification",
-        "line_number": 50,
+        "line_number": 51,
         "reference_count": 2
       }
     },
@@ -3356,7 +3771,20 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectures",
-        "line_number": 54
+        "line_number": 55
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/architectures/security-threat-model.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "General Environments Threat Model",
+        "line_number": 57
       }
     },
     {
@@ -3369,7 +3797,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Conversion and Import Boundary Architecture",
-        "line_number": 56
+        "line_number": 58
       }
     },
     {
@@ -3382,7 +3810,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 57
+        "line_number": 59
       }
     },
     {
@@ -3395,7 +3823,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 58
+        "line_number": 60
       }
     },
     {
@@ -3408,7 +3836,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Self-Hosted Model Relay Architecture",
-        "line_number": 59
+        "line_number": 61
       }
     },
     {
@@ -3421,7 +3849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 60
+        "line_number": 62
       }
     },
     {
@@ -3434,7 +3862,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 61
+        "line_number": 63
       }
     },
     {
@@ -3447,7 +3875,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 62
+        "line_number": 64
       }
     },
     {
@@ -3460,7 +3888,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 63
+        "line_number": 65
       }
     },
     {
@@ -3473,7 +3901,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Loading Pipeline Architecture",
-        "line_number": 64
+        "line_number": 66
       }
     },
     {
@@ -3486,7 +3914,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 66
+        "line_number": 68
       }
     },
     {
@@ -3499,7 +3927,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 68
+        "line_number": 70
       }
     },
     {
@@ -3512,7 +3940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 69
+        "line_number": 71
       }
     },
     {
@@ -3525,7 +3953,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 70
+        "line_number": 72
       }
     },
     {
@@ -3538,7 +3966,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 71
+        "line_number": 73
       }
     },
     {
@@ -3551,7 +3979,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 72
+        "line_number": 74
       }
     },
     {
@@ -3564,7 +3992,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 73
+        "line_number": 75
       }
     },
     {
@@ -3577,7 +4005,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 75
+        "line_number": 77
       }
     },
     {
@@ -3590,7 +4018,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 77
+        "line_number": 79
       }
     },
     {
@@ -3603,7 +4031,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 78
+        "line_number": 80
       }
     },
     {
@@ -3616,7 +4044,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 79
+        "line_number": 81
       }
     },
     {
@@ -3629,7 +4057,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 80
+        "line_number": 82
       }
     },
     {
@@ -3642,7 +4070,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 81
+        "line_number": 83
       }
     },
     {
@@ -3655,7 +4083,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 82
+        "line_number": 84
       }
     },
     {
@@ -3668,7 +4096,20 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 83
+        "line_number": 85
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
+        "line_number": 86
       }
     },
     {
@@ -3681,7 +4122,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 85
+        "line_number": 88
       }
     },
     {
@@ -3694,7 +4135,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 87
+        "line_number": 90
       }
     },
     {
@@ -3707,7 +4148,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 88
+        "line_number": 91
       }
     },
     {
@@ -3720,7 +4161,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 89
+        "line_number": 92
       }
     },
     {
@@ -3733,7 +4174,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 90
+        "line_number": 93
       }
     },
     {
@@ -3746,7 +4187,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 92
+        "line_number": 95
       }
     },
     {
@@ -3759,7 +4200,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 94
+        "line_number": 97
       }
     },
     {
@@ -3772,7 +4213,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 95
+        "line_number": 98
       }
     },
     {
@@ -3785,7 +4226,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 96
+        "line_number": 99
       }
     },
     {
@@ -3798,7 +4239,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 97
+        "line_number": 100
       }
     },
     {
@@ -3811,7 +4252,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 98
+        "line_number": 101
       }
     },
     {
@@ -3824,7 +4265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 99
+        "line_number": 102
       }
     },
     {
@@ -3837,7 +4278,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 100
+        "line_number": 103
       }
     },
     {
@@ -3850,7 +4291,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 101
+        "line_number": 104
       }
     },
     {
@@ -3863,7 +4304,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 103
+        "line_number": 106
       }
     },
     {
@@ -3876,7 +4317,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 105
+        "line_number": 108
       }
     },
     {
@@ -3889,7 +4330,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 106
+        "line_number": 109
       }
     },
     {
@@ -3902,7 +4343,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 107
+        "line_number": 110
       }
     },
     {
@@ -3915,7 +4356,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 108
+        "line_number": 111
       }
     },
     {
@@ -3928,7 +4369,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 110
+        "line_number": 113
       }
     },
     {
@@ -5167,6 +5608,339 @@
       "metadata": {}
     },
     {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/ports/identity.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/adapters/local_secrets.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/harbor/evidence.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/adapters/gcs_storage.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://csrc.nist.gov/pubs/sp/800/154/ipd",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://doi.org/10.6028/NIST.AI.600-1",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://atlas.mitre.org/",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://slsa.dev/spec/v1.2/",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/oidc-byok-vaulting.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/content-addressed-storage.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/self-hosted-model-relay.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/conversion-import-boundary.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "okf/runbooks/agent-and-review.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "OWASP Threat Modeling Cheat Sheet",
+        "line_number": 424
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://csrc.nist.gov/pubs/sp/800/154/ipd",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
+        "line_number": 425
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Microsoft STRIDE threat categories",
+        "line_number": 426
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "OWASP Top 10 for LLM and Generative AI",
+        "line_number": 427
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://doi.org/10.6028/NIST.AI.600-1",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "NIST AI 600-1, Generative AI Profile",
+        "line_number": 428
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://atlas.mitre.org/",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "MITRE ATLAS",
+        "line_number": 429
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://slsa.dev/spec/v1.2/",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "SLSA specification 1.2",
+        "line_number": 430
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://csrc.nist.gov/pubs/sp/800/218/final",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "NIST SP 800-218, Secure Software Development Framework",
+        "line_number": 431
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "LifeOS ThreatModel skill",
+        "line_number": 432
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://github.com/danielmiessler/LifeOS/security",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "LifeOS security policy and model",
+        "line_number": 433
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "https://ourlifeos.ai/",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "LifeOS project overview",
+        "line_number": 434
+      }
+    },
+    {
       "source": "okf/architectures/self-hosted-model-relay.md",
       "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
       "relation": "depends_on",
@@ -5499,6 +6273,36 @@
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
       "target": ".notes/tickets/functional/138-run-flow-architecture.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "services/api/src/ge_api/services/sandbox.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {}
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "services/api/src/ge_api/services/task_runtime_backfill.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
@@ -7007,6 +7811,16 @@
       "confidence_score": 0.85,
       "provenance": "frontmatter:related",
       "weight": 0.5,
+      "metadata": {}
+    },
+    {
+      "source": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "target": "web/next.config.ts",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
       "metadata": {}
     },
     {
