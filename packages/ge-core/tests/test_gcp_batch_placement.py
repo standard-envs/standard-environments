@@ -21,6 +21,7 @@ from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementCandidate,
     PlacementConfigError,
+    QuotaPacing,
     eligible_candidates,
     machine_vcpus,
     quota_metric_for,
@@ -249,7 +250,9 @@ def test_a_custom_shape_counts_the_segment_after_custom_not_its_memory():
 # --- eligibility -------------------------------------------------------------
 
 
-async def test_headroom_below_n_times_vcpus_excludes_for_n_but_includes_for_one():
+async def test_headroom_below_n_times_vcpus_partially_fits_the_group():
+    """180: a region short of the full ask is eligible for the wave it can take,
+    not dropped — the availability search reports the CPU metric that binds it."""
     s = _settings(zones=["us-east1-b"])
     cap = FakeCapacity(
         quotas={
@@ -258,16 +261,22 @@ async def test_headroom_below_n_times_vcpus_excludes_for_n_but_includes_for_one(
         },
         offered={"us-east1-b": {"e2-standard-4"}},
     )
-    # headroom 16 vCPUs: one 4-vCPU VM fits, five do not.
+    # headroom 16 vCPUs: one 4-vCPU VM fits fully; five VMs get a wave of four.
     one = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
     five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
     assert [c.region for c in one] == ["us-east1"]
-    assert five == []
+    assert one[0].available_vm_count == 1 and one[0].pacing is None
+    assert [c.region for c in five] == ["us-east1"]
+    assert five[0].available_vm_count == 4
+    assert five[0].pacing == QuotaPacing(
+        metric="CPUS", headroom_vcpus=16.0, limit_vcpus=24.0
+    )
 
 
 async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
     """Live 2026-09-03: SSD_TOTAL_GB 500 with 100 GB boot disks fits five VMs,
-    not six, while every CPU row still had headroom."""
+    not six, while every CPU row still had headroom. 180: the sixth VM's ask
+    is a wave of five, not a dropped candidate."""
     s = _settings(zones=["us-east1-b"])
     assert s.boot_disk_gb == 100
     cap = FakeCapacity(
@@ -277,10 +286,17 @@ async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
     five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
     six = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=6)
     assert [c.region for c in five] == ["us-east1"]
-    assert six == []
+    assert five[0].available_vm_count == 5 and five[0].pacing is None
+    assert [c.region for c in six] == ["us-east1"]
+    assert six[0].available_vm_count == 5
+    assert six[0].pacing == QuotaPacing(
+        metric=BOOT_DISK_METRIC, headroom_vcpus=500.0, limit_vcpus=500.0
+    )
 
 
-async def test_instances_headroom_below_vm_count_excludes():
+async def test_instances_headroom_below_vm_count_partially_fits():
+    """180: two VMs fit fully; a third VM's ask gets a wave of two, sized on
+    INSTANCES headroom, instead of the candidate being dropped."""
     s = _settings(zones=["us-east1-b"])
     cap = FakeCapacity(
         quotas={
@@ -289,10 +305,12 @@ async def test_instances_headroom_below_vm_count_excludes():
         },
         offered={"us-east1-b": {"e2-standard-4"}},
     )
-    assert await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=2)
-    assert (
-        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=3)
-        == []
+    two = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=2)
+    assert two[0].available_vm_count == 2 and two[0].pacing is None
+    three = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=3)
+    assert three[0].available_vm_count == 2
+    assert three[0].pacing == QuotaPacing(
+        metric=INSTANCES_METRIC, headroom_vcpus=2.0, limit_vcpus=10.0
     )
 
 
@@ -632,9 +650,16 @@ async def test_group_eligibility_sizes_each_candidate_on_its_own_machine_type():
     group = await group_eligible_candidates(
         settings, cap, requested_machine_type=None, vm_count=6
     )
-    assert [(e.region, e.machine_type) for e in group] == [
-        ("us-east4", "n2-standard-4")
+    # 180: us-east1 is now eligible too, sized on its own wave of two rather
+    # than dropped for missing headroom for all six.
+    assert [(e.region, e.machine_type, e.available_vm_count) for e in group] == [
+        ("us-east1", "c2d-standard-4", 2),
+        ("us-east4", "n2-standard-4", 6),
     ]
+    assert group[0].pacing == QuotaPacing(
+        metric="C2D_CPUS", headroom_vcpus=8.0, limit_vcpus=8.0
+    )
+    assert group[1].pacing is None
     override = await group_eligible_candidates(
         settings, cap, requested_machine_type="e2-standard-4", vm_count=6
     )

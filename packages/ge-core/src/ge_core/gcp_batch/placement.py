@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -38,7 +38,9 @@ __all__ = [
     "GoogleCapacityClient",
     "PlacementCandidate",
     "PlacementConfigError",
+    "QuotaPacing",
     "default_us_placements",
+    "quota_paced_payload",
     "eligible_candidates",
     "machine_family",
     "machine_vcpus",
@@ -113,6 +115,18 @@ class PlacementCandidate(BaseModel):
         return self
 
 
+class QuotaPacing(BaseModel):
+    """The quota metric currently binding a candidate below the full ask (180).
+
+    Units follow `metric`: vCPUs for a CPU metric, VM count for `INSTANCES`,
+    GB for the boot-disk metric.
+    """
+
+    metric: str
+    headroom_vcpus: float
+    limit_vcpus: float
+
+
 class EligibleCandidate(BaseModel):
     """A declared candidate after filtering: `index` is its declared position."""
 
@@ -121,10 +135,18 @@ class EligibleCandidate(BaseModel):
     zones: list[str]
     subnetwork: str | None
     machine_type: str
+    #: VMs this candidate can take right now, capped at the caller's `vm_count`
+    #: (180). Defaults to 1 so single-VM literals in older tests still hold.
+    available_vm_count: int = Field(default=1, ge=0)
+    #: Set when `available_vm_count` is below the full ask; None on a full fit.
+    pacing: QuotaPacing | None = None
 
 
 def as_eligible(
-    index: int, candidate: PlacementCandidate, machine_type: str
+    index: int,
+    candidate: PlacementCandidate,
+    machine_type: str,
+    available_vm_count: int = 1,
 ) -> EligibleCandidate:
     """A declared candidate as-is, for callers with no capacity data."""
     return EligibleCandidate(
@@ -133,6 +155,7 @@ def as_eligible(
         zones=list(candidate.zones),
         subnetwork=candidate.subnetwork,
         machine_type=machine_type,
+        available_vm_count=available_vm_count,
     )
 
 
@@ -283,37 +306,55 @@ class GoogleCapacityClient:
         return True
 
 
-async def _global_headroom_covers(capacity: CapacityClient, vcpus: float) -> bool:
-    """`CPUS_ALL_REGIONS` caps every region at once; a denied read is a config
-    fault, any other provider error skips the check for this pass."""
+class _MetricFit(NamedTuple):
+    """One quota row converted into a VM count (180): how many `per_vm`-sized
+    shares its headroom admits right now."""
+
+    metric: str
+    headroom: float
+    limit: float
+    fit: int
+
+
+def _fit_count(headroom: float, per_vm: float) -> int:
+    """VMs `headroom` admits at `per_vm` cost each, never negative."""
+    if per_vm <= 0:
+        return 0
+    return max(0, int(headroom // per_vm))
+
+
+async def _global_metric_fit(
+    capacity: CapacityClient, vcpus: float
+) -> _MetricFit | None:
+    """`CPUS_ALL_REGIONS` caps every region at once (180); None means unbounded
+    (no row) or the read was skipped this pass. A denied read is a config fault."""
     try:
         project = await capacity.project_quotas()
     except Exception as exc:  # noqa: BLE001 -- provider errors are skippable here
         _refuse_if_denied("the project", exc)
-        logger.warning("project quota read failed: %s", exc)
-        return True
+        logger.debug("project quota read failed: %s", exc)
+        return None
     row = project.get(GLOBAL_CPUS_METRIC)
     if row is None:
-        return True
+        return None
     limit, usage = row
-    if limit - usage < vcpus:
-        logger.warning(
-            "%s has %.0f vCPUs of headroom; %.0f needed: no region is eligible",
-            GLOBAL_CPUS_METRIC,
-            limit - usage,
-            vcpus,
-        )
-        return False
-    return True
+    headroom = limit - usage
+    return _MetricFit(GLOBAL_CPUS_METRIC, headroom, limit, _fit_count(headroom, vcpus))
+
+
+def _quota_row(
+    quotas: dict[str, tuple[float, float]], region: str, metric: str
+) -> tuple[float, float]:
+    row = quotas.get(metric)
+    if row is None:
+        raise PlacementConfigError(f"region {region!r} reports no {metric!r} quota row")
+    return row
 
 
 def _headroom(
     quotas: dict[str, tuple[float, float]], region: str, metric: str
 ) -> float:
-    row = quotas.get(metric)
-    if row is None:
-        raise PlacementConfigError(f"region {region!r} reports no {metric!r} quota row")
-    limit, usage = row
+    limit, usage = _quota_row(quotas, region, metric)
     return limit - usage
 
 
@@ -365,6 +406,22 @@ def try_list(candidate: PlacementCandidate, requested: str | None) -> list[str]:
     return list(dict.fromkeys([requested, *candidate.machine_types[1:]]))
 
 
+def quota_paced_payload(
+    candidate: EligibleCandidate, group_size: int
+) -> dict[str, Any] | None:
+    """The `quota_paced` JSON a placement decision persists for `candidate`
+    against a group of `group_size` VMs; None on a full fit (180)."""
+    if candidate.pacing is None:
+        return None
+    return {
+        "metric": candidate.pacing.metric,
+        "headroom_vcpus": candidate.pacing.headroom_vcpus,
+        "limit_vcpus": candidate.pacing.limit_vcpus,
+        "wave_size": candidate.available_vm_count,
+        "group_size": group_size,
+    }
+
+
 async def group_eligible_candidates(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
@@ -405,10 +462,22 @@ async def eligible_candidates(
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
     """Declared order, filtered to zones offering `machine_type` and regions with
-    headroom for `vm_count` VMs (R3). Config faults raise `PlacementConfigError`."""
+    room for at least one VM (180: a partial fit is eligible, sized on
+    `available_vm_count`). Config faults raise `PlacementConfigError`."""
     metric = quota_metric_for(machine_type, provisioning_model)
     vcpus = machine_vcpus(machine_type)
-    if not await _global_headroom_covers(capacity, vm_count * vcpus):
+    global_fit = await _global_metric_fit(capacity, vcpus)
+    if global_fit is not None and global_fit.fit <= 0:
+        logger.warning(
+            "%s has %.0f vCPUs of headroom (limit %.0f); %s needed for even one "
+            "%s: raise %s before this group can place any",
+            GLOBAL_CPUS_METRIC,
+            global_fit.headroom,
+            global_fit.limit,
+            vcpus,
+            machine_type,
+            GLOBAL_CPUS_METRIC,
+        )
         return []
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
 
@@ -425,13 +494,46 @@ async def eligible_candidates(
         if regional not in quotas and provisioning_model.upper() == "SPOT":
             # No preemptible row: the family's own pool bounds Spot too (Macroscope r2).
             regional = quota_metric_for(machine_type)
-        if _headroom(quotas, candidate.region, regional) < vm_count * vcpus:
+        cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
+        instances_limit, instances_usage = _quota_row(
+            quotas, candidate.region, INSTANCES_METRIC
+        )
+        disk_limit, disk_usage = _quota_row(quotas, candidate.region, BOOT_DISK_METRIC)
+        fits = [
+            _MetricFit(
+                regional,
+                cpu_limit - cpu_usage,
+                cpu_limit,
+                _fit_count(cpu_limit - cpu_usage, vcpus),
+            ),
+            _MetricFit(
+                INSTANCES_METRIC,
+                instances_limit - instances_usage,
+                instances_limit,
+                _fit_count(instances_limit - instances_usage, 1),
+            ),
+            _MetricFit(
+                BOOT_DISK_METRIC,
+                disk_limit - disk_usage,
+                disk_limit,
+                _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+            ),
+        ]
+        if global_fit is not None:
+            fits.append(global_fit)
+        binding = min(fits, key=lambda f: f.fit)
+        available = min(binding.fit, vm_count)
+        if available <= 0:
             return None
-        if _headroom(quotas, candidate.region, INSTANCES_METRIC) < vm_count:
-            return None
-        disk_gb = vm_count * settings.boot_disk_gb
-        if _headroom(quotas, candidate.region, BOOT_DISK_METRIC) < disk_gb:
-            return None
+        pacing = (
+            QuotaPacing(
+                metric=binding.metric,
+                headroom_vcpus=binding.headroom,
+                limit_vcpus=binding.limit,
+            )
+            if available < vm_count
+            else None
+        )
         offered = await asyncio.gather(
             *(offered_in(z) for z in candidate.zones), return_exceptions=True
         )
@@ -448,6 +550,8 @@ async def eligible_candidates(
             zones=zones,
             subnetwork=candidate.subnetwork,
             machine_type=machine_type,
+            available_vm_count=available,
+            pacing=pacing,
         )
 
     # Regions are independent; declared order comes from the enumerate, not completion.
