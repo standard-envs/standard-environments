@@ -1407,7 +1407,13 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
         if not args.wait:
             return 0
         for workflow_id in started:
-            await workflow.await_images(workflow_id)
+            try:
+                await workflow.await_images(workflow_id)
+            except Exception as exc:  # noqa: BLE001 -- report readiness, not a traceback
+                print(
+                    f"{workflow_id}\t-\tworkflow_incomplete\t{type(exc).__name__}",
+                    file=sys.stderr,
+                )
     host = api_settings.image_build_host
     shell: Shell = SshShell(host) if host else LocalShell()
     catalog_root = PurePosixPath(api_settings.dataset_catalog_root)
@@ -1461,6 +1467,11 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                     print(f"{dataset}\t{image.reference}\t{state}")
                 if not readiness.ready:
                     not_ready += 1
+                    if args.action == "publish" and not args.force:
+                        print(
+                            f"{dataset}\t-\thint\trerun with --force to republish",
+                            file=sys.stderr,
+                        )
             except ImagePublishError as exc:
                 failures += 1
                 print(f"{dataset}\t-\t{exc.code}\t{exc.detail}")
