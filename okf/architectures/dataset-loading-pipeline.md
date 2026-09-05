@@ -36,10 +36,10 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "claude-fable/5.1"
-  at: "2026-09-05T19:29:39Z"
+  at: "2026-09-05T19:56:29Z"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-09-05T19:29:39Z"
+  at: "2026-09-05T19:56:29Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
@@ -131,7 +131,7 @@ The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [.
 
 The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
 
-An optional `license_evidence` section (ticket 134) pins zero or more README/LICENSE files as `{path, digest}` pairs so a producer can attest the source license without the platform trusting an unreviewed re-read. `_validate_license_evidence` re-hashes each declared path and blocks `license_evidence:missing_file` (unreadable, or the file's identity changed mid-read), `license_evidence:shape_mismatch` (over `max_manifest_bytes`), or `license_evidence:digest_mismatch`. Curation binds the same evidence against its own README/LICENSE reads and refuses `license_evidence_mismatch` if a declared path was deleted, edited, or undeclared-but-present since admission. A receipt that omits `license_evidence`, or declares it empty, is the safe default: curation records `license_expression: "UNKNOWN"` and never reads README/LICENSE at all; extraction runs only when the receipt declares at least one file. A dataset published as UNKNOWN may later be republished once with real license evidence -- `_is_license_only_diff` accepts that one UNKNOWN-to-known backfill as an in-place metadata update (`license_metadata_updated`) when every other manifest field is byte-identical, but a known-to-known relicensing is still `identity_conflict`.
+An optional `license_evidence` section (ticket 134) pins zero or more README/LICENSE files as `{path, digest}` pairs so a producer can attest the source license without the platform trusting an unreviewed re-read. The closed schema itself rejects a duplicate declared path and any path not directly under the dataset root or the tasks path (e.g. a nested `docs/LICENSE` fails to parse, same as a schema violation). `_validate_license_evidence` re-hashes each declared path and blocks `license_evidence:missing_file` (unreadable, or the file's identity changed mid-read), `license_evidence:shape_mismatch` (a single file over `max_manifest_bytes`, or the declared set's combined size over `max_license_evidence_bytes`), or `license_evidence:digest_mismatch`. Curation binds the same evidence against its own README/LICENSE reads and refuses `license_evidence_mismatch` if a declared path was deleted, edited, or undeclared-but-present since admission. A receipt that omits `license_evidence`, or declares it empty, is the safe default: curation records `license_expression: "UNKNOWN"` and never reads README/LICENSE at all; extraction runs only when the receipt declares at least one file. A dataset published as UNKNOWN may later be republished once with real license evidence -- `_is_license_only_diff` accepts that one UNKNOWN-to-known backfill as an in-place metadata update (`license_metadata_updated`) when every other manifest field is byte-identical, but a known-to-known relicensing is still `identity_conflict`. The publish transaction re-classifies under its own lock even on the normal (non-precheck-matched) path, so a backfill another transaction lands between precheck and that lock still updates in place rather than colliding on a fresh insert.
 
 ## Stage 3: App-Facing Catalog (`bin/harbor-catalog`)
 
