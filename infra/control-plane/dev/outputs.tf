@@ -1,0 +1,43 @@
+output "instance_name" {
+  value = module.ge_database.instance_name
+}
+
+output "instance_connection_name" {
+  value = module.ge_database.instance_connection_name
+}
+
+output "database_name" {
+  value = module.ge_database.database_name
+}
+
+output "database_version" {
+  value = module.ge_database.database_version
+}
+
+output "tier" {
+  value = module.ge_database.tier
+}
+
+output "initial_disk_size_gb" {
+  value = module.ge_database.initial_disk_size_gb
+}
+
+output "availability_type" {
+  value = module.ge_database.availability_type
+}
+
+output "runtime_service_account" {
+  value = module.ge_database.runtime_service_account
+}
+
+output "runtime_database_user" {
+  value = module.ge_database.runtime_database_user
+}
+
+output "migrator_service_account" {
+  value = module.ge_database.migrator_service_account
+}
+
+output "migrator_database_user" {
+  value = module.ge_database.migrator_database_user
+}

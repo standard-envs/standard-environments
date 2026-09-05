@@ -1,0 +1,116 @@
+---
+type: architecture
+title: "Architecture: GCP Control Plane"
+description: "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop."
+resource: "infra/control-plane/README.md"
+tags:
+  - architecture
+  - gcp
+  - cloud-sql
+  - control-plane
+  - database
+timestamp: "2026-09-04T00:00:00Z"
+status: draft
+sources:
+  - resource: "infra/control-plane/modules/cloud-sql/main.tf"
+  - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
+  - resource: "okf/runbooks/cloud-sql-database-cutover.md"
+  - resource: ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md"
+covers:
+  - "infra/control-plane/**"
+verified:
+  by: "terraform/1.16.0"
+  at: "2026-09-04T18:20:00Z"
+  method: "provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  status: pass
+stale_after: "2026-10-04T00:00:00Z"
+related:
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/temporal-orchestration.md"
+  - "okf/architectures/security-threat-model.md"
+  - "okf/runbooks/cloud-sql-database-cutover.md"
+depends_on:
+  - "okf/architectures/content-addressed-storage.md"
+implements: []
+supersedes: []
+---
+
+# Architecture: GCP Control Plane
+
+## Decision
+
+GE development uses a dedicated Cloud SQL PostgreSQL 18 instance named
+`ge-dev-pg`. LiteLLM keeps a different instance. Future production gets a
+third, new regional instance; no database is renamed or promoted across these
+trust and lifecycle boundaries.
+
+The database carries compact control-plane state. Task archives, run outputs,
+and other large immutable artifacts remain in CAS/GCS. The measured local GE
+database was 181 MiB on 2026-09-04 while `.ge-data` was 147 GiB, so moving blob
+payloads into PostgreSQL would violate the existing storage boundary.
+
+## Development sizing
+
+The initial tier is `db-custom-2-8192`: two vCPUs and 8 GiB memory. Storage
+starts at 20 GiB SSD with automatic growth. The starting disk is already more
+than one hundred times the measured database size, so capacity alerts should
+drive growth rather than speculative allocation.
+
+One API process can open its 10-connection pool, five overflow connections,
+and one dedicated `LISTEN` connection. Worker and orchestrator processes also
+consume database sessions. Before adding replicas, measure live connection
+high-water marks and keep headroom for Alembic and operator sessions. Managed
+transaction pooling is not placed in front of the dedicated `LISTEN` session.
+
+Development will be zonal with daily backups and seven-day PITR after the
+reviewed Terraform plan is applied. The first Cloud SQL restore drill remains
+pending. Production is a new regional instance with its own recovery
+objectives, identity, state root, and migration rehearsal.
+
+## Access boundary
+
+Cloud SQL rejects direct database connections. Every client uses a Cloud SQL
+connector, which encrypts transport and authorizes connection through IAM.
+Automatic IAM database authentication removes long-lived database passwords.
+The declared operator receives Token Creator only on the two database service
+accounts. Terraform outputs are resolved before impersonation, so neither
+database identity can read the remote state backend. Developer proxies expose
+only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener.
+
+The migration service account owns schema changes and receives
+`cloudsqlsuperuser` on only the dedicated development instance. The runtime
+service account receives DML grants directly and cannot run Alembic. The
+cutover preflight requires the migrator to inherit database and `public` schema
+ownership before it can fence connections or replace the schema. Terraform
+state contains neither a database password nor a secret version.
+
+Public IPv4 remains enabled only as transport for developer-side connectors;
+there are no authorized networks and connector enforcement rejects direct
+connections. Hosted workloads should use the same connector contract over the
+VPC path when that slice lands.
+
+## Migration boundary
+
+The first cutover is deliberately offline because the current database is
+small. API, worker, and orchestrator stop; the cutover refuses other source
+sessions and holds a database-wide read-only fence; `pg_dump` captures a
+consistent source; `pg_restore` replaces the target in one transaction; Alembic
+advances exactly once; and table counts, content fingerprints, sequence
+positions, constraints, and index validity are verified. Runtime access remains
+fenced until copy verification completes, and only then are its grants applied.
+
+The pre-cutover target snapshot is the rollback artifact. A failed transactional
+restore leaves the old target intact; a later verification failure can restore
+the snapshot before any writers are admitted. Verification compares table
+counts and content fingerprints, sequence positions, Alembic revision,
+constraints, and indexes. After a target write, both databases remain frozen
+until that write is reconciled.
+LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
+run against LiteLLM.
+
+## Later control-plane slices
+
+Database hosting is the foundation, not the whole Ticket 173 workload. Gateway,
+worker, API, Temporal/orchestrator, web identity, and laptop decommissioning
+land separately and consume the database outputs without changing its ownership
+boundary.
