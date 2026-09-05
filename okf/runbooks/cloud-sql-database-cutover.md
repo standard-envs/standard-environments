@@ -327,10 +327,18 @@ do not raise the old database's connection limit to make an old service start.
 
 ## 6. Rollback
 
-Before Cloud SQL writers are admitted, the safest rollback is to stop the new
-stack and restore every service's original local `GE_API_DATABASE_URL`. The
-transfer changes no source data; it only holds and then removes the temporary
-database-wide read-only default used as the write fence.
+Before Cloud SQL writers are admitted, stop the new stack and restore both
+source-fence settings (`CONNECTION LIMIT` and `default_transaction_read_only`)
+to their recorded pre-cutover values. Verify those settings before restoring
+services' local `GE_API_DATABASE_URL` and restarting local writers.
+
+For the 2026-09-05 cutover, the operator fenced connections before invoking the
+transfer script: use `pre-cutover-source-state.txt` for the original limit
+`-1` and read-only default `off`. The script's `source-fence.env` records its
+entry limit `0`; restoring that file alone intentionally leaves ordinary
+local clients blocked. Source data was retained, but changing URLs alone does
+not remove the operator fence. After any accepted cloud write, follow the
+reconciliation requirement below before reopening the source.
 
 To restore the pre-cutover Cloud SQL contents, keep all target clients stopped
 and use the artifact path printed by the failed cutover:
