@@ -61,8 +61,11 @@ environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`
   uv run ge-ingest dataset-images verify <ds>
   ```
 
-- **plan** -- the same per-image survey, but always exit 0 (diagnostic only).
-  `--all` surveys every org that has tasks.
+- **plan** -- the same per-image survey, diagnostic only: a not-ready image does
+  not by itself fail the command (unlike `verify`). It still exits non-zero if a
+  dataset raises an error -- an invalid portfolio, an unbuildable image, or a
+  registry/database failure -- so scripts should not assume exit 0. `--all`
+  surveys every org that has tasks.
 
 - **publish --wait** -- publish every not-yet-live image, **block until the
   publish workflow finishes, then verify**. Exits non-zero if the dataset is

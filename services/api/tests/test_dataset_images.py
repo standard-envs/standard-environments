@@ -704,3 +704,34 @@ async def test_dataset_images_ready_aborts_on_a_registry_outage(monkeypatch) -> 
     outage = FakeShell(("imagetools inspect", ShellResult(1, "", "connection refused")))
     with pytest.raises(ImagePublishError, match="registry_unreachable"):
         await _readiness(monkeypatch, ["a-env:1"], {}, outage, FakeShell())
+
+
+async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -> None:
+    # A build-host SSH outage is a connectivity failure too: it must abort the
+    # sweep, not stall on the SSH timeout once per reference.
+    from unittest.mock import AsyncMock
+
+    async def _refs(*_a, **_k):
+        return ["a-env:1", "b-env:1"]
+
+    async def _mapping(*_a, **_k):
+        return {}
+
+    async def _boom(*_a, **_k):
+        raise ImagePublishError("build_host_unreachable", "ssh down")
+
+    monkeypatch.setattr(di, "dataset_image_references", _refs)
+    monkeypatch.setattr(di, "current_mapping", _mapping)
+    pub = _ready_publisher(FakeShell(), FakeShell())
+    monkeypatch.setattr(pub, "plan", _boom)
+    with pytest.raises(ImagePublishError, match="build_host_unreachable"):
+        await di.dataset_images_ready(
+            AsyncMock(),
+            AsyncMock(),
+            pub,
+            dataset="example",
+            dataset_dir="example",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=FakeShell(),
+            bundle_root=Path("/tmp/bundles"),
+        )

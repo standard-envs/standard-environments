@@ -36,9 +36,11 @@ from ge_core.ports.storage import ObjectStorage
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
-# Registry outages, not image-specific planning results: they must abort a
-# readiness sweep, not repeat a 120s timeout per reference (179; PR 230 review).
-_CONNECTIVITY_ERRORS = frozenset({"command_timeout", "registry_unreachable"})
+# Registry/build-host outages, not image-specific planning results: they must
+# abort a readiness sweep, not repeat a timeout per reference (179; PR 230 review).
+_CONNECTIVITY_ERRORS = frozenset(
+    {"command_timeout", "registry_unreachable", "build_host_unreachable"}
+)
 
 
 class ImagePublishError(RuntimeError):
