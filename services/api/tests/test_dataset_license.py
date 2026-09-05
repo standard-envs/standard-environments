@@ -113,6 +113,31 @@ def test_one_readme_with_two_conflicting_markers_returns_none() -> None:
     assert extract_license(readmes, {}) is None
 
 
+def test_conflicting_readme_markers_are_not_outvoted_by_a_matching_license() -> None:
+    """An ambiguous marker refuses even when a LICENSE agrees with one side (P2)."""
+    readmes = {
+        "README.md": "License: MIT\n",
+        "tasks/README.md": "License: Apache-2.0\n",
+    }
+    license_files = {"LICENSE": "Apache License\nVersion 2.0, January 2004\n"}
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_conflicting_license_files_are_not_outvoted_by_a_readme_marker() -> None:
+    """Two disagreeing LICENSE files refuse even with a clean marker present (P2)."""
+    readmes = {"README.md": "License: MIT\n"}
+    license_files = {
+        "LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
+        "tasks/LICENSE": "Apache License\nVersion 2.0, January 2004\n",
+    }
+
+    assert extract_license(readmes, license_files) is None
+
+
 def test_readme_prose_mentioning_a_license_name_is_not_a_match() -> None:
     readmes = {
         "README.md": (
@@ -316,6 +341,24 @@ def test_extracts_bsd3_from_unheaded_canonical_text() -> None:
     assert candidate == LicenseCandidate("BSD-3-Clause", "license_file:LICENSE")
 
 
+def test_extracts_bsd3_from_a_line_wrapped_canonical_body() -> None:
+    """A needle phrase split across a hard-wrapped line still matches (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Redistribution and use in source and binary\n"
+            "forms, with or without modification, are permitted provided that\n"
+            "the following conditions are met...\n"
+            "3. Neither the name\n"
+            "of the copyright holder nor the names of its contributors may be\n"
+            "used to endorse or promote products."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("BSD-3-Clause", "license_file:LICENSE")
+
+
 def test_extracts_bsd2_from_unheaded_canonical_text() -> None:
     license_files = {
         "LICENSE": (
@@ -338,6 +381,21 @@ def test_extracts_isc_from_unheaded_canonical_text() -> None:
             "for any purpose with or without fee is hereby granted, provided "
             "that the above copyright notice and this permission notice "
             "appear in all copies."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("ISC", "license_file:LICENSE")
+
+
+def test_extracts_isc_from_the_canonical_body_as_actually_wrapped() -> None:
+    """The real ISC text wraps after "any" and "above" mid-phrase (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Permission to use, copy, modify, and/or distribute this software for any\n"
+            "purpose with or without fee is hereby granted, provided that the above\n"
+            "copyright notice and this permission notice appear in all copies."
         )
     }
 

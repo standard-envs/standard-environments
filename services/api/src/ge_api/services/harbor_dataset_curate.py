@@ -680,6 +680,15 @@ def _check_license_evidence(
         raise CurationRefused("license_evidence_mismatch", path.as_posix())
 
 
+def _check_undeclared_candidate_refusal(
+    path: PurePosixPath, exc: _Refusal, evidence: Mapping[str, str]
+) -> None:
+    """An undeclared candidate refused for any reason but missing is not absent."""
+    if path.as_posix() in evidence or isinstance(exc.__cause__, FileNotFoundError):
+        return
+    raise CurationRefused("license_evidence_mismatch", path.as_posix())
+
+
 def _dataset_readme_license(
     reader: LocalManifestReader,
     root_fd: int,
@@ -689,10 +698,7 @@ def _dataset_readme_license(
     license_evidence: Mapping[str, str] | None = None,
 ) -> tuple[str, str | None]:
     """Extract an SPDX license, but only when the receipt declares evidence.
-
-    Omitted or declared-empty evidence is UNKNOWN by design (ticket 134): the
-    platform never reads README/LICENSE without an admitted attestation.
-    """
+    Omitted or empty evidence is UNKNOWN by design (ticket 134); never read unattested."""
     if not license_evidence:
         return "UNKNOWN", None
     read_paths: set[str] = set()
@@ -700,7 +706,8 @@ def _dataset_readme_license(
     for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
         try:
             content = reader.read_manifest(root_fd, path, limits)
-        except _Refusal:
+        except _Refusal as exc:
+            _check_undeclared_candidate_refusal(path, exc, license_evidence)
             continue
         read_paths.add(path.as_posix())
         _check_license_evidence(path, content, license_evidence)
@@ -710,7 +717,8 @@ def _dataset_readme_license(
         for path in (PurePosixPath(name), source_tasks_path / name):
             try:
                 content = reader.read_manifest(root_fd, path, limits)
-            except _Refusal:
+            except _Refusal as exc:
+                _check_undeclared_candidate_refusal(path, exc, license_evidence)
                 continue
             read_paths.add(path.as_posix())
             _check_license_evidence(path, content, license_evidence)

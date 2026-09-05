@@ -327,6 +327,44 @@ def test_curator_refuses_a_license_file_that_appeared_after_admission(
     assert caught.value.detail == "LICENSE"
 
 
+def test_curator_refuses_an_oversize_undeclared_license_file(tmp_path: Path) -> None:
+    """An undeclared candidate refused for any reason but missing is not absent (P2)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    readme_bytes = b"# Overview\n"
+    (source / "README.md").write_bytes(readme_bytes)
+    (source / "LICENSE").write_bytes(b"x" * 500)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            limits=ImportLimits(max_manifest_bytes=300),
+            license_evidence={"README.md": digest_bytes(readme_bytes)},
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
+def test_curator_is_unaffected_by_a_genuinely_missing_undeclared_license(
+    tmp_path: Path,
+) -> None:
+    """A merely-absent undeclared candidate is not the same as a refused one (P2)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    readme_bytes = b"# Overview\n## License: MIT\n"
+    (source / "README.md").write_bytes(readme_bytes)
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        license_evidence={"README.md": digest_bytes(readme_bytes)},
+    )
+
+    assert envelope.manifest.provenance.license_expression == "MIT"
+
+
 def test_curator_refuses_a_declared_readme_deleted_after_admission(
     tmp_path: Path,
 ) -> None:

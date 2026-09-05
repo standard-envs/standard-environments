@@ -1,7 +1,5 @@
 """Deterministic SPDX license extraction from a source README or LICENSE file.
-
-Only an explicit marker or an unambiguous text match counts; never a guess (ticket 134).
-"""
+Only an explicit marker or an unambiguous text match counts; never a guess (ticket 134)."""
 
 from __future__ import annotations
 
@@ -166,13 +164,10 @@ def extract_license(
     readmes: Mapping[str, str], license_files: Mapping[str, str]
 ) -> LicenseCandidate | None:
     """Require the README marker and a LICENSE file to agree when both exist.
-
-    README prose is never signature-scanned: mentioning a license name is not
-    a declaration, so README text only counts as an explicit marker line.
-    """
+    README prose is never signature-scanned; only an explicit marker line counts."""
     marker = _marker_license(readmes)
     from_files = _license_file_match(license_files)
-    if isinstance(from_files, _Ambiguous):
+    if isinstance(marker, _Ambiguous) or isinstance(from_files, _Ambiguous):
         return None
     if marker is not None and from_files is not None:
         return marker if marker.expression == from_files.expression else None
@@ -191,17 +186,15 @@ def _license_file_match(
         return AMBIGUOUS  # one file's own conflict is never outvoted by another
     matches = cast("dict[str, str]", results)
     if len(set(matches.values())) > 1:
-        return None  # conflicting LICENSE files -- never guess which wins
+        return AMBIGUOUS  # files disagree -- never guess which wins, never fall back
     for path, expression in matches.items():
         return LicenseCandidate(expression, f"license_file:{path}")
     return None
 
 
-def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | None:
-    """Collect every README marker; two that disagree resolve to no candidate.
-
-    Covers both two different READMEs and two markers in one README (P2).
-    """
+def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous | None:
+    """Collect every README marker; two that disagree are `AMBIGUOUS`, not None.
+    Covers two different READMEs and two markers in one README alike."""
     candidates: list[LicenseCandidate] = []
     for path in sorted(readmes):
         for line in readmes[path].splitlines():
@@ -224,18 +217,16 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | None:
     if not candidates:
         return None
     if len({candidate.expression for candidate in candidates}) > 1:
-        return None
+        return AMBIGUOUS
     return candidates[0]
 
 
 def _signature_license(text: str) -> str | _Ambiguous | None:
     """Return the one license family the text matches, else None.
-
-    Bundled unrelated grants (e.g. Apache text plus a component's MIT
-    grant) span two families and resolve as `AMBIGUOUS`, not silently
-    dropped (ticket 134).
-    """
-    haystack = text[:_MAX_SIGNATURE_SCAN_CHARS].casefold()
+    Text spanning two families (Apache plus a bundled MIT grant) is `AMBIGUOUS`."""
+    # Collapse wrapping first: a canonical body line-wrapped mid-phrase (ISC
+    # after "any", BSD-3 after "above") must still match a single-space needle.
+    haystack = " ".join(text.split())[:_MAX_SIGNATURE_SCAN_CHARS].casefold()
     matches = [
         expression
         for needles, expression in _TEXT_SIGNATURES

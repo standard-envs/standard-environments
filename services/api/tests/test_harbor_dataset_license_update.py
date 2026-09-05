@@ -106,7 +106,9 @@ async def test_license_only_change_is_accepted_and_persisted(
     row = await _published_row(session, second.dataset_identity)
     assert row.license_expression == "MIT"
     assert row.license_source == "urn:ge:test:ticket134:license"
-    assert row.manifest_digest == relicensed.manifest_digest
+    # manifest_digest stays the admitted record: run_groups.py folds it into
+    # cohort identity (task_set_digest, BenchmarkIdentity.dataset_digest).
+    assert row.manifest_digest == canonical_import.manifest_digest
 
 
 async def test_known_to_known_license_resubmission_is_still_refused(
@@ -144,7 +146,7 @@ async def test_known_to_known_license_resubmission_is_still_refused(
     assert [item.code for item in second.diagnostics] == ["identity_conflict"]
     row = await _published_row(session, first.dataset_identity)
     assert row.license_expression == "MIT"
-    assert row.manifest_digest == mit.manifest_digest
+    assert row.manifest_digest == canonical_import.manifest_digest
 
 
 async def test_change_touching_dataset_fields_is_still_refused(
@@ -210,7 +212,7 @@ async def test_late_classified_backfill_updates_in_place_not_a_second_row(
     assert await canonical_publication_count(session) == 1
     row = await _published_row(session, first.dataset_identity)
     assert row.license_expression == "MIT"
-    assert row.manifest_digest == mit.manifest_digest
+    assert row.manifest_digest == canonical_import.manifest_digest
 
 
 async def test_metadata_update_is_idempotent(
@@ -239,4 +241,4 @@ async def test_metadata_update_is_idempotent(
     assert await canonical_publication_count(session) == 1
     row = await _published_row(session, first_update.dataset_identity)
     assert row.license_expression == "MIT"
-    assert row.manifest_digest == relicensed.manifest_digest
+    assert row.manifest_digest == canonical_import.manifest_digest

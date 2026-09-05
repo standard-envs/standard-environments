@@ -375,26 +375,18 @@ async def _resolve_app_locked(
 _LICENSE_FIELDS_NEUTRAL = {"license_expression": "UNKNOWN", "license_source": None}
 
 
-async def _is_license_only_diff(
+async def _classify_license_diff(
     storage: ObjectStorage,
     publication: CanonicalDatasetPublication,
     incoming: HarborDatasetManifestV1,
-) -> bool:
-    """True only for an UNKNOWN-license backfill, everything else identical.
-
-    A known-to-known license change is still `identity_conflict`, and an
-    unreadable or unparsable stored manifest fails closed the same way.
-    """
+) -> Literal["conflict", "duplicate", "backfill"]:
+    """Classify a manifest whose digest differs from the stored one (ticket 134).
+    Reads the row's `license_expression`: a backfill never rewrites `manifest_digest`."""
     try:
         stored_bytes = await storage.get_bytes(publication.manifest_digest)
         stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
     except Exception:
-        return False
-    if (
-        stored.provenance.license_expression != "UNKNOWN"
-        or incoming.provenance.license_expression == "UNKNOWN"
-    ):
-        return False
+        return "conflict"
     stored_neutral = stored.model_copy(
         update={
             "provenance": stored.provenance.model_copy(update=_LICENSE_FIELDS_NEUTRAL)
@@ -405,7 +397,20 @@ async def _is_license_only_diff(
             "provenance": incoming.provenance.model_copy(update=_LICENSE_FIELDS_NEUTRAL)
         }
     )
-    return stored_neutral == incoming_neutral
+    if stored_neutral != incoming_neutral:
+        return "conflict"
+    provenance = incoming.provenance
+    if (
+        publication.license_expression == provenance.license_expression
+        and publication.license_source == provenance.license_source
+    ):
+        return "duplicate"  # the exact backfill already applied -- a no-op
+    if (
+        publication.license_expression != "UNKNOWN"
+        or provenance.license_expression == "UNKNOWN"
+    ):
+        return "conflict"
+    return "backfill"
 
 
 async def _classify_locked(
@@ -439,20 +444,28 @@ async def _classify_locked(
                 dataset_id=publication.dataset_id,
                 published_private_app_total=published_private or 0,
             )
-        if await _is_license_only_diff(storage, publication, validated.manifest):
-            published_private = await session.scalar(
-                sa.select(sa.func.count())
-                .select_from(DatasetPrivateApp)
-                .where(DatasetPrivateApp.dataset_id == publication.dataset_id)
-            )
+        outcome = await _classify_license_diff(storage, publication, validated.manifest)
+        if outcome == "conflict":
+            raise PublicationRefused("identity_conflict")
+        published_private = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(DatasetPrivateApp)
+            .where(DatasetPrivateApp.dataset_id == publication.dataset_id)
+        )
+        if outcome == "duplicate":
             return PublicationPrecheck(
-                duplicate=False,
+                duplicate=True,
                 components=(),
                 dataset_id=publication.dataset_id,
                 published_private_app_total=published_private or 0,
-                metadata_updated=True,
             )
-        raise PublicationRefused("identity_conflict")
+        return PublicationPrecheck(
+            duplicate=False,
+            components=(),
+            dataset_id=publication.dataset_id,
+            published_private_app_total=published_private or 0,
+            metadata_updated=True,
+        )
 
     # No canonical publication owns this four-part identity, so any legacy
     # `datasets` row already holding the suite key belongs to something else --
@@ -1168,13 +1181,12 @@ class PostgresDatasetPublisher:
         validated: ValidatedDatasetImport,
         dataset_id: UUID,
     ) -> UUID:
-        """Rewrite one publication's manifest pointer and license columns; the only
-        row mutation, after `_classify_locked` proved all else identical (134)."""
+        """Update only the license columns (ticket 134).
+        `manifest_digest` stays put: `run_groups.py` folds it into cohort identity."""
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
         if publication is None:  # pragma: no cover -- classified under this lock
             raise PublicationRefused("identity_conflict")
         provenance = validated.manifest.provenance
-        publication.manifest_digest = validated.manifest_digest
         publication.license_expression = provenance.license_expression
         publication.license_source = provenance.license_source
         await session.flush()
@@ -1209,7 +1221,10 @@ class PostgresDatasetPublisher:
                     code="license_metadata_updated",
                     record_kind="dataset",
                     record_identity=f"{dataset.name}@{dataset.version}",
-                    detail="license_expression/license_source updated in place",
+                    detail=(
+                        "license_expression/license_source updated in place; "
+                        f"incoming manifest {validated.manifest_digest}"
+                    ),
                 )
             else:  # pragma: no cover -- see _classify_locked's identity guarantee
                 raise PublicationRefused("identity_conflict")
@@ -1345,7 +1360,10 @@ class PostgresDatasetPublisher:
                         code="license_metadata_updated",
                         record_kind="dataset",
                         record_identity=f"{dataset.name}@{dataset.version}",
-                        detail="license_expression/license_source updated in place",
+                        detail=(
+                            "license_expression/license_source updated in place; "
+                            f"incoming manifest {validated.manifest_digest}"
+                        ),
                     )
                 else:
                     dataset_id = await self._publish_locked(
