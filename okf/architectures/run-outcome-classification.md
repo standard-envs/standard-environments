@@ -30,6 +30,7 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "services/api/src/ge_api/services/trial_analysis.py"
   - "services/api/src/ge_api/services/runs.py"
   - "services/api/src/ge_api/services/trial_policy.py"
   - "services/api/src/ge_api/services/reward_policy.py"
@@ -110,6 +111,11 @@ The API run service projects retained trial IDs and reward summaries. Shared
 produced a replacement trial. `reward_policy.py` prefers the `reward` dimension,
 then the highest available dimension for display; run summaries aggregate those
 retained values. This presentation policy does not recompute Harbor metrics.
+
+Completed-trial analysis readiness reads the retained source job and its gateway
+and credential relationships through an awaited query, including when the job
+is already cached in the session. The response can then explain route and
+credential availability without triggering synchronous database I/O.
 
 ## Backfill
 
