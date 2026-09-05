@@ -38,6 +38,7 @@ covers:
   - "packages/ge-core/src/ge_core/models/agent_roster.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/model_catalogs.py"
+  - "services/api/src/ge_api/services/agents.py"
   - "web/src/components/agent-selector.tsx"
 ---
 
@@ -55,6 +56,8 @@ and from an explicit blocker. Credential delivery channels and wire protocols
 are separate facts: OpenAI-compatible, Anthropic-compatible, and Responses
 transport cannot be inferred from a harness's native subscription login.
 The API roster and agent selector consume the registry contract.
+The API `agents.py` service combines credential health, provider compatibility,
+retained gateway proof, and model availability into each caller's roster.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the

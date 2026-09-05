@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T19:16:42.548818+00:00",
+    "extracted_at": "2026-09-05T19:24:13.304252+00:00",
     "root_path": ".",
     "node_count": 199,
     "edge_count": 591,
@@ -421,8 +421,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a4da01682485119c6d7d27c4b9bf52b5b47676d6993a7ea168cb0fe598325878",
-        "word_count": 448,
+        "sha256": "324916de05ac36c29982bd87d207d5dd9f464b04e8b4a03db464fea56fe6475f",
+        "word_count": 467,
         "verified_count": 1
       }
     },
@@ -7192,7 +7192,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 64,
+        "line_number": 67,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -7206,7 +7206,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 64,
+        "line_number": 67,
         "raw_target": "../research/gateway-smokes.json"
       }
     },

@@ -31,6 +31,7 @@
     "services/api/src/ge_api/routers/endpoints.py",
     "services/api/src/ge_api/routers/jobs.py",
     "services/api/src/ge_api/routers/run_groups.py",
+    "services/api/src/ge_api/services/agents.py",
     "services/api/src/ge_api/services/attempt_outcome_backfill.py",
     "services/api/src/ge_api/services/credential*.py",
     "services/api/src/ge_api/services/job_env.py",
