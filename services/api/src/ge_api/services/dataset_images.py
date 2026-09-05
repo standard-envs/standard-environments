@@ -22,7 +22,11 @@ from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
 from ge_api.services.images import parse_reference
-from ge_api.services.sandbox import local_image_references, registry_image_map
+from ge_api.services.sandbox import (
+    ImageLiveness,
+    local_image_references,
+    registry_image_map,
+)
 from ge_api.settings import ApiSettings
 from ge_core.bundle import materialise_bundle
 from ge_core.config import Settings
@@ -451,13 +455,94 @@ async def current_mapping(
     return mapping
 
 
+@dataclass(frozen=True)
+class ImageReadiness:
+    reference: str
+    ready: bool
+    #: `"mapped"` when ready; the action that would publish it otherwise; `None`
+    #: with `detail` set when the image cannot even be planned (unbuildable).
+    action: Action | None
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class DatasetReadiness:
+    dataset: str
+    images: tuple[ImageReadiness, ...]
+
+    @property
+    def ready(self) -> bool:
+        """A dataset with no referenced images is trivially ready."""
+        return all(image.ready for image in self.images)
+
+    @property
+    def not_ready(self) -> tuple[ImageReadiness, ...]:
+        return tuple(image for image in self.images if not image.ready)
+
+
+async def dataset_images_ready(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    publisher: DatasetImagePublisher,
+    *,
+    dataset: str,
+    dataset_dir: str,
+    catalog_root: PurePosixPath,
+    build_shell: Shell,
+    bundle_root: Path,
+    heartbeat: Heartbeat | None = None,
+) -> DatasetReadiness:
+    """Every referenced image is live in the registry (its `plan` is `mapped`);
+    the not-ready set names each image and how it would be published (179)."""
+    references = await dataset_image_references(
+        session,
+        storage,
+        dataset=dataset,
+        dataset_dir=dataset_dir,
+        catalog_root=catalog_root,
+        build_shell=build_shell,
+        bundle_root=bundle_root,
+        heartbeat=heartbeat,
+    )
+    mapping = await current_mapping(session, references)
+    images: list[ImageReadiness] = []
+    for reference in references:
+        try:
+            plan = await publisher.plan(reference, dataset_dir, mapped=mapping)
+            images.append(
+                ImageReadiness(reference, plan.action == "mapped", plan.action)
+            )
+        except ImagePublishError as exc:
+            images.append(ImageReadiness(reference, False, None, exc.code))
+    return DatasetReadiness(dataset, tuple(images))
+
+
+def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
+    """A submit-time liveness check: a ref counts dead only when the registry
+    affirmatively lacks it; an unreachable registry fails open, never refusing (179)."""
+
+    async def check(references: set[str]) -> set[str]:
+        dead: set[str] = set()
+        for reference in references:
+            try:
+                if await publisher.registry_digest(reference) is None:
+                    dead.add(reference)
+            except ImagePublishError:
+                continue
+        return dead
+
+    return check
+
+
 ImagePublishStarter = Callable[[str], Awaitable[str | None]]
 
 __all__ = [
     "AMD64",
     "Action",
     "DatasetImagePublisher",
+    "DatasetReadiness",
     "Heartbeat",
+    "ImageReadiness",
     "HeartbeatingShell",
     "ImageOutcome",
     "ImagePlan",
@@ -473,6 +558,8 @@ __all__ = [
     "current_mapping",
     "dataset_dir_for",
     "dataset_image_references",
+    "dataset_images_ready",
+    "image_liveness_via",
     "record_registry_image",
     "registry_ref_for",
     "unmapped_references",

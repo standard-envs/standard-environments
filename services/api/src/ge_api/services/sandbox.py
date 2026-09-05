@@ -35,6 +35,24 @@ logger = logging.getLogger(__name__)
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 #: Starts the dataset image publish workflow for a task org; returns its id.
 ImagePublishStarter = Callable[[str], Awaitable[str | None]]
+#: Given registry refs (`repo@digest`), returns the subset no longer live in the
+#: registry -- a stale `environment_images` row whose image was deleted (179).
+ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
+
+
+async def _demote_stale(
+    mapping: dict[str, str], liveness: ImageLiveness | None
+) -> tuple[dict[str, str], list[str]]:
+    """Drop mapped refs whose digest the registry no longer has, so the caller
+    refuses them like an unmapped image instead of dying mid-trial (179)."""
+    if not mapping or liveness is None:
+        return mapping, []
+    dead = await liveness(set(mapping.values()))
+    if not dead:
+        return mapping, []
+    stale = [ref for ref, target in mapping.items() if target in dead]
+    live = {ref: target for ref, target in mapping.items() if ref not in stale}
+    return live, stale
 
 
 class StoredRunSubject(Protocol):
@@ -96,6 +114,7 @@ async def resolve_sandbox(
     bundle_root: Path,
     session: AsyncSession | None = None,
     image_publisher: ImagePublishStarter | None = None,
+    image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
@@ -139,6 +158,8 @@ async def resolve_sandbox(
         elif local_refs:
             assert session is not None
             mapping, unmapped = await registry_image_map(session, local_refs)
+            mapping, stale = await _demote_stale(mapping, image_liveness)
+            unmapped = [*unmapped, *stale]
             if unmapped:
                 reasons.extend(
                     await _unmapped_reasons(unmapped, task.org, image_publisher)
@@ -186,6 +207,7 @@ async def resolve_run_group_sandboxes(
     tasks: list[StoredRunSubject],
     session: AsyncSession,
     image_publisher: ImagePublishStarter | None = None,
+    image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
     bundle_root: Path | None = None,
@@ -258,6 +280,7 @@ async def resolve_run_group_sandboxes(
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     mapping, _unmapped = await registry_image_map(session, all_refs)
+    mapping, _stale = await _demote_stale(mapping, image_liveness)
     resolved: list[tuple[str, dict[str, Any]]] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]

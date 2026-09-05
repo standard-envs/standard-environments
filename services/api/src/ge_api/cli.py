@@ -100,6 +100,7 @@ from ge_api.services.dataset_images import (
     current_mapping,
     dataset_dir_for,
     dataset_image_references,
+    dataset_images_ready,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -507,10 +508,15 @@ def build_parser() -> argparse.ArgumentParser:
         "dataset-images",
         help="Plan or publish a dataset's task images to the Batch registry (312).",
     )
-    images.add_argument("action", choices=["plan", "publish"])
+    images.add_argument("action", choices=["plan", "publish", "verify"])
     images.add_argument("dataset", nargs="?", help="task org, e.g. ace-food")
     images.add_argument("--all", action="store_true", help="every org with tasks")
     images.add_argument("--force", action="store_true", help="re-push mapped images")
+    images.add_argument(
+        "--wait",
+        action="store_true",
+        help="publish: block for the workflow, then verify; non-zero if incomplete",
+    )
 
     taxonomy = sub.add_parser(
         "dataset-taxonomy-backfill",
@@ -1393,42 +1399,72 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
         datasets = [args.dataset] if args.dataset else await _dataset_orgs(session)
     if args.action == "publish":
         workflow = TemporalDatasetWorkflowClient(core.temporal)
+        started: list[str] = []
         for dataset in datasets:
             workflow_id = await workflow.start_images(dataset, force=args.force)
             print(f"{dataset}\t{workflow_id}")
-        return 0
+            started.append(workflow_id)
+        if not args.wait:
+            return 0
+        for workflow_id in started:
+            await workflow.await_images(workflow_id)
     host = api_settings.image_build_host
     shell: Shell = SshShell(host) if host else LocalShell()
+    catalog_root = PurePosixPath(api_settings.dataset_catalog_root)
     publisher = DatasetImagePublisher(
         registry=batch_registry(api_settings, core),
-        catalog_root=PurePosixPath(api_settings.dataset_catalog_root),
+        catalog_root=catalog_root,
         build_shell=shell,
     )
     storage = build_object_storage(core)
     failures = 0
+    not_ready = 0
     async with session_scope() as session:
         for dataset in datasets:
             dataset_dir = await dataset_dir_for(session, dataset)
             try:
-                references = await dataset_image_references(
+                if args.action == "plan":
+                    references = await dataset_image_references(
+                        session,
+                        storage,
+                        dataset=dataset,
+                        dataset_dir=dataset_dir,
+                        catalog_root=catalog_root,
+                        build_shell=shell,
+                        bundle_root=core.bundle_root,
+                    )
+                    mapping = await current_mapping(session, references)
+                    for reference in references:
+                        plan = await publisher.plan(
+                            reference, dataset_dir, mapped=mapping, force=args.force
+                        )
+                        print(
+                            f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}"
+                        )
+                    continue
+                readiness = await dataset_images_ready(
                     session,
                     storage,
+                    publisher,
                     dataset=dataset,
                     dataset_dir=dataset_dir,
-                    catalog_root=PurePosixPath(api_settings.dataset_catalog_root),
+                    catalog_root=catalog_root,
                     build_shell=shell,
                     bundle_root=core.bundle_root,
                 )
-                mapping = await current_mapping(session, references)
-                for reference in references:
-                    plan = await publisher.plan(
-                        reference, dataset_dir, mapped=mapping, force=args.force
+                for image in readiness.images:
+                    state = (
+                        "ready"
+                        if image.ready
+                        else (image.detail or image.action or "unmapped")
                     )
-                    print(f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}")
+                    print(f"{dataset}\t{image.reference}\t{state}")
+                if not readiness.ready:
+                    not_ready += 1
             except ImagePublishError as exc:
                 failures += 1
                 print(f"{dataset}\t-\t{exc.code}\t{exc.detail}")
-    return 1 if failures else 0
+    return 1 if (failures or not_ready) else 0
 
 
 async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:

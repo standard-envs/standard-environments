@@ -34,7 +34,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
-from ge_api.services.sandbox import ImagePublishStarter
+from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import (
@@ -223,6 +223,43 @@ def get_image_publisher(request: Request) -> ImagePublishStarter | None:
 
 
 ImagePublisher = Annotated[ImagePublishStarter | None, Depends(get_image_publisher)]
+
+
+def get_image_liveness(request: Request) -> ImageLiveness | None:
+    """A submit-time registry liveness check; None unless enabled, and fail-open
+    if the publisher cannot be built, so it never breaks submission (179)."""
+    configured = getattr(request.app.state, "image_liveness", None)
+    if configured is not None:
+        return cast(ImageLiveness, configured)
+    api = get_api_settings()
+    if not api.image_liveness_check:
+        return None
+    from pathlib import PurePosixPath
+
+    from ge_api.services.dataset_images import (
+        DatasetImagePublisher,
+        LocalShell,
+        SshShell,
+        batch_registry,
+        image_liveness_via,
+    )
+
+    try:
+        publisher = DatasetImagePublisher(
+            registry=batch_registry(api, get_settings()),
+            catalog_root=PurePosixPath(api.dataset_catalog_root),
+            build_shell=SshShell(api.image_build_host)
+            if api.image_build_host
+            else LocalShell(),
+        )
+    except Exception:  # noqa: BLE001 -- misconfiguration must not break submits
+        return None
+    checker = image_liveness_via(publisher)
+    request.app.state.image_liveness = checker
+    return checker
+
+
+ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]

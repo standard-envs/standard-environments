@@ -550,3 +550,70 @@ async def test_inventory_answers_from_the_task_index_without_opening_bundles(
         bundle_root=tmp_path / "bundles",
     )
     assert {f"idx-env-{i}:1" for i in range(3)} <= set(refs)
+
+
+def _ready_publisher(registry: FakeShell, build: FakeShell) -> DatasetImagePublisher:
+    return publisher(build, registry)
+
+
+async def _readiness(monkeypatch, refs, mapping, registry, build):
+    from unittest.mock import AsyncMock
+
+    async def _refs(*_a, **_k):
+        return list(refs)
+
+    async def _mapping(*_a, **_k):
+        return dict(mapping)
+
+    monkeypatch.setattr(di, "dataset_image_references", _refs)
+    monkeypatch.setattr(di, "current_mapping", _mapping)
+    return await di.dataset_images_ready(
+        AsyncMock(),
+        AsyncMock(),
+        _ready_publisher(registry, build),
+        dataset="example",
+        dataset_dir="example",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=build,
+        bundle_root=Path("/tmp/bundles"),
+    )
+
+
+async def test_dataset_images_ready_when_every_reference_is_live(monkeypatch) -> None:
+    mapped_ref = f"{REGISTRY}/a-env@{DIGEST}"
+    registry = FakeShell(("@sha256:", ShellResult(0, DIGEST, "")))
+    readiness = await _readiness(
+        monkeypatch, ["a-env:1"], {"a-env:1": mapped_ref}, registry, FakeShell()
+    )
+    assert readiness.ready is True
+    assert readiness.not_ready == ()
+    assert readiness.images[0].action == "mapped"
+
+
+async def test_dataset_images_ready_names_an_unpublished_image(monkeypatch) -> None:
+    # No row, not in the registry, not on the build host, no build.sh -> unbuildable.
+    registry = FakeShell(("imagetools inspect", MISSING))
+    build = FakeShell(
+        ("docker image inspect", MISSING),
+        ("test -x", ShellResult(1, "", "")),
+    )
+    readiness = await _readiness(monkeypatch, ["a-env:1"], {}, registry, build)
+    assert readiness.ready is False
+    assert [i.reference for i in readiness.not_ready] == ["a-env:1"]
+    assert readiness.images[0].detail == "image_unbuildable"
+
+
+async def test_dataset_images_ready_flags_a_stale_row(monkeypatch) -> None:
+    # The hil-bench case: a row maps the reference, but that digest is gone from
+    # the registry; the live tag is re-recordable, so the plan is "record", not
+    # "mapped" -> not ready. A DB row alone must not read as runnable.
+    mapped_ref = f"{REGISTRY}/a-env@{DIGEST}"
+    registry = FakeShell(
+        ("@sha256:", MISSING),  # the mapped digest is gone
+        ("a-env:1", ShellResult(0, DIGEST, "")),  # the tag still resolves
+    )
+    readiness = await _readiness(
+        monkeypatch, ["a-env:1"], {"a-env:1": mapped_ref}, registry, FakeShell()
+    )
+    assert readiness.ready is False
+    assert readiness.images[0].action == "record"

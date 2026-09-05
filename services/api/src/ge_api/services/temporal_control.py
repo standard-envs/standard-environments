@@ -92,6 +92,14 @@ class TemporalDatasetWorkflowClient:
             )
         return workflow_id
 
+    async def await_images(
+        self, workflow_id: str, *, timeout: float | None = None
+    ) -> None:
+        """Block until the images workflow (already started) finishes (179)."""
+        client = await self._client()
+        result = client.get_workflow_handle(workflow_id).result()
+        await (asyncio.wait_for(result, timeout) if timeout else result)
+
     async def cancel(self, *, workflow_id: str) -> None:
         client = await self._client()
         await client.get_workflow_handle(workflow_id).cancel()

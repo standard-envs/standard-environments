@@ -42,6 +42,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     HarnessRegistry,
+    ImageLivenessDep,
     ImagePublisher,
     ModelCatalogs,
 )
@@ -157,6 +158,7 @@ async def create_job(
     harness_registry: HarnessRegistry,
     body: JobSubmitRequest,
     image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue one job. It is durable the moment this returns.
 
@@ -242,6 +244,7 @@ async def create_job(
             bundle_root=services.settings.bundle_root,
             session=session,
             image_publisher=image_publisher if principal.is_admin else None,
+            image_liveness=image_liveness,
             gateway=body.gateway,
         )
         job = await submit_task_job(

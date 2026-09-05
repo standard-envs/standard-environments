@@ -450,3 +450,76 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     assert resolved[0][1]["images"] == {"apex-accounting-env:0.1.0": expected}
     assert task.runtime_image_references == ["apex-accounting-env:0.1.0"]
     assert task.runtime_verifier_environment_mode == "separate"
+
+
+async def test_demote_stale_moves_a_dead_mapped_ref_to_unmapped() -> None:
+    from ge_api.services.sandbox import _demote_stale
+
+    mapping = {"a:1": "reg/a@sha256:1", "b:1": "reg/b@sha256:2"}
+
+    async def liveness(_refs):
+        return {"reg/b@sha256:2"}  # b's image was deleted from the registry
+
+    live, stale = await _demote_stale(mapping, liveness)
+    assert live == {"a:1": "reg/a@sha256:1"}
+    assert stale == ["b:1"]
+
+
+async def test_demote_stale_is_a_noop_without_a_checker() -> None:
+    from ge_api.services.sandbox import _demote_stale
+
+    mapping = {"a:1": "reg/a@sha256:1"}
+    live, stale = await _demote_stale(mapping, None)
+    assert live == mapping
+    assert stale == []
+
+
+def _one_gcpbatch_task(refs: list[str]) -> SimpleNamespace:
+    return SimpleNamespace(
+        org="example",
+        archive_digest="sha256:0",
+        runtime_verifier_environment_mode="separate",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=refs,
+    )
+
+
+async def _resolve_group_with_liveness(monkeypatch, dead: set[str]):
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    async def mapped(_session, references):
+        return ({ref: f"reg/{ref}@sha256:{'a' * 64}" for ref in references}, [])
+
+    async def liveness(_refs):
+        return dead
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    return await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[_one_gcpbatch_task(["image-0:latest"])],
+        session=AsyncMock(),
+        image_liveness=liveness,
+    )
+
+
+async def test_run_group_refuses_a_mapped_but_dead_image(monkeypatch) -> None:
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    with pytest.raises(JobSubmissionRefused) as exc:
+        await _resolve_group_with_liveness(
+            monkeypatch, {f"reg/image-0:latest@sha256:{'a' * 64}"}
+        )
+    assert "ge-ingest dataset-images publish example" in str(exc.value)
+
+
+async def test_run_group_admits_a_live_mapped_image(monkeypatch) -> None:
+    resolved = await _resolve_group_with_liveness(monkeypatch, set())
+    assert [kwargs["images"] for _environment, kwargs in resolved] == [
+        {"image-0:latest": f"reg/image-0:latest@sha256:{'a' * 64}"}
+    ]
