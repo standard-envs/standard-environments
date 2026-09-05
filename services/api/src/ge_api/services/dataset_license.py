@@ -1,5 +1,5 @@
 """Deterministic SPDX license extraction from a source README or LICENSE file.
-Only an explicit marker or an unambiguous text match counts; never a guess (ticket 134)."""
+Only an explicit marker or an unambiguous text match counts, never a guess (134)."""
 
 from __future__ import annotations
 

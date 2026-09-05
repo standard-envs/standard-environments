@@ -698,7 +698,7 @@ def _dataset_readme_license(
     license_evidence: Mapping[str, str] | None = None,
 ) -> tuple[str, str | None]:
     """Extract an SPDX license, but only when the receipt declares evidence.
-    Omitted or empty evidence is UNKNOWN by design (ticket 134); never read unattested."""
+    Omitted or empty evidence is UNKNOWN by design (134); never read unattested."""
     if not license_evidence:
         return "UNKNOWN", None
     read_paths: set[str] = set()

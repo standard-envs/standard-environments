@@ -381,7 +381,7 @@ async def _classify_license_diff(
     incoming: HarborDatasetManifestV1,
 ) -> Literal["conflict", "duplicate", "backfill"]:
     """Classify a manifest whose digest differs from the stored one (ticket 134).
-    Reads the row's `license_expression`: a backfill never rewrites `manifest_digest`."""
+    Reads the row's `license_expression`; backfill never rewrites `manifest_digest`."""
     try:
         stored_bytes = await storage.get_bytes(publication.manifest_digest)
         stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
