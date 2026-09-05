@@ -299,16 +299,15 @@ describe("AgentSelector", () => {
     const onTargetsChange = vi.fn();
     const user = userEvent.setup();
     renderSelector([agent], [target], onTargetsChange);
-    const selector = screen.getByRole("combobox", {
-      name: "claude-code model",
+    const results = screen.getByRole("listbox", {
+      name: "claude-code model results",
     });
 
-    expect(
-      within(selector).getByRole("option", {
-        name: `${gateway} — Platform LiteLLM`,
-      }),
-    ).toBeVisible();
-    await user.selectOptions(selector, gateway);
+    const gatewayOption = within(results).getByRole("option", {
+      name: new RegExp(`${gateway}.*Platform LiteLLM`),
+    });
+    expect(gatewayOption).toBeVisible();
+    await user.click(gatewayOption);
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       {
         harness: "claude-code",
@@ -391,7 +390,7 @@ describe("AgentSelector", () => {
     renderSelector([openRouterAgent("aider")]);
 
     const choices = within(
-      screen.getByRole("combobox", { name: "aider model" }),
+      screen.getByRole("listbox", { name: "aider model results" }),
     ).getAllByRole("option");
     expect(choices[0]).toHaveTextContent("Free");
     expect(choices[0]).toHaveTextContent("$0 input · $0 output / token");
@@ -435,6 +434,9 @@ describe("AgentSelector", () => {
   });
 
   it("renders a server-only model canary without a frontend or fixture fallback", () => {
+    // The combobox's own search input is expected now (ticket 169); the
+    // invariant under test is that a server-invented id needs no matching
+    // frontend enum or fixture entry to render and stay selectable.
     const serverOnlyModel = `server-only/${crypto.randomUUID()}`;
     renderSelector(
       [openRouterAgent("aider", [model(serverOnlyModel)])],
@@ -442,14 +444,10 @@ describe("AgentSelector", () => {
     );
 
     expect(
-      within(screen.getByRole("combobox", { name: "aider model" })).getByRole(
-        "option",
-        { name: new RegExp(serverOnlyModel) },
-      ),
+      within(
+        screen.getByRole("listbox", { name: "aider model results" }),
+      ).getByRole("option", { name: new RegExp(serverOnlyModel) }),
     ).toBeVisible();
-    expect(
-      document.querySelector('input[type="text"]'),
-    ).not.toBeInTheDocument();
   });
 
   it("adds compatible harnesses in user-selected order and announces credential identity", async () => {

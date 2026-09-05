@@ -382,9 +382,16 @@ describe("BenchmarkRunLauncher", () => {
     expect(within(rows[1]).getByRole("combobox", { name: "goose model" })).toBeVisible();
     expect(within(rows[1]).getByRole("button", { name: "Remove goose target" })).toBeVisible();
 
-    expect(screen.getAllByText("Model capabilities")).toHaveLength(2);
-    for (const detail of screen.getAllByText(/32,000 context/)) {
-      expect(detail).not.toBeVisible();
+    const summaries = screen.getAllByText("Model capabilities");
+    expect(summaries).toHaveLength(2);
+    // The combobox row also names the context length (ticket 169 §3); only
+    // the collapsed "Model capabilities" panel's own copy must stay hidden.
+    for (const summary of summaries) {
+      const details = summary.closest("details");
+      expect(details).not.toBeNull();
+      expect(
+        within(details as HTMLElement).getByText(/32,000 context/),
+      ).not.toBeVisible();
     }
 
     await user.click(within(rows[0]).getByRole("button", { name: "Remove aider target" }));

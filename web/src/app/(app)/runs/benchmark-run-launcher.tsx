@@ -388,6 +388,7 @@ function BenchmarkRunLauncherIntent({
           targets={targets}
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || agents.isError || isSubmitting}
+          devUserId={devUserId}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

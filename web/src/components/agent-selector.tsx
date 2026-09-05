@@ -17,6 +17,7 @@ import {
   harnessOptionLabel,
   selfHostedCatalogFresh,
 } from "@/lib/harness-routing";
+import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -209,11 +210,14 @@ export function AgentSelector({
   targets,
   onTargetsChange,
   isLoading = false,
+  devUserId,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
   onTargetsChange: (targets: readonly RunTargetSelection[]) => void;
   isLoading?: boolean;
+  /** Enables the OpenRouter model picker's live search (ticket 169). */
+  devUserId?: string;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
   const addable = useMemo(
@@ -359,7 +363,48 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Model
                 </span>
-                {models || gatewayModels ? (
+                {agent.credentialProvider === "openrouter" &&
+                (models ||
+                  gatewayModels ||
+                  agent.modelCatalog.choices.length > 0 ||
+                  Boolean(gatewayChoices?.length) ||
+                  gatewayModel ||
+                  agent.selfHostedModels) ? (
+                  <>
+                    <OpenRouterModelCombobox
+                      id={`target-${index}-model`}
+                      label={`${target.harness} model`}
+                      agent={agent}
+                      value={target.providerModelId ?? ""}
+                      disabled={nothingSelectable}
+                      devUserId={devUserId}
+                      onSelect={(providerModelId) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? targetForModel(agent, item, providerModelId)
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    {selectedModel ? (
+                      <details className="font-mono text-[10px] text-faint">
+                        <summary className="cursor-pointer">
+                          Model capabilities
+                        </summary>
+                        <span>
+                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
+                          context · {selectedModel.inputModalities.join(", ")} →{" "}
+                          {selectedModel.outputModalities.join(", ")}
+                          {selectedModel.supportedParameters.length
+                            ? ` · ${selectedModel.supportedParameters.join(", ")}`
+                            : ""}
+                        </span>
+                      </details>
+                    ) : null}
+                  </>
+                ) : models || gatewayModels ? (
                   <>
                     <label
                       htmlFor={`target-${index}-model`}
