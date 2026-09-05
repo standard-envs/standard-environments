@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-04T18:58:26Z"
+timestamp: "2026-09-04T23:27:59Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -20,7 +20,7 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "human:principal"
-  at: "2026-09-04T18:58:26Z"
+  at: "2026-09-04T23:27:59Z"
   method: "live apply to general-envs-poc-20260824 followed by the checks in section 3"
   status: pass
 related:
