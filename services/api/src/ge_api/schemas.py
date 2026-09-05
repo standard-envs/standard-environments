@@ -44,6 +44,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_MAX_DIGITS,
 )
 from ge_api.services.sandbox_stage import SandboxStage
+from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -1354,6 +1355,36 @@ class TrialAnalysisRead(BaseModel):
     model: str
     report: dict[str, Any] | None = None
     error: str | None = None
+
+
+#: Distinct repair paths (ticket 170); the literal lives with the service.
+TrialAnalysisBlockedCode = BlockedCode
+
+
+class TrialAnalysisReadiness(BaseModel):
+    """Whether the caller can launch analysis right now, and with what.
+
+    Server-owned (170); guidance for the setup control, not authorization.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_available: bool
+    agent: str
+    model: str
+    credential_required: bool
+    runnable: bool
+    blocked_code: TrialAnalysisBlockedCode | None = None
+    blocked_reason: str | None = None
+    credential_options: list[UserCredentialRead] = Field(default_factory=list)
+    preselected_credential_id: UUID | None = None
+    #: Direct credential routes only in this pass; the platform gateway
+    #: handoff used by ordinary launch remains ticket 152's to finish.
+    platform_gateway_available: bool = False
+    platform_gateway_reason: str | None = (
+        "completed-trial Analyze does not yet route through the platform "
+        "gateway; choose a direct credential for this agent instead"
+    )
 
 
 class AttemptFailureRead(BaseModel):

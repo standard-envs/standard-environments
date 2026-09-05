@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-05T18:36:35Z"
+timestamp: "2026-09-05T19:23:04Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -18,8 +18,8 @@ sources:
   - "services/api/src/ge_api/routers/agents.py"
 verified:
   by: "claude/ticket-169-openrouter-catalog"
-  at: "2026-09-05T18:36:35Z"
-  method: "automated-schema-check"
+  at: "2026-09-05T19:23:04Z"
+  method: "automated-schema-check; re-attested after merging main (ticket 170 readiness endpoints) into the ticket 169 OpenRouter catalog changes"
   status: pass
 stale_after: "2027-08-31"
 related:

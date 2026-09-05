@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-05T16:34:37Z"
+timestamp: "2026-09-05T18:48:12Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-05T16:34:37Z"
-  method: "automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests"
+  at: "2026-09-05T18:48:12Z"
+  method: "automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

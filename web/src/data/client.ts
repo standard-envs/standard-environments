@@ -348,7 +348,7 @@ const agentRosterPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
-const credentialWireSchema = z
+export const credentialWireSchema = z
   .object({
     credential_id: z.string().uuid(),
     provider: credentialProviderWireSchema,
@@ -1221,7 +1221,7 @@ export async function setGroundTruth(
  * the worker resolving it one step before a subprocess launch, which is not a
  * path the browser is on.
  */
-function credentialFromWire(
+export function credentialFromWire(
   wire: z.infer<typeof credentialWireSchema>,
 ): Credential {
   return {
