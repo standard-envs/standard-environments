@@ -17,3 +17,6 @@ logs/
 Plans/
 .agents/
 .backup/
+.worktrees
+.harbor
+.brooks-lint-history.json
