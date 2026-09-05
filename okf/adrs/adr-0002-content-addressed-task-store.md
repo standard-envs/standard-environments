@@ -66,3 +66,7 @@ We mandate **SHA-256 Content-Addressed Storage (CAS)** for all task bundles, fil
 ### Negative
 - Requires a local CAS emulator or GCS bucket setup during local development.
 - Garbage collection policies must be maintained to prune unreferenced historical blobs.
+
+## Implementation status — 2026-09-05
+
+The SHA-256 authority decision remains historical. The current GCS adapter uses `sha256/aa/bb/<digest>` keys; see the corrected [storage architecture](../architectures/content-addressed-storage.md). The broad guarantees in this ADR are design requirements, not a fresh runtime attestation. Full adapter verification remains in the [triage](../research/okf-freshness-triage.md).

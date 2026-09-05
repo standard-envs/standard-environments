@@ -35,8 +35,12 @@ class FreshnessAuditor:
         max_verification_age_days: int = 90,
         warn_days: int = 14,
         external_roots: Sequence[str | Path] | None = None,
+        history_root: Path | None = None,
+        source_revision: str = "HEAD",
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve() if workspace_root else None
+        self.history_root = history_root
+        self.source_revision = source_revision
         self.max_verification_age_days = max_verification_age_days
         self.warn_days = warn_days
         self.external_roots = normalise_external_roots(external_roots)
@@ -52,14 +56,23 @@ class FreshnessAuditor:
     def _source_modified_at(self, source_path: Path) -> datetime | None:
         """Return the committed timestamp, falling back to mtime outside Git."""
         root = self.workspace_root or Path.cwd().resolve()
-        if (root / ".git").exists():
+        history_root = self.history_root or root
+        if (history_root / ".git").exists():
             try:
                 relative = source_path.relative_to(root).as_posix()
             except ValueError:
                 return None
             result = subprocess.run(
-                ["git", "log", "-1", "--format=%cI", "--", relative],
-                cwd=root,
+                [
+                    "git",
+                    "log",
+                    "-1",
+                    "--format=%cI",
+                    self.source_revision,
+                    "--",
+                    relative,
+                ],
+                cwd=history_root,
                 capture_output=True,
                 check=False,
                 text=True,
@@ -393,7 +406,11 @@ class FreshnessAuditor:
                             severity="WARN",
                             status="DEGRADED",
                             message=msg,
-                            details={"target_status": target_node.status},
+                            details={
+                                "target_status": target_node.status,
+                                "target": edge.target,
+                                "relation": rel_val,
+                            },
                         )
                     )
 
@@ -419,6 +436,8 @@ def check_freshness(
     check_git: bool = True,
     warn_days: int = 14,
     external_roots: Sequence[str | Path] | None = None,
+    history_root: Path | None = None,
+    source_revision: str = "HEAD",
 ) -> FreshnessReport:
     """Convenience helper to check freshness across a directory."""
     t_obj = Path(path).resolve()
@@ -430,6 +449,8 @@ def check_freshness(
         workspace_root=ws,
         warn_days=warn_days,
         external_roots=external_roots,
+        history_root=history_root,
+        source_revision=source_revision,
     )
     return auditor.audit(
         kg,
