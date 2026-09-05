@@ -63,10 +63,11 @@ terraform -chdir=infra/control-plane/dev show ge-dev.tfplan
 Before any cloud operation, run `mise run control-plane:db:test-transfer` to
 exercise the full path against disposable PostgreSQL 18 databases.
 
-The reviewed plan must create `ge-dev-pg` and separate runtime/migrator service
-accounts. It must not reference `ge-litellm-poc-pg`, contain a database
-password, disable either deletion-protection control, or move the backend from
-`control-plane/dev`.
+The reviewed plan must create `ge-dev-pg`, separate runtime/migrator service
+accounts, and narrowly scoped Token Creator bindings for the declared operator
+on those two accounts. It must not reference `ge-litellm-poc-pg`, contain a
+database password, disable either deletion-protection control, or move the
+backend from `control-plane/dev`.
 
 Apply only the reviewed saved plan:
 
@@ -77,7 +78,14 @@ terraform -chdir=infra/control-plane/dev plan -detailed-exitcode
 ```
 
 An empty follow-up plan exits zero. Exit two means drift remains and blocks the
-cutover.
+cutover. Before changing ADC away from the Terraform operator, resolve the
+non-secret target identity into a private generated file:
+
+```sh
+mise run control-plane:db:prepare
+# shellcheck disable=SC1091
+source infra/control-plane/dev/.terraform/ge-cloud-sql-target.env
+```
 
 ## 2. Open the migrator connection
 
@@ -86,9 +94,13 @@ dedicated terminal:
 
 ```sh
 gcloud auth application-default login \
-  --impersonate-service-account="$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)"
+  --impersonate-service-account="${GE_DB_MIGRATOR_SERVICE_ACCOUNT}"
 mise run control-plane:db:proxy
 ```
+
+The proxy reads only the prepared output and never asks the least-privileged
+database account to read the Terraform GCS backend. It listens on a private,
+mode-700 per-user Unix-socket directory rather than a shared TCP loopback port.
 
 In the cutover terminal, generate and review the IAM usernames and connection
 strings. Supply the source URL from the operator environment; never write its
@@ -103,8 +115,9 @@ export GE_DB_ARTIFACT_ROOT_CONFIRMED_ENCRYPTED=1
 ```
 
 Do not paste credentials into the repository. The generated URLs contain IAM
-usernames and no static password. `pg_dump` and `pg_restore` must be major 18
-or newer; the cutover refuses clients older than either database server.
+usernames, the private socket path, and no static password. `pg_dump` and
+`pg_restore` must match target major 18, and the source cannot be newer than
+the target.
 
 ## 3. Rehearse before the quiet window
 
@@ -151,8 +164,9 @@ that role. The script blocks ordinary source connections and defaults
 transactions read-only; the privileged offline dump identity is the only
 connection-class exception. It fences target runtime connections before the
 rollback snapshot, replaces the target public schema, restores in one
-transaction, applies Alembic, grants the runtime identity, and invokes the
-reusable verifier. The exit trap restores the source's prior connection limit and
+transaction, applies Alembic, invokes the reusable verifier while runtime
+access remains fenced, and grants the runtime identity only after verification.
+The exit trap restores the source's prior connection limit and
 read-only setting on success or failure. Both dumps and the prior fence values
 are retained on any failure.
 
@@ -208,7 +222,7 @@ a new proxy session. Generate only the runtime environment and use its
 
 ```sh
 gcloud auth application-default login \
-  --impersonate-service-account="$(terraform -chdir=infra/control-plane/dev output -raw runtime_service_account)"
+  --impersonate-service-account="${GE_DB_RUNTIME_SERVICE_ACCOUNT}"
 mise run control-plane:db:proxy
 eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"
 ```

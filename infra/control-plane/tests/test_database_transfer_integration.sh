@@ -77,6 +77,20 @@ psql "${source_url}" -v ON_ERROR_STOP=1 \
 psql "${target_url}" -v ON_ERROR_STOP=1 \
   -c 'CREATE TABLE target_only_probe (id integer)' >/dev/null
 
+# A restore archive failure must roll back the preceding schema replacement.
+invalid_archive="${cluster_dir}/invalid.dump"
+printf 'not a PostgreSQL archive\n' >"${invalid_archive}"
+source "${repo_root}/infra/control-plane/scripts/database_target.sh"
+TARGET_DATABASE_URL="${target_url}"
+if restore_public_archive_atomically "${invalid_archive}" >/dev/null 2>&1; then
+  echo "invalid archive unexpectedly restored" >&2
+  exit 1
+fi
+if [[ "$(psql "${target_url}" -XAt -c "SELECT to_regclass('public.target_only_probe')")" != "target_only_probe" ]]; then
+  echo "failed restore committed the public schema replacement" >&2
+  exit 1
+fi
+
 same_database_url="postgresql://${database_user_encoded}@/ge?port=${cluster_port}&host=${socket_dir_encoded}"
 same_identity_exit=0
 SOURCE_DATABASE_URL="${same_database_url}" \

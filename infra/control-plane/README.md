@@ -42,18 +42,22 @@ and complete snapshot rollback, including removal of archive-absent objects.
 
 ## Connect through automatic IAM authentication
 
-After apply, impersonate the migrator and start the pinned proxy:
+After apply, resolve the non-secret Terraform outputs while still using the
+operator identity. Then impersonate the migrator and start the pinned proxy:
 
 ```sh
+mise run control-plane:db:prepare
+# shellcheck disable=SC1091
+source infra/control-plane/dev/.terraform/ge-cloud-sql-target.env
 gcloud auth application-default login \
-  --impersonate-service-account="$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)"
+  --impersonate-service-account="${GE_DB_MIGRATOR_SERVICE_ACCOUNT}"
 mise run control-plane:db:proxy
 ```
 
 Mise is locked to the committed per-platform URLs and SHA-256 digests in
-`mise.lock`; an install refuses an unresolved tool. The proxy binds only
-`127.0.0.1:55432` and writes a private identity record
-containing its PID, port, and Terraform-derived instance connection name. The
+`mise.lock`; an install refuses an unresolved tool. The proxy binds only a
+mode-700, per-user Unix-socket directory and writes a private identity record
+containing its PID, socket root, and prepared instance connection name. The
 cutover and rollback commands refuse a stale proxy or one that is not bound to
 the protected `ge-dev-pg` target. Generate correctly percent-encoded API URLs
 and libpq settings without a static password:
@@ -63,23 +67,23 @@ mise run control-plane:db:env
 # Review the output, then export those exact values in the cutover shell.
 ```
 
-The cutover requires PostgreSQL 18 or newer `pg_dump` and `pg_restore`
-clients. The script verifies the client against both server major versions.
+The cutover requires PostgreSQL 18 `pg_dump` and `pg_restore` clients, matching
+the target major, and refuses a source server newer than the target.
 
 ## Offline development cutover
 
 Stop the API, every worker, and the orchestrator before running the cutover.
-The command compares PostgreSQL server-endpoint/database identities, refuses any other
-source session, and requires an exact confirmation value. It blocks ordinary
+The command compares PostgreSQL server-endpoint/database identities, refuses
+any other source session, and requires an exact confirmation value. It blocks ordinary
 source connections and defaults transactions read-only while the privileged
 offline dump identity remains connected. It also revokes target runtime
 connections before taking the rollback snapshot. Before destructive work, it
 requires the migrator to inherit ownership of both `ge` and `public`; Cloud SQL
 API-created databases are owned by `cloudsqlsuperuser`, which Terraform grants
-to only the migrator identity. The restore replaces the
-target public schema, applies Alembic, grants runtime DML, and checks table
+to only the migrator identity. The restore replaces the target public schema
+and loads the archive in one transaction, applies Alembic, verifies table
 counts and content fingerprints, sequence positions, Alembic revision,
-constraints, and indexes.
+constraints, and indexes, and only then grants runtime access.
 
 ```sh
 # Set SOURCE_DATABASE_URL externally; do not commit its credential.

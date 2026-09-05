@@ -58,3 +58,13 @@ variable "backup_start_time" {
     error_message = "backup_start_time must use 24-hour HH:MM format in UTC."
   }
 }
+
+variable "operator_impersonator_member" {
+  description = "Single IAM member allowed to impersonate the runtime and migrator service accounts."
+  type        = string
+
+  validation {
+    condition     = can(regex("^(user|serviceAccount):[^[:space:]]+$", var.operator_impersonator_member))
+    error_message = "operator_impersonator_member must be one user: or serviceAccount: IAM member."
+  }
+}

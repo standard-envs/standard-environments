@@ -39,6 +39,18 @@ resource "google_project_iam_member" "migrator_cloud_sql_roles" {
   member  = "serviceAccount:${google_service_account.migrator.email}"
 }
 
+resource "google_service_account_iam_member" "runtime_operator_impersonation" {
+  service_account_id = google_service_account.runtime.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = var.operator_impersonator_member
+}
+
+resource "google_service_account_iam_member" "migrator_operator_impersonation" {
+  service_account_id = google_service_account.migrator.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = var.operator_impersonator_member
+}
+
 resource "google_sql_database_instance" "this" {
   name                = local.instance_name
   project             = var.project_id

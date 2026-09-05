@@ -72,6 +72,10 @@ objectives, identity, state root, and migration rehearsal.
 Cloud SQL rejects direct database connections. Every client uses a Cloud SQL
 connector, which encrypts transport and authorizes connection through IAM.
 Automatic IAM database authentication removes long-lived database passwords.
+The declared operator receives Token Creator only on the two database service
+accounts. Terraform outputs are resolved before impersonation, so neither
+database identity can read the remote state backend. Developer proxies expose
+only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener.
 
 The migration service account owns schema changes and receives
 `cloudsqlsuperuser` on only the dedicated development instance. The runtime
@@ -90,10 +94,10 @@ VPC path when that slice lands.
 The first cutover is deliberately offline because the current database is
 small. API, worker, and orchestrator stop; the cutover refuses other source
 sessions and holds a database-wide read-only fence; `pg_dump` captures a
-consistent source; `pg_restore` replaces the
-target in one transaction; Alembic advances exactly once; runtime grants,
-table counts and content fingerprints, sequence positions, constraints, and
-index validity are verified before readers move.
+consistent source; `pg_restore` replaces the target in one transaction; Alembic
+advances exactly once; and table counts, content fingerprints, sequence
+positions, constraints, and index validity are verified. Runtime access remains
+fenced until copy verification completes, and only then are its grants applied.
 
 The pre-cutover target snapshot is the rollback artifact. A failed transactional
 restore leaves the old target intact; a later verification failure can restore

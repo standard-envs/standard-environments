@@ -47,19 +47,7 @@ assert_target_destructive_privileges
 
 fence_target_runtime
 
-psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
-  -c 'DROP SCHEMA public CASCADE' \
-  -c 'CREATE SCHEMA public' >/dev/null
-pg_restore "${GE_DB_ROLLBACK_DUMP}" \
-  --dbname="${TARGET_DATABASE_URL}" \
-  --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction
-
-psql "${TARGET_DATABASE_URL}" -X \
-  -v ON_ERROR_STOP=1 \
-  -v database_name="${target_database}" \
-  -v runtime_user="${GE_DB_RUNTIME_USER}" \
-  -v migrator_user="${GE_DB_MIGRATOR_USER}" \
-  -f "${repo_root}/infra/control-plane/scripts/grant_runtime.sql"
+restore_public_archive_atomically "${GE_DB_ROLLBACK_DUMP}"
 
 invalid_indexes="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
   "SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready")"
@@ -67,5 +55,12 @@ if [[ "${invalid_indexes}" != "0" ]]; then
   echo "rollback verification failed: ${invalid_indexes} invalid or unready index(es)" >&2
   exit 1
 fi
+
+psql "${TARGET_DATABASE_URL}" -X \
+  -v ON_ERROR_STOP=1 \
+  -v database_name="${target_database}" \
+  -v runtime_user="${GE_DB_RUNTIME_USER}" \
+  -v migrator_user="${GE_DB_MIGRATOR_USER}" \
+  -f "${repo_root}/infra/control-plane/scripts/grant_runtime.sql"
 
 echo "rollback restored and index validity verified for ${target_database}"

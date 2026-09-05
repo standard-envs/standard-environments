@@ -133,18 +133,49 @@ fi
 terraform apply ge-dev.tfplan
 '''
 
+[tasks."control-plane:db:prepare"]
+description = "Resolve protected GE dev Cloud SQL outputs before IAM impersonation"
+run = "infra/control-plane/scripts/prepare_database_target.sh"
+
 [tasks."control-plane:db:proxy"]
-description = "Cloud SQL Auth Proxy for the active GE dev IAM identity on :55432"
+description = "Cloud SQL Auth Proxy for the active GE dev IAM identity on a private Unix socket"
 dir = "infra/control-plane/dev"
 shell = "bash -c"
 run = """
 set -euo pipefail
-instance_connection_name="$(terraform output -raw instance_connection_name)"
-proxy_port="${GE_CLOUD_SQL_PROXY_PORT:-55432}"
+target_file="${GE_DB_TARGET_IDENTITY_FILE:-.terraform/ge-cloud-sql-target.env}"
+if [[ ! -r "${target_file}" ]]; then
+  echo "refusing proxy start: run mise run control-plane:db:prepare as the operator first" >&2
+  exit 2
+fi
+python3 - "${target_file}" <<'PY'
+import os
+import stat
+import sys
+
+details = os.stat(sys.argv[1])
+if details.st_uid != os.getuid() or stat.S_IMODE(details.st_mode) & 0o077:
+    raise SystemExit("prepared target identity must be owned by the current user and private")
+PY
+# shellcheck disable=SC1090
+source "${target_file}"
+instance_connection_name="${GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME:?missing prepared instance}"
+proxy_socket_root="${GE_CLOUD_SQL_PROXY_SOCKET_ROOT:-/tmp/ge-cloud-sql-${UID}}"
 identity_file=".terraform/ge-cloud-sql-proxy.identity"
 umask 077
-printf '%s %s %s\n' "$$" "${instance_connection_name}" "${proxy_port}" >"${identity_file}"
-exec cloud-sql-proxy --address 127.0.0.1 --port "${proxy_port}" --auto-iam-authn "${instance_connection_name}"
+install -d -m 700 "${proxy_socket_root}"
+python3 - "${proxy_socket_root}" <<'PY'
+import os
+import stat
+import sys
+
+details = os.stat(sys.argv[1])
+if details.st_uid != os.getuid() or stat.S_IMODE(details.st_mode) != 0o700:
+    raise SystemExit("proxy socket root must be owned by the current user with mode 0700")
+PY
+printf 'GE_CLOUD_SQL_PROXY_PID=%q\nGE_CLOUD_SQL_PROXY_INSTANCE=%q\nGE_CLOUD_SQL_PROXY_SOCKET_ROOT=%q\n' \
+  "$$" "${instance_connection_name}" "$(cd "${proxy_socket_root}" && pwd -P)" >"${identity_file}"
+exec cloud-sql-proxy --unix-socket "$(cd "${proxy_socket_root}" && pwd -P)" --auto-iam-authn "${instance_connection_name}"
 """
 
 [tasks."control-plane:db:env"]

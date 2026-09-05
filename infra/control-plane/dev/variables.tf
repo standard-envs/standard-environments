@@ -17,3 +17,7 @@ variable "disk_size_gb" {
 variable "backup_start_time" {
   type = string
 }
+
+variable "operator_impersonator_member" {
+  type = string
+}

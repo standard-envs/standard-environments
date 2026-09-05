@@ -86,12 +86,12 @@ source_server_major="$(psql "${SOURCE_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 
   'SELECT current_setting('\''server_version_num'\'')::integer / 10000')"
 target_server_major="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
   'SELECT current_setting('\''server_version_num'\'')::integer / 10000')"
-required_client_major="${source_server_major}"
-if ((target_server_major > required_client_major)); then
-  required_client_major="${target_server_major}"
+if ((source_server_major > target_server_major)); then
+  echo "refusing cutover: source PostgreSQL ${source_server_major} is newer than target ${target_server_major}" >&2
+  exit 2
 fi
-if ((pg_dump_major < required_client_major || pg_restore_major < required_client_major)); then
-  echo "refusing cutover: PostgreSQL client major ${required_client_major} or newer is required" >&2
+if ((pg_dump_major != target_server_major || pg_restore_major != target_server_major)); then
+  echo "refusing cutover: pg_dump and pg_restore must match target PostgreSQL major ${target_server_major}" >&2
   exit 2
 fi
 
@@ -208,12 +208,7 @@ if [[ "${other_source_sessions}" != "0" ]]; then
 fi
 
 echo "restoring source into ${target_database} as one transaction"
-psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
-  -c 'DROP SCHEMA public CASCADE' \
-  -c 'CREATE SCHEMA public' >/dev/null
-pg_restore "${source_dump}" \
-  --dbname="${TARGET_DATABASE_URL}" \
-  --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction
+restore_public_archive_atomically "${source_dump}"
 
 echo "applying the repository Alembic head"
 (
@@ -222,18 +217,18 @@ echo "applying the repository Alembic head"
   GE_API_DATABASE_URL="${TARGET_API_DATABASE_URL}" uv run alembic current
 )
 
-echo "granting runtime DML privileges"
+echo "verifying restored data and schema state"
+SOURCE_DATABASE_URL="${SOURCE_DATABASE_URL}" \
+  TARGET_DATABASE_URL="${TARGET_DATABASE_URL}" \
+  "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
+
+echo "granting runtime DML privileges after verification"
 psql "${TARGET_DATABASE_URL}" -X \
   -v ON_ERROR_STOP=1 \
   -v database_name="${target_database}" \
   -v runtime_user="${GE_DB_RUNTIME_USER}" \
   -v migrator_user="${GE_DB_MIGRATOR_USER}" \
   -f "${repo_root}/infra/control-plane/scripts/grant_runtime.sql"
-
-echo "verifying restored data and schema state"
-SOURCE_DATABASE_URL="${SOURCE_DATABASE_URL}" \
-  TARGET_DATABASE_URL="${TARGET_DATABASE_URL}" \
-  "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
 
 cutover_succeeded=true
 if [[ "${DELETE_CUTOVER_DUMPS_AFTER_SUCCESS:-0}" == "1" ]]; then
