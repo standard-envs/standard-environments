@@ -28,6 +28,8 @@ run_failure() {
 
 run_failure "missing required environment variable: SOURCE_DATABASE_URL" \
   SOURCE_DATABASE_URL=
+run_failure "SOURCE_DATABASE_URL must be a password-free PostgreSQL URI" \
+  SOURCE_DATABASE_URL=postgresql://operator:secret@source.invalid/ge
 
 common_env=(
   SOURCE_DATABASE_URL=postgresql://source.invalid/ge

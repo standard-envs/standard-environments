@@ -20,6 +20,43 @@ done
 
 require_env SOURCE_DATABASE_URL
 
+if ! python3 - "${SOURCE_DATABASE_URL}" <<'PY'
+import sys
+from urllib.parse import urlsplit
+
+try:
+    parsed = urlsplit(sys.argv[1])
+except ValueError:
+    raise SystemExit(1)
+if parsed.scheme not in {"postgres", "postgresql"} or parsed.password is not None:
+    raise SystemExit(1)
+PY
+then
+  echo "SOURCE_DATABASE_URL must be a password-free PostgreSQL URI; use peer/IAM auth or a protected PGPASSFILE" >&2
+  exit 2
+fi
+if [[ -n "${PGPASSFILE:-}" ]] && ! python3 - "${PGPASSFILE}" <<'PY'
+import os
+import stat
+import sys
+
+try:
+    details = os.stat(sys.argv[1])
+except OSError:
+    raise SystemExit(1)
+if (
+    not stat.S_ISREG(details.st_mode)
+    or details.st_uid != os.getuid()
+    or stat.S_IMODE(details.st_mode) & 0o077
+    or not os.access(sys.argv[1], os.R_OK)
+):
+    raise SystemExit(1)
+PY
+then
+  echo "PGPASSFILE must be a readable regular file owned by the current user with mode 600" >&2
+  exit 2
+fi
+
 if [[ "${GE_DB_CUTOVER_CONFIRM:-}" != "replace-ge-dev-target" ]]; then
   echo "refusing destructive cutover: set GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target" >&2
   exit 2
@@ -54,18 +91,21 @@ repository_head="$(printf '%s\n' "${repository_heads}" | awk 'NF { print $1 }')"
 source_database="$(psql "${SOURCE_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
 target_database="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
 target_user="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SELECT current_user')"
-source_identity="$(database_identity "${SOURCE_DATABASE_URL}")"
-target_identity="$(database_identity "${TARGET_DATABASE_URL}")"
-if [[ "${source_identity}" == "${target_identity}" ]]; then
-  echo "refusing cutover: source and target resolve to the same database" >&2
-  exit 2
-fi
+assert_distinct_databases "${SOURCE_DATABASE_URL}" "${TARGET_DATABASE_URL}"
 if [[ "${target_database}" != "ge" ]]; then
   echo "refusing target database '${target_database}'; expected ge" >&2
   exit 2
 fi
 if [[ "${target_user}" != "${GE_DB_MIGRATOR_USER}" ]]; then
   echo "refusing target user '${target_user}'; expected ${GE_DB_MIGRATOR_USER}" >&2
+  exit 2
+fi
+source_locale_identity="$(database_locale_identity "${SOURCE_DATABASE_URL}")"
+target_locale_identity="$(database_locale_identity "${TARGET_DATABASE_URL}")"
+if [[ "${source_locale_identity}" != "${target_locale_identity}" ]]; then
+  echo "refusing cutover: source and target database locale/provider settings differ" >&2
+  echo "source: ${source_locale_identity}" >&2
+  echo "target: ${target_locale_identity}" >&2
   exit 2
 fi
 assert_target_destructive_privileges
@@ -119,6 +159,8 @@ source_connection_limit=""
 source_read_only_setting=""
 
 cleanup() {
+  local original_status=$?
+  local fence_release_failed=false
   if [[ "${source_fenced}" == "true" ]]; then
     if ! PGOPTIONS='-c default_transaction_read_only=off' \
       psql "${SOURCE_DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
@@ -136,15 +178,24 @@ END \gexec
 SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', current_database(), :'source_connection_limit') \gexec
 SQL
     then
-      echo "warning: source write fence could not be released" >&2
+      echo "error: source write fence could not be released; recovery record retained at ${source_fence_record}" >&2
+      fence_release_failed=true
+    else
+      source_fenced=false
     fi
   fi
-  if [[ "${cutover_succeeded}" == "true" && "${DELETE_CUTOVER_DUMPS_AFTER_SUCCESS:-0}" == "1" ]]; then
+  if [[ "${cutover_succeeded}" == "true" && "${fence_release_failed}" == "false" \
+    && "${DELETE_CUTOVER_DUMPS_AFTER_SUCCESS:-0}" == "1" ]]; then
     rm -f "${source_dump}" "${target_rollback_dump}" "${source_fence_record}"
     rmdir "${cutover_dir}"
   else
     echo "cutover artifacts retained at ${cutover_dir}" >&2
   fi
+  trap - EXIT
+  if [[ "${fence_release_failed}" == "true" ]]; then
+    exit 1
+  fi
+  exit "${original_status}"
 }
 trap cleanup EXIT
 

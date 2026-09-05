@@ -21,3 +21,7 @@ variable "backup_start_time" {
 variable "operator_impersonator_member" {
   type = string
 }
+
+variable "database_collation" {
+  type = string
+}

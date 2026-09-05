@@ -103,8 +103,11 @@ database account to read the Terraform GCS backend. It listens on a private,
 mode-700 per-user Unix-socket directory rather than a shared TCP loopback port.
 
 In the cutover terminal, generate and review the IAM usernames and connection
-strings. Supply the source URL from the operator environment; never write its
-credential into the repository:
+strings. Supply a password-free PostgreSQL URI from the operator environment.
+Use peer/IAM authentication where possible; otherwise point `PGPASSFILE` at a
+regular mode-600 file owned by the operator and stored outside the repository.
+The migration rejects an embedded URL password so it cannot appear in the
+long-running `pg_dump` process arguments:
 
 ```sh
 mise run control-plane:db:env
@@ -154,11 +157,14 @@ export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 mise run control-plane:db:cutover
 ```
 
-The command verifies that the live proxy PID, port, and instance name match the
+The command verifies that the live proxy PID, private socket, and instance name match the
 Terraform `ge-dev-pg` output, that the database session uses the migrator
 identity, that the migrator inherits ownership of both the `ge` database and
-its `public` schema, and that source and target resolve to different PostgreSQL
-server-endpoint/database identities. Cloud SQL API-created databases are owned
+its `public` schema, and that source and target have different physical
+database identities. The data directory and database OID comparison remains
+correct across Unix sockets, TCP, and alternate listeners. It also compares
+normalized collation, character classification, locale provider, and provider
+locale before any destructive work. Cloud SQL API-created databases are owned
 by `cloudsqlsuperuser`; the migrator is the only application identity assigned
 that role. The script blocks ordinary source connections and defaults
 transactions read-only; the privileged offline dump identity is the only

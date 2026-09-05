@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
+
 require_env() {
   local name="$1"
   if [[ -z "${!name:-}" ]]; then
@@ -23,6 +25,10 @@ if [[ "${SOURCE_DATABASE_URL}" == "${TARGET_DATABASE_URL}" ]]; then
   echo "source and target database URLs must differ" >&2
   exit 2
 fi
+
+source "${repo_root}/infra/control-plane/scripts/database_target.sh"
+bind_ge_dev_target verification
+assert_distinct_databases "${SOURCE_DATABASE_URL}" "${TARGET_DATABASE_URL}"
 
 verification_dir="$(mktemp -d "${TMPDIR:-/tmp}/ge-cloud-sql-verify.XXXXXX")"
 cleanup() {
@@ -64,13 +70,23 @@ ORDER BY tablename
 SQL
 }
 
-sequence_query="$(cat <<'SQL'
-SELECT sequencename || E'\t' || COALESCE(last_value::text, '')
+sequence_states_to_file() {
+  local database_url="$1"
+  local output_file="$2"
+  psql "${database_url}" -qXAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
+SELECT format(
+  $query$SELECT %L || E'\t' || last_value::text || E'\t' || is_called::text
+    FROM %I.%I$query$,
+  sequencename,
+  schemaname,
+  sequencename
+)
 FROM pg_catalog.pg_sequences
 WHERE schemaname = 'public'
 ORDER BY sequencename
+\gexec
 SQL
-)"
+}
 
 table_fingerprints_to_file "${SOURCE_DATABASE_URL}" "${verification_dir}/source-counts.tsv"
 table_fingerprints_to_file "${TARGET_DATABASE_URL}" "${verification_dir}/target-counts.tsv"
@@ -79,8 +95,8 @@ if ! diff -u "${verification_dir}/source-counts.tsv" "${verification_dir}/target
   exit 1
 fi
 
-query_to_file "${SOURCE_DATABASE_URL}" "${verification_dir}/source-sequences.tsv" "${sequence_query}"
-query_to_file "${TARGET_DATABASE_URL}" "${verification_dir}/target-sequences.tsv" "${sequence_query}"
+sequence_states_to_file "${SOURCE_DATABASE_URL}" "${verification_dir}/source-sequences.tsv"
+sequence_states_to_file "${TARGET_DATABASE_URL}" "${verification_dir}/target-sequences.tsv"
 if ! diff -u "${verification_dir}/source-sequences.tsv" "${verification_dir}/target-sequences.tsv"; then
   echo "verification failed: public sequence positions differ" >&2
   exit 1

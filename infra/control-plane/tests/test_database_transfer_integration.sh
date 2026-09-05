@@ -110,6 +110,23 @@ if [[ "${same_identity_exit}" != "2" ]] \
   exit 1
 fi
 
+standalone_identity_exit=0
+SOURCE_DATABASE_URL="${same_database_url}" \
+TARGET_DATABASE_URL="${target_url}" \
+GE_DB_RUNTIME_USER=ge_transfer_runtime \
+GE_DB_MIGRATOR_USER=ge_transfer_migrator \
+GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
+  "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh" \
+  >"${cluster_dir}/standalone-identity.stdout" 2>"${cluster_dir}/standalone-identity.stderr" \
+  || standalone_identity_exit=$?
+if [[ "${standalone_identity_exit}" != "2" ]] \
+  || ! grep -Fq 'source and target resolve to the same database' "${cluster_dir}/standalone-identity.stderr"; then
+  cat "${cluster_dir}/standalone-identity.stderr" >&2
+  echo "standalone verifier accepted alternate URLs for the same database" >&2
+  exit 1
+fi
+
 SOURCE_DATABASE_URL="${source_url}" \
 TARGET_DATABASE_URL="${target_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
@@ -128,7 +145,32 @@ if psql "${target_url}" -XAt -c "SELECT to_regclass('public.target_only_probe')"
 fi
 
 SOURCE_DATABASE_URL="${source_url}" TARGET_DATABASE_URL="${target_url}" \
+GE_DB_RUNTIME_USER=ge_transfer_runtime \
+GE_DB_MIGRATOR_USER=ge_transfer_migrator \
+GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
   "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
+
+# last_value alone is insufficient: is_called changes the next value returned.
+target_sequence_value="$(psql "${target_url}" -XAt -c 'SELECT last_value FROM cutover_probe_id_seq')"
+psql "${target_url}" -XAt -v ON_ERROR_STOP=1 \
+  -c "SELECT setval('cutover_probe_id_seq', ${target_sequence_value}, false)" >/dev/null
+sequence_verify_exit=0
+SOURCE_DATABASE_URL="${source_url}" TARGET_DATABASE_URL="${target_url}" \
+GE_DB_RUNTIME_USER=ge_transfer_runtime \
+GE_DB_MIGRATOR_USER=ge_transfer_migrator \
+GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
+  "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh" \
+  >"${cluster_dir}/sequence-verify.stdout" 2>"${cluster_dir}/sequence-verify.stderr" || sequence_verify_exit=$?
+if [[ "${sequence_verify_exit}" != "1" ]] \
+  || ! grep -Fq 'public sequence positions differ' "${cluster_dir}/sequence-verify.stderr"; then
+  cat "${cluster_dir}/sequence-verify.stderr" >&2
+  echo "verification accepted a mismatched sequence is_called state" >&2
+  exit 1
+fi
+psql "${target_url}" -XAt -v ON_ERROR_STOP=1 \
+  -c "SELECT setval('cutover_probe_id_seq', ${target_sequence_value}, true)" >/dev/null
 
 runtime_count="$(psql "${runtime_url}" -XAt \
   -c 'SELECT count(*) FROM cutover_probe')"

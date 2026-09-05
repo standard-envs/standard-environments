@@ -140,10 +140,36 @@ PY
 )"
 }
 
-database_identity() {
+assert_distinct_databases() {
+  local source_url="$1"
+  local target_url="$2"
+  local source_identity target_identity
+
+  # Network addresses and connection strings can differ while two connections
+  # still reach the same database. The physical data directory plus database
+  # OID is listener-independent. A coincidental match across separate servers
+  # only produces a safe refusal.
+  source_identity="$(psql "${source_url}" -qXAt -F $'\t' -v ON_ERROR_STOP=1 -c \
+    "SELECT current_setting('data_directory'), oid FROM pg_database WHERE datname = current_database()")"
+  target_identity="$(psql "${target_url}" -qXAt -F $'\t' -v ON_ERROR_STOP=1 -c \
+    "SELECT current_setting('data_directory'), oid FROM pg_database WHERE datname = current_database()")"
+  if [[ "${source_identity}" == "${target_identity}" ]]; then
+    echo "refusing cutover: source and target resolve to the same database" >&2
+    exit 2
+  fi
+}
+
+database_locale_identity() {
   local database_url="$1"
-  psql "${database_url}" -XAt -F $'\t' -v ON_ERROR_STOP=1 \
-    -c "SELECT COALESCE(inet_server_addr()::text, 'local-socket'), inet_server_port(), current_database()"
+  psql "${database_url}" -XAt -F $'\t' -v ON_ERROR_STOP=1 <<'SQL'
+SELECT
+  lower(regexp_replace(datcollate, '[^[:alnum:]]', '', 'g')),
+  lower(regexp_replace(datctype, '[^[:alnum:]]', '', 'g')),
+  datlocprovider,
+  COALESCE(to_jsonb(database)->>'datlocale', to_jsonb(database)->>'daticulocale', '')
+FROM pg_database AS database
+WHERE datname = current_database();
+SQL
 }
 
 assert_target_destructive_privileges() {

@@ -20,6 +20,7 @@ module "ge_database" {
   region                       = var.region
   environment_name             = "dev"
   database_name                = "ge"
+  database_collation           = var.database_collation
   database_version             = "POSTGRES_18"
   tier                         = var.tier
   disk_size_gb                 = var.disk_size_gb

@@ -19,6 +19,11 @@ variable "database_name" {
   type = string
 }
 
+variable "database_collation" {
+  description = "libc collation matching the source GE database; cutover independently verifies locale compatibility."
+  type        = string
+}
+
 variable "database_version" {
   type = string
 

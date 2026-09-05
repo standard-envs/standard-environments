@@ -10,6 +10,10 @@ output "database_name" {
   value = google_sql_database.ge.name
 }
 
+output "database_collation" {
+  value = google_sql_database.ge.collation
+}
+
 output "database_version" {
   value = google_sql_database_instance.this.database_version
 }

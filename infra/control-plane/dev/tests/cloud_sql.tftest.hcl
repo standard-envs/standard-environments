@@ -27,4 +27,9 @@ run "dev_database_contract" {
     condition     = module.ge_database.instance_name == "ge-dev-pg"
     error_message = "GE must use its own instance, never the LiteLLM instance."
   }
+
+  assert {
+    condition     = module.ge_database.database_collation == "en_US.UTF8"
+    error_message = "GE dev must use the libc collation compatible with the local GE source database."
+  }
 }

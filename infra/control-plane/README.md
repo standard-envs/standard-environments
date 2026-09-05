@@ -73,7 +73,8 @@ the target major, and refuses a source server newer than the target.
 ## Offline development cutover
 
 Stop the API, every worker, and the orchestrator before running the cutover.
-The command compares PostgreSQL server-endpoint/database identities, refuses
+The command uses the physical data directory and database OID to reject the
+same database even when source and target use different listeners. It refuses
 any other source session, and requires an exact confirmation value. It blocks ordinary
 source connections and defaults transactions read-only while the privileged
 offline dump identity remains connected. It also revokes target runtime
@@ -82,11 +83,12 @@ requires the migrator to inherit ownership of both `ge` and `public`; Cloud SQL
 API-created databases are owned by `cloudsqlsuperuser`, which Terraform grants
 to only the migrator identity. The restore replaces the target public schema
 and loads the archive in one transaction, applies Alembic, verifies table
-counts and content fingerprints, sequence positions, Alembic revision,
+counts and content fingerprints, sequence values and `is_called` state,
+database locale/provider compatibility, Alembic revision,
 constraints, and indexes, and only then grants runtime access.
 
 ```sh
-# Set SOURCE_DATABASE_URL externally; do not commit its credential.
+# Keep this URI password-free. Use peer/IAM auth or a mode-600 PGPASSFILE.
 export SOURCE_DATABASE_URL
 export GE_DB_CUTOVER_ARTIFACT_ROOT='/absolute/path/on/encrypted-storage'
 export GE_DB_ARTIFACT_ROOT_CONFIRMED_ENCRYPTED=1

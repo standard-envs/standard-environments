@@ -125,7 +125,7 @@ resource "google_sql_database" "ge" {
   project   = var.project_id
   instance  = google_sql_database_instance.this.name
   charset   = "UTF8"
-  collation = "en_US.UTF8"
+  collation = var.database_collation
 }
 
 resource "google_sql_user" "runtime" {
