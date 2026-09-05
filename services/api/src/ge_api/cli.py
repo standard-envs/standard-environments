@@ -1397,6 +1397,7 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
     core = get_settings()
     async with session_scope() as session:
         datasets = [args.dataset] if args.dataset else await _dataset_orgs(session)
+    workflow_failed = False
     if args.action == "publish":
         workflow = TemporalDatasetWorkflowClient(core.temporal)
         started: list[str] = []
@@ -1410,6 +1411,7 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
             try:
                 await workflow.await_images(workflow_id)
             except Exception as exc:  # noqa: BLE001 -- report readiness, not a traceback
+                workflow_failed = True
                 print(
                     f"{workflow_id}\t-\tworkflow_incomplete\t{type(exc).__name__}",
                     file=sys.stderr,
@@ -1475,7 +1477,7 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
             except ImagePublishError as exc:
                 failures += 1
                 print(f"{dataset}\t-\t{exc.code}\t{exc.detail}")
-    return 1 if (failures or not_ready) else 0
+    return 1 if (failures or not_ready or workflow_failed) else 0
 
 
 async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
