@@ -783,6 +783,40 @@ describe("OpenRouterModelCombobox", () => {
     expect(row).not.toBeDisabled();
   });
 
+  it("keeps an id-only pinned pick unselectable when the live catalog is stale (PR 236, Greptile P1)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "stale",
+      reason: "cache_expired",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/shared"],
+            freshness: "fresh",
+            models: [model("acme/shared")],
+          },
+        })}
+        value="acme/live-only"
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /acme\/live-only/ })).toBeDisabled(),
+    );
+  });
+
   it("does not let a stale live response OR-rescue a row back to selectable (PR 236, Codex P2, PRRT_kwDOT8sw5c6fmsfc)", async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [model("acme/shared", { available: false })],

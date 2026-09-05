@@ -347,6 +347,48 @@ describe("useDelistedTargetConfirmation", () => {
     );
   });
 
+  it("clears a delisting once a roster refresh finds the model offered again (PR 236, Greptile P1)", async () => {
+    const spy = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+    });
+    const { result, rerender } = renderHook(
+      (props: { roster: typeof roster }) =>
+        useDelistedTargetConfirmation("dev-user", props.roster, chosen),
+      { initialProps: { roster } },
+    );
+    await waitFor(() => expect(result.current.has("aider::acme/live-only")).toBe(true));
+
+    spy.mockResolvedValue({
+      items: [
+        {
+          providerModelId: "acme/live-only",
+          harborModelName: "openrouter/acme/live-only",
+          displayName: "acme/live-only",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      providerTotal: 1,
+    });
+    rerender({ roster: [...roster] });
+
+    await waitFor(() => expect(result.current.has("aider::acme/live-only")).toBe(false));
+    expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
+  });
+
   it("lookup error leaves state unchanged: a rejected search never marks a delisting", async () => {
     vi.spyOn(client, "fetchOpenRouterModelSearch").mockRejectedValue(
       new Error("network down"),

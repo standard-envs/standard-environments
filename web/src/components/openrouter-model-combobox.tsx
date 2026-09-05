@@ -267,9 +267,21 @@ export function OpenRouterModelCombobox({
     !pinnedFromMerged && value
       ? rawSelfHostedOptions.find((option) => option.providerModelId === value)
       : undefined;
+  // An id-only pin never bypasses a stale/unavailable live verdict
+  // (PR 236, Greptile P1): it is shown, but not selectable.
+  const liveDirectBlocked =
+    liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale";
   const pinnedOpenRouter =
     pinnedFromMerged ??
-    (!pinnedFromSelfHosted && value ? idOnlyOption(value, "direct") : undefined);
+    (!pinnedFromSelfHosted && value
+      ? liveDirectBlocked
+        ? {
+            ...idOnlyOption(value, "direct"),
+            available: false,
+            availabilityReason: liveResult?.reason,
+          }
+        : idOnlyOption(value, "direct")
+      : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&
       ranked.some((option) => option.providerModelId === pinnedOpenRouter.providerModelId),

@@ -337,10 +337,14 @@ export function useDelistedTargetConfirmation(
           const stillOffered = result.items.some(
             (item) => item.providerModelId === target.providerModelId,
           );
-          if (stillOffered) return;
-          setConfirmedDelisted((current) =>
-            current.has(key) ? current : new Set(current).add(key),
-          );
+          // A restored model clears its delisting (PR 236, Greptile P1).
+          setConfirmedDelisted((current) => {
+            if (current.has(key) === !stillOffered) return current;
+            const next = new Set(current);
+            if (stillOffered) next.delete(key);
+            else next.add(key);
+            return next;
+          });
         })
         .catch(() => {
           // Network failure proves nothing -- keep the permissive default.
