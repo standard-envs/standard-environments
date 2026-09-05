@@ -231,7 +231,7 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
     configured = getattr(request.app.state, "image_liveness", None)
     if configured is not None:
         return cast(ImageLiveness, configured)
-    api = get_api_settings()
+    api = getattr(request.app.state, "api_settings", None) or get_api_settings()
     if not api.image_liveness_check:
         return None
     from pathlib import PurePosixPath

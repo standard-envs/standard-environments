@@ -21,6 +21,7 @@ from ge_api.services.dataset_images import (
     current_mapping,
     dataset_dir_for,
     dataset_image_references,
+    image_liveness_via,
 )
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
@@ -90,6 +91,15 @@ class ImageActivities:
                     heartbeat=activity.heartbeat,
                 )
                 mapping = await current_mapping(session, references)
+                if mapping:
+                    # Drop rows the registry lost, so a deleted image is
+                    # republished, not skipped (179; PR 230 review).
+                    dead = await image_liveness_via(self._publisher())(
+                        set(mapping.values())
+                    )
+                    mapping = {
+                        ref: tgt for ref, tgt in mapping.items() if tgt not in dead
+                    }
         except ImagePublishError as exc:
             raise _application_error(exc) from exc
         if not references:

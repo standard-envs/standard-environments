@@ -57,7 +57,7 @@ environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`
   or an error code such as `image_unbuildable`). **Exits non-zero if any image
   is not ready**, so CI or a launcher can gate on it:
 
-  ```
+  ```sh
   uv run ge-ingest dataset-images verify <ds>
   ```
 
@@ -69,7 +69,7 @@ environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`
   still not fully ready afterward. Without `--wait` it stays fire-and-forget
   (starts the workflow, prints its id, returns immediately):
 
-  ```
+  ```sh
   uv run ge-ingest dataset-images publish <ds> --wait
   ```
 
