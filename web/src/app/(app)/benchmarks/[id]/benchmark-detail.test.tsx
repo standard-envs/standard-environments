@@ -1505,6 +1505,7 @@ describe("BenchmarkDetail runs tab", () => {
           elapsedSeconds: null,
           costUsd: null,
           harborAggregates: [],
+          quotaPaced: null,
         },
       ],
       total: 1,

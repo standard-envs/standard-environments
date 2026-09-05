@@ -101,6 +101,18 @@ const groupWireSchema = z.object({
       pass_at_k: z.record(z.string(), z.number()),
     }),
   ),
+  quota_paced: z
+    .object({
+      metric: z.string().nullable(),
+      headroom_vcpus: z.number(),
+      limit_vcpus: z.number(),
+      wave_size: z.number().int().nonnegative(),
+      group_size: z.number().int().positive(),
+      quota_console_url: z.string().nullable(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
 });
 
 const pageWireSchema = z.object({
@@ -252,6 +264,15 @@ export interface RunGroup {
     readonly metrics: readonly Readonly<Record<string, number>>[];
     readonly passAtK: Readonly<Record<string, number>>;
   }[];
+  /** Null when the group's placement decision has a full fit, or none yet (180). */
+  readonly quotaPaced: {
+    readonly metric: string | null;
+    readonly headroomVcpus: number;
+    readonly limitVcpus: number;
+    readonly waveSize: number;
+    readonly groupSize: number;
+    readonly quotaConsoleUrl: string | null;
+  } | null;
 }
 
 export interface RunGroupPage {
@@ -412,6 +433,16 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       metrics: aggregate.metrics,
       passAtK: aggregate.pass_at_k,
     })),
+    quotaPaced: wire.quota_paced
+      ? {
+          metric: wire.quota_paced.metric,
+          headroomVcpus: wire.quota_paced.headroom_vcpus,
+          limitVcpus: wire.quota_paced.limit_vcpus,
+          waveSize: wire.quota_paced.wave_size,
+          groupSize: wire.quota_paced.group_size,
+          quotaConsoleUrl: wire.quota_paced.quota_console_url,
+        }
+      : null,
   };
 }
 

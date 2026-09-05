@@ -236,6 +236,24 @@ function GroupRow({
     <tr className="border-b border-border-soft align-top">
       <td className="px-3.5 py-2.5">
         <Chip tone={summary.tone}>{summary.label}</Chip>
+        {group.quotaPaced ? (
+          <div className="mt-1">
+            {group.quotaPaced.quotaConsoleUrl ? (
+              <a
+                href={group.quotaPaced.quotaConsoleUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-[10.5px] text-warn hover:underline"
+              >
+                {quotaPacedLabel(group.quotaPaced)}
+              </a>
+            ) : (
+              <span className="font-mono text-[10.5px] text-warn">
+                {quotaPacedLabel(group.quotaPaced)}
+              </span>
+            )}
+          </div>
+        ) : null}
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
         <span>
@@ -735,4 +753,11 @@ function groupSummary(group: RunGroup): {
   if (group.progress.failedCount > 0) return { label: "failed", tone: "err" };
   if (group.progress.cancelledCount > 0) return { label: "cancelled", tone: "warn" };
   return { label: "complete", tone: "ok" };
+}
+
+function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): string {
+  const base = `quota-paced · ${quotaPaced.waveSize} of ${quotaPaced.groupSize} at a time`;
+  return quotaPaced.metric
+    ? `${base} (${quotaPaced.metric} ${quotaPaced.limitVcpus})`
+    : base;
 }

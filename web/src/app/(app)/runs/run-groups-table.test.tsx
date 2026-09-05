@@ -267,6 +267,45 @@ it("renders a retained originating failure for the group and failed child", asyn
   );
 });
 
+it("renders the quota-paced badge with a link to the console quota page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "CPUS_ALL_REGIONS",
+            headroom_vcpus: 32,
+            limit_vcpus: 32,
+            wave_size: 8,
+            group_size: 50,
+            quota_console_url:
+              "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "quota-paced · 8 of 50 at a time (CPUS_ALL_REGIONS 32)",
+  );
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toHaveAttribute(
+    "href",
+    "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
+  );
+});
+
+it("omits the quota-paced badge when the group has a full fit", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
+  renderTable();
+
+  await screen.findByText("grok-build");
+  expect(screen.queryByText(/quota-paced/)).not.toBeInTheDocument();
+});
+
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);

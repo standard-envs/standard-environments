@@ -33,6 +33,7 @@ const EMPTY_GROUP_DETAIL = {
   elapsedSeconds: null,
   costUsd: null,
   harborAggregates: [],
+  quotaPaced: null,
 } as const;
 
 function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
