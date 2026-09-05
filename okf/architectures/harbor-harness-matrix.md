@@ -37,6 +37,7 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/pin.py"
   - "packages/ge-core/src/ge_core/models/agent_roster.py"
   - "services/api/src/ge_api/routers/agents.py"
+  - "services/api/src/ge_api/services/model_catalogs.py"
   - "web/src/components/agent-selector.tsx"
 ---
 
@@ -54,6 +55,11 @@ and from an explicit blocker. Credential delivery channels and wire protocols
 are separate facts: OpenAI-compatible, Anthropic-compatible, and Responses
 transport cannot be inferred from a harness's native subscription login.
 The API roster and agent selector consume the registry contract.
+
+The API `model_catalogs.py` service supplies both agent and judge catalogs. It
+selects runnable credentials by provider and skips live CLI enumeration when the
+caller lacks a runnable subscription credential. After provider I/O, it rechecks
+API-key credential health and removes catalog models if the credential was revoked.
 
 The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
 [gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.

@@ -35,6 +35,7 @@
     "services/api/src/ge_api/services/credential*.py",
     "services/api/src/ge_api/services/job_env.py",
     "services/api/src/ge_api/services/jobs.py",
+    "services/api/src/ge_api/services/model_catalogs.py",
     "services/api/src/ge_api/services/endpoints.py",
     "services/api/src/ge_api/services/relay*.py",
     "services/api/src/ge_api/services/results.py",
