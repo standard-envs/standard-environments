@@ -265,6 +265,72 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
   });
 
+  it("accepts a live-search pick outside the embedded roster page as a launch-acceptable target (ticket 169 §2)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [
+        {
+          providerModelId: "vendor/live-only",
+          harborModelName: "openrouter/vendor/live-only",
+          displayName: "Vendor live-only model",
+          contextLength: 16_000,
+          efforts: [],
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          isFree: false,
+          available: true,
+        },
+      ],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "fresh",
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.type(
+      screen.getByRole("combobox", { name: "aider model" }),
+      "live-only",
+    );
+    await user.click(
+      await screen.findByRole("option", { name: /Vendor live-only model/ }),
+    );
+
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
+    expect(screen.queryByText(/^unavailable$/i)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.targets).toEqual([
+      { harness: "aider", providerModelId: "vendor/live-only" },
+    ]);
+  });
+
   it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

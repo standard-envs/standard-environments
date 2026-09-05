@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
 import {
   fetchOpenRouterModelSearch,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
 import {
+  catalogModelToOption,
   directModelOptions,
+  idOnlyOption,
   mergeModelOptions,
   platformModelOptions,
   rankAndFilterModelOptions,
@@ -16,6 +18,8 @@ import {
   type OpenRouterModelOption,
 } from "@/lib/model-search";
 import { cn } from "@/lib/utils";
+
+const PAGE_SIZE = 20;
 
 export type SearchOpenRouterModels = (
   params: {
@@ -57,7 +61,9 @@ export interface OpenRouterModelComboboxProps {
   readonly agent: AgentRosterEntry;
   readonly value: string;
   readonly disabled?: boolean;
-  readonly onSelect: (providerModelId: string) => void;
+  /** Hands back the full option, not just its id -- a live-only pick
+   *  carries its own routes into target construction (ticket 169 §2). */
+  readonly onSelect: (option: OpenRouterModelOption) => void;
   /** Enables the live search endpoint (ticket 169) once a caller identity is
    *  known; omitted, the picker searches only the already-fetched catalog. */
   readonly devUserId?: string;
@@ -87,19 +93,20 @@ export function OpenRouterModelCombobox({
     [searchModels, devUserId],
   );
 
-  // A fully local, always-browsable filter: never mirrors `value`, so a
-  // harness swap or an externally derived selection can never clobber a
-  // query the user is mid-typing (ticket 169 §5), and the box never starts
-  // pre-filtered down to just the one already-selected row.
+  // A fully local, always-browsable filter: never mirrors `value`, so it
+  // never starts pre-filtered to just the selected row (ticket 169 §5).
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
   const [active, setActive] = useState(0);
+  // The current query's accumulated pages (ticket 169 §3): replaced on a
+  // new query/filter, appended to by "Show more".
+  const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);
   const [liveResult, setLiveResult] =
     useState<OpenRouterModelSearchResult | null>(null);
   const [liveError, setLiveError] = useState(false);
-  // Searching starts true whenever a live transport exists: the first
-  // effect run always fires a request, so render-time state -- not a
-  // setState call inside the effect -- is what should say so from the start.
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  // Searching starts true whenever a live transport exists: render-time
+  // state, not a setState in the effect, says so from the very first run.
   const [isSearching, setIsSearching] = useState(() => Boolean(fetcher));
   const [focusNonce, setFocusNonce] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -110,10 +117,14 @@ export function OpenRouterModelCombobox({
     const requestGeneration = ++requestId.current;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetcher({ q: query || undefined, freeOnly, limit: 20 }, controller.signal)
+      fetcher(
+        { q: query || undefined, freeOnly, limit: PAGE_SIZE, offset: 0 },
+        controller.signal,
+      )
         .then((result) => {
           if (requestGeneration !== requestId.current) return;
           setLiveResult(result);
+          setLiveItems(result.items);
           setLiveError(false);
         })
         .catch(() => {
@@ -131,26 +142,40 @@ export function OpenRouterModelCombobox({
     };
   }, [fetcher, query, freeOnly, debounceMs]);
 
+  const loadMore = useCallback(() => {
+    if (!fetcher || isLoadingMore) return;
+    const requestGeneration = ++requestId.current;
+    setIsLoadingMore(true);
+    fetcher({
+      q: query || undefined,
+      freeOnly,
+      limit: PAGE_SIZE,
+      offset: liveItems.length,
+    })
+      .then((result) => {
+        if (requestGeneration !== requestId.current) return;
+        setLiveResult(result);
+        setLiveItems((previous) => [...previous, ...result.items]);
+        setLiveError(false);
+      })
+      .catch(() => {
+        if (requestGeneration !== requestId.current) return;
+        setLiveError(true);
+      })
+      .finally(() => {
+        if (requestGeneration !== requestId.current) return;
+        setIsLoadingMore(false);
+      });
+  }, [fetcher, isLoadingMore, query, freeOnly, liveItems.length]);
+
+  // Every loaded live page is an overlay merged onto the embedded catalog,
+  // never a replacement -- a live-only pick still shows up (ticket 169 §2).
   const directOptions = useMemo(() => {
-    if (fetcher && liveResult && !liveError) {
-      return liveResult.items.map((model) => ({
-        providerModelId: model.providerModelId,
-        displayName: model.displayName,
-        isFree: model.isFree,
-        price: model.price,
-        contextLength: model.contextLength,
-        inputModalities: model.inputModalities,
-        outputModalities: model.outputModalities,
-        supportedParameters: model.supportedParameters,
-        available: model.available,
-        ...(model.availabilityReason
-          ? { availabilityReason: model.availabilityReason }
-          : {}),
-        routes: ["direct" as const],
-      }));
-    }
-    return directModelOptions(agent);
-  }, [fetcher, liveResult, liveError, agent]);
+    const embedded = directModelOptions(agent);
+    if (!fetcher || liveError) return embedded;
+    const overlay = liveItems.map((model) => catalogModelToOption(model, "direct"));
+    return mergeModelOptions(embedded, overlay);
+  }, [fetcher, liveItems, liveError, agent]);
 
   const merged = useMemo(
     () => mergeModelOptions(directOptions, platformModelOptions(agent)),
@@ -161,30 +186,62 @@ export function OpenRouterModelCombobox({
     [merged, query, freeOnly],
   );
 
-  const selfHostedOptions = useMemo(() => {
+  const rawSelfHostedOptions = useMemo(() => {
     const models = agent.selfHostedModels?.models ?? [];
-    return rankAndFilterModelOptions(
-      models.map((model) => ({
-        providerModelId: model.providerModelId,
-        displayName: model.displayName,
-        isFree: model.isFree,
-        price: model.price,
-        contextLength: model.contextLength,
-        available: model.available,
-        ...(model.availabilityReason
-          ? { availabilityReason: model.availabilityReason }
-          : {}),
-        routes: [] as ModelRoute[],
-      })),
-      { query },
-    );
-  }, [agent.selfHostedModels, query]);
+    return models.map((model) => ({
+      providerModelId: model.providerModelId,
+      displayName: model.displayName,
+      isFree: model.isFree,
+      price: model.price,
+      contextLength: model.contextLength,
+      available: model.available,
+      ...(model.availabilityReason
+        ? { availabilityReason: model.availabilityReason }
+        : {}),
+      routes: [] as ModelRoute[],
+    }));
+  }, [agent.selfHostedModels]);
+  const selfHostedOptions = useMemo(
+    () => rankAndFilterModelOptions(rawSelfHostedOptions, { query, freeOnly }),
+    [rawSelfHostedOptions, query, freeOnly],
+  );
   const selfHostedFresh = Boolean(
     agent.selfHostedModels && agent.selfHostedModels.freshness !== "unavailable",
   );
   const selfHostedReason = agent.selfHostedModels?.reason;
 
-  const rows = [...ranked, ...selfHostedOptions];
+  // The chosen target is always a row, pinned into whichever section it
+  // actually belongs to, never a fake "direct" row (ticket 169 §3).
+  const pinnedFromMerged = value
+    ? merged.find((option) => option.providerModelId === value)
+    : undefined;
+  const pinnedFromSelfHosted =
+    !pinnedFromMerged && value
+      ? rawSelfHostedOptions.find((option) => option.providerModelId === value)
+      : undefined;
+  const pinnedOpenRouter =
+    pinnedFromMerged ??
+    (!pinnedFromSelfHosted && value ? idOnlyOption(value, "direct") : undefined);
+  const pinnedOpenRouterVisible = Boolean(
+    pinnedOpenRouter &&
+      ranked.some((option) => option.providerModelId === pinnedOpenRouter.providerModelId),
+  );
+  const openRouterRows =
+    pinnedOpenRouter && !pinnedOpenRouterVisible ? [pinnedOpenRouter, ...ranked] : ranked;
+
+  const pinnedSelfHostedVisible = Boolean(
+    pinnedFromSelfHosted &&
+      selfHostedOptions.some(
+        (option) => option.providerModelId === pinnedFromSelfHosted.providerModelId,
+      ),
+  );
+  const selfHostedRows =
+    pinnedFromSelfHosted && !pinnedSelfHostedVisible
+      ? [pinnedFromSelfHosted, ...selfHostedOptions]
+      : selfHostedOptions;
+
+  const rows = [...openRouterRows, ...selfHostedRows];
+  const openRouterCount = openRouterRows.length;
   // Derived, not stored: a shrinking result set must not leave `active`
   // pointing past the end without a render-time effect writing state back.
   const activeIndex = Math.min(active, Math.max(rows.length - 1, 0));
@@ -196,8 +253,8 @@ export function OpenRouterModelCombobox({
   }, [focusNonce]);
 
   const select = useCallback(
-    (providerModelId: string) => {
-      onSelect(providerModelId);
+    (option: OpenRouterModelOption) => {
+      onSelect(option);
       setQuery("");
       setFocusNonce((nonce) => nonce + 1);
     },
@@ -205,14 +262,21 @@ export function OpenRouterModelCombobox({
   );
 
   function selectableAt(index: number): boolean {
-    if (index < ranked.length) return ranked[index]?.available ?? false;
-    return selfHostedFresh && (selfHostedOptions[index - ranked.length]?.available ?? false);
+    if (index < openRouterCount) return openRouterRows[index]?.available ?? false;
+    return selfHostedFresh && (selfHostedRows[index - openRouterCount]?.available ?? false);
   }
 
-  const providerTotal = fetcher
-    ? (liveResult?.providerTotal ?? agent.modelCatalog.providerTotal)
-    : agent.modelCatalog.providerTotal;
-  const showingCount = ranked.length;
+  // A live result speaks for itself once it exists: its own freshness and
+  // reason, not the roster snapshot from before the search (ticket 169 §4).
+  const haveLiveResult = Boolean(fetcher && liveResult && !liveError);
+  const effectiveFreshness = haveLiveResult
+    ? liveResult!.freshness
+    : agent.modelCatalog.freshness;
+  const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
+  const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
+
+  const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
+  const hasMore = haveLiveResult && liveItems.length < liveResult!.total;
 
   return (
     <div className="grid min-w-0 gap-1">
@@ -249,7 +313,7 @@ export function OpenRouterModelCombobox({
               setActive(Math.max(activeIndex - 1, 0));
             } else if (event.key === "Enter") {
               event.preventDefault();
-              if (selectableAt(activeIndex)) select(rows[activeIndex].providerModelId);
+              if (selectableAt(activeIndex)) select(rows[activeIndex]);
             } else if (event.key === "Escape") {
               event.preventDefault();
               setQuery("");
@@ -272,8 +336,8 @@ export function OpenRouterModelCombobox({
       <p className="font-mono text-[10px] text-faint">
         {isSearching ? "searching… · " : ""}
         {liveError ? "live search unavailable — showing last known catalog · " : ""}
-        showing {showingCount} of {providerTotal ?? showingCount}
-        {agent.modelCatalog.freshness === "stale" ? " · stale catalog" : ""}
+        showing {ranked.length} of {matchTotal ?? ranked.length}
+        {effectiveFreshness === "stale" ? " · stale catalog" : ""}
       </p>
       <div
         id={listboxId}
@@ -281,13 +345,17 @@ export function OpenRouterModelCombobox({
         aria-label={`${label} results`}
         className="grid max-h-56 min-w-0 gap-0.5 overflow-y-auto"
       >
-        {rows.length === 0 ? (
+        {rows.length === 0 && liveUnavailable ? (
+          <p role="status" className="px-1 py-1 font-mono text-[10.5px] text-warn">
+            catalog unavailable: {effectiveReason ?? "unknown reason"}
+          </p>
+        ) : rows.length === 0 ? (
           <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
             No models match{query ? ` "${query}"` : ""}.
           </p>
         ) : (
           rows.map((option, index) => {
-            const isSelfHosted = index >= ranked.length;
+            const isSelfHosted = index >= openRouterCount;
             const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
             const reason = isSelfHosted
               ? enabled
@@ -306,7 +374,7 @@ export function OpenRouterModelCombobox({
                 title={reason}
                 onMouseEnter={() => setActive(index)}
                 onClick={() => {
-                  if (enabled) select(option.providerModelId);
+                  if (enabled) select(option);
                 }}
                 className={cn(
                   "flex min-w-0 items-center gap-2 px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
@@ -322,6 +390,16 @@ export function OpenRouterModelCombobox({
           })
         )}
       </div>
+      {hasMore ? (
+        <button
+          type="button"
+          onClick={loadMore}
+          disabled={isLoadingMore}
+          className="justify-self-start font-mono text-[10px] text-faint hover:text-accent disabled:opacity-50"
+        >
+          {isLoadingMore ? "loading…" : "Show more"}
+        </button>
+      ) : null}
     </div>
   );
 }

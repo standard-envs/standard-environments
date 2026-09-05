@@ -18,6 +18,7 @@ import {
   selfHostedCatalogFresh,
 } from "@/lib/harness-routing";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import type { OpenRouterModelOption } from "@/lib/model-search";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -205,6 +206,34 @@ function targetForModel(
   };
 }
 
+/** The combobox's own routes are the source of truth (ticket 169 §2): a
+ *  live-only pick still builds a valid target without re-deriving membership. */
+function targetForSelectedOption(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  option: OpenRouterModelOption,
+): RunTargetSelection {
+  const providerModelId = option.providerModelId;
+  const gatewayModel = gatewayModelId(agent);
+  const hasDirect = option.routes.includes("direct");
+  const hasPlatform = option.routes.includes("platform");
+  const gatewayRouted =
+    agentOffersSelfHostedModel(agent, providerModelId) ||
+    (hasPlatform && (!hasDirect || target.gateway === "litellm")) ||
+    (gatewayModel === providerModelId && (!hasDirect || target.gateway === "litellm"));
+  return {
+    harness: agent.name,
+    providerModelId,
+    ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+    ...(!gatewayRouted && agent.satisfyingCredentialId
+      ? { credentialId: agent.satisfyingCredentialId }
+      : {}),
+    ...(!gatewayRouted && agent.satisfyingCredentialSource
+      ? { credentialSource: agent.satisfyingCredentialSource }
+      : {}),
+  };
+}
+
 export function AgentSelector({
   agents,
   targets,
@@ -378,11 +407,11 @@ export function AgentSelector({
                       value={target.providerModelId ?? ""}
                       disabled={nothingSelectable}
                       devUserId={devUserId}
-                      onSelect={(providerModelId) =>
+                      onSelect={(option: OpenRouterModelOption) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index
-                              ? targetForModel(agent, item, providerModelId)
+                              ? targetForSelectedOption(agent, item, option)
                               : item,
                           ),
                         )

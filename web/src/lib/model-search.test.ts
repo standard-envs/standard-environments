@@ -167,6 +167,40 @@ describe("directModelOptions", () => {
       { providerModelId: "acme/legacy", displayName: "acme/legacy", available: true, routes: ["direct"] },
     ]);
   });
+
+  it("gates a stale embedded catalog unselectable without hiding its rows (ticket 169 §2)", () => {
+    const agent = openRouterAgent({
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["acme/model"],
+        freshness: "stale",
+        reason: "cache_expired",
+        models: [
+          {
+            providerModelId: "acme/model",
+            harborModelName: "openrouter/acme/model",
+            displayName: "Acme Model",
+            contextLength: 1000,
+            inputModalities: [],
+            outputModalities: [],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    });
+
+    expect(directModelOptions(agent)).toEqual([
+      expect.objectContaining({
+        providerModelId: "acme/model",
+        available: false,
+        availabilityReason: "cache_expired",
+      }),
+    ]);
+  });
 });
 
 describe("platformModelOptions", () => {
@@ -205,5 +239,28 @@ describe("platformModelOptions", () => {
     });
 
     expect(platformModelOptions(agent)).toHaveLength(1);
+  });
+
+  it("empties the proxy catalog rows when unavailable but keeps the retained canary (ticket 169 §2)", () => {
+    const agent = openRouterAgent({
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/canary",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["acme/other"],
+        freshness: "unavailable",
+        reason: "credential_unusable",
+      },
+    });
+
+    expect(platformModelOptions(agent)).toEqual([
+      expect.objectContaining({ providerModelId: "acme/canary", routes: ["platform"] }),
+    ]);
   });
 });

@@ -19,7 +19,9 @@ export interface OpenRouterModelOption {
   readonly routes: readonly ModelRoute[];
 }
 
-function toOption(
+/** Exported for the combobox's live-page overlay -- the same per-model shape
+ *  either source of "direct" rows must produce. */
+export function catalogModelToOption(
   model: AgentCatalogModel,
   route: ModelRoute,
 ): OpenRouterModelOption {
@@ -40,35 +42,51 @@ function toOption(
   };
 }
 
-function idOnlyOption(id: string, route: ModelRoute): OpenRouterModelOption {
+/** Exported so a picker can pin a selected id it has no metadata for yet. */
+export function idOnlyOption(id: string, route: ModelRoute): OpenRouterModelOption {
   return { providerModelId: id, displayName: id, available: true, routes: [route] };
 }
 
-/** The native OpenRouter catalog already embedded in the roster response —
- *  the local fallback source when no live search result is in play. */
+/** The embedded OpenRouter catalog, gated like `agentOffersModel`: a
+ *  non-"fresh" catalog offers nothing selectable (ticket 169 §2). */
 export function directModelOptions(
   agent: AgentRosterEntry,
 ): readonly OpenRouterModelOption[] {
+  if (agent.state !== "available") return [];
   if (agent.modelCatalog.models) {
-    return agent.modelCatalog.models.map((model) => toOption(model, "direct"));
+    const catalogFresh = agent.modelCatalog.freshness === "fresh";
+    return agent.modelCatalog.models.map((model) => {
+      const option = catalogModelToOption(model, "direct");
+      if (catalogFresh) return option;
+      return {
+        ...option,
+        available: false,
+        availabilityReason:
+          option.availabilityReason ?? agent.modelCatalog.reason,
+      };
+    });
   }
   return agent.modelCatalog.choices.map((id) => idOnlyOption(id, "direct"));
 }
 
-/** Platform LiteLLM routes: the proven proxy catalog plus the retained
- *  gateway-smoke model, never a direct OpenRouter route. */
+/** Platform LiteLLM routes, gated like `agentOffersGatewayModel` -- "stale"
+ *  still offers, only "unavailable" empties the proxy catalog rows. */
 export function platformModelOptions(
   agent: AgentRosterEntry,
 ): readonly OpenRouterModelOption[] {
+  if (agent.state !== "available") return [];
   const options: OpenRouterModelOption[] = [];
-  if (agent.gatewayModels?.models) {
-    options.push(
-      ...agent.gatewayModels.models.map((model) => toOption(model, "platform")),
-    );
-  } else if (agent.gatewayModels?.choices) {
-    options.push(
-      ...agent.gatewayModels.choices.map((id) => idOnlyOption(id, "platform")),
-    );
+  const catalog = agent.gatewayModels;
+  if (catalog && catalog.freshness !== "unavailable") {
+    if (catalog.models) {
+      options.push(
+        ...catalog.models.map((model) => catalogModelToOption(model, "platform")),
+      );
+    } else if (catalog.choices) {
+      options.push(
+        ...catalog.choices.map((id) => idOnlyOption(id, "platform")),
+      );
+    }
   }
   const smoke = gatewayModelId(agent);
   if (smoke && !options.some((option) => option.providerModelId === smoke)) {

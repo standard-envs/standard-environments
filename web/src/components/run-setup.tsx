@@ -233,7 +233,9 @@ export function runTargetRefusal(
       const model = agent.modelCatalog.models.find(
         (candidate) => candidate.providerModelId === target.providerModelId,
       );
-      if (!model?.available) return model?.availabilityReason ?? "unavailable";
+      // Absent from this snapshot is not proof it doesn't exist (ticket 169
+      // §2): only an explicit unavailable match refuses a fresh-catalog pick.
+      if (model && !model.available) return model.availabilityReason ?? "unavailable";
     } else if (!target.providerModelId) {
       if (agent.modelCatalog.choices.length > 0) {
         return "Pick a model to start the run.";
