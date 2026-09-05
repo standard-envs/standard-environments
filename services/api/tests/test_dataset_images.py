@@ -617,3 +617,23 @@ async def test_dataset_images_ready_flags_a_stale_row(monkeypatch) -> None:
     )
     assert readiness.ready is False
     assert readiness.images[0].action == "record"
+
+
+async def test_image_liveness_reports_a_gone_image() -> None:
+    ref = f"{REGISTRY}/a@{DIGEST}"
+    registry = FakeShell((f"{REGISTRY}/a@", MISSING))
+    check = di.image_liveness_via(publisher(FakeShell(), registry))
+    assert await check({ref}) == {ref}
+
+
+async def test_image_liveness_fails_open_on_a_registry_error() -> None:
+    # A gone image plus an unreachable registry -> the whole batch fails open
+    # (empty), so a flaky registry never refuses a valid submission.
+    gone = f"{REGISTRY}/a@{DIGEST}"
+    unreachable = f"{REGISTRY}/b@sha256:{'e' * 64}"
+    registry = FakeShell(
+        (f"{REGISTRY}/a@", MISSING),
+        (f"{REGISTRY}/b@", ShellResult(1, "", "connection refused")),
+    )
+    check = di.image_liveness_via(publisher(FakeShell(), registry))
+    assert await check({gone, unreachable}) == set()

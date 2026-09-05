@@ -528,7 +528,7 @@ def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
                 if await publisher.registry_digest(reference) is None:
                     dead.add(reference)
             except ImagePublishError:
-                break  # registry unreachable: stop probing, fail open on the rest
+                return set()  # any registry trouble: fail open for the whole batch
         return dead
 
     return check
