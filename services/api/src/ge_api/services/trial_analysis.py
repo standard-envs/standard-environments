@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import (
     JobCredential,
@@ -76,10 +77,24 @@ def _config(wrapper: Path, *, agent: str, model: str) -> dict:
     }
 
 
+async def _load_job(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
+    """Reload the job and the relationships readiness reads; an expired
+    identity-map instance must never lazy-refresh (MissingGreenlet under asyncpg)."""
+    return await session.get(
+        JobSubmission,
+        job_id,
+        populate_existing=True,
+        options=[
+            selectinload(JobSubmission.credentials),
+            selectinload(JobSubmission.gateway_route),
+        ],
+    )
+
+
 async def _source_job(session: AsyncSession, trial: Trial) -> JobSubmission | None:
     if trial.job_id is None:
         return None
-    return await session.get(JobSubmission, trial.job_id)
+    return await _load_job(session, trial.job_id)
 
 
 def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:
@@ -188,7 +203,7 @@ async def enqueue_trial_analysis(
             raise TrialAnalysisRefused(
                 f"active analysis {active.job_id} uses a different agent or model"
             )
-        active_job = await session.get(JobSubmission, active.job_id)
+        active_job = await _load_job(session, active.job_id)
         active_credential_id = (
             active_job.credential_for(CredentialRole.AGENT)
             if active_job is not None
@@ -429,7 +444,7 @@ async def prepare_trial_analysis(session: AsyncSession, job: JobSubmission) -> P
     trial = await session.get(Trial, analysis.source_trial_id)
     if trial is None or trial.job_id is None:
         raise TrialAnalysisRefused("analysis source trial is unavailable")
-    source_job = await session.get(JobSubmission, trial.job_id)
+    source_job = await _load_job(session, trial.job_id)
     if source_job is None:
         raise TrialAnalysisRefused("analysis source job is unavailable")
     resolved = _resolved_source(trial, source_job)
@@ -501,7 +516,7 @@ async def record_trial_analysis(
         await session.flush()
         return
     result_trial = trials[0]
-    result_job = await session.get(JobSubmission, job_id)
+    result_job = await _load_job(session, job_id)
     if result_job is None:
         raise TrialAnalysisRefused("analysis job disappeared")
     trial_dir = _resolved_source(result_trial, result_job).trial_dir
