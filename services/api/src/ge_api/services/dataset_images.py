@@ -504,6 +504,13 @@ async def dataset_images_ready(
         bundle_root=bundle_root,
         heartbeat=heartbeat,
     )
+    if not references and not await _dataset_is_known(session, dataset):
+        # A typo names no images and would otherwise read as vacuously ready,
+        # silently passing the CI/launcher gate (179; PR 230 review).
+        raise ImagePublishError(
+            "dataset_unknown",
+            f"{dataset}: no such dataset (no images, stored tasks, or pipeline)",
+        )
     mapping = await current_mapping(session, references)
     images: list[ImageReadiness] = []
     for reference in references:
@@ -515,6 +522,28 @@ async def dataset_images_ready(
         except ImagePublishError as exc:
             images.append(ImageReadiness(reference, False, None, exc.code))
     return DatasetReadiness(dataset, tuple(images))
+
+
+async def _dataset_is_known(session: AsyncSession, dataset: str) -> bool:
+    """A real dataset has an active pipeline definition or at least one stored task;
+    a misspelled name has neither and must not read as ready (179; PR 230 review)."""
+    pipeline = await session.scalar(
+        sa.select(sa.literal(1))
+        .where(
+            DatasetPipelineDefinition.active.is_(True),
+            sa.or_(
+                DatasetPipelineDefinition.catalog_dataset_id == dataset,
+                DatasetPipelineDefinition.catalog_dataset_id.like(f"%/{dataset}"),
+            ),
+        )
+        .limit(1)
+    )
+    if pipeline is not None:
+        return True
+    task = await session.scalar(
+        sa.select(sa.literal(1)).where(Task.org == dataset).limit(1)
+    )
+    return task is not None
 
 
 def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
@@ -529,6 +558,25 @@ def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
                     dead.add(reference)
             except ImagePublishError:
                 return set()  # any registry trouble: fail open for the whole batch
+        return dead
+
+    return check
+
+
+def image_liveness_strict(
+    publisher: DatasetImagePublisher, heartbeat: Heartbeat | None = None
+) -> ImageLiveness:
+    """Inventory-time liveness: a registry error propagates (Temporal retries the
+    whole inventory) rather than failing open, so a confirmed-dead image is always
+    dropped and republished, never masked by a sibling's error (179; PR 230 review)."""
+    tick = heartbeat or (lambda _: None)
+
+    async def check(references: set[str]) -> set[str]:
+        dead: set[str] = set()
+        for reference in references:
+            tick(reference)  # long sequential probes must not starve the heartbeat
+            if await publisher.registry_digest(reference) is None:
+                dead.add(reference)
         return dead
 
     return check

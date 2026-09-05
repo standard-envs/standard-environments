@@ -137,7 +137,7 @@ async def test_inventory_drops_a_stale_mapped_reference(monkeypatch) -> None:
     async def _mapping(*_a, **_k):
         return {"a-env:1": "reg/a@sha256:1", "b-grader:1": "reg/b@sha256:2"}
 
-    def _liveness(_publisher):
+    def _liveness(_publisher, _heartbeat=None):
         async def check(_references):
             return {"reg/b@sha256:2"}  # b's image was deleted from the registry
 
@@ -148,7 +148,7 @@ async def test_inventory_drops_a_stale_mapped_reference(monkeypatch) -> None:
     monkeypatch.setattr(ia, "dataset_dir_for", _dir)
     monkeypatch.setattr(ia, "dataset_image_references", _refs)
     monkeypatch.setattr(ia, "current_mapping", _mapping)
-    monkeypatch.setattr(ia, "image_liveness_via", _liveness)
+    monkeypatch.setattr(ia, "image_liveness_strict", _liveness)
     monkeypatch.setattr(ia.activity, "heartbeat", lambda *_a: None)
     monkeypatch.setattr(ia.ImageActivities, "_publisher", lambda self: object())
 

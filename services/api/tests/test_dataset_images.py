@@ -641,3 +641,58 @@ async def test_image_liveness_fails_open_on_a_registry_error() -> None:
     check = di.image_liveness_via(_StubPublisher())  # type: ignore[arg-type]
     assert await check({f"{REGISTRY}/a@sha256:1", f"{REGISTRY}/b@sha256:2"}) == set()
     assert len(calls) == 2  # recorded the gone one, then stopped at the error
+
+
+async def test_image_liveness_strict_reports_a_gone_image() -> None:
+    ref = f"{REGISTRY}/a@{DIGEST}"
+    registry = FakeShell((f"{REGISTRY}/a@", MISSING))
+    check = di.image_liveness_strict(publisher(FakeShell(), registry))
+    assert await check({ref}) == {ref}
+
+
+async def test_image_liveness_strict_propagates_a_registry_error() -> None:
+    # Unlike the submit-time helper, inventory must not fail open: a registry
+    # error propagates so Temporal retries rather than masking a dead image.
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            raise ImagePublishError("registry_unreachable", "down")
+
+    check = di.image_liveness_strict(_StubPublisher())  # type: ignore[arg-type]
+    with pytest.raises(ImagePublishError, match="registry_unreachable"):
+        await check({f"{REGISTRY}/a@sha256:1"})
+
+
+async def test_image_liveness_strict_heartbeats_each_probe() -> None:
+    beats: list[str] = []
+
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            return DIGEST  # all live
+
+    check = di.image_liveness_strict(_StubPublisher(), beats.append)  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1", f"{REGISTRY}/b@sha256:2"}) == set()
+    assert len(beats) == 2  # one heartbeat per reference, so a long batch stays alive
+
+
+async def test_dataset_images_ready_rejects_an_unknown_dataset(monkeypatch) -> None:
+    # A typo names no images; without the existence gate it would read as
+    # vacuously ready and silently pass the CI/launcher gate.
+    async def _unknown(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(di, "_dataset_is_known", _unknown)
+    with pytest.raises(ImagePublishError, match="dataset_unknown"):
+        await _readiness(monkeypatch, [], {}, FakeShell(), FakeShell())
+
+
+async def test_dataset_images_ready_allows_a_known_dataset_with_no_images(
+    monkeypatch,
+) -> None:
+    # A real dataset that legitimately declares no images is ready, not rejected.
+    async def _known(*_a, **_k):
+        return True
+
+    monkeypatch.setattr(di, "_dataset_is_known", _known)
+    readiness = await _readiness(monkeypatch, [], {}, FakeShell(), FakeShell())
+    assert readiness.ready is True
+    assert readiness.images == ()
