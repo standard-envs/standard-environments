@@ -549,4 +549,57 @@ describe("OpenRouterModelCombobox", () => {
     expect(screen.getByRole("option", { name: /free-model/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /paid-model/ })).toBeNull();
   });
+
+  it("drops an already-selected paid self-hosted model once Free only is checked (PR 236, Greptile P1)", async () => {
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: { state: "credential_derived", choices: [], freshness: "unavailable" },
+          selfHostedModels: {
+            state: "gateway_proven",
+            choices: ["workstation/paid-model"],
+            freshness: "fresh",
+            models: [model("workstation/paid-model", { isFree: false })],
+          },
+        })}
+        value="workstation/paid-model"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: /paid-model/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Free only" }));
+
+    expect(screen.queryByRole("option", { name: /paid-model/ })).toBeNull();
+  });
+
+  it("drops an already-selected paid direct model once Free only is checked (PR 236, Greptile P1)", async () => {
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/paid"],
+            freshness: "fresh",
+            models: [model("acme/paid", { isFree: false })],
+          },
+        })}
+        value="acme/paid"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: /acme\/paid/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Free only" }));
+
+    expect(screen.queryByRole("option", { name: /acme\/paid/ })).toBeNull();
+  });
 });

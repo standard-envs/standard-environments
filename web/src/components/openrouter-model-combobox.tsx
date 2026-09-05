@@ -226,8 +226,14 @@ export function OpenRouterModelCombobox({
     pinnedOpenRouter &&
       ranked.some((option) => option.providerModelId === pinnedOpenRouter.providerModelId),
   );
+  // A paid pin must not survive Free only just because it was selected
+  // before the filter was checked (PR 236, Greptile P1).
   const openRouterRows =
-    pinnedOpenRouter && !pinnedOpenRouterVisible ? [pinnedOpenRouter, ...ranked] : ranked;
+    pinnedOpenRouter &&
+    !pinnedOpenRouterVisible &&
+    (!freeOnly || pinnedOpenRouter.isFree)
+      ? [pinnedOpenRouter, ...ranked]
+      : ranked;
 
   const pinnedSelfHostedVisible = Boolean(
     pinnedFromSelfHosted &&
@@ -236,7 +242,9 @@ export function OpenRouterModelCombobox({
       ),
   );
   const selfHostedRows =
-    pinnedFromSelfHosted && !pinnedSelfHostedVisible
+    pinnedFromSelfHosted &&
+    !pinnedSelfHostedVisible &&
+    (!freeOnly || pinnedFromSelfHosted.isFree)
       ? [pinnedFromSelfHosted, ...selfHostedOptions]
       : selfHostedOptions;
 
