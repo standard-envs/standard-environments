@@ -1440,6 +1440,11 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
         # traceback the sibling per-dataset errors never produce (PR 230 review).
         print(f"-\t-\t{exc.code}\t{exc.detail}", file=sys.stderr)
         return 1
+    except Exception as exc:  # noqa: BLE001 -- storage/creds fault reports, not traceback
+        # build_object_storage can raise non-domain errors (no GCS ADC, an
+        # unwritable local root); same controlled exit, not a traceback (PR 230).
+        print(f"-\t-\tsetup_failed\t{type(exc).__name__}", file=sys.stderr)
+        return 1
     failures = 0
     not_ready = 0
     async with session_scope() as session:

@@ -246,7 +246,10 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 
     try:
         publisher = DatasetImagePublisher(
-            registry=batch_registry(api, get_settings()),
+            # App-scoped core settings, not the process-global get_settings(): an
+            # embedded/test app resolves its sandbox from these, so the liveness
+            # gate must probe the same registry (179; PR 230 review).
+            registry=batch_registry(api, get_services(request).settings),
             catalog_root=PurePosixPath(api.dataset_catalog_root),
             build_shell=SshShell(api.image_build_host)
             if api.image_build_host
