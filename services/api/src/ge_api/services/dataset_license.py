@@ -66,7 +66,7 @@ _SPDX_ALIASES: dict[str, str] = {
 }
 
 # Checked only against a LICENSE file's own canonical grant text, never a
-# title alone. Order matters: a superset text must come first (LGPL, BSD-3).
+# title alone. Order matters: a superset text must come first (LGPL, BSD-4/3).
 _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (
         (
@@ -86,6 +86,14 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
         (
             "redistribution and use in source and binary forms",
             "neither the name of",
+            "all advertising materials mentioning features or use of this software",
+        ),
+        "BSD-4-Clause",
+    ),
+    (
+        (
+            "redistribution and use in source and binary forms",
+            "neither the name of",
         ),
         "BSD-3-Clause",
     ),
@@ -93,7 +101,11 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("redistribution and use in source and binary forms",), "BSD-2-Clause"),
     (("isc license",), "ISC"),
     (
-        ("permission to use, copy, modify, and/or distribute this software",),
+        (
+            "permission to use, copy, modify, and/or distribute this software",
+            "provided that the above copyright notice and this permission "
+            "notice appear in all copies",
+        ),
         "ISC",
     ),
     (("creative commons attribution-sharealike 4.0",), "CC-BY-SA-4.0"),
@@ -101,6 +113,26 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("creative commons legal code", "cc0"), "CC0-1.0"),
     (("this is free and unencumbered software",), "Unlicense"),
 )
+
+# Groups signatures that legitimately co-match one file (LGPL text also
+# satisfies GPL; BSD-4/3/2 nest); two different families is a real conflict.
+_SIGNATURE_FAMILY: dict[str, str] = {
+    "MIT": "MIT",
+    "Apache-2.0": "Apache-2.0",
+    "MPL-2.0": "MPL-2.0",
+    "LGPL-3.0": "gpl-3",
+    "GPL-3.0": "gpl-3",
+    "LGPL-2.1": "gpl-2",
+    "GPL-2.0": "gpl-2",
+    "BSD-4-Clause": "bsd",
+    "BSD-3-Clause": "bsd",
+    "BSD-2-Clause": "bsd",
+    "ISC": "ISC",
+    "CC-BY-SA-4.0": "CC-BY-SA-4.0",
+    "CC-BY-4.0": "CC-BY-4.0",
+    "CC0-1.0": "CC0-1.0",
+    "Unlicense": "Unlicense",
+}
 
 _MAX_SIGNATURE_SCAN_CHARS = 4000
 
@@ -160,11 +192,22 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | None:
 
 
 def _signature_license(text: str) -> str | None:
+    """Return the one license family the text matches, else None.
+
+    Bundled unrelated grants (e.g. Apache text plus a component's MIT
+    grant) span two families and never resolve to either (ticket 134).
+    """
     haystack = text[:_MAX_SIGNATURE_SCAN_CHARS].casefold()
-    for needles, expression in _TEXT_SIGNATURES:
-        if all(needle in haystack for needle in needles):
-            return expression
-    return None
+    matches = [
+        expression
+        for needles, expression in _TEXT_SIGNATURES
+        if all(needle in haystack for needle in needles)
+    ]
+    if not matches:
+        return None
+    if len({_SIGNATURE_FAMILY[expression] for expression in matches}) > 1:
+        return None
+    return matches[0]
 
 
 def _resolve_alias(value: str) -> str | None:

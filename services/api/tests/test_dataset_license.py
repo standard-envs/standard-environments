@@ -188,6 +188,20 @@ def test_apache_license_mentioning_a_bundled_mit_component_is_not_mit() -> None:
     assert candidate == LicenseCandidate("Apache-2.0", "license_file:LICENSE")
 
 
+def test_one_license_file_with_two_bundled_grant_texts_returns_none() -> None:
+    """A real MIT grant plus real Apache text in one file is a conflict (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Apache License\nVersion 2.0, January 2004\n\n"
+            "---\n\n"
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
 def test_conflicting_license_files_return_none() -> None:
     license_files = {
         "LICENSE": (
@@ -256,6 +270,38 @@ def test_extracts_isc_from_unheaded_canonical_text() -> None:
     candidate = extract_license({}, license_files)
 
     assert candidate == LicenseCandidate("ISC", "license_file:LICENSE")
+
+
+def test_0bsd_text_is_not_misdetected_as_isc() -> None:
+    """0BSD opens like ISC but drops the notice-retention clause (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Permission to use, copy, modify, and/or distribute this software "
+            "for any purpose with or without fee is hereby granted.\n\n"
+            "THE SOFTWARE IS PROVIDED 'AS IS' AND THE AUTHOR DISCLAIMS ALL "
+            "WARRANTIES."
+        )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_extracts_bsd4_from_canonical_text_with_advertising_clause() -> None:
+    license_files = {
+        "LICENSE": (
+            "Redistribution and use in source and binary forms, with or "
+            "without modification, are permitted provided that the following "
+            "conditions are met...\n"
+            "3. All advertising materials mentioning features or use of this "
+            "software must display the following acknowledgement.\n"
+            "4. Neither the name of the copyright holder nor the names of its "
+            "contributors may be used to endorse or promote products."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("BSD-4-Clause", "license_file:LICENSE")
 
 
 def test_accepts_gpl_and_lgpl_only_and_or_later_forms() -> None:
