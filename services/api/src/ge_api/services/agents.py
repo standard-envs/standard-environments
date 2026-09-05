@@ -52,6 +52,10 @@ from ge_core.ports.model_gateway import (
 
 __all__ = ["list_agent_roster"]
 
+# The roster embeds a bounded page per row (ticket 169 review); search and
+# admission read the adapter's full retained catalog, never this page.
+_ROSTER_CATALOG_PAGE_SIZE = 200
+
 _OPENROUTER = CredentialProvider.OPENROUTER.value
 _UNPROVEN_CREDENTIAL_PATH = (
     "Pinned Harbor does not declare one supported credential provider for this "
@@ -94,17 +98,21 @@ def _catalog_model(model: CatalogModel) -> AgentCatalogModelRead:
 def _live_catalog(
     catalog: ModelCatalog, models: list[CatalogModel]
 ) -> AgentModelCatalogRead:
+    """Bounds the embedded page; ``models`` is expected pre-sorted by id so
+    the page is deterministic and the live search endpoint reaches the rest."""
+    total = len(models)
+    page = models[:_ROSTER_CATALOG_PAGE_SIZE]
     return AgentModelCatalogRead(
         state=ModelCatalogState.CREDENTIAL_DERIVED,
-        choices=[model.harbor_model_name for model in models],
+        choices=[model.harbor_model_name for model in page],
         freshness=catalog.freshness,
         reason=catalog.reason,
-        models=[_catalog_model(model) for model in models],
+        models=[_catalog_model(model) for model in page],
         observed_at=catalog.observed_at,
         fresh_until=catalog.fresh_until,
         stale_until=catalog.stale_until,
-        provider_total=catalog.provider_total,
-        truncated=catalog.truncated,
+        provider_total=total,
+        truncated=catalog.truncated or total > _ROSTER_CATALOG_PAGE_SIZE,
     )
 
 

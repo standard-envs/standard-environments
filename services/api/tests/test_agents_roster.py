@@ -677,14 +677,14 @@ async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
     ]
 
 
-async def test_a_model_past_the_old_512_cutoff_needs_no_gateway_smoke_fallback(
+async def test_a_model_past_the_roster_page_is_reachable_via_search(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """Ticket 169: the model dropped past `models[:512]` used to reappear only
-    as a bottom "Platform LiteLLM" entry; it is now a normal native choice."""
+    """Ticket 169 review: the roster bounds its embedded page, but a model
+    past it is still findable via search, never silently dropped."""
     from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
@@ -767,10 +767,18 @@ async def test_a_model_past_the_old_512_cutoff_needs_no_gateway_smoke_fallback(
     goose = next(row for row in response.json()["items"] if row["name"] == "goose")
     catalog = goose["model_catalog"]
     assert ids.index(target) > 512
+    # Past the roster's own bounded page now (ticket 169 review), not the
+    # embedded choices -- reachable via search, still launchable via targets.
     assert catalog["provider_total"] == 551
-    assert catalog["truncated"] is False
-    assert catalog["choices"].count(f"openrouter/{target}") == 1
-    assert catalog["choices"][ids.index(target)] == f"openrouter/{target}"
+    assert catalog["truncated"] is True
+    assert len(catalog["choices"]) == 200
+    assert catalog["choices"].count(f"openrouter/{target}") == 0
+
+    search = await client.get(
+        "/agents/openrouter/models", params={"q": "ling-3.0-flash-fin"}, headers=headers
+    )
+    assert search.status_code == 200, search.text
+    assert [item["provider_model_id"] for item in search.json()["items"]] == [target]
 
 
 async def test_retained_gateway_transport_prefers_the_proxy_catalog(
@@ -1247,6 +1255,111 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         "No model in the served OpenRouter snapshot routes through this pinned "
         "Harbor declaration."
     )
+
+
+async def test_roster_bounds_a_large_catalog_to_the_documented_page(
+    monkeypatch,
+) -> None:
+    """Ticket 169 review: embedding the full low-thousands-row catalog into
+    every compatible row bloated `/agents`; the page is now bounded."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import ModelCatalogState
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 8, 23, 17, tzinfo=UTC)
+    models = tuple(
+        CatalogModel(
+            provider_model_id=f"vendor/model-{i:04d}",
+            harbor_model_name=f"openrouter/vendor/model-{i:04d}",
+            display_name=f"vendor/model-{i:04d}",
+        )
+        for i in range(600)
+    )
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=UUID("33333333-3333-3333-3333-333333333333"),
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=models,
+        observed_at=observed,
+        fresh_until=observed + timedelta(seconds=300),
+        stale_until=observed + timedelta(seconds=1800),
+        provider_total=len(models),
+    )
+    credential = SimpleNamespace(
+        credential_id=UUID("33333333-3333-3333-3333-333333333333"),
+        user_id="contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="opaque-ref",
+        revoked=False,
+        expires_at=None,
+        revoked_at=None,
+        is_default=False,
+    )
+    definition = SimpleNamespace(
+        name="aider",
+        error=None,
+        credential_provider=CredentialProvider.OPENROUTER,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        discovery_fallback=False,
+        model_connection=object(),
+    )
+
+    class FakeSession:
+        async def refresh(self, ref) -> None:
+            return None
+
+    class FakeGateway:
+        def __init__(self, catalog) -> None:
+            self.catalog = catalog
+
+        async def list_models(self, credential_ref, freshness):
+            return self.catalog
+
+    def fake_credential_health(ref):
+        return CredentialHealth.VALID
+
+    def fake_routes(definition, harbor_model_name: str) -> bool:
+        return True
+
+    async def fake_list_credentials(session, user_id):
+        return [credential]
+
+    monkeypatch.setattr(agents_service, "list_credentials", fake_list_credentials)
+    monkeypatch.setattr(agents_service, "credential_health", fake_credential_health)
+    monkeypatch.setattr(catalogs_service, "credential_health", fake_credential_health)
+    monkeypatch.setattr(
+        agents_service,
+        "credential_source_for",
+        lambda kind: CredentialSource.BYO_API_KEY,
+    )
+    monkeypatch.setattr(
+        agents_service, "native_agent_definitions", lambda: [definition]
+    )
+    monkeypatch.setattr(agents_service, "resolves_openrouter_model", fake_routes)
+    monkeypatch.setattr(agents_service, "routes_openrouter_model", fake_routes)
+
+    rows = await agents_service.list_agent_roster(
+        FakeSession(),
+        user_id="contributor",
+        catalogs=build_model_catalog_service(FakeGateway(catalog)),
+        model_catalogs=(),
+    )
+
+    row = next(item for item in rows if item.name == "aider")
+    assert row.model_catalog.provider_total == 600
+    assert row.model_catalog.truncated is True
+    assert len(row.model_catalog.choices) == 200
+    assert len(row.model_catalog.models) == 200
+    assert row.model_catalog.choices[0] == "openrouter/vendor/model-0000"
+    assert "openrouter/vendor/model-0599" not in row.model_catalog.choices
 
 
 def test_adapter_uses_every_factory_entry_and_retains_import_failures(

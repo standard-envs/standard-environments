@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-05T19:23:04.566634+00:00`
+**Extracted At:** `2026-09-05T19:36:53.663079+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 194 |
-| **Total Edges** | 556 |
-| **Graph Density** | 0.014850 |
+| **Total Nodes** | 195 |
+| **Total Edges** | 557 |
+| **Graph Density** | 0.014724 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 9 (`adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,11 +22,11 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 77 | 39.7% |
-| `legacy` | 42 | 21.6% |
-| `external` | 17 | 8.8% |
+| `codebase` | 78 | 40.0% |
+| `legacy` | 42 | 21.5% |
+| `external` | 17 | 8.7% |
 | `architectures` | 13 | 6.7% |
-| `runbooks` | 11 | 5.7% |
+| `runbooks` | 11 | 5.6% |
 | `research` | 9 | 4.6% |
 | `adrs` | 8 | 4.1% |
 | `root` | 7 | 3.6% |
@@ -39,13 +39,13 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 188 | 33.8% |
-| `related_to` | 155 | 27.9% |
+| `sources_from` | 189 | 33.9% |
+| `related_to` | 155 | 27.8% |
 | `references` | 72 | 12.9% |
 | `implements_resource` | 50 | 9.0% |
 | `depends_on` | 36 | 6.5% |
 | `supersedes` | 33 | 5.9% |
-| `implements` | 22 | 4.0% |
+| `implements` | 22 | 3.9% |
 
 ---
 

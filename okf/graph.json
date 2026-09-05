@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T19:23:04.553632+00:00",
+    "extracted_at": "2026-09-05T19:36:53.651435+00:00",
     "root_path": ".",
-    "node_count": 194,
-    "edge_count": 556,
-    "density": 0.01485,
+    "node_count": 195,
+    "edge_count": 557,
+    "density": 0.014724,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -1344,13 +1344,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-05T19:23:04Z",
+      "timestamp": "2026-09-05T19:36:31Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "64fcac34ddc544b4ecb4e139eebbaa82ea14435e7fffbcd74afc2f53b22fff17",
-        "word_count": 617,
+        "sha256": "2bce84457a8766cd6844417da68ddd77cbdae01cdcfdbf2c05ae6bfd48d02666",
+        "word_count": 749,
         "verified_count": 1
       }
     },
@@ -4079,6 +4079,25 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/openapi.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/agents.py",
+      "label": "Agents",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/agents.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/agents.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -10585,6 +10604,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/src/ge_api/routers/agents.py"
+      }
+    },
+    {
+      "source": "okf/schemas/agent-roster.md",
+      "target": "services/api/src/ge_api/services/agents.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/agents.py"
       }
     },
     {

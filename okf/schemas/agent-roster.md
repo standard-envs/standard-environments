@@ -9,17 +9,18 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-05T19:23:04Z"
+timestamp: "2026-09-05T19:36:31Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
+  - "services/api/src/ge_api/services/agents.py"
 verified:
   by: "claude/ticket-169-openrouter-catalog"
-  at: "2026-09-05T19:23:04Z"
-  method: "automated-schema-check; re-attested after merging main (ticket 170 readiness endpoints) into the ticket 169 OpenRouter catalog changes"
+  at: "2026-09-05T19:36:31Z"
+  method: "automated-schema-check; re-attested for PR 236 review item 1 (roster embeds a bounded per-row catalog page, ge_api/services/agents.py)"
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -135,10 +136,24 @@ used to sort the eligible provider catalog alphabetically and return only
 `models[:512]`, silently dropping every model past that cutoff while still
 reporting `provider_total` and `truncated`. It now retains every eligible row
 up to a documented safety ceiling (`_CATALOG_SAFETY_CEILING`, 8192 as of 2026 --
-well above OpenRouter's real catalog size). `model_catalog.truncated` is
-therefore always `false`: a ceiling breach fails the whole catalog closed
-(`invalid_response`) rather than serving a silently partial one, and
-`provider_total` always equals `len(models)`.
+well above OpenRouter's real catalog size). `model_catalog.truncated` at the
+*adapter* is therefore always `false`: a ceiling breach fails the whole
+catalog closed (`invalid_response`) rather than serving a silently partial
+one.
+
+**The roster response bounds what it embeds per row, independently of the
+adapter (PR 236 review).** `list_agent_roster` (`services/api/src/ge_api/services/agents.py`)
+retains the adapter's full snapshot for search and admission, but caps each
+compatible harness row's embedded `model_catalog`/`gateway_models` page to
+`_ROSTER_CATALOG_PAGE_SIZE` (200) entries -- copying the whole low-thousands
+catalog into every row on `GET /agents` bloated the response before search was
+even usable. `provider_total` on the roster's per-row catalog is the harness's
+true compatible count (not the raw provider total), and `truncated` is `true`
+once that count exceeds the page. A model past the page is never lost: it is
+reachable via `GET /agents/openrouter/models`, and launch admission
+(`prepare_run`) never reads the roster's embedded page at all -- it checks
+Harbor-routing compatibility against a freshly fetched catalog, so a page
+boundary can never make a real model unlaunchable.
 
 `GET /agents/openrouter/models` is the server-owned search and pagination
 surface over that same full snapshot -- for a picker that should not need to
