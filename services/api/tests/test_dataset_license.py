@@ -61,14 +61,40 @@ def test_extracts_mit_from_license_file_body_without_heading() -> None:
     assert candidate == LicenseCandidate("MIT", "license_file:LICENSE")
 
 
-def test_marker_takes_priority_over_license_file_text() -> None:
+def test_conflicting_readme_marker_and_license_file_is_unknown() -> None:
+    """README says MIT, the LICENSE file says Apache-2.0: never guess (P2)."""
     readmes = {"README.md": "License: MIT\n"}
+    license_files = {"LICENSE": "Apache License\nVersion 2.0\n"}
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_agreeing_readme_marker_and_license_file_resolves() -> None:
+    readmes = {"README.md": "License: Apache-2.0\n"}
     license_files = {"LICENSE": "Apache License\nVersion 2.0\n"}
 
     candidate = extract_license(readmes, license_files)
 
     assert candidate is not None
+    assert candidate.expression == "Apache-2.0"
+
+
+def test_readme_marker_with_no_license_file_still_resolves() -> None:
+    readmes = {"README.md": "License: MIT\n"}
+
+    candidate = extract_license(readmes, {})
+
+    assert candidate is not None
     assert candidate.expression == "MIT"
+
+
+def test_license_file_with_no_readme_marker_still_resolves() -> None:
+    license_files = {"LICENSE": "Apache License\nVersion 2.0\n"}
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate is not None
+    assert candidate.expression == "Apache-2.0"
 
 
 def test_readme_prose_mentioning_a_license_name_is_not_a_match() -> None:

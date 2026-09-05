@@ -60,6 +60,9 @@ _APPROVED_BLOCKER_CODES = frozenset(
         "execution_evidence:nop_incomplete",
         "execution_evidence:oracle_incomplete",
         "execution_evidence:real_agent_incomplete",
+        "license_evidence:missing_file",
+        "license_evidence:shape_mismatch",
+        "license_evidence:digest_mismatch",
     }
 )
 _ABSOLUTE_UNIX_PATH = re.compile(r"(?<![A-Za-z0-9:/])/+[^/\s][^\s]*")
@@ -829,7 +832,7 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
             )
             continue
         artifact_bytes = _read_opened(opened)
-        _close_regular(opened)
+        unchanged = _close_regular(opened)
         if artifact_bytes is None:
             findings.append(
                 AdmissionFinding(
@@ -838,7 +841,17 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
                     evidence_path=evidence_path,
                 )
             )
-        elif _digest_bytes(artifact_bytes) != artifact.digest:
+            continue
+        if not unchanged:
+            findings.append(
+                AdmissionFinding(
+                    code="license_evidence:missing_file",
+                    detail="declared license artifact changed during validation",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        if _digest_bytes(artifact_bytes) != artifact.digest:
             findings.append(
                 AdmissionFinding(
                     code="license_evidence:digest_mismatch",

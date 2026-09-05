@@ -309,6 +309,52 @@ def test_curator_refuses_a_license_file_that_appeared_after_admission(
     assert caught.value.detail == "LICENSE"
 
 
+def test_curator_refuses_a_declared_readme_deleted_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: evidence for a README that no longer exists refuses."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
+    license_bytes = (source / "LICENSE").read_bytes()
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={
+                "README.md": digest_bytes(b"the README admission reviewed"),
+                "LICENSE": digest_bytes(license_bytes),
+            },
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "README.md"
+
+
+def test_curator_refuses_a_declared_license_deleted_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: evidence for a LICENSE that no longer exists refuses."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text("# Overview\n")
+    readme_bytes = (source / "README.md").read_bytes()
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={
+                "README.md": digest_bytes(readme_bytes),
+                "LICENSE": digest_bytes(b"the LICENSE admission reviewed"),
+            },
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
 def test_curator_projects_approved_product_metadata_and_null_waivers(
     tmp_path: Path,
 ) -> None:

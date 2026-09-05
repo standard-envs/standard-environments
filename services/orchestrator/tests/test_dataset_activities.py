@@ -25,6 +25,7 @@ from ge_orchestrator.dataset_activities import (
     _approved_source_published_at,
     _contained,
     _curate_atomically,
+    _curation_relative_license_evidence,
     _pinned_definition,
     _task_total,
 )
@@ -363,6 +364,27 @@ def test_worker_path_refuses_parent_escape(tmp_path) -> None:
         _contained(tmp_path, PurePosixPath("../credential-store"))
 
     assert caught.value.type == "catalog_path_forbidden"
+
+
+def test_curation_relative_license_evidence_rebases_dataset_root_prefix() -> None:
+    """Ticket 134 P2-a: admission's dataset-root-relative paths must match
+    what curation itself reads relative to `source_root`, not the raw receipt path."""
+    context = SimpleNamespace(
+        definition=SimpleNamespace(dataset_root=PurePosixPath("enterpriseops"))
+    )
+    admission_report = SimpleNamespace(
+        license_evidence=(
+            ("enterpriseops/README.md", "sha256:" + "a" * 64),
+            ("enterpriseops/tasks/LICENSE", "sha256:" + "b" * 64),
+        )
+    )
+
+    result = _curation_relative_license_evidence(context, admission_report)
+
+    assert result == {
+        "README.md": "sha256:" + "a" * 64,
+        "tasks/LICENSE": "sha256:" + "b" * 64,
+    }
 
 
 @pytest.mark.parametrize(

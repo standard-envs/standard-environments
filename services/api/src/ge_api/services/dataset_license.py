@@ -114,14 +114,19 @@ class LicenseCandidate:
 def extract_license(
     readmes: Mapping[str, str], license_files: Mapping[str, str]
 ) -> LicenseCandidate | None:
-    """Select an explicit README `License:` marker, else a LICENSE file match.
+    """Require the README marker and a LICENSE file to agree when both exist.
 
     README prose is never signature-scanned: mentioning a license name is not
     a declaration, so README text only counts as an explicit marker line.
     """
     marker = _marker_license(readmes)
-    if marker is not None:
-        return marker
+    from_files = _license_file_match(license_files)
+    if marker is not None and from_files is not None:
+        return marker if marker.expression == from_files.expression else None
+    return marker if marker is not None else from_files
+
+
+def _license_file_match(license_files: Mapping[str, str]) -> LicenseCandidate | None:
     matches: dict[str, str] = {
         path: expression
         for path in sorted(license_files)

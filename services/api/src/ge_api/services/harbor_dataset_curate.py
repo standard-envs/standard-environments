@@ -695,12 +695,14 @@ def _dataset_readme_license(
     license_evidence: Mapping[str, str] | None = None,
 ) -> tuple[str, str | None]:
     """Extract an SPDX license from the source README/LICENSE, else UNKNOWN."""
+    read_paths: set[str] = set()
     readmes: dict[str, str] = {}
     for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
         try:
             content = reader.read_manifest(root_fd, path, limits)
         except _Refusal:
             continue
+        read_paths.add(path.as_posix())
         _check_license_evidence(path, content, license_evidence)
         readmes[path.as_posix()] = content.decode("utf-8", errors="replace")
     license_files: dict[str, str] = {}
@@ -710,8 +712,10 @@ def _dataset_readme_license(
                 content = reader.read_manifest(root_fd, path, limits)
             except _Refusal:
                 continue
+            read_paths.add(path.as_posix())
             _check_license_evidence(path, content, license_evidence)
             license_files[path.as_posix()] = content.decode("utf-8", errors="replace")
+    _check_no_evidence_file_disappeared(license_evidence, read_paths)
     candidate = extract_license(readmes, license_files)
     if candidate is None:
         return "UNKNOWN", None
@@ -719,6 +723,17 @@ def _dataset_readme_license(
         candidate.expression,
         f"urn:ge:harbor-dataset-license:{dataset.name}:{candidate.source}",
     )
+
+
+def _check_no_evidence_file_disappeared(
+    evidence: Mapping[str, str] | None, read_paths: set[str]
+) -> None:
+    """Refuse a declared license file deleted after admission (P2-a)."""
+    if evidence is None:
+        return
+    for declared_path in evidence:
+        if declared_path not in read_paths:
+            raise CurationRefused("license_evidence_mismatch", declared_path)
 
 
 def _walk(

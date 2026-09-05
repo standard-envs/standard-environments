@@ -1226,6 +1226,33 @@ def test_license_evidence_blocks_on_a_missing_declared_file(tmp_path: Path) -> N
     assert "license_evidence:missing_file" in _codes(report)
 
 
+def test_license_evidence_blocks_when_file_changes_during_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file that mutates mid-read is an unstable read, not a pass (P2-a)."""
+    definition, receipt = _write_valid_catalog(tmp_path)
+    license_bytes = b"MIT License\n"
+    (tmp_path / "enterpriseops" / "LICENSE").write_bytes(license_bytes)
+    receipt["license_evidence"] = [
+        {"digest": _digest(license_bytes), "path": "enterpriseops/LICENSE"}
+    ]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+    real_close = admission_module._close_regular
+
+    def unstable_close(opened: admission_module._OpenedRegular) -> bool:
+        real_close(opened)
+        return opened.name != "LICENSE"
+
+    monkeypatch.setattr(admission_module, "_close_regular", unstable_close)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "license_evidence:missing_file" in _codes(report)
+    assert _details(report, "license_evidence:missing_file") == [
+        "declared license artifact changed during validation"
+    ]
+
+
 def test_license_evidence_path_outside_candidate_set_is_rejected_by_the_contract(
     tmp_path: Path,
 ) -> None:
