@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     Job,
     JobCredential,
+    JobGatewayRoute,
     JobSubmission,
     Task,
     Trial,
@@ -46,6 +47,7 @@ from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"
@@ -499,6 +501,248 @@ async def test_analyze_with_a_different_credential_does_not_overwrite_active(
     )
     assert repeated.status_code == 202, repeated.text
     assert repeated.json()["job_id"] == launched.json()["job_id"]
+
+
+async def test_analyze_reports_unsupported_route_for_a_wrong_provider_credential(
+    client, session, corpus, tmp_path
+) -> None:
+    """A healthy credential of the wrong provider is a route problem, not an
+    expiry problem (PR 235 review): the two need different repairs."""
+    trial = corpus["private_trial"]  # agent_name="claude-code" (anthropic)
+    await _retain(session, trial, tmp_path)
+    wrong_provider = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "wrong provider key",
+            "secret": "sk-proj-" + "R7mQ4xZ" * 7,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert wrong_provider.status_code == 201, wrong_provider.text
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": wrong_provider.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "unsupported_route"
+
+
+async def test_analyze_reports_credential_expired_for_a_revoked_supplied_credential(
+    client, session, corpus, tmp_path
+) -> None:
+    """The same refusal path, but the supplied credential's own health is
+    the problem: that must read as expired, not as an unsupported route."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "revoked key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=as_user(RUNNER)
+    )
+    assert revoked.status_code == 200, revoked.text
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": credential_id,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "credential_expired"
+
+
+async def test_readiness_reports_unsupported_route_for_an_unmapped_agent(
+    client, session, corpus, tmp_path
+) -> None:
+    """`aider` has no native credential provider mapping (a passthrough
+    harness): that is a route gap, not "you forgot to register a key"."""
+    trial = corpus["private_trial"]
+    trial.agent_name = "aider"
+    await session.flush()
+    await _retain(session, trial, tmp_path)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["runnable"] is False
+    assert body["blocked_code"] == "unsupported_route"
+    assert "aider" in body["blocked_reason"]
+
+
+async def test_readiness_reports_model_unknown_for_a_retained_trial_with_no_model(
+    client, session, corpus, tmp_path
+) -> None:
+    """An empty model 422s at launch (`TrialAnalyzeRequest.model` requires a
+    value); readiness must catch that before offering a route at all."""
+    trial = corpus["private_trial"]
+    trial.model_name = None
+    await session.flush()
+    await _retain(session, trial, tmp_path)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["runnable"] is False
+    assert body["blocked_code"] == "model_unknown"
+
+
+async def test_readiness_reports_unsupported_route_for_a_gateway_routed_source(
+    client, session, corpus, tmp_path
+) -> None:
+    """A source trial run through the platform gateway has no native agent
+    credential to borrow; readiness must not advertise a fake native route."""
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="test-gateway",
+        key_alias=f"ge-analysis-test-{trial.trial_id}",
+        model="openrouter/anthropic/claude-3-haiku",
+        judge_model=None,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=1.0,
+        token_id=None,
+        secret_ref=f"test-secret-{trial.trial_id}",
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["runnable"] is False
+    assert body["blocked_code"] == "unsupported_route"
+    assert "gateway" in body["blocked_reason"]
+
+
+async def test_analyze_conflict_resolves_an_omitted_credential_before_comparing(
+    client, session, corpus, tmp_path
+) -> None:
+    """A second, omitted-credential request must be checked against what it
+    would *actually* resolve to -- not skipped because no id was named."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    first = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "first key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert first.status_code == 201, first.text
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": first.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+    assert launched.status_code == 202, launched.text
+
+    revoked = await client.delete(
+        f"/settings/credentials/{first.json()['credential_id']}",
+        headers=as_user(RUNNER),
+    )
+    assert revoked.status_code == 200, revoked.text
+    second = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "second key",
+            "secret": "sk-ant-api03-" + "Rx9Fy3n" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert second.status_code == 201, second.text
+
+    conflicting = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "claude-code", "model": "anthropic/claude-sonnet-5"},
+        headers=as_user(RUNNER),
+    )
+    assert conflicting.status_code == 409, conflicting.text
+    assert "different credential" in conflicting.json()["detail"]
+
+
+async def test_analyze_conflict_treats_credentialless_and_credentialed_as_different(
+    client, session, corpus, tmp_path
+) -> None:
+    """Null versus a real credential id is still a mismatch: the comparison
+    must not skip just because one side happens to be None."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    active_job = JobSubmission(
+        submitted_by=RUNNER,
+        status=RunStatus.PENDING,
+        kind="trial_analyze",
+        credentials=[],
+        harbor_job_config={},
+    )
+    session.add(active_job)
+    await session.flush()
+    session.add(
+        TrialAnalysis(
+            job_id=active_job.job_id,
+            source_trial_id=trial.trial_id,
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5",
+        )
+    )
+    await session.flush()
+    credentialed = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "a key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert credentialed.status_code == 201, credentialed.text
+
+    conflicting = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": credentialed.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+    assert conflicting.status_code == 409, conflicting.text
+    assert "different credential" in conflicting.json()["detail"]
 
 
 async def test_owner_can_launch_and_read_completed_trial_analysis(

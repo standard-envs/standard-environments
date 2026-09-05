@@ -59,8 +59,17 @@ export function TrialAnalysisControl({
     queryFn: () => fetchTrialAnalysisReadiness(trialId, devUserId),
     enabled: open && !value,
   });
+  // A pick absent from the refreshed options is stale, not a selection: a
+  // revoked or removed credential must not stay chosen after a recheck.
+  const pickedIsCurrent =
+    pickedCredentialId !== null &&
+    (readiness.data?.credentialOptions ?? []).some(
+      (credential) => credential.id === pickedCredentialId,
+    );
   const credentialId =
-    pickedCredentialId ?? readiness.data?.preselectedCredentialId ?? "";
+    (pickedIsCurrent ? pickedCredentialId : null) ??
+    readiness.data?.preselectedCredentialId ??
+    "";
 
   const launch = useMutation({
     mutationFn: () => {
@@ -83,6 +92,10 @@ export function TrialAnalysisControl({
     launch.reset();
     setPickedCredentialId(null);
     setOpen(true);
+  };
+  const recheckReadiness = () => {
+    setPickedCredentialId(null);
+    readiness.refetch();
   };
   const closeDialog = () => {
     setOpen(false);
@@ -141,7 +154,7 @@ export function TrialAnalysisControl({
                 readiness={readiness.data}
                 loading={readiness.isLoading}
                 loadError={readiness.isError ? readiness.error : null}
-                onRetryReadiness={() => readiness.refetch()}
+                onRetryReadiness={recheckReadiness}
                 credentialId={credentialId}
                 onPickCredential={setPickedCredentialId}
                 onLaunch={() => launch.mutate()}

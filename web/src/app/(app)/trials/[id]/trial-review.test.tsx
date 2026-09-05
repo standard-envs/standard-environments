@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -399,6 +399,106 @@ it("requires an exact credential pick before Launch is enabled", async () => {
 
   await user.selectOptions(screen.getByRole("combobox"), "second key (anthropic)");
   expect(launchButton).toBeEnabled();
+});
+
+it("drops a stale credential pick on Recheck and never launches a removed id", async () => {
+  const FIRST = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+  const SECOND = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+  function credentialWire(id: string, label: string) {
+    return {
+      credential_id: id,
+      provider: "anthropic",
+      kind: "api_key",
+      label,
+      fingerprint: `fp-${id}`,
+      hint: "sk-ant-...1111",
+      credential_source: "byo_api_key",
+      health: "valid",
+      usable: true,
+      is_default: false,
+      unusable_reason: null,
+      created_at: "2026-08-01T00:00:00Z",
+      last_used_at: null,
+      expires_at: null,
+      revoked_at: null,
+    };
+  }
+  let readinessCalls = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/analysis-readiness")) {
+      readinessCalls += 1;
+      // After Recheck the second credential was revoked and dropped from
+      // the runnable set; the first is now the sole, preselected option.
+      const options =
+        readinessCalls === 1
+          ? [credentialWire(FIRST, "first key"), credentialWire(SECOND, "second key")]
+          : [credentialWire(FIRST, "first key")];
+      return Response.json({
+        artifact_available: true,
+        agent: "claude-code",
+        model: "anthropic/claude-sonnet-5",
+        credential_required: true,
+        runnable: true,
+        blocked_code: null,
+        blocked_reason: null,
+        credential_options: options,
+        preselected_credential_id: readinessCalls === 1 ? null : FIRST,
+        platform_gateway_available: false,
+        platform_gateway_reason: "not implemented",
+      });
+    }
+    if (url.includes("/analyze") && init?.method === "POST") {
+      return Response.json(
+        {
+          job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+          source_trial_id: TRIAL,
+          status: "pending",
+          agent: "claude-code",
+          model: "anthropic/claude-sonnet-5",
+          report: null,
+          error: null,
+        },
+        { status: 202 },
+      );
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialAnalysisControl
+        trialId={TRIAL}
+        devUserId="dev-contributor"
+        agent="claude-code"
+        model="anthropic/claude-sonnet-5"
+      />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  await user.selectOptions(await screen.findByRole("combobox"), "second key (anthropic)");
+  await user.click(await screen.findByRole("button", { name: "Recheck" }));
+
+  // The stale pick (the now-removed second key) must not survive the
+  // recheck -- the select falls back to the fresh preselection.
+  const select = await screen.findByRole("combobox");
+  await waitFor(() => expect(select).toHaveValue(FIRST));
+  expect(within(select).queryByText("second key (anthropic)")).not.toBeInTheDocument();
+
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+
+  const launchCall = fetchMock.mock.calls.find(
+    ([requestInput, requestInit]) =>
+      String(requestInput).includes("/analyze") &&
+      (requestInit as RequestInit | undefined)?.method === "POST",
+  );
+  const body = JSON.parse(String(launchCall?.[1]?.body));
+  expect(body.credential_id).toBe(FIRST);
 });
 
 it.each(["agent-trajectory", "agent-transcript"] as const)(

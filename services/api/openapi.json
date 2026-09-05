@@ -10369,7 +10369,8 @@
                   "credential_expired",
                   "credential_ambiguous",
                   "unsupported_route",
-                  "artifact_unavailable"
+                  "artifact_unavailable",
+                  "model_unknown"
                 ],
                 "type": "string"
               },
