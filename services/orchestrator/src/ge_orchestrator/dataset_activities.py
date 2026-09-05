@@ -246,6 +246,9 @@ def _curate_candidate(
                 "category": metadata.category,
             }
         ),
+        # `None`, not `{}`, when the receipt declares none -- opt-in evidence
+        # (ticket 134 P2-a), not a retroactive refusal of every prior dataset.
+        license_evidence=dict(admission_report.license_evidence) or None,
     )
     expected_trees = {
         task_tree.identity: task_tree.digest

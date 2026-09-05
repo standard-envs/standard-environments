@@ -14,6 +14,15 @@ _LICENSE_HEADING = re.compile(
 )
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
 
+#: The candidate filenames this extractor reads, shared with the admission
+#: side (ticket 134 P2-a) so both name the same evidence in one place.
+LICENSE_EVIDENCE_FILENAMES: tuple[str, ...] = (
+    "README.md",
+    "LICENSE",
+    "LICENSE.md",
+    "LICENSE.txt",
+)
+
 # Conservative: unambiguous SPDX identifiers and common spellings only, never
 # a fuzzy or partial match.
 _SPDX_ALIASES: dict[str, str] = {

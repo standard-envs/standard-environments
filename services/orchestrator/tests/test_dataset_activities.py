@@ -1225,8 +1225,15 @@ async def test_curate_retries_after_a_transient_partial_attempt(
         source_upstream,
         source_published_at,
         product_metadata,
+        **kwargs,
     ):
-        del source_root, source_tasks_path, source_published_at, product_metadata
+        del (
+            source_root,
+            source_tasks_path,
+            source_published_at,
+            product_metadata,
+            kwargs,
+        )
         assert source_upstream == (
             "https://huggingface.co/datasets/ServiceNow/BrowserGym"
         )

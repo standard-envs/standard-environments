@@ -278,6 +278,17 @@ class ReceiptDecision(_ClosedModel):
         return self
 
 
+class LicenseEvidenceArtifact(_ClosedModel):
+    """One README/LICENSE file pinned at admission (ticket 134 P2-a).
+
+    Deliberately not a `SourceArtifact`: those feed conversion-completeness
+    checks this file has no part in, only its own bytes at curation time.
+    """
+
+    path: RelativePath
+    digest: Digest
+
+
 class AdmissionReceipt(_ClosedModel):
     version: Literal["1.0"]
     identity: AdmissionIdentity
@@ -288,6 +299,7 @@ class AdmissionReceipt(_ClosedModel):
     product_metadata: ProductMetadata
     execution_evidence: ExecutionEvidence
     decision: ReceiptDecision
+    license_evidence: tuple[LicenseEvidenceArtifact, ...] = ()
 
 
 DatasetAdmissionReceipt = AdmissionReceipt
@@ -325,6 +337,9 @@ class AdmissionReport:
     product_metadata: ResolvedProductMetadata | None = None
     task_trees: tuple[AdmissionTaskTree, ...] = ()
     source_manifest_digest: str | None = None
+    #: (path, digest) for every already-verified README/LICENSE source-inventory
+    #: artifact (ticket 134 P2-a) -- curation re-hashes against these.
+    license_evidence: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(slots=True)
@@ -355,6 +370,7 @@ def build_admission_report(
     product_metadata: ResolvedProductMetadata | None = None,
     task_trees: tuple[AdmissionTaskTree, ...] = (),
     source_manifest_digest: str | None = None,
+    license_evidence: tuple[tuple[str, str], ...] = (),
 ) -> AdmissionReport:
     if (decision == "pass" and findings) or (decision == "blocked" and not findings):
         raise ValueError("report decision and findings must agree")
@@ -398,6 +414,10 @@ def build_admission_report(
     if source_manifest_digest is not None:
         TypeAdapter(Digest).validate_python(source_manifest_digest, strict=True)
         document["source_manifest_digest"] = source_manifest_digest
+    if license_evidence:
+        document["license_evidence"] = [
+            {"path": path, "digest": digest} for path, digest in license_evidence
+        ]
     report_bytes = (
         json.dumps(
             document,
@@ -417,6 +437,7 @@ def build_admission_report(
         product_metadata=product_metadata,
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
+        license_evidence=license_evidence,
     )
 
 
@@ -755,6 +776,69 @@ def _source_member_summary(
             if field.disposition == "grader_only" and field.source in row
         ),
     )
+
+
+def _license_evidence(receipt: AdmissionReceipt) -> tuple[tuple[str, str], ...]:
+    """(path, digest) for every artifact `_validate_license_evidence` proved correct."""
+    return tuple(
+        (artifact.path.as_posix(), artifact.digest)
+        for artifact in receipt.license_evidence
+    )
+
+
+def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFinding]:
+    """Re-hash every declared README/LICENSE artifact (ticket 134 P2-a).
+
+    Deliberately separate from `_validate_source_inventory`: these files are
+    not conversion source members, so they carry no coverage obligation.
+    """
+    findings: list[AdmissionFinding] = []
+    for artifact in context.receipt.license_evidence:
+        logical = artifact.path
+        evidence_path = logical.as_posix()
+        opened = (
+            _open_regular_at(context.root_fd, logical)
+            if logical.is_relative_to(context.definition.dataset_root)
+            else None
+        )
+        if opened is None:
+            findings.append(
+                AdmissionFinding(
+                    code="license_evidence:missing",
+                    detail="declared license artifact is unavailable",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        if opened.initial.st_size > context.limits.max_manifest_bytes:
+            _close_regular(opened)
+            findings.append(
+                AdmissionFinding(
+                    code="license_evidence:shape_mismatch",
+                    detail="license evidence exceeds max_manifest_bytes",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        artifact_bytes = _read_opened(opened)
+        _close_regular(opened)
+        if artifact_bytes is None:
+            findings.append(
+                AdmissionFinding(
+                    code="license_evidence:missing",
+                    detail="declared license artifact is unreadable",
+                    evidence_path=evidence_path,
+                )
+            )
+        elif _digest_bytes(artifact_bytes) != artifact.digest:
+            findings.append(
+                AdmissionFinding(
+                    code="license_evidence:digest_mismatch",
+                    detail="license bytes differ from the receipt",
+                    evidence_path=evidence_path,
+                )
+            )
+    return findings
 
 
 def _validate_source_inventory(
@@ -2006,6 +2090,7 @@ def _validate_receipt_bytes(
     product_metadata: ResolvedProductMetadata | None = None
     task_trees: tuple[AdmissionTaskTree, ...] = ()
     source_manifest_digest: str | None = None
+    license_evidence: tuple[tuple[str, str], ...] = ()
     if mode == "full":
         context = _ValidationContext(
             root_fd=root_fd,
@@ -2024,6 +2109,7 @@ def _validate_receipt_bytes(
             _validate_output_inventory,
             _validate_product_metadata,
             _validate_execution_evidence,
+            _validate_license_evidence,
         ):
             findings.extend(validator(context))
         product_metadata = _resolved_product_metadata(receipt.product_metadata)
@@ -2032,6 +2118,7 @@ def _validate_receipt_bytes(
             for row in sorted(context.conversion_rows, key=lambda row: row.harbor_name)
         )
         source_manifest_digest = receipt.output_inventory.manifest_digest
+        license_evidence = _license_evidence(receipt)
     if findings:
         return build_admission_report(
             decision="blocked",
@@ -2041,6 +2128,7 @@ def _validate_receipt_bytes(
             product_metadata=product_metadata,
             task_trees=task_trees,
             source_manifest_digest=source_manifest_digest,
+            license_evidence=license_evidence,
         )
     return build_admission_report(
         decision="pass",
@@ -2050,6 +2138,7 @@ def _validate_receipt_bytes(
         product_metadata=product_metadata,
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
+        license_evidence=license_evidence,
     )
 
 

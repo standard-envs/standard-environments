@@ -251,6 +251,64 @@ def test_curator_defaults_to_unknown_license_without_explicit_evidence(
     assert envelope.manifest.provenance.license_source is None
 
 
+def test_curator_trusts_a_license_file_matching_admitted_evidence(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: unchanged evidence passes."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    license_bytes = b"Apache License\nVersion 2.0, January 2004\n"
+    (source / "LICENSE").write_bytes(license_bytes)
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        license_evidence={"LICENSE": digest_bytes(license_bytes)},
+    )
+
+    assert envelope.manifest.provenance.license_expression == "Apache-2.0"
+
+
+def test_curator_refuses_a_license_file_edited_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: an edited LICENSE file is refused, not silently trusted."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={"LICENSE": digest_bytes(b"a different admitted file")},
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
+def test_curator_refuses_a_license_file_that_appeared_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: a new README/LICENSE not covered by evidence is refused."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            # Evidence is active for this admission, but only ever named a
+            # different file -- this LICENSE was never reviewed.
+            license_evidence={"README.md": digest_bytes(b"unrelated evidence")},
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
 def test_curator_projects_approved_product_metadata_and_null_waivers(
     tmp_path: Path,
 ) -> None:
