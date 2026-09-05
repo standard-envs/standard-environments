@@ -101,6 +101,9 @@ export function OpenRouterModelCombobox({
   // The current query's accumulated pages (ticket 169 §3): replaced on a
   // new query/filter, appended to by "Show more".
   const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);
+  // The query+freeOnly `liveItems` was actually fetched for (PR 236, Codex
+  // P2) -- lets "Show more" tell a landed page from one still in flight.
+  const [liveItemsKey, setLiveItemsKey] = useState("");
   const [liveResult, setLiveResult] =
     useState<OpenRouterModelSearchResult | null>(null);
   const [liveError, setLiveError] = useState(false);
@@ -115,6 +118,7 @@ export function OpenRouterModelCombobox({
   useEffect(() => {
     if (!fetcher) return undefined;
     const requestGeneration = ++requestId.current;
+    const requestKey = `${query}|${freeOnly}`;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetcher(
@@ -125,6 +129,7 @@ export function OpenRouterModelCombobox({
           if (requestGeneration !== requestId.current) return;
           setLiveResult(result);
           setLiveItems(result.items);
+          setLiveItemsKey(requestKey);
           setLiveError(false);
         })
         .catch(() => {
@@ -142,9 +147,15 @@ export function OpenRouterModelCombobox({
     };
   }, [fetcher, query, freeOnly, debounceMs]);
 
+  // Only a page that belongs to the query/filter on screen right now may be
+  // extended (PR 236, Codex P2) -- a page still in flight is not that page.
+  const currentLiveKey = `${query}|${freeOnly}`;
+  const liveItemsCurrent = liveItemsKey === currentLiveKey;
+
   const loadMore = useCallback(() => {
-    if (!fetcher || isLoadingMore) return;
+    if (!fetcher || isLoadingMore || !liveItemsCurrent) return;
     const requestGeneration = ++requestId.current;
+    const requestKey = currentLiveKey;
     setIsLoadingMore(true);
     fetcher({
       q: query || undefined,
@@ -156,6 +167,7 @@ export function OpenRouterModelCombobox({
         if (requestGeneration !== requestId.current) return;
         setLiveResult(result);
         setLiveItems((previous) => [...previous, ...result.items]);
+        setLiveItemsKey(requestKey);
         setLiveError(false);
       })
       .catch(() => {
@@ -166,16 +178,25 @@ export function OpenRouterModelCombobox({
         if (requestGeneration !== requestId.current) return;
         setIsLoadingMore(false);
       });
-  }, [fetcher, isLoadingMore, query, freeOnly, liveItems.length]);
+  }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
   // Every loaded live page is an overlay merged onto the embedded catalog,
   // never a replacement -- a live-only pick still shows up (ticket 169 §2).
   const directOptions = useMemo(() => {
     const embedded = directModelOptions(agent);
     if (!fetcher || liveError) return embedded;
+    // A live "unavailable" outranks an embedded snapshot that was fresh
+    // before it (PR 236, Codex P2): disable, never silently re-enable.
+    if (liveResult?.freshness === "unavailable") {
+      return embedded.map((option) => ({
+        ...option,
+        available: false,
+        availabilityReason: liveResult.reason ?? option.availabilityReason,
+      }));
+    }
     const overlay = liveItems.map((model) => catalogModelToOption(model, "direct"));
     return mergeModelOptions(embedded, overlay);
-  }, [fetcher, liveItems, liveError, agent]);
+  }, [fetcher, liveItems, liveError, liveResult, agent]);
 
   const merged = useMemo(
     () => mergeModelOptions(directOptions, platformModelOptions(agent)),
@@ -284,7 +305,8 @@ export function OpenRouterModelCombobox({
   const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
 
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
-  const hasMore = haveLiveResult && liveItems.length < liveResult!.total;
+  const hasMore =
+    haveLiveResult && liveItemsCurrent && liveItems.length < liveResult!.total;
 
   return (
     <div className="grid min-w-0 gap-1">
@@ -353,11 +375,12 @@ export function OpenRouterModelCombobox({
         aria-label={`${label} results`}
         className="grid max-h-56 min-w-0 gap-0.5 overflow-y-auto"
       >
-        {rows.length === 0 && liveUnavailable ? (
+        {liveUnavailable ? (
           <p role="status" className="px-1 py-1 font-mono text-[10.5px] text-warn">
             catalog unavailable: {effectiveReason ?? "unknown reason"}
           </p>
-        ) : rows.length === 0 ? (
+        ) : null}
+        {rows.length === 0 && !liveUnavailable ? (
           <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
             No models match{query ? ` "${query}"` : ""}.
           </p>

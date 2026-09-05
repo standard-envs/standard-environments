@@ -447,6 +447,40 @@ describe("OpenRouterModelCombobox", () => {
     });
   });
 
+  it('hides "Show more" the instant the query changes, before the new page lands (PR 236, Codex P2)', async () => {
+    const searchModels = vi.fn().mockImplementation(({ q, offset }) =>
+      !q
+        ? Promise.resolve(
+            offset === 0
+              ? { items: [model("acme/a"), model("acme/b")], total: 3, limit: 2, offset: 0, providerTotal: 3 }
+              : { items: [model("acme/c")], total: 3, limit: 2, offset: 2, providerTotal: 3 },
+          )
+        : new Promise(() => {}), // still in flight for the rest of this test
+    );
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] } })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument(),
+    );
+
+    await user.type(screen.getByRole("combobox", { name: "aider model" }), "z");
+
+    // No page belongs to "z" yet -- the button must not offer to extend the
+    // now-stale "" page while its own fetch is still unresolved.
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
   it("keeps the currently selected model pinned and visible once the query no longer matches it (ticket 169 §3)", async () => {
     const user = userEvent.setup();
     render(
@@ -517,6 +551,43 @@ describe("OpenRouterModelCombobox", () => {
       expect(screen.getByText(/catalog unavailable: credential_unusable/)).toBeInTheDocument(),
     );
     expect(screen.queryByText(/No models match/)).toBeNull();
+  });
+
+  it("disables a fresh embedded row and still shows the unavailable banner once the live check reports unavailable (PR 236, Codex P2)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "credential_unusable",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/one"],
+            freshness: "fresh",
+            models: [model("acme/one")],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/catalog unavailable: credential_unusable/)).toBeInTheDocument(),
+    );
+    const row = screen.getByRole("option", { name: /acme\/one/ });
+    expect(row).toBeVisible();
+    expect(row).toBeDisabled();
   });
 
   it("also hides paid self-hosted rows under the free-only filter (ticket 169 §5)", async () => {
