@@ -94,6 +94,7 @@ from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     as_eligible,
     group_eligible_candidates,
+    quota_paced_payload,
     try_list,
 )
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
@@ -808,7 +809,9 @@ class JobService:
                 if not 0 <= start < len(settings.placements):
                     return None
                 candidate = settings.placements[start]
-                return as_eligible(start, candidate, try_list(candidate, requested)[0])
+                return as_eligible(
+                    start, candidate, try_list(candidate, requested)[0], vm_count
+                )
             eligible = await group_eligible_candidates(
                 settings,
                 capacity,
@@ -881,6 +884,7 @@ class JobService:
                     region=first.region,
                     zone=first.zones[0] if first.zones else None,
                     machine_type=first.machine_type,
+                    quota_paced=quota_paced_payload(first, vm_count),
                 )
                 # A concurrent first sibling may have won the seed: its row rules.
                 decided, decided_machine_type = (
@@ -953,7 +957,9 @@ class JobService:
         if eligible:
             return eligible[0]
         first = settings.placements[0]
-        return as_eligible(0, first, try_list(first, requested_machine_type)[0])
+        return as_eligible(
+            0, first, try_list(first, requested_machine_type)[0], vm_count
+        )
 
     def _runner_for(self, job: JobSubmission) -> JobRunner:
         """The runner registered for this job's environment.

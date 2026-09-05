@@ -718,6 +718,9 @@ class PlacementDecision(NamedTuple):
     region: str
     #: The shape the group's headroom was sized on; every sibling submits it.
     machine_type: str | None
+    #: `{metric, headroom_vcpus, limit_vcpus, wave_size, group_size}` when the
+    #: candidate can't yet take every sibling; null on a full fit (180).
+    quota_paced: dict[str, Any] | None
 
 
 async def placement_decision(
@@ -728,13 +731,14 @@ async def placement_decision(
         RunGroupPlacementDecision.candidate_index,
         RunGroupPlacementDecision.region,
         RunGroupPlacementDecision.machine_type,
+        RunGroupPlacementDecision.quota_paced,
     ).where(RunGroupPlacementDecision.group_id == group_id)
     if for_update:
         query = query.with_for_update()
     row = (await session.execute(query)).first()
     if row is None:
         return None
-    return PlacementDecision(int(row[0]), str(row[1]), row[2])
+    return PlacementDecision(int(row[0]), str(row[1]), row[2], row[3])
 
 
 async def realign_placement_decision(
@@ -756,6 +760,7 @@ async def seed_placement_decision(
     region: str,
     zone: str | None,
     machine_type: str | None = None,
+    quota_paced: dict[str, Any] | None = None,
 ) -> PlacementDecision:
     """Create the group's decision if absent and read it under `FOR UPDATE`; the
     winner's row comes back, not the caller's proposal (Macroscope r3).
@@ -769,6 +774,7 @@ async def seed_placement_decision(
             region=region,
             zone=zone,
             machine_type=machine_type,
+            quota_paced=quota_paced,
         )
         .on_conflict_do_nothing(index_elements=["group_id"])
     )
@@ -786,6 +792,7 @@ async def advance_placement_decision(
     zone: str | None,
     decided_by_job_id: UUID,
     machine_type: str | None = None,
+    quota_paced: dict[str, Any] | None = None,
 ) -> bool:
     """Move the group forward only; a stale or older report changes nothing (R4)."""
     moved = await session.scalar(
@@ -800,8 +807,31 @@ async def advance_placement_decision(
             zone=zone,
             decided_by_job_id=decided_by_job_id,
             machine_type=machine_type,
+            quota_paced=quota_paced,
             decided_at=sa.func.now(),
         )
         .returning(RunGroupPlacementDecision.group_id)
     )
     return moved is not None
+
+
+async def update_placement_pacing(
+    session: AsyncSession,
+    *,
+    group_id: UUID,
+    candidate_index: int,
+    quota_paced: dict[str, Any] | None,
+) -> bool:
+    """Refresh wave-pacing metadata without moving the decision (180): headroom
+    at the current candidate can change without a region move. Guarded on the
+    candidate the caller last saw, so a concurrent move is never clobbered."""
+    updated = await session.scalar(
+        sa.update(RunGroupPlacementDecision)
+        .where(
+            RunGroupPlacementDecision.group_id == group_id,
+            RunGroupPlacementDecision.candidate_index == candidate_index,
+        )
+        .values(quota_paced=quota_paced)
+        .returning(RunGroupPlacementDecision.group_id)
+    )
+    return updated is not None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -530,7 +531,8 @@ async def test_the_local_runner_receives_no_observer_or_candidate(
 async def test_group_eligibility_needs_headroom_for_every_sibling(
     session, users
 ) -> None:
-    """Six c2d-standard-4 VMs need 24 C2D vCPUs; a region with 20 is skipped."""
+    """180: six c2d-standard-4 VMs need 24 C2D vCPUs; a region with 20 gets a
+    wave of five instead of being skipped, and wins on declared order."""
     capacity = FakeCapacity(
         {"us-east1": {"C2D_CPUS": 20.0}, "us-east4": {"C2D_CPUS": 24.0}}
     )
@@ -538,8 +540,10 @@ async def test_group_eligibility_needs_headroom_for_every_sibling(
     eligible = await eligible_candidates(
         settings, capacity, machine_type="c2d-standard-4", vm_count=6
     )
-    assert [e.region for e in eligible][:2] == ["us-east4", "us-central1"]
-    assert eligible[0].index == 1
+    assert [e.region for e in eligible][:2] == ["us-east1", "us-east4"]
+    assert eligible[0].index == 0
+    assert eligible[0].available_vm_count == 5
+    assert eligible[1].available_vm_count == 6 and eligible[1].pacing is None
     solo = await eligible_candidates(
         settings, capacity, machine_type="c2d-standard-4", vm_count=1
     )
@@ -551,9 +555,16 @@ async def test_group_eligibility_needs_headroom_for_every_sibling(
     service = _service(session, runner)
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
-    assert decision is not None and decision.candidate_index == 1
-    assert decision.region == "us-east4"
-    assert runner.submissions[0].environment_kwargs["placement_candidate_index"] == 1
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.region == "us-east1"
+    assert decision.quota_paced == {
+        "metric": "C2D_CPUS",
+        "headroom_vcpus": 20.0,
+        "limit_vcpus": 20.0,
+        "wave_size": 5,
+        "group_size": 6,
+    }
+    assert runner.submissions[0].environment_kwargs["placement_candidate_index"] == 0
 
 
 async def test_a_group_with_no_eligible_region_falls_back_to_declared_order(
@@ -765,7 +776,7 @@ async def test_seeding_returns_the_winning_row_not_the_proposal(
         )
         await second.commit()
     assert winner == loser
-    assert loser == store.PlacementDecision(1, "us-east4", "e2-standard-8")
+    assert loser == store.PlacementDecision(1, "us-east4", "e2-standard-8", None)
 
 
 async def test_sibling_launch_and_cancel_run_group_do_not_deadlock(
@@ -881,14 +892,15 @@ async def test_a_live_poll_persists_the_runners_moved_handle(session, users) -> 
     assert jobs[0].status is RunStatus.RUNNING
 
 
-async def test_a_group_advance_skips_a_candidate_without_room_for_every_sibling(
+async def test_a_group_advance_takes_a_partial_wave_at_the_next_candidate(
     session, users
 ) -> None:
-    """Devin r3: the runner sized its target for one VM; the group needs six."""
+    """180: the runner sized its target for one VM; a candidate with room for
+    two of the group's six VMs is now taken as a wave, not skipped."""
     capacity = FakeCapacity(
         {
             "us-east1": {"C2D_CPUS": 100.0},
-            "us-east4": {"C2D_CPUS": 8.0},  # one c2d-standard-4, not six
+            "us-east4": {"C2D_CPUS": 8.0},  # a wave of two c2d-standard-4, not six
             "us-central1": {"C2D_CPUS": 100.0},
         }
     )
@@ -906,8 +918,123 @@ async def test_a_group_advance_skips_a_candidate_without_room_for_every_sibling(
         0, 1, "stalled", "placement_timeout", phase="agent", next_candidate_index=1
     )
     decision = await _decision(session, group_id)
-    assert decision is not None and decision.candidate_index == 2
-    assert decision.region == "us-central1"
+    assert decision is not None and decision.candidate_index == 1
+    assert decision.region == "us-east4"
+    assert decision.quota_paced == {
+        "metric": "C2D_CPUS",
+        "headroom_vcpus": 8.0,
+        "limit_vcpus": 8.0,
+        "wave_size": 2,
+        "group_size": 6,
+    }
+
+
+async def test_pacing_refreshes_in_place_when_headroom_shrinks_without_a_move(
+    session, users
+) -> None:
+    """180: the decision stays at its candidate but its wave shrinks when
+    headroom drops; the store call is `update_placement_pacing`, not a move."""
+    capacity = FakeCapacity({"us-east1": {"C2D_CPUS": 100.0}})
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.quota_paced is None  # full fit at seed time
+
+    observer = runner.observers[0]
+    assert observer is not None
+    capacity.headroom["us-east1"]["C2D_CPUS"] = 8.0  # now only a wave of two fits
+    settled = await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "c2d-standard-4", 1, phase="agent"
+    )
+    assert settled is None  # same candidate: nothing "ahead" to report (R4)
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.quota_paced == {
+        "metric": "C2D_CPUS",
+        "headroom_vcpus": 8.0,
+        "limit_vcpus": 8.0,
+        "wave_size": 2,
+        "group_size": 6,
+    }
+
+
+async def test_pacing_clears_when_headroom_recovers_without_moving(
+    session, users
+) -> None:
+    """180 acceptance: after the quota raise, the group places every VM at
+    once again at the same candidate, and `quota_paced` returns to null."""
+    capacity = FakeCapacity({"us-east1": {"C2D_CPUS": 8.0}})
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.quota_paced is not None and decision.quota_paced["wave_size"] == 2
+
+    observer = runner.observers[0]
+    assert observer is not None
+    capacity.headroom["us-east1"]["C2D_CPUS"] = 400.0  # the quota raise
+    settled = await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "c2d-standard-4", 1, phase="agent"
+    )
+    assert settled is None
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.quota_paced is None
+
+
+async def test_zero_headroom_everywhere_waits_and_logs_once(
+    session, users, caplog: Any, monkeypatch: Any
+) -> None:
+    """180: nothing fitting even one VM persists a zero-wave marker on the
+    existing decision and logs once, not every ~25s of repeated re-checks."""
+    # `disable_existing_loggers=True` elsewhere in the suite can leave this
+    # module's logger disabled; other tests re-enable theirs the same way.
+    monkeypatch.setattr("ge_worker.placement_observer.logger.disabled", False)
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["c2d-standard-4"],
+            ),
+        ],
+    )
+    capacity = FakeCapacity({"us-east1": {"C2D_CPUS": 100.0}})
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.quota_paced is None
+
+    observer = runner.observers[0]
+    assert observer is not None
+    capacity.headroom["us-east1"]["C2D_CPUS"] = 0.0  # nothing fits, anywhere
+    caplog.set_level(logging.WARNING, logger="ge_worker.placement_observer")
+    for _ in range(2):
+        settled = await observer.attempt_started(
+            0, "us-east1", "us-east1-b", "c2d-standard-4", 1, phase="agent"
+        )
+        assert settled is None
+    decision = await _decision(session, group_id)
+    assert decision is not None
+    assert decision.quota_paced == {
+        "metric": None,
+        "headroom_vcpus": 0.0,
+        "limit_vcpus": 0.0,
+        "wave_size": 0,
+        "group_size": 6,
+    }
+    assert len(caplog.records) == 1
 
 
 class ProbingRunner(PlacementFakeRunner):
@@ -983,7 +1110,8 @@ async def test_group_seeding_sizes_each_candidate_on_the_machine_it_will_try(
             ),
         ],
     )
-    # E2 is plentiful everywhere (the old check picked us-east1); C2D is short for six.
+    # C2D is short for six of the group's VMs, but 180 takes it as a wave of two
+    # rather than skipping ahead to the fully-eligible us-east4/N2 candidate.
     capacity = FakeCapacity(
         {"us-east1": {"C2D_CPUS": 8.0}, "us-east4": {"N2_CPUS": 24.0}}
     )
@@ -993,8 +1121,16 @@ async def test_group_seeding_sizes_each_candidate_on_the_machine_it_will_try(
     service = _service(session, runner, gcp=gcp)
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
-    assert decision is not None and decision.candidate_index == 1
-    assert decision.region == "us-east4"
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.region == "us-east1"
+    assert decision.machine_type == "c2d-standard-4"
+    assert decision.quota_paced == {
+        "metric": "C2D_CPUS",
+        "headroom_vcpus": 8.0,
+        "limit_vcpus": 8.0,
+        "wave_size": 2,
+        "group_size": 6,
+    }
 
 
 async def test_a_lowercase_spot_setting_sizes_the_group_against_preemptible_quota(
@@ -1014,8 +1150,13 @@ async def test_a_lowercase_spot_setting_sizes_the_group_against_preemptible_quot
     service = _service(session, runner, gcp=gcp)
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
-    assert decision is not None and decision.candidate_index == 1
-    assert decision.region == "us-east4"
+    # 180: us-east1 wins on declared order with a wave of two rather than
+    # being skipped for us-east4's full fit of six.
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.region == "us-east1"
+    assert decision.quota_paced is not None
+    assert decision.quota_paced["metric"] == PREEMPTIBLE_METRIC
+    assert decision.quota_paced["wave_size"] == 2
 
 
 def _reordered(*regions: str) -> GcpBatchSettings:
@@ -1027,8 +1168,10 @@ async def test_a_reordered_candidate_list_keeps_the_group_in_its_decided_region(
     session, users
 ) -> None:
     """Devin r11: the stored region names the candidate; the index is only a hint."""
+    # us-east1 has no headroom at all (180: a wave needs at least one VM's worth)
+    # so us-east4's full fit is the group's only eligible candidate here.
     capacity = FakeCapacity(
-        {"us-east1": {"C2D_CPUS": 20.0}, "us-east4": {"C2D_CPUS": 24.0}}
+        {"us-east1": {"C2D_CPUS": 0.0}, "us-east4": {"C2D_CPUS": 24.0}}
     )
     group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
     await session.commit()
@@ -1065,8 +1208,10 @@ async def test_a_group_whose_region_left_the_configuration_is_refused_not_moved(
     session, users
 ) -> None:
     """Devin r11: never launch a sibling somewhere the group did not decide."""
+    # us-east1 has no headroom at all (180: a wave needs at least one VM's worth)
+    # so us-east4's full fit is the group's only eligible candidate here.
     capacity = FakeCapacity(
-        {"us-east1": {"C2D_CPUS": 20.0}, "us-east4": {"C2D_CPUS": 24.0}}
+        {"us-east1": {"C2D_CPUS": 0.0}, "us-east4": {"C2D_CPUS": 24.0}}
     )
     group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
     await session.commit()
@@ -1144,8 +1289,9 @@ async def test_cancellation_requested_siblings_do_not_count_toward_headroom(
 async def test_every_sibling_submits_the_machine_type_the_group_was_sized_on(
     session, users
 ) -> None:
-    """Macroscope r2: the group fit only the candidate's fallback shape; siblings
-    that submit without it would make the runner try the first shape again."""
+    """Macroscope r2, as amended by 180: the group sizes on the runner's first
+    try-list shape as soon as it can take a wave, not only when it can take
+    every sibling at once — the shape order is a declared preference too."""
     gcp = GcpBatchSettings(
         machine_type="e2-standard-4",
         placements=[
@@ -1164,8 +1310,15 @@ async def test_every_sibling_submits_the_machine_type_the_group_was_sized_on(
     await _launch(service, session, jobs[0])
     await _launch(service, session, jobs[1])
     decision = await _decision(session, group_id)
-    assert decision is not None and decision.machine_type == "n2-standard-4"
+    assert decision is not None and decision.machine_type == "c2d-standard-4"
+    assert decision.quota_paced == {
+        "metric": "C2D_CPUS",
+        "headroom_vcpus": 8.0,
+        "limit_vcpus": 8.0,
+        "wave_size": 2,
+        "group_size": 6,
+    }
     assert [s.environment_kwargs["machine_type"] for s in runner.submissions] == [
-        "n2-standard-4",
-        "n2-standard-4",
+        "c2d-standard-4",
+        "c2d-standard-4",
     ]
