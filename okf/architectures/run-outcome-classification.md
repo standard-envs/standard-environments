@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-04T11:00:00Z"
+timestamp: "2026-09-05T20:47:31Z"
 status: stable
 sources:
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
@@ -18,8 +18,8 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T11:00:00Z"
+  by: "claude/fix-subprocess-cancel-test-flake"
+  at: "2026-09-05T20:47:31Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-09-04"
@@ -112,10 +112,11 @@ produced a replacement trial. `reward_policy.py` prefers the `reward` dimension,
 then the highest available dimension for display; run summaries aggregate those
 retained values. This presentation policy does not recompute Harbor metrics.
 
-Completed-trial analysis readiness reads the retained source job and its gateway
-and credential relationships through an awaited query, including when the job
-is already cached in the session. The response can then explain route and
-credential availability without triggering synchronous database I/O.
+Completed-trial analysis readiness, launch, and result lookups load the retained
+source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the
+row with its credentials and gateway route in a single awaited query, so an expired
+identity-map instance never lazy-refreshes under asyncpg (PR 238). A gateway-routed
+source job is reported `unsupported_route`; a job without a retained model, `model_unknown`.
 
 ## Backfill
 
