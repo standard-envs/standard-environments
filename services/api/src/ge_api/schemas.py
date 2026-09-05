@@ -819,6 +819,18 @@ class RunGroupCohortRead(BaseModel):
     members: list[RunGroupCohortMemberRead]
 
 
+class RunGroupQuotaPacedRead(BaseModel):
+    """The group's placement decision can't yet take every sibling at once (180)."""
+
+    metric: str | None
+    headroom_vcpus: float
+    limit_vcpus: float
+    wave_size: int = Field(ge=0)
+    group_size: int = Field(ge=1)
+    #: GCP console quotas page filtered to `metric`, when a project is known.
+    quota_console_url: str | None = None
+
+
 class RunGroupRead(BaseModel):
     group_id: UUID
     dataset_id: UUID
@@ -842,6 +854,8 @@ class RunGroupRead(BaseModel):
     elapsed_seconds: float | None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
+    #: Null when the group's placement decision has a full fit, or none yet (180).
+    quota_paced: RunGroupQuotaPacedRead | None = None
 
 
 class OperatorRetryReason(StrEnum):

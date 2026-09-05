@@ -8400,6 +8400,60 @@
         "title": "RunGroupProgressRead",
         "type": "object"
       },
+      "RunGroupQuotaPacedRead": {
+        "description": "The group's placement decision can't yet take every sibling at once (180).",
+        "properties": {
+          "group_size": {
+            "minimum": 1.0,
+            "title": "Group Size",
+            "type": "integer"
+          },
+          "headroom_vcpus": {
+            "title": "Headroom Vcpus",
+            "type": "number"
+          },
+          "limit_vcpus": {
+            "title": "Limit Vcpus",
+            "type": "number"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "quota_console_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Console Url"
+          },
+          "wave_size": {
+            "minimum": 0.0,
+            "title": "Wave Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric",
+          "headroom_vcpus",
+          "limit_vcpus",
+          "wave_size",
+          "group_size"
+        ],
+        "title": "RunGroupQuotaPacedRead",
+        "type": "object"
+      },
       "RunGroupRead": {
         "properties": {
           "attempts": {
@@ -8487,6 +8541,16 @@
           },
           "progress": {
             "$ref": "#/components/schemas/RunGroupProgressRead"
+          },
+          "quota_paced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupQuotaPacedRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_error": {
             "anyOf": [

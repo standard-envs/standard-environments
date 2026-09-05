@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
+    RunGroupPlacementDecision,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
@@ -4379,6 +4380,75 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
     assert detail["root_error"] == failed.last_error
     assert detail["children"][0]["error"] == failed.last_error
     assert detail["children"][1]["error"] is None
+
+
+async def test_run_group_serializes_quota_paced_from_its_placement_decision(
+    client, session, users
+) -> None:
+    """180: a group whose placement decision is wave-paced serializes it with a
+    console link; a group with no decision, or a full-fit one, serializes null."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="quota-paced-serialize"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+
+    unpaced = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert unpaced.status_code == 200, unpaced.text
+    assert unpaced.json()["quota_paced"] is None
+
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    group.sandbox_project_id = "ge-prod-123"
+    session.add(
+        RunGroupPlacementDecision(
+            group_id=group_id,
+            candidate_index=0,
+            region="us-east1",
+            zone="us-east1-b",
+            machine_type="n2-standard-4",
+            quota_paced={
+                "metric": "CPUS_ALL_REGIONS",
+                "headroom_vcpus": 32.0,
+                "limit_vcpus": 32.0,
+                "wave_size": 8,
+                "group_size": 50,
+            },
+        )
+    )
+    await session.commit()
+
+    paced = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert paced.status_code == 200, paced.text
+    quota_paced = paced.json()["quota_paced"]
+    assert quota_paced is not None
+    assert quota_paced["metric"] == "CPUS_ALL_REGIONS"
+    assert quota_paced["headroom_vcpus"] == 32.0
+    assert quota_paced["limit_vcpus"] == 32.0
+    assert quota_paced["wave_size"] == 8
+    assert quota_paced["group_size"] == 50
+    assert quota_paced["quota_console_url"] == (
+        "https://console.cloud.google.com/iam-admin/quotas"
+        "?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS"
+    )
+
+    # A full fit (no metric) never needs a console link.
+    decision = await session.get(RunGroupPlacementDecision, group_id)
+    assert decision is not None
+    decision.quota_paced = {
+        "metric": None,
+        "headroom_vcpus": 0.0,
+        "limit_vcpus": 0.0,
+        "wave_size": 0,
+        "group_size": 50,
+    }
+    await session.commit()
+    waiting = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert waiting.status_code == 200, waiting.text
+    assert waiting.json()["quota_paced"]["quota_console_url"] is None
 
 
 async def test_lane_fail_fast_cancels_only_queued_current_group_siblings(

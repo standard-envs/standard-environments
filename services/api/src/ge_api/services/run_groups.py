@@ -10,6 +10,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -31,6 +32,7 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupEnv,
     RunGroupJob,
+    RunGroupPlacementDecision,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
@@ -50,6 +52,7 @@ from ge_api.schemas import (
     RunGroupComparisonFingerprintRead,
     RunGroupHarborAggregateRead,
     RunGroupProgressRead,
+    RunGroupQuotaPacedRead,
     RunGroupRead,
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
@@ -1084,6 +1087,15 @@ async def _run_group_reads(
         .where(current_job_slots.c.slot_count == lineage_job_slots.c.slot_count)
         .subquery()
     )
+    quota_paced_rows = await session.execute(
+        sa.select(
+            RunGroupPlacementDecision.group_id,
+            RunGroupPlacementDecision.quota_paced,
+        ).where(RunGroupPlacementDecision.group_id.in_(group_ids))
+    )
+    quota_paced_by_group: dict[UUID, dict[str, Any] | None] = {
+        group_id: quota_paced for group_id, quota_paced in quota_paced_rows
+    }
     children = await session.execute(
         sa.select(
             current_jobs.c.group_id,
@@ -1337,6 +1349,7 @@ async def _run_group_reads(
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
                 else []
             ),
+            quota_paced=_quota_paced(group, quota_paced_by_group.get(group.group_id)),
         )
         for group in groups
     ]
@@ -1414,6 +1427,38 @@ def _harbor_aggregates(
                 continue
             aggregates.append(aggregate)
     return aggregates
+
+
+def _quota_console_url(project_id: str | None, metric: str) -> str | None:
+    """The GCP quotas console filtered to `metric`, when the project is known."""
+    if not project_id:
+        return None
+    return (
+        "https://console.cloud.google.com/iam-admin/quotas"
+        f"?project={project_id}&metric=compute.googleapis.com%2F{metric}"
+    )
+
+
+def _quota_paced(
+    group: RunGroup, quota_paced: dict[str, Any] | None
+) -> RunGroupQuotaPacedRead | None:
+    """The group's placement decision as a wave-pacing badge; None on a full
+    fit, or before any decision exists (180)."""
+    if quota_paced is None:
+        return None
+    metric = quota_paced.get("metric")
+    return RunGroupQuotaPacedRead(
+        metric=metric,
+        headroom_vcpus=quota_paced["headroom_vcpus"],
+        limit_vcpus=quota_paced["limit_vcpus"],
+        wave_size=quota_paced["wave_size"],
+        group_size=quota_paced["group_size"],
+        quota_console_url=(
+            _quota_console_url(group.sandbox_project_id, metric)
+            if metric is not None
+            else None
+        ),
+    )
 
 
 def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
