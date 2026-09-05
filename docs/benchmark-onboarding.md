@@ -60,7 +60,7 @@ uv run python scripts/push_task_image.py record <ds>-grader:<ver> $R/<ds>-grader
 # bake the dataset's boot image so the VM never pulls layers cold
 make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
   GE_BATCH_RUNNER_SA=ge-batch-runner@<project>.iam.gserviceaccount.com \
-  IMAGES="$GE_GCPBATCH__RUNNER_IMAGE $R/<ds>-env@sha256:… $R/<ds>-grader@sha256:…"   # --family ge-batch-<ds>
+  IMAGES="$R/batch-runner@sha256:… $R/<ds>-env@sha256:… $R/<ds>-grader@sha256:…"   # --family ge-batch-<ds>; runner digest from the build's `pushed …` line
 ```
 
 Then add the dataset to `infra/gcpbatch/<env>.auto.tfvars`:

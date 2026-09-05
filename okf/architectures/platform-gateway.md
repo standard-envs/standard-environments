@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-04T18:58:26Z"
+timestamp: "2026-09-04T23:27:59Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -23,7 +23,7 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-04T18:58:26Z"
+  at: "2026-09-04T23:27:59Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-09-03"

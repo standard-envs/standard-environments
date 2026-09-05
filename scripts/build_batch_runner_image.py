@@ -4,8 +4,9 @@ Stages three wheels into the build context -- `harbor` and `harbor-rewardkit`
 from the exactly pinned private fork commit, `ge-core` from this checkout --
 plus a `requirements.txt` exported from `uv.lock` for everything else. The
 Dockerfile installs the requirements, then the wheels with `--no-deps`, so no
-version is named twice (the 138.D lesson). Prints the pushed digest reference
-to put in `GE_GCPBATCH__RUNNER_IMAGE`.
+version is named twice (the 138.D lesson). Prints the `:main` tag to put in
+`GE_GCPBATCH__RUNNER_IMAGE` (a tag, never a digest -- ruling 2026-09-03) and
+the pushed digest for the boot-image bake.
 
     uv run python scripts/build_batch_runner_image.py --registry <host>/<proj>/ge
     uv run python scripts/build_batch_runner_image.py --print
@@ -29,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 GE_CORE = REPO_ROOT / "packages" / "ge-core"
 DOCKERFILE = REPO_ROOT / "images" / "batch-runner" / "Dockerfile"
 STAGE_DIR = REPO_ROOT / ".ge-data" / "batch-runner-stage"
-DEFAULT_IMAGE_VERSION = "0.1.0"
+DEFAULT_IMAGE_VERSION = "main"
 DEFAULT_REPOSITORY = "batch-runner"
 
 
@@ -54,7 +55,9 @@ class BuildInputs:
             "HARBOR_COMMIT": self.harbor_commit,
         }
 
-    def docker_command(self, *, push: bool, context: Path) -> list[str]:
+    def docker_command(
+        self, *, push: bool, context: Path, metadata_file: Path | None = None
+    ) -> list[str]:
         command = [
             "docker",
             "buildx",
@@ -68,6 +71,8 @@ class BuildInputs:
         ]
         for name, value in self.build_args().items():
             command += ["--build-arg", f"{name}={value}"]
+        if push and metadata_file is not None:
+            command += ["--metadata-file", str(metadata_file)]
         command.append("--push" if push else "--load")
         command.append(str(context))
         return command
@@ -170,6 +175,18 @@ def stage(stage_dir: Path = STAGE_DIR) -> BuildInputs:
         raise PinMismatch(f"staged wheels {sorted(wheels)} lack {exc}") from exc
 
 
+def digest_from_metadata(path: Path | None, tag: str) -> str | None:
+    """The digest this build pushed, read from buildx's own metadata -- immutable,
+    unlike re-inspecting the mutable tag afterwards (CodeRabbit, PR 229)."""
+    if path is None:
+        return None
+    try:
+        digest = json.loads(path.read_text())["containerimage.digest"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return f"{tag.rsplit(':', 1)[0]}@{digest}"
+
+
 def pushed_digest(tag: str) -> str:
     out = subprocess.run(
         [
@@ -208,17 +225,24 @@ def main(argv: list[str] | None = None) -> int:
     inputs = BuildInputs(**{**inputs.__dict__, "tag": tag})
     # The context holds only the stage: a symlinked `.ge-data` (worktree stacks)
     # cannot be followed by Docker, and the repo's blobs must never be sent.
+    push = not args.no_push
     with tempfile.TemporaryDirectory(prefix="batch-runner-ctx-") as tmp:
         context = Path(tmp)
         shutil.copytree(STAGE_DIR, context / ".ge-data" / "batch-runner-stage")
-        command = inputs.docker_command(push=not args.no_push, context=context)
+        metadata_file = context / "buildx-metadata.json" if push else None
+        command = inputs.docker_command(
+            push=push, context=context, metadata_file=metadata_file
+        )
         print(shlex.join(command), flush=True)
         status = subprocess.call(command)
+        pushed_ref = digest_from_metadata(metadata_file, tag) if status == 0 else None
     if status != 0:
         return status
-    if not args.no_push:
-        reference = pushed_digest(tag)
-        print(f"GE_GCPBATCH__RUNNER_IMAGE={reference}")
+    if not push:
+        print(f"loaded {tag} into the local Docker store (not pushed)")
+        return 0
+    print(f"GE_GCPBATCH__RUNNER_IMAGE={tag}")
+    print(f"pushed {pushed_ref or pushed_digest(tag)}")
     return 0
 
 
