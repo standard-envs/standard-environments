@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T16:07:34.510832+00:00",
+    "extracted_at": "2026-09-05T16:34:39.447023+00:00",
     "root_path": ".",
     "node_count": 193,
     "edge_count": 553,
@@ -270,12 +270,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-03T19:30:00Z",
+      "timestamp": "2026-09-05T16:34:37Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7a5eb3a98e5a6b84c869611ae0d37295ddab2e1904f4d97965f2b0dac0a2d1d6",
+        "sha256": "ccb921d45a5c123930578644bf616705f17f7e56ccd89780658aeacdd17ac7e3",
         "word_count": 626,
         "verified_count": 1
       }
