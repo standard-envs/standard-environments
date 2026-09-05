@@ -1429,8 +1429,8 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
     not_ready = 0
     async with session_scope() as session:
         for dataset in datasets:
-            dataset_dir = await dataset_dir_for(session, dataset)
             try:
+                dataset_dir = await dataset_dir_for(session, dataset)
                 if args.action == "plan":
                     references = await dataset_image_references(
                         session,
