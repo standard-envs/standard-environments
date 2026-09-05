@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T19:17:56.300857+00:00",
+    "extracted_at": "2026-09-05T19:29:48.046930+00:00",
     "root_path": ".",
     "node_count": 193,
     "edge_count": 553,
@@ -355,17 +355,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-05T19:13:05Z",
+      "timestamp": "2026-09-05T19:29:39Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d41c6f928990c3a3b5be40ce45d7dcc8cd083d143db6aeb937eda44ff7e3cce1",
-        "word_count": 2533,
+        "sha256": "57c1b477d679740f65dd987677480504cccf6e326f7423093cdf6a46819473cf",
+        "word_count": 2636,
         "verified_count": 1,
         "generated": {
           "by": "claude-fable/5.1",
-          "at": "2026-09-05T19:13:05Z",
+          "at": "2026-09-05T19:29:39Z",
           "tool": null,
           "metadata": {}
         }

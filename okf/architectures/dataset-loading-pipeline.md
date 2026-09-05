@@ -36,10 +36,10 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "claude-fable/5.1"
-  at: "2026-09-05T19:13:05Z"
+  at: "2026-09-05T19:29:39Z"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-09-05T19:13:05Z"
+  at: "2026-09-05T19:29:39Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
@@ -131,7 +131,7 @@ The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [.
 
 The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
 
-An optional `license_evidence` section (ticket 134) pins zero or more README/LICENSE files as `{path, digest}` pairs so a producer can attest the source license without the platform trusting an unreviewed re-read. `_validate_license_evidence` re-hashes each declared path and blocks `license_evidence:missing_file` (unreadable, or the file's identity changed mid-read), `license_evidence:shape_mismatch` (over `max_manifest_bytes`), or `license_evidence:digest_mismatch`. Curation binds the same evidence against its own README/LICENSE reads and refuses `license_evidence_mismatch` if a declared path was deleted or edited after admission.
+An optional `license_evidence` section (ticket 134) pins zero or more README/LICENSE files as `{path, digest}` pairs so a producer can attest the source license without the platform trusting an unreviewed re-read. `_validate_license_evidence` re-hashes each declared path and blocks `license_evidence:missing_file` (unreadable, or the file's identity changed mid-read), `license_evidence:shape_mismatch` (over `max_manifest_bytes`), or `license_evidence:digest_mismatch`. Curation binds the same evidence against its own README/LICENSE reads and refuses `license_evidence_mismatch` if a declared path was deleted, edited, or undeclared-but-present since admission. A receipt that omits `license_evidence`, or declares it empty, is the safe default: curation records `license_expression: "UNKNOWN"` and never reads README/LICENSE at all; extraction runs only when the receipt declares at least one file. A dataset published as UNKNOWN may later be republished once with real license evidence -- `_is_license_only_diff` accepts that one UNKNOWN-to-known backfill as an in-place metadata update (`license_metadata_updated`) when every other manifest field is byte-identical, but a known-to-known relicensing is still `identity_conflict`.
 
 ## Stage 3: App-Facing Catalog (`bin/harbor-catalog`)
 
@@ -174,7 +174,7 @@ A definition with blockers stays registered but cannot start a run: `start_run` 
 | `convert` | `dataset_convert` | No-op stage marker; the bundle is already Harbor-shaped | — |
 | `curate` | `dataset_curate` | Atomically curates the bundle into the envelope (`harbor-dataset-manifest.v1.json` plus `admission-report.v1.json`) and records manifest digest, task/failure totals, and dedup metrics. An existing envelope is re-verified against the receipt rather than rebuilt | `admission_receipt:digest_mismatch`, `incomplete_envelope_requires_operator`, curation refusal codes |
 | (workflow) | — | Refuses when `failure_total != 0` or any of inventory, converted, and curated task totals disagree | `curation_incomplete` |
-| `publish` | `dataset_publish` | `HarborDatasetImporter` + `PostgresDatasetPublisher`: uploads manifest and task trees to object storage (CAS) and commits the dataset/task rows in one transaction. Requires the requesting user to be an admin | `publisher_not_admin`, `pipeline_manifest_missing`, `publication_<status>`, `publication_missing` |
+| `publish` | `dataset_publish` | `HarborDatasetImporter` + `PostgresDatasetPublisher`: uploads manifest and task trees to object storage (CAS) and commits the dataset/task rows in one transaction. An UNKNOWN-to-known license backfill on an otherwise-identical manifest updates the publication's license fields in place instead of raising `identity_conflict` (ticket 134). Requires the requesting user to be an admin | `publisher_not_admin`, `pipeline_manifest_missing`, `publication_<status>`, `publication_missing`, `identity_conflict`, `license_metadata_updated` (diagnostic, not a failure) |
 | `verify` | `dataset_verify` | Confirms the canonical membership count and the legacy `datasets.task_count` both equal the curated total | `publication_count_mismatch` |
 | `replay` | `dataset_replay` | Re-runs publish and requires `duplicate` with the same dataset id, proving idempotency | `publication_replay_mismatch` |
 | `cleanup` | `dataset_cleanup` | Marks `stage = complete`, `status = succeeded`; envelopes are retained as evidence | — |
