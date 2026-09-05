@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T16:34:39.447023+00:00",
+    "extracted_at": "2026-09-05T19:17:56.300857+00:00",
     "root_path": ".",
     "node_count": 193,
     "edge_count": 553,
@@ -355,17 +355,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-02T12:00:00-04:00",
+      "timestamp": "2026-09-05T19:13:05Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "32686e93bbbfedee64c15f774963ae7458ab12476771e11853f5bc2b2b07d159",
-        "word_count": 2458,
+        "sha256": "d41c6f928990c3a3b5be40ce45d7dcc8cd083d143db6aeb937eda44ff7e3cce1",
+        "word_count": 2533,
         "verified_count": 1,
         "generated": {
           "by": "claude-fable/5.1",
-          "at": "2026-09-02T12:00:00-04:00",
+          "at": "2026-09-05T19:13:05Z",
           "tool": null,
           "metadata": {}
         }
@@ -393,8 +393,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bbfcba6d894f3ebcb730a98aa66524b596ec5dfcd0aa330c08d8c20742e38c7",
-        "word_count": 590,
+        "sha256": "316eed1dc6be04f42e32585c2c97830da1ff8e22d752662d16e9c1983b235073",
+        "word_count": 696,
         "verified_count": 1
       }
     },
@@ -1153,8 +1153,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5bc2956293ec1fa68c9674be60e260fbc5504911801fa17fffba0b740820d070",
-        "word_count": 1296,
+        "sha256": "3ee1473342d0222d26ffe311431d5cc601c0880b50529cc5aeaced23c8962eb7",
+        "word_count": 2028,
         "verified_count": 1
       }
     },
@@ -6622,7 +6622,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 182,
+        "line_number": 184,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -6636,7 +6636,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 182,
+        "line_number": 184,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -6650,7 +6650,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 197,
+        "line_number": 199,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -6664,7 +6664,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 197,
+        "line_number": 199,
         "raw_target": "content-addressed-storage.md"
       }
     },

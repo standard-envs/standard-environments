@@ -36,10 +36,10 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "claude-fable/5.1"
-  at: "2026-09-02T12:00:00-04:00"
+  at: "2026-09-05T19:13:05Z"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-09-05T02:36:34Z"
+  at: "2026-09-05T19:13:05Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
@@ -131,6 +131,8 @@ The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [.
 
 The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
 
+An optional `license_evidence` section (ticket 134) pins zero or more README/LICENSE files as `{path, digest}` pairs so a producer can attest the source license without the platform trusting an unreviewed re-read. `_validate_license_evidence` re-hashes each declared path and blocks `license_evidence:missing_file` (unreadable, or the file's identity changed mid-read), `license_evidence:shape_mismatch` (over `max_manifest_bytes`), or `license_evidence:digest_mismatch`. Curation binds the same evidence against its own README/LICENSE reads and refuses `license_evidence_mismatch` if a declared path was deleted or edited after admission.
+
 ## Stage 3: App-Facing Catalog (`bin/harbor-catalog`)
 
 `harbor-catalog build` scans every non-hidden, non-underscore directory under `harbor-datasets/`, reads each bundle's `portfolio.toml`, every `dataset.toml` beneath it, every `tasks/*/task.toml`, `verification.json`, and (when present) `admission.json`, then writes:
@@ -157,7 +159,7 @@ The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_roo
 
 1. Parse `catalog.json` as a closed model (schema `1.0` or `1.1`; unknown keys and unknown readiness values are refused with `catalog_invalid`, duplicate logical keys with `catalog_duplicate`, an unreadable file with `catalog_unreadable`).
 2. Build one `DatasetPipelineDefinition` per entry (`ge_core.dataset_pipeline`): catalog id, dataset/tasks/manifest/task-index paths, source identity, family, readiness, task count, the catalog adapter name/version, a `mapping_digest` over the entry, and the admission path/digest when present.
-3. Derive blockers. `generated` and `blocked` readiness become `catalog_readiness:generated` / `catalog_readiness:blocked`; a missing receipt becomes `admission_receipt:missing`; otherwise `validate_dataset_admission(..., mode="sync")` re-validates the receipt and contributes its finding codes (`admission_receipt:digest_mismatch`, `source_inventory:*`, `conversion_index:coverage_mismatch`, `output_inventory:*`, `metadata:*`, `execution_evidence:*`).
+3. Derive blockers. `generated` and `blocked` readiness become `catalog_readiness:generated` / `catalog_readiness:blocked`; a missing receipt becomes `admission_receipt:missing`; otherwise `validate_dataset_admission(..., mode="sync")` re-validates the receipt and contributes its finding codes (`admission_receipt:digest_mismatch`, `source_inventory:*`, `conversion_index:coverage_mismatch`, `output_inventory:*`, `metadata:*`, `execution_evidence:*`, `license_evidence:*`).
 4. `replace_catalog_snapshot` replaces the registry rows and reports `active` (every entry) and `blocked` (entries with at least one blocker) counts plus the catalog digest.
 
 A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard.
