@@ -6744,6 +6744,11 @@
               }
             ]
           },
+          "has_more": {
+            "readOnly": true,
+            "title": "Has More",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AgentCatalogModelRead"
@@ -6807,7 +6812,8 @@
           "total",
           "limit",
           "offset",
-          "provider_total"
+          "provider_total",
+          "has_more"
         ],
         "title": "OpenRouterModelSearchRead",
         "type": "object"

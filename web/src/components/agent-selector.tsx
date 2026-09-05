@@ -231,6 +231,7 @@ function targetForSelectedOption(
     ...(!gatewayRouted && agent.satisfyingCredentialSource
       ? { credentialSource: agent.satisfyingCredentialSource }
       : {}),
+    ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
   };
 }
 
@@ -375,7 +376,12 @@ export function AgentSelector({
                   agent.modelCatalog.freshness !== "fresh"
                 ? agent.modelCatalog.reason
                 : undefined;
+          // Embedded staleness must never disable the live picker itself
+          // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
+          const liveSearchAvailable =
+            agent.credentialProvider === "openrouter" && Boolean(devUserId);
           const nothingSelectable =
+            !liveSearchAvailable &&
             agent.modelCatalog.freshness !== "fresh" &&
             agent.gatewayModels?.freshness !== "fresh" &&
             !firstSelfHostedModel(agent);

@@ -123,6 +123,30 @@ async def test_pagination_covers_the_whole_snapshot_without_duplicates_or_omissi
     assert len(set(seen)) == 600
 
 
+async def test_response_serializes_has_more(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    """PR 236, CodeRabbit minor: a plain @property never reaches the wire."""
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
+    )
+
+    first_page = await client.get(
+        "/agents/openrouter/models?limit=100&offset=0", headers=headers
+    )
+    assert first_page.status_code == 200, first_page.text
+    assert first_page.json()["has_more"] is True
+
+    last_page = await client.get(
+        "/agents/openrouter/models?limit=100&offset=500", headers=headers
+    )
+    assert last_page.status_code == 200, last_page.text
+    assert last_page.json()["has_more"] is False
+
+
 async def test_search_ranks_exact_and_prefix_ahead_of_substring(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:

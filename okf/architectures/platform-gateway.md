@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-04T23:27:59Z"
+timestamp: "2026-09-05T20:59:50Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -23,7 +23,7 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-04T23:27:59Z"
+  at: "2026-09-05T20:59:50Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-09-03"
@@ -139,6 +139,25 @@ than 1 GiB at startup (Prisma client generation), the Cloud SQL API defaults to
 the Enterprise Plus edition which rejects `db-f1-micro`, and Cloud Run resolves
 image digests against Artifact Registry, not the digest Docker reports locally
 after a cross-registry push.
+
+## Catalog search and single-provider reads (ticket 169)
+
+`ge_core.adapters.model_catalogs` carries the retained-snapshot search that
+backs the bounded OpenRouter roster: `rank_and_filter_models` filters a
+pre-sorted `CatalogModel` sequence by an optional free-only flag and query,
+then ranks matches 0 exact, 1 prefix, 2 substring over both the provider
+model id and the display name, breaking ties by id. It never calls a
+provider; it operates on whatever snapshot the caller already fetched, so
+paging through search results costs no extra upstream I/O.
+
+`single_provider_catalog` (`services/api/src/ge_api/services/model_catalogs.py`)
+is `surface_catalogs`'s single-provider sibling: it binds one caller's
+runnable credential for one provider, fetches that provider's catalog alone,
+and re-checks credential health after the fetch the same way `surface_catalogs`
+does, so a credential revoked mid-fetch still comes back `CREDENTIAL_UNUSABLE`
+rather than serving models against a dead key. It exists because the roster
+route now serves a searchable, paged OpenRouter catalog on demand instead of
+embedding the full snapshot in the roster response.
 
 ## Evidence status — 2026-09-05
 

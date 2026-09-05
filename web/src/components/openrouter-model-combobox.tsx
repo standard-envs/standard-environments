@@ -115,10 +115,21 @@ export function OpenRouterModelCombobox({
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
 
+  // Only a page that belongs to the query/filter on screen right now may be
+  // extended (PR 236, Codex P2) -- a page still in flight is not that page.
+  const currentLiveKey = `${query}|${freeOnly}`;
+  const [lastLiveKey, setLastLiveKey] = useState(currentLiveKey);
+  if (lastLiveKey !== currentLiveKey) {
+    // Adjusting state during render (react.dev-sanctioned): a new search
+    // invalidates any Show-more page it interrupted (PR 236, Codex P2).
+    setLastLiveKey(currentLiveKey);
+    if (isLoadingMore) setIsLoadingMore(false);
+  }
+
   useEffect(() => {
     if (!fetcher) return undefined;
     const requestGeneration = ++requestId.current;
-    const requestKey = `${query}|${freeOnly}`;
+    const requestKey = currentLiveKey;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetcher(
@@ -145,11 +156,7 @@ export function OpenRouterModelCombobox({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [fetcher, query, freeOnly, debounceMs]);
-
-  // Only a page that belongs to the query/filter on screen right now may be
-  // extended (PR 236, Codex P2) -- a page still in flight is not that page.
-  const currentLiveKey = `${query}|${freeOnly}`;
+  }, [fetcher, query, freeOnly, debounceMs, currentLiveKey]);
   const liveItemsCurrent = liveItemsKey === currentLiveKey;
 
   const loadMore = useCallback(() => {
@@ -175,7 +182,8 @@ export function OpenRouterModelCombobox({
         setLiveError(true);
       })
       .finally(() => {
-        if (requestGeneration !== requestId.current) return;
+        // Cleared unconditionally (PR 236, Codex P2): an invalidated
+        // request must still release the button when it settles.
         setIsLoadingMore(false);
       });
   }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
@@ -194,14 +202,23 @@ export function OpenRouterModelCombobox({
         availabilityReason: liveResult.reason ?? option.availabilityReason,
       }));
     }
-    const overlay = liveItems.map((model) => catalogModelToOption(model, "direct"));
+    const overlay = liveItems.map((model) =>
+      catalogModelToOption(model, "direct", liveResult?.freshness),
+    );
     return mergeModelOptions(embedded, overlay);
   }, [fetcher, liveItems, liveError, liveResult, agent]);
 
-  const merged = useMemo(
-    () => mergeModelOptions(directOptions, platformModelOptions(agent)),
-    [directOptions, agent],
-  );
+  const merged = useMemo(() => {
+    const base = mergeModelOptions(directOptions, platformModelOptions(agent));
+    if (liveResult?.freshness !== "unavailable") return base;
+    // A live-reported-unavailable direct route never survives in a route
+    // badge or a launch target (PR 236, Codex P2) -- platform still can.
+    return base.map((option) =>
+      option.routes.includes("direct") && option.routes.includes("platform")
+        ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
+        : option,
+    );
+  }, [directOptions, agent, liveResult]);
   const ranked = useMemo(
     () => rankAndFilterModelOptions(merged, { query, freeOnly }),
     [merged, query, freeOnly],
@@ -402,7 +419,7 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
-                aria-selected={index === activeIndex}
+                aria-selected={isCurrent}
                 disabled={!enabled}
                 title={reason}
                 onMouseEnter={() => setActive(index)}

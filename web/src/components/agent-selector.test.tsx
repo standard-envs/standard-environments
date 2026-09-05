@@ -127,6 +127,7 @@ function renderSelector(
   agents: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[] = [initialTarget],
   onTargetsChange = vi.fn(),
+  devUserId?: string,
 ) {
   return {
     onTargetsChange,
@@ -135,6 +136,7 @@ function renderSelector(
         agents={agents}
         targets={targets}
         onTargetsChange={onTargetsChange}
+        devUserId={devUserId}
       />,
     ),
   };
@@ -828,5 +830,28 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).toBeDisabled();
+  });
+
+  it("keeps the live-search picker enabled when only the embedded snapshot has nothing selectable (CodeRabbit major, PR 236)", () => {
+    const fresh = openRouterAgent("aider");
+    const unavailable: AgentRosterEntry = {
+      ...fresh,
+      modelCatalog: {
+        ...fresh.modelCatalog,
+        freshness: "unavailable",
+        reason: "provider_unavailable",
+      },
+    };
+
+    renderSelector(
+      [unavailable],
+      [{ ...initialTarget, providerModelId: "vendor/free" }],
+      vi.fn(),
+      "dev-contributor",
+    );
+
+    const input = screen.getByRole("combobox", { name: "aider model" });
+    expect(input).not.toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Free only" })).not.toBeDisabled();
   });
 });

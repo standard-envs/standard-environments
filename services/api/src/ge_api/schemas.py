@@ -31,6 +31,7 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -1964,6 +1965,7 @@ class OpenRouterModelSearchRead(BaseModel):
     fresh_until: datetime | None = None
     stale_until: datetime | None = None
 
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def has_more(self) -> bool:
         return self.offset + len(self.items) < self.total

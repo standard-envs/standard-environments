@@ -697,4 +697,163 @@ describe("OpenRouterModelCombobox", () => {
     expect(row).toHaveTextContent("Platform LiteLLM");
     expect(row).toHaveAccessibleName(/Platform LiteLLM/);
   });
+
+  it("hands back a live-fresh source freshness even though the embedded catalog is stale (PR 236, Greptile P1)", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/one")],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "fresh",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/one"],
+            freshness: "stale",
+            reason: "cache_expired",
+            models: [model("acme/one")],
+          },
+        })}
+        value=""
+        onSelect={onSelect}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /acme\/one/ })).not.toBeDisabled(),
+    );
+    await user.click(screen.getByRole("option", { name: /acme\/one/ }));
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ providerModelId: "acme/one", sourceFreshness: "fresh" }),
+    );
+  });
+
+  it("drops the direct badge and re-enables the row when only platform still offers it (PR 236, Codex P2)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "credential_unusable",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/shared"],
+            freshness: "fresh",
+            models: [model("acme/shared")],
+          },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: ["acme/shared"],
+            freshness: "fresh",
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("option", { name: /acme\/shared/ }),
+      ).not.toHaveTextContent("Direct OpenRouter"),
+    );
+    const row = screen.getByRole("option", { name: /acme\/shared/ });
+    expect(row).toHaveTextContent("Platform LiteLLM");
+    expect(row).not.toBeDisabled();
+  });
+
+  it('releases "Show more" after an interrupted request settles, once a new search starts (PR 236, Codex P2)', async () => {
+    let resolveShowMore: (value: OpenRouterModelSearchResult) => void = () => {};
+    const searchModels = vi.fn().mockImplementation(({ q, offset }) => {
+      if (offset && offset > 0) {
+        return new Promise<OpenRouterModelSearchResult>((resolve) => {
+          resolveShowMore = resolve;
+        });
+      }
+      return Promise.resolve(
+        !q
+          ? { items: [model("acme/a"), model("acme/b")], total: 3, limit: 2, offset: 0, providerTotal: 3 }
+          : { items: [model("acme/z1")], total: 2, limit: 1, offset: 0, providerTotal: 2 },
+      );
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] } })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "loading…" })).toBeInTheDocument());
+
+    await user.type(screen.getByRole("combobox", { name: "aider model" }), "z");
+
+    // The new query also has more pages -- the button must read "Show more",
+    // not stay stuck disabled on "loading…" from the interrupted request.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Show more" })).not.toBeDisabled(),
+    );
+    resolveShowMore({ items: [], total: 1, limit: 2, offset: 2, providerTotal: 1 });
+  });
+
+  it("marks aria-selected on the chosen model, not the keyboard-active row (PR 236, CodeRabbit minor)", async () => {
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/one", "acme/two"],
+            freshness: "fresh",
+            models: [model("acme/one"), model("acme/two")],
+          },
+        })}
+        value="acme/one"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const chosen = screen.getByRole("option", { name: /acme\/one/ });
+    const other = screen.getByRole("option", { name: /acme\/two/ });
+    expect(chosen).toHaveAttribute("aria-selected", "true");
+    expect(other).toHaveAttribute("aria-selected", "false");
+
+    const input = screen.getByRole("combobox", { name: "aider model" });
+    await user.click(input);
+    await user.keyboard("{ArrowDown}");
+
+    expect(input).toHaveAttribute("aria-activedescendant", "target-0-model-option-1");
+    expect(chosen).toHaveAttribute("aria-selected", "true");
+    expect(other).toHaveAttribute("aria-selected", "false");
+  });
 });

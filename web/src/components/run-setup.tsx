@@ -98,7 +98,13 @@ function targetIsCurrent(
   }
   const liveModels = agent.modelCatalog.models;
   if (liveModels) {
-    if (agent.modelCatalog.freshness !== "fresh" || !target.providerModelId) {
+    // A pick proven fresh at its own source outranks a stale embedded
+    // snapshot (PR 236, Greptile P1): only the pick's own freshness gates it.
+    const pickIsLiveFresh = target.modelFreshness === "fresh";
+    if (
+      (agent.modelCatalog.freshness !== "fresh" && !pickIsLiveFresh) ||
+      !target.providerModelId
+    ) {
       return false;
     }
     // Absent from this snapshot is not proof it doesn't exist (ticket 169
@@ -222,10 +228,16 @@ export function runTargetRefusal(
     if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
     if (gatewayRouted) continue;
     if (agent.modelCatalog.models) {
-      if (agent.modelCatalog.freshness !== "fresh") {
+      // A pick proven fresh at its own source outranks a stale embedded
+      // snapshot (PR 236, Greptile P1): skip the snapshot-wide freshness gate.
+      const pickIsLiveFresh = target.modelFreshness === "fresh";
+      if (agent.modelCatalog.freshness !== "fresh" && !pickIsLiveFresh) {
         return agent.modelCatalog.reason ?? "unavailable";
       }
-      if (!agent.modelCatalog.models.some((candidate) => candidate.available)) {
+      if (
+        !pickIsLiveFresh &&
+        !agent.modelCatalog.models.some((candidate) => candidate.available)
+      ) {
         return (
           agent.modelCatalog.models[0]?.availabilityReason ??
           "No models are currently available for this harness."

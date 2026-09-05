@@ -340,6 +340,9 @@ export interface RunTargetSelection {
   readonly gateway?: "litellm";
   readonly credentialId?: string;
   readonly credentialSource?: CredentialSource;
+  /** The pick's own source freshness (PR 236, Greptile P1): lets launch
+   *  validation trust a live-fresh pick over a stale embedded snapshot. */
+  readonly modelFreshness?: CatalogFreshness;
 }
 
 export interface HarnessRouting {

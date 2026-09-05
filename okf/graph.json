@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T20:31:56.814500+00:00",
+    "extracted_at": "2026-09-05T21:00:47.647398+00:00",
     "root_path": ".",
     "node_count": 201,
     "edge_count": 595,
@@ -416,13 +416,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-02T14:00:00Z",
+      "timestamp": "2026-09-05T20:59:50Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b67912c9861690426533f98b8ab81594084b8435a8e8b4ffaf59187b83cf70a4",
-        "word_count": 503,
+        "sha256": "96dd4b52ea3eed83673288a5718c91d9886047773f5f907c5120701b30a590a0",
+        "word_count": 665,
         "verified_count": 1
       }
     },
@@ -498,13 +498,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-04T23:27:59Z",
+      "timestamp": "2026-09-05T20:59:50Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aa3c1e9bea7950475dc5619336d3d39f64cb4bb717c7eb1a9865862629a28b93",
-        "word_count": 664,
+        "sha256": "9f2c9cb261f8284442bad1fc5d932fee4ff0b4af09cda47f7f63338de977c0b3",
+        "word_count": 817,
         "verified_count": 1
       }
     },
@@ -550,13 +550,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-05T18:50:21Z",
+      "timestamp": "2026-09-05T20:59:50Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e77b72a9dba0cb164a53e0ea3609a3c60d5505ffd8a8d0fee700ce2c2c184360",
-        "word_count": 343,
+        "sha256": "bc9246b4fb498c80a3fd6c8762da1fe5a319c1522b08b97b996ff9e3c25f084b",
+        "word_count": 471,
         "verified_count": 1
       }
     },
@@ -7668,7 +7668,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 145,
+        "line_number": 164,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -7682,7 +7682,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 145,
+        "line_number": 164,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -7828,7 +7828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 78,
+        "line_number": 93,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -7842,7 +7842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 79,
+        "line_number": 94,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -7856,7 +7856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 80,
+        "line_number": 95,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -7870,7 +7870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 80,
+        "line_number": 95,
         "raw_target": "platform-gateway.md"
       }
     },

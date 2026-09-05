@@ -1,4 +1,4 @@
-import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
 import { gatewayModelId } from "@/lib/harness-routing";
 
 export type ModelRoute = "direct" | "platform";
@@ -17,6 +17,26 @@ export interface OpenRouterModelOption {
   readonly available: boolean;
   readonly availabilityReason?: string;
   readonly routes: readonly ModelRoute[];
+  /** The freshest catalog that actually offered this option (PR 236,
+   *  Greptile P1) -- carried through to the launch target as proof. */
+  readonly sourceFreshness?: CatalogFreshness;
+}
+
+const FRESHNESS_RANK: Record<CatalogFreshness, number> = {
+  fresh: 2,
+  stale: 1,
+  unavailable: 0,
+};
+
+/** The best (freshest) of two sources' freshness -- mirrors the `available`
+ *  OR-rescue below: one fresh source is enough to trust the option. */
+function betterFreshness(
+  a: CatalogFreshness | undefined,
+  b: CatalogFreshness | undefined,
+): CatalogFreshness | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return FRESHNESS_RANK[a] >= FRESHNESS_RANK[b] ? a : b;
 }
 
 /** Exported for the combobox's live-page overlay -- the same per-model shape
@@ -24,6 +44,7 @@ export interface OpenRouterModelOption {
 export function catalogModelToOption(
   model: AgentCatalogModel,
   route: ModelRoute,
+  sourceFreshness?: CatalogFreshness,
 ): OpenRouterModelOption {
   return {
     providerModelId: model.providerModelId,
@@ -39,6 +60,7 @@ export function catalogModelToOption(
       ? { availabilityReason: model.availabilityReason }
       : {}),
     routes: [route],
+    ...(sourceFreshness ? { sourceFreshness } : {}),
   };
 }
 
@@ -56,7 +78,7 @@ export function directModelOptions(
   if (agent.modelCatalog.models) {
     const catalogFresh = agent.modelCatalog.freshness === "fresh";
     return agent.modelCatalog.models.map((model) => {
-      const option = catalogModelToOption(model, "direct");
+      const option = catalogModelToOption(model, "direct", agent.modelCatalog.freshness);
       if (catalogFresh) return option;
       return {
         ...option,
@@ -80,7 +102,9 @@ export function platformModelOptions(
   if (catalog && catalog.freshness !== "unavailable") {
     if (catalog.models) {
       options.push(
-        ...catalog.models.map((model) => catalogModelToOption(model, "platform")),
+        ...catalog.models.map((model) =>
+          catalogModelToOption(model, "platform", catalog.freshness),
+        ),
       );
     } else if (catalog.choices) {
       options.push(
@@ -114,6 +138,7 @@ export function mergeModelOptions(
         ...richer,
         available: existing.available || option.available,
         routes: [...new Set([...existing.routes, ...option.routes])],
+        sourceFreshness: betterFreshness(existing.sourceFreshness, option.sourceFreshness),
       });
     }
   }
