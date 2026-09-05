@@ -325,6 +325,46 @@ async def test_a_republished_reference_maps_to_its_newest_digest(session) -> Non
     assert mapping["ds-env:1"].endswith(new)
 
 
+async def test_re_recording_a_reused_digest_makes_it_current_again(session) -> None:
+    # A stale newer row (d2) wins current_mapping by resolved_at. A repair that
+    # republishes the older, already-recorded d1 must refresh its resolved_at so
+    # d1 becomes current again and readiness converges (PR 230 review).
+    from ge_api.services.sandbox import registry_image_map
+
+    d1, d2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d1)
+    await session.flush()
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d2)
+    await session.flush()
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d1)
+    await session.flush()
+    mapping, _ = await registry_image_map(session, ["ds-env:1"])
+    assert mapping["ds-env:1"].endswith(d1)
+
+
+async def test_portfolio_read_error_is_not_read_as_absent(
+    session, bundle_storage, tmp_path
+) -> None:
+    # A permission-denied portfolio.toml must raise, not read as absent and let
+    # an empty image list become vacuously ready (PR 230 review).
+    denied = FakeShell(
+        (
+            "cat /catalog/x/portfolio.toml",
+            ShellResult(1, "", "cat: /catalog/x/portfolio.toml: Permission denied"),
+        )
+    )
+    with pytest.raises(ImagePublishError, match="portfolio_unreadable"):
+        await di.dataset_image_references(
+            session,
+            bundle_storage,
+            dataset="x",
+            dataset_dir="x",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=denied,
+            bundle_root=tmp_path / "bundles",
+        )
+
+
 async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
     started, finished = asyncio.Event(), asyncio.Event()
 

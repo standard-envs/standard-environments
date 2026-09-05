@@ -91,17 +91,18 @@ class ImageActivities:
                     heartbeat=activity.heartbeat,
                 )
                 mapping = await current_mapping(session, references)
-                if mapping:
-                    # Drop rows the registry lost, so a deleted image is
-                    # republished, not skipped (179; PR 230 review). Strict +
-                    # heartbeating: a registry error retries the inventory, and
-                    # long sequential probes keep the activity alive.
-                    dead = await image_liveness_strict(
-                        self._publisher(), activity.heartbeat
-                    )(set(mapping.values()))
-                    mapping = {
-                        ref: tgt for ref, tgt in mapping.items() if tgt not in dead
-                    }
+            # The DB connection is released before the slow registry sweep so a
+            # dozens x 120s probe cannot hold a pool slot for the whole activity
+            # and starve concurrent publish activities (179; PR 230 review).
+            if mapping:
+                # Drop rows the registry lost, so a deleted image is
+                # republished, not skipped. Strict + heartbeating: a registry
+                # error retries the inventory, long sequential probes keep the
+                # activity alive.
+                dead = await image_liveness_strict(
+                    self._publisher(), activity.heartbeat
+                )(set(mapping.values()))
+                mapping = {ref: tgt for ref, tgt in mapping.items() if tgt not in dead}
         except ImagePublishError as exc:
             raise _application_error(exc) from exc
         if not references:

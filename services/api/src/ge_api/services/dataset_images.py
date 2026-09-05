@@ -46,6 +46,14 @@ _CONNECTIVITY_ERRORS = frozenset(
         "build_host_unreachable",
     }
 )
+# A portfolio.toml that exists but a `cat` could not read: distinct from an
+# absent file (nonzero exit, no such marker), which stays "no portfolio images".
+_PORTFOLIO_READ_ERRORS = (
+    "permission denied",
+    "input/output error",
+    "operation not permitted",
+    "is a directory",
+)
 
 
 class ImagePublishError(RuntimeError):
@@ -226,6 +234,11 @@ async def record_registry_image(
                 image_origin=ImageOrigin.PLATFORM,
             )
         )
+    else:
+        # Re-recording a reused digest makes it current again: `registry_image_map`
+        # picks newest `resolved_at`, so without this bump a stale newer row keeps
+        # winning and readiness never converges after a repair (179; PR 230 review).
+        row.resolved_at = datetime.now(UTC)
     return f"{repository}@{digest}"
 
 
@@ -425,6 +438,13 @@ async def dataset_image_references(
         if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
+    elif any(mark in portfolio.stderr.lower() for mark in _PORTFOLIO_READ_ERRORS):
+        # A portfolio that exists but cannot be read (permission denied, I/O)
+        # must not pass as absent -> vacuously ready (179; PR 230 review).
+        raise ImagePublishError(
+            "portfolio_unreadable",
+            f"{portfolio_path}: {portfolio.stderr.strip()[:200]}",
+        )
     # Indexed tasks answer from their runtime metadata (166); only tasks the
     # index has not reached yet cost a bundle read from storage.
     indexed = await session.execute(
