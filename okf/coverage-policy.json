@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "required": [
+    "infra/litellm/gcp/**",
+    "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+    "packages/ge-core/src/ge_core/adapters/litellm*.py",
+    "packages/ge-core/src/ge_core/adapters/local_secrets.py",
+    "packages/ge-core/src/ge_core/adapters/model_catalogs.py",
+    "packages/ge-core/src/ge_core/comparison_fingerprint.py",
+    "packages/ge-core/src/ge_core/credential_channel.py",
+    "packages/ge-core/src/ge_core/credentials/**/*.py",
+    "packages/ge-core/src/ge_core/gcp_batch/credentials.py",
+    "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
+    "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+    "packages/ge-core/src/ge_core/harbor/pin.py",
+    "packages/ge-core/src/ge_core/harbor/provider_support.py",
+    "packages/ge-core/src/ge_core/models/agent_roster.py",
+    "packages/ge-core/src/ge_core/models/credential.py",
+    "packages/ge-core/src/ge_core/models/job_env.py",
+    "packages/ge-core/src/ge_core/models/model_*.py",
+    "packages/ge-core/src/ge_core/models/self_hosted.py",
+    "packages/ge-core/src/ge_core/ports/gateway_route.py",
+    "packages/ge-core/src/ge_core/ports/meter.py",
+    "packages/ge-core/src/ge_core/ports/model_gateway.py",
+    "packages/ge-core/src/ge_core/ports/secrets.py",
+    "packages/ge-core/src/ge_core/retry_policy.py",
+    "services/api/src/ge_api/db/tables/credentials.py",
+    "services/api/src/ge_api/db/tables/jobs.py",
+    "services/api/src/ge_api/db/tables/run_groups.py",
+    "services/api/src/ge_api/routers/agents.py",
+    "services/api/src/ge_api/routers/endpoints.py",
+    "services/api/src/ge_api/routers/jobs.py",
+    "services/api/src/ge_api/routers/run_groups.py",
+    "services/api/src/ge_api/services/attempt_outcome_backfill.py",
+    "services/api/src/ge_api/services/credential*.py",
+    "services/api/src/ge_api/services/job_env.py",
+    "services/api/src/ge_api/services/jobs.py",
+    "services/api/src/ge_api/services/endpoints.py",
+    "services/api/src/ge_api/services/relay*.py",
+    "services/api/src/ge_api/services/results.py",
+    "services/api/src/ge_api/services/run_group*.py",
+    "services/api/src/ge_api/services/sandbox*.py",
+    "services/api/src/ge_api/services/submission_eligibility.py",
+    "services/worker/src/ge_worker/*.py",
+    "services/worker/src/ge_worker/ingest.py",
+    "web/src/app/(app)/runs/benchmark-*.tsx",
+    "web/src/app/(app)/runs/run-groups-table.tsx",
+    "web/src/app/(app)/runs/run-link.ts",
+    "web/src/app/(app)/runs/runs-*.tsx",
+    "web/src/app/(app)/runs/stage-tone.ts",
+    "web/src/app/(app)/settings/credentials-settings-section.tsx",
+    "web/src/app/(app)/tasks/*/workbench.tsx",
+    "web/src/components/agent-selector.tsx",
+    "web/src/components/run-setup.tsx",
+    "web/src/data/run-groups-*.ts",
+    "web/src/data/run-setup.ts",
+    "web/src/data/runs-*.ts",
+    "web/src/data/trial-stream.ts",
+    "web/src/lib/credential-*.mjs",
+    "web/src/lib/credential-*.ts",
+    "web/src/modules/credential-vault/*.ts",
+    "web/src/modules/credential-vault/*.tsx"
+  ],
+  "exclusions": [
+    {
+      "pattern": "web/src/**/*.test.*",
+      "reason": "Behavior tests validate implementation; they do not independently define the architecture."
+    },
+    {
+      "pattern": "web/src/**/*.spec.*",
+      "reason": "Acceptance specs do not independently require architecture prose."
+    },
+    {
+      "pattern": "**/tests/**",
+      "reason": "Test fixtures and suites are validated by their focused test gates."
+    },
+    {
+      "pattern": "web/src/**/*.generated.*",
+      "reason": "Generated contracts derive from reviewed schema sources and must pass contract freshness checks."
+    }
+  ]
+}

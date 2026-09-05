@@ -169,6 +169,11 @@ def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
     assert "if: github.event_name == 'pull_request'" not in lint
     assert "github.event.pull_request.base.sha || github.event.before" in lint
     assert "ge-okf freshness okf/ --no-strict --external-root .notes" in lint
+    assert '--base "$OKF_BASE" --json --summary-file "$GITHUB_STEP_SUMMARY"' in lint
+    assert "ge-okf impact okf/ --policy okf/coverage-policy.json" in lint
+    assert "if: always()" in lint
+    assert "name: okf-freshness" in lint
+    assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
@@ -1032,3 +1037,31 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
         if owner.poll() is None:
             owner.kill()
             owner.wait(timeout=5)
+
+
+def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
+    from ge_okf.impact import CoveragePolicy, _coverage_index, _matches, _rule_matches
+
+    root = Path(__file__).parents[2]
+    policy = CoveragePolicy.parse(
+        (root / "okf/coverage-policy.json").read_text(), "okf/coverage-policy.json"
+    )
+    coverage = _coverage_index(root / "okf", root)
+    tracked = (
+        subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+        .decode()
+        .split("\0")
+    )
+    critical = [
+        path
+        for path in tracked
+        if any(_matches(path, pattern) for pattern in policy.required)
+        and not any(_matches(path, pattern) for pattern in policy.exclusions)
+    ]
+    assert critical, "The critical-flow policy must select implementation files"
+    missing = [
+        path
+        for path in critical
+        if not any(_rule_matches(path, rule) for rule in coverage.rules)
+    ]
+    assert missing == [], f"Critical implementation lacks OKF coverage: {missing}"

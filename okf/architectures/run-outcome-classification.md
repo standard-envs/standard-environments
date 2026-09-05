@@ -29,6 +29,20 @@ related:
   - "okf/runbooks/isolated-worktree-dev-stack.md"
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+covers:
+  - "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
+  - "services/api/src/ge_api/services/results.py"
+  - "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - "services/worker/src/ge_worker/ingest.py"
+  - "web/src/data/runs-client.ts"
+  - "web/src/data/runs-hooks.ts"
+  - "web/src/data/trial-stream.ts"
+  - "web/src/app/(app)/runs/runs-activity.tsx"
+  - "web/src/app/(app)/runs/runs-surface.tsx"
+  - "web/src/app/(app)/runs/runs-table.tsx"
+  - "web/src/app/(app)/runs/stage-tone.ts"
+  - "web/src/app/(app)/runs/run-link.ts"
+  - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
 ---
 
 # Run Outcome Classification
@@ -96,3 +110,11 @@ only: verifier stdout was not retained), rewrites their scored rewards to
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.
+
+## Evidence status — 2026-09-05
+
+This is the implemented ingest and presentation contract, not an assertion that
+every historical row has been reclassified. Backfill scope and retained evidence
+remain explicit. Gateway attribution across trials/phases and harnesses that
+under-report usage remain follow-up work in private Tickets 174 and 177. A
+schema-check verification label does not prove a new live run.

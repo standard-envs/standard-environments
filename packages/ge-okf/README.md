@@ -30,3 +30,29 @@ The protocol profile accepts type-only concepts, unknown type strings and
 extension keys, and reports broken links without rejecting the bundle. The GE
 profile remains the default during the corpus migration and keeps title,
 description, typed-edge, anchor, cycle, orphan, and source checks.
+
+## Critical coverage and freshness comparison
+
+The GE policy requires mappings for evaluation outcomes, submission/run groups,
+credentials, and model routing; unrelated unmapped paths remain advisory:
+
+```bash
+ge-okf impact okf/ --base origin/main --policy okf/coverage-policy.json
+ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main --json
+```
+
+The policy is versioned JSON with `required` glob patterns and `exclusions`
+containing `pattern` and a nonempty `reason`. Exclusions waive mandatory mapping
+only; they never bypass an existing covering document. Invalid or escaping policy
+paths fail closed. Omitting `--policy` preserves the original impact contract.
+
+Freshness with `--base` compares merge-base files and the working tree at one
+reference time using the current checker. Its JSON contains `baseline`, `current`,
+`introduced`, `resolved`, and `is_current`. Existing warnings remain visible;
+new findings and all current errors fail. Without `--base`, the existing
+strict/non-strict behavior is unchanged. `--summary-file <path>` appends a readable
+CI summary and requires `--base`.
+
+These checks prove structural coverage and detect drift signals, not semantic
+accuracy. The [maintenance contract](../../okf/architectures/knowledge-integrity.md)
+explains evidence levels and the remaining limitations.
