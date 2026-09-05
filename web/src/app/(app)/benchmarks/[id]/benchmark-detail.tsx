@@ -11,6 +11,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
+  knownLicense,
   qualifiedTaskName,
   type DatasetSummary,
 } from "@/data/dataset-client";
@@ -587,10 +588,14 @@ function BenchmarkDetailForDataset({
       {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (
         <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
-          <dt className="text-faint">licence</dt>
-          <dd>{dataset.data.provenance.licenseExpression}</dd>
-          <dt className="text-faint">licence source</dt>
-          <dd>{dataset.data.provenance.licenseSource ?? "—"}</dd>
+          {knownLicense(dataset.data.provenance.licenseExpression) ? (
+            <Fragment>
+              <dt className="text-faint">licence</dt>
+              <dd>{dataset.data.provenance.licenseExpression}</dd>
+              <dt className="text-faint">licence source</dt>
+              <dd>{dataset.data.provenance.licenseSource ?? "—"}</dd>
+            </Fragment>
+          ) : null}
           <dt className="text-faint">upstream</dt>
           <dd className="break-all">{dataset.data.provenance.sourceUpstream}</dd>
           <dt className="text-faint">source revision</dt>

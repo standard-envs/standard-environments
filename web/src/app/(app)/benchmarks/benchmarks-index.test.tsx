@@ -101,6 +101,18 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("mercor/apex-agents · v1.0.0")).toBeInTheDocument();
   });
 
+  it("shows a license chip only when there is something true to say (ticket 134)", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
+      APEX_AGENTS,
+      { ...AGENCY_BENCH, name: "unknown-license", licenseExpression: "UNKNOWN" },
+    ));
+
+    renderPage();
+
+    expect(await screen.findByText("CC-BY-4.0")).toBeInTheDocument();
+    expect(screen.queryByText("UNKNOWN")).not.toBeInTheDocument();
+  });
+
   it("shows each benchmark's own total task count, never another's", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
       APEX_AGENTS,

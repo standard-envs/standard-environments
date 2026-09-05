@@ -1,8 +1,6 @@
 """Deterministic SPDX license extraction from a source README or LICENSE file.
 
-Mirrors `task_taxonomy.extract_taxonomy`: only an explicit marker or an
-unambiguous match against a canonical license's own text counts. Anything
-else stays `UNKNOWN` rather than guessing (ticket 134).
+Only an explicit marker or an unambiguous text match counts; never a guess (ticket 134).
 """
 
 from __future__ import annotations
@@ -16,8 +14,8 @@ _LICENSE_HEADING = re.compile(
 )
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
 
-# Conservative alias table: unambiguous SPDX identifiers and their most common
-# plain-English spellings only. Never a fuzzy or partial match.
+# Conservative: unambiguous SPDX identifiers and common spellings only, never
+# a fuzzy or partial match.
 _SPDX_ALIASES: dict[str, str] = {
     "mit": "MIT",
     "mit license": "MIT",
@@ -48,10 +46,9 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc-by-sa-4.0": "CC-BY-SA-4.0",
 }
 
-# Signatures checked against the body of a LICENSE file, or a README with no
-# explicit marker. Every entry is a set of phrases that only co-occur in that
-# license's own canonical text; order matters where one license's text is a
-# superset of another's (GPL-3.0 before GPL-2.0, and so on).
+# Checked only against a LICENSE file's own canonical text. Order matters: a
+# license whose text is a superset of another's must come first (LGPL before
+# GPL — the LGPL body names and incorporates the GNU General Public License).
 _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("mit license",), "MIT"),
     (
@@ -63,10 +60,10 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     ),
     (("apache license", "version 2.0"), "Apache-2.0"),
     (("mozilla public license", "version 2.0"), "MPL-2.0"),
-    (("gnu general public license", "version 3"), "GPL-3.0"),
-    (("gnu general public license", "version 2"), "GPL-2.0"),
     (("gnu lesser general public license", "version 3"), "LGPL-3.0"),
     (("gnu lesser general public license", "version 2.1"), "LGPL-2.1"),
+    (("gnu general public license", "version 3"), "GPL-3.0"),
+    (("gnu general public license", "version 2"), "GPL-2.0"),
     (("bsd 3-clause license",), "BSD-3-Clause"),
     (("bsd 2-clause license",), "BSD-2-Clause"),
     (("isc license",), "ISC"),
@@ -90,10 +87,8 @@ def extract_license(
 ) -> LicenseCandidate | None:
     """Select an explicit README `License:` marker, else a LICENSE file match.
 
-    A dedicated `LICENSE` file's whole content is canonically the license
-    text, so signature matching there is safe. README prose is not: a
-    sentence that merely mentions a license name is not a declaration, so
-    README text only counts when it is an explicit marker line.
+    README prose is never signature-scanned: mentioning a license name is not
+    a declaration, so README text only counts as an explicit marker line.
     """
     marker = _marker_license(readmes)
     if marker is not None:

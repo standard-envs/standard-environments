@@ -84,3 +84,63 @@ def test_readme_prose_mentioning_a_license_name_is_not_a_match() -> None:
 
 def test_no_evidence_anywhere_returns_none() -> None:
     assert extract_license({"README.md": "# Just a benchmark.\n"}, {}) is None
+
+
+def test_extracts_lgpl3_from_realistic_opening_paragraph() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU LESSER GENERAL PUBLIC LICENSE\n"
+            "Version 3, 29 June 2007\n\n"
+            "This version of the GNU Lesser General Public License incorporates "
+            "the terms and conditions of version 3 of the GNU General Public "
+            "License, supplemented by the additional permissions listed below."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("LGPL-3.0", "license_file:LICENSE")
+
+
+def test_extracts_lgpl21_from_realistic_opening_paragraph() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU LESSER GENERAL PUBLIC LICENSE\n"
+            "Version 2.1, February 1999\n\n"
+            "This is the first released version of the Lesser GPL. It also "
+            "counts as the successor of the GNU Library Public License, "
+            "version 2, hence the version number 2.1."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("LGPL-2.1", "license_file:LICENSE")
+
+
+def test_gpl3_still_resolves_correctly_after_lgpl_reordering() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\n"
+            "Everyone is permitted to copy and distribute verbatim copies of "
+            "this license document, but changing it is not allowed."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("GPL-3.0", "license_file:LICENSE")
+
+
+def test_gpl2_still_resolves_correctly_after_lgpl_reordering() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\n"
+            "Everyone is permitted to copy and distribute verbatim copies of "
+            "this license document, but changing it is not allowed."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("GPL-2.0", "license_file:LICENSE")
