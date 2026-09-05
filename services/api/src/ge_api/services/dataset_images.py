@@ -39,7 +39,12 @@ _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such ma
 # Registry/build-host outages, not image-specific planning results: they must
 # abort a readiness sweep, not repeat a timeout per reference (179; PR 230 review).
 _CONNECTIVITY_ERRORS = frozenset(
-    {"command_timeout", "registry_unreachable", "build_host_unreachable"}
+    {
+        "command_timeout",
+        "command_start_failed",
+        "registry_unreachable",
+        "build_host_unreachable",
+    }
 )
 
 
@@ -124,13 +129,19 @@ class HeartbeatingShell:
 
 
 async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        stdin=asyncio.subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            stdin=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        # A missing binary or an OS resource error (EMFILE/ENOMEM) is an
+        # infra failure, not a registry result; normalize it so callers see
+        # the fail-open / retry / abort contract, not a raw 500 (PR 230 review).
+        raise ImagePublishError("command_start_failed", str(exc)[:200]) from exc
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:

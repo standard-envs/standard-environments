@@ -643,6 +643,14 @@ async def test_image_liveness_fails_open_on_a_registry_error() -> None:
     assert len(calls) == 2  # recorded the gone one, then stopped at the error
 
 
+async def test_run_argv_normalizes_a_subprocess_start_failure() -> None:
+    # A missing binary raises OSError from create_subprocess_exec; it must
+    # surface as an ImagePublishError so the fail-open / retry / abort contracts
+    # apply instead of a raw 500 leaking to the caller.
+    with pytest.raises(ImagePublishError, match="command_start_failed"):
+        await di._run_argv(["/nonexistent/ge-probe-binary-xyz"], timeout=5)
+
+
 async def test_image_liveness_strict_reports_a_gone_image() -> None:
     ref = f"{REGISTRY}/a@{DIGEST}"
     registry = FakeShell((f"{REGISTRY}/a@", MISSING))
