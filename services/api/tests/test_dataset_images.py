@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable
+import subprocess
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -428,18 +428,28 @@ async def test_cancelled_run_argv_kills_its_subprocess(tmp_path: Path) -> None:
     runner.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(runner, timeout=5)
-    # The killed grandchild lingers as a zombie until the OS reaps it, and
-    # kill(pid, 0) still succeeds on a zombie; wait for it to disappear.
-    await _wait_until_gone(lambda: os.killpg(group_id, 0))
-    await _wait_until_gone(lambda: os.kill(child_id, 0))
+    # The leader was reaped by _run_argv; the grandchild may linger as a zombie
+    # where PID 1 does not reap adopted children, so "dead" includes zombie.
+    with pytest.raises(ProcessLookupError):
+        os.kill(group_id, 0)
+    await _wait_until_dead(child_id)
 
 
-async def _wait_until_gone(probe: Callable[[], None]) -> None:
+def _is_zombie(pid: int) -> bool:
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return state.startswith("Z")
+
+
+async def _wait_until_dead(pid: int) -> None:
     async with asyncio.timeout(5):
         while True:
             try:
-                probe()
+                os.kill(pid, 0)
             except ProcessLookupError:
+                return
+            if _is_zombie(pid):
                 return
             await asyncio.sleep(0.01)
 
