@@ -238,34 +238,13 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
     if configured is not None:
         return cast(ImageLiveness, configured)
     api = getattr(request.app.state, "api_settings", None) or get_api_settings()
-    if not api.image_liveness_check:
-        return None
-    from pathlib import PurePosixPath
+    from ge_api.services.dataset_images import image_liveness_from_settings
 
-    from ge_api.services.dataset_images import (
-        DatasetImagePublisher,
-        LocalShell,
-        SshShell,
-        batch_registry,
-        image_liveness_via,
-    )
-
-    try:
-        # docker/gcloud live on the build host when one is configured, so the
-        # registry probe must run there too, not on the API host (PR 230 review).
-        shell = SshShell(api.image_build_host) if api.image_build_host else LocalShell()
-        publisher = DatasetImagePublisher(
-            # App-scoped core settings, not the process-global get_settings(): an
-            # embedded/test app resolves its sandbox from these, so the liveness
-            # gate must probe the same registry (179; PR 230 review).
-            registry=batch_registry(api, get_services(request).settings),
-            catalog_root=PurePosixPath(api.dataset_catalog_root),
-            build_shell=shell,
-            registry_shell=shell,
-        )
-    except Exception:  # noqa: BLE001 -- misconfiguration must not break submits
+    # App-scoped core settings, not the process-global get_settings(): an
+    # embedded/test app resolves its sandbox from these (179; PR 230 review).
+    checker = image_liveness_from_settings(api, get_services(request).settings)
+    if checker is None:
         return None
-    checker = image_liveness_via(publisher)
     request.app.state.image_liveness = checker
     return checker
 

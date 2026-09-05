@@ -65,6 +65,7 @@ from ge_api.services.credentials import (
     refresh_expiring_subscription_credentials,
     resolve_job_credentials,
 )
+from ge_api.services.dataset_images import image_liveness_from_settings
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -80,6 +81,7 @@ from ge_api.services.trial_analysis import (
     prepare_trial_analysis,
     record_trial_analysis,
 )
+from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
@@ -2838,6 +2840,10 @@ class JobService:
                 now=datetime.now(UTC),
                 limit=self._settings.max_run_group_retry_sources_per_tick,
                 gateway_route_lifecycle=self._services.gateway_route_lifecycle,
+                # Unattended retries must not requeue a GC'd image (PR 230 review).
+                image_liveness=image_liveness_from_settings(
+                    get_api_settings(), self._services.settings
+                ),
             )
             await session.commit()
             touched += automatic_retries.evaluated

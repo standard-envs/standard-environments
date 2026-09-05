@@ -1207,6 +1207,7 @@ async def schedule_automatic_run_group_retries(
     now: datetime,
     limit: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> AutomaticRetryBatchResult:
     """Evaluate a bounded batch of failed source jobs atomically."""
     if type(limit) is not int or limit < 1 or limit > 100:
@@ -1437,6 +1438,7 @@ async def schedule_automatic_run_group_retries(
                             slot.slot_id, current.attempt_number, source.job_id
                         ),
                         gateway_route_lifecycle=gateway_route_lifecycle,
+                        image_liveness=image_liveness,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

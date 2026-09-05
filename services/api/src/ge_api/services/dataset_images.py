@@ -654,6 +654,30 @@ def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
     return check
 
 
+def image_liveness_from_settings(
+    api: ApiSettings, core: Settings
+) -> ImageLiveness | None:
+    """The submit-time liveness checker, or None when the flag is off or the
+    publisher cannot be built -- misconfiguration must never break a submit."""
+    if not api.image_liveness_check:
+        return None
+    try:
+        # docker/gcloud live on the build host when one is configured, so the
+        # registry probe runs there too, not on the API/worker host.
+        shell: Shell = (
+            SshShell(api.image_build_host) if api.image_build_host else LocalShell()
+        )
+        publisher = DatasetImagePublisher(
+            registry=batch_registry(api, core),
+            catalog_root=PurePosixPath(api.dataset_catalog_root),
+            build_shell=shell,
+            registry_shell=shell,
+        )
+    except Exception:  # noqa: BLE001 -- misconfiguration must not break submits
+        return None
+    return image_liveness_via(publisher)
+
+
 def image_liveness_strict(
     publisher: DatasetImagePublisher, heartbeat: Heartbeat | None = None
 ) -> ImageLiveness:
