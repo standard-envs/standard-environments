@@ -107,7 +107,6 @@ function BenchmarkDetailForDataset({
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [selectionState, setSelectionState] = useState(() => ({
     userId: identity.userId,
-    allTasksSelected: false,
     selectedTaskIds: new Set<string>(),
   }));
   /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
@@ -154,63 +153,63 @@ function BenchmarkDetailForDataset({
   const activeSelection =
     selectionState.userId === identity.userId
       ? selectionState
-      : {
-          userId: identity.userId,
-          allTasksSelected: false,
-          selectedTaskIds: EMPTY_TASK_IDS,
-        };
-  const { allTasksSelected, selectedTaskIds } = activeSelection;
-  const selectedTaskCount = allTasksSelected
-    ? Math.max(0, totalTaskCount - selectedTaskIds.size)
-    : selectedTaskIds.size;
-  const canExcludeFromAll = Boolean(
-    membership.data &&
-      !membership.data.truncated &&
-      membership.data.ids.size === totalTaskCount &&
-      totalTaskCount <= MAX_SUBSET_TASKS,
-  );
-  const taskSelection =
-    allTasksSelected && selectedTaskIds.size === 0
-      ? ({ mode: "all" } as const)
-      : ({
-          mode: "subset",
-          taskIds: allTasksSelected
-            ? [...(membership.data?.ids ?? [])].filter(
-                (id) => !selectedTaskIds.has(id),
-              )
-            : [...selectedTaskIds],
-        } as const);
+      : { userId: identity.userId, selectedTaskIds: EMPTY_TASK_IDS };
+  const { selectedTaskIds } = activeSelection;
+  const selectedTaskCount = selectedTaskIds.size;
+  const taskSelection = {
+    mode: "subset",
+    taskIds: [...selectedTaskIds],
+  } as const;
+
+  /* Page-scoped: the header checkbox reads and writes only the IDs the server
+     returned for the current query, never the benchmark total (ticket 172). */
+  const pageTaskIds = page?.items.map((task) => task.id) ?? [];
+  const pageSelectedCount = pageTaskIds.filter((id) =>
+    selectedTaskIds.has(id),
+  ).length;
+  const pageAllSelected =
+    pageTaskIds.length > 0 && pageSelectedCount === pageTaskIds.length;
+  const pageSomeSelected = pageSelectedCount > 0 && !pageAllSelected;
+  const selectedOffPageCount = selectedTaskCount - pageSelectedCount;
 
   function toggleTaskSelection(taskId: string) {
     setSelectionState((current) => {
-      const currentAllTasksSelected =
-        current.userId === identity.userId ? current.allTasksSelected : false;
       const currentTaskIds =
         current.userId === identity.userId
           ? current.selectedTaskIds
           : EMPTY_TASK_IDS;
       const next = new Set(currentTaskIds);
-      if (currentAllTasksSelected) {
-        if (!canExcludeFromAll) return current;
-        if (next.has(taskId)) next.delete(taskId);
-        else next.add(taskId);
-      } else if (next.has(taskId)) next.delete(taskId);
+      if (next.has(taskId)) next.delete(taskId);
       else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
-      return {
-        userId: identity.userId,
-        allTasksSelected: currentAllTasksSelected,
-        selectedTaskIds: next,
-      };
+      return { userId: identity.userId, selectedTaskIds: next };
     });
   }
 
-  function toggleAllTasks() {
-    setSelectionState((current) => ({
-      userId: identity.userId,
-      allTasksSelected:
-        current.userId === identity.userId ? !current.allTasksSelected : true,
-      selectedTaskIds: new Set(),
-    }));
+  /** Adds/removes exactly the current page's rendered IDs — never the
+   * benchmark total, and never a previous page's stale IDs. */
+  function toggleCurrentPageSelection() {
+    const ids = page?.items.map((task) => task.id) ?? [];
+    if (ids.length === 0) return;
+    setSelectionState((current) => {
+      const currentTaskIds =
+        current.userId === identity.userId
+          ? current.selectedTaskIds
+          : EMPTY_TASK_IDS;
+      const next = new Set(currentTaskIds);
+      const allSelected = ids.every((id) => next.has(id));
+      if (allSelected) {
+        for (const id of ids) next.delete(id);
+      } else {
+        for (const id of ids) {
+          if (next.has(id) || next.size < MAX_SUBSET_TASKS) next.add(id);
+        }
+      }
+      return { userId: identity.userId, selectedTaskIds: next };
+    });
+  }
+
+  function clearSelection() {
+    setSelectionState({ userId: identity.userId, selectedTaskIds: new Set() });
   }
 
   return (
@@ -375,17 +374,29 @@ function BenchmarkDetailForDataset({
       ) : null}
 
       {selectedTaskCount > 0 && datasetId !== DERIVED_CORPUS_ID ? (
-        <BenchmarkRunLauncher
-          datasetId={datasetId}
-          devUserId={identity.userId}
-          taskSelection={taskSelection}
-          selectedTaskCount={selectedTaskCount}
-          totalTaskCount={totalTaskCount}
-        />
+        <>
+          <div className="flex flex-wrap items-center gap-3 border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
+            {selectedOffPageCount > 0 ? (
+              <span>
+                {selectedOffPageCount} selected task
+                {selectedOffPageCount === 1 ? "" : "s"} outside this page.
+              </span>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={clearSelection}>
+              Clear selection
+            </Button>
+          </div>
+          <BenchmarkRunLauncher
+            datasetId={datasetId}
+            devUserId={identity.userId}
+            taskSelection={taskSelection}
+            selectedTaskCount={selectedTaskCount}
+            totalTaskCount={totalTaskCount}
+          />
+        </>
       ) : null}
 
-      {!allTasksSelected &&
-      selectedTaskCount >= MAX_SUBSET_TASKS &&
+      {selectedTaskCount >= MAX_SUBSET_TASKS &&
       selectedTaskCount < totalTaskCount ? (
         <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
           The 500-task subset limit is reached. Remove one to choose another.
@@ -421,17 +432,14 @@ function BenchmarkDetailForDataset({
                           <input
                             ref={(input) => {
                               if (input) {
-                                input.indeterminate =
-                                  selectedTaskCount > 0 &&
-                                  selectedTaskCount < totalTaskCount;
+                                input.indeterminate = pageSomeSelected;
                               }
                             }}
                             type="checkbox"
-                            aria-label="Select all benchmark tasks"
-                            checked={
-                              allTasksSelected && selectedTaskIds.size === 0
-                            }
-                            onChange={toggleAllTasks}
+                            aria-label="Select all tasks on this page"
+                            checked={pageAllSelected}
+                            disabled={pageTaskIds.length === 0}
+                            onChange={toggleCurrentPageSelection}
                           />
                           {heading}
                         </label>
@@ -451,16 +459,10 @@ function BenchmarkDetailForDataset({
                         type="checkbox"
                         className="mt-0.5"
                         aria-label={`Select ${task.title}`}
-                        checked={
-                          allTasksSelected
-                            ? !selectedTaskIds.has(task.id)
-                            : selectedTaskIds.has(task.id)
-                        }
+                        checked={selectedTaskIds.has(task.id)}
                         disabled={
-                          (allTasksSelected && !canExcludeFromAll) ||
-                          (!allTasksSelected &&
-                            !selectedTaskIds.has(task.id) &&
-                            selectedTaskIds.size >= MAX_SUBSET_TASKS)
+                          !selectedTaskIds.has(task.id) &&
+                          selectedTaskIds.size >= MAX_SUBSET_TASKS
                         }
                         onChange={() => toggleTaskSelection(task.id)}
                       />

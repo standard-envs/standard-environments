@@ -99,6 +99,19 @@ function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage 
   return { items: [task(index)], total, limit: 50, offset };
 }
 
+/** A page of `count` sequential tasks starting at `offset + 1` — the fixture
+ * shape ticket 172 needs to prove the header checkbox never reaches past the
+ * rendered page into the rest of the benchmark. */
+function manyTasksPage(
+  offset: number,
+  count: number,
+  total: number,
+  limit = 50,
+): CorpusTaskPage {
+  const items = Array.from({ length: count }, (_unused, i) => task(offset + i + 1));
+  return { items, total, limit, offset };
+}
+
 const EMPTY_RUN_PAGE: RunPage = { items: [], total: 0, limit: 50, offset: 0 };
 const EMPTY_GROUP_PAGE: RunGroupPage = {
   items: [],
@@ -212,7 +225,7 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
 
     expect(
-      await screen.findByRole("checkbox", { name: "Select all benchmark tasks" }),
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     ).not.toBeChecked();
     expect(
       screen.getByRole("checkbox", { name: "Select Task 1" }),
@@ -313,58 +326,256 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
   });
 
-  it("selects and clears the whole benchmark from the TASK header", async () => {
+  /*
+   * Ticket 172: a page-level checkbox must select only the rendered page,
+   * never the whole benchmark — the reported bug was a 200-task benchmark
+   * at 50-per-page turning one header click into all 200 tasks selected.
+   * These replace the retired "selects the whole benchmark" and "off-page
+   * all-selection" tests, which enshrined that exact defect.
+   */
+  it("selects exactly the visible 50-row page from the TASK header, never the whole 200-task benchmark", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1), task(2)],
-      total: 480,
-      limit: 50,
-      offset: 0,
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 200,
+      derived: false,
+      truncated: false,
     });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 50, 200),
+    );
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    const selectPage = await screen.findByRole("checkbox", {
-      name: "Select all benchmark tasks",
+    const header = await screen.findByRole("checkbox", {
+      name: "Select all tasks on this page",
     });
-    await user.click(selectPage);
+    expect(header).not.toBeChecked();
 
-    expect(screen.getByText("480 of 480 tasks selected")).toBeVisible();
+    await user.click(header);
+
+    expect(screen.getByText("50 of 200 tasks selected")).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 50" })).toBeChecked();
+    expect(header).toBeChecked();
+    expect((header as HTMLInputElement).indeterminate).toBe(false);
 
-    await user.click(selectPage);
+    await user.click(header);
+
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
   });
 
-  it("keeps off-page all-selection when one task is excluded", async () => {
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue({
-      ...datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
-      taskCount: 2,
+  it("marks the header checkbox indeterminate for a partial page but not for an unrelated page", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => manyTasksPage(query?.offset ?? 0, 50, 200),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 5" }));
+
+    const firstPageHeader = screen.getByRole("checkbox", {
+      name: "Select all tasks on this page",
     });
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1), task(2)],
-      total: 2,
-      limit: 50,
-      offset: 0,
+    expect(firstPageHeader).not.toBeChecked();
+    expect((firstPageHeader as HTMLInputElement).indeterminate).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+
+    const secondPageHeader = await screen.findByRole("checkbox", {
+      name: "Select all tasks on this page",
     });
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      ids: new Set([task(1).id, task(2).id]),
-      names: new Set(["apex-agents/apex-1", "apex-agents/apex-2"]),
-      runCounts: new Map(),
-      truncated: false,
-    });
+    expect(secondPageHeader).not.toBeChecked();
+    expect((secondPageHeader as HTMLInputElement).indeterminate).toBe(false);
+  });
+
+  it("accumulates deliberate header selections across pages and preserves the other page on uncheck", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => manyTasksPage(query?.offset ?? 0, 50, 200),
+    );
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
     await user.click(
-      await screen.findByRole("checkbox", { name: "Select all benchmark tasks" }),
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
 
-    expect(screen.getByText("1 of 2 tasks selected")).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).not.toBeChecked();
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("100 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 51" })).toBeChecked();
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).toBeChecked();
+  });
+
+  it("keeps the selection when the page size changes and scopes the next header click to the new page", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => {
+        const limit = query?.limit ?? 50;
+        return manyTasksPage(query?.offset ?? 0, limit, 200, limit);
+      },
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
+
+    await user.selectOptions(screen.getByLabelText("per page"), "100");
+    await screen.findByRole("checkbox", { name: "Select Task 51" });
+
+    // Resizing alone must not have added or removed a single selected ID —
+    // the same 50 stay selected even though the page now renders 100 rows.
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
+    const header = screen.getByRole("checkbox", {
+      name: "Select all tasks on this page",
+    });
+    expect(header).not.toBeChecked();
+    expect((header as HTMLInputElement).indeterminate).toBe(true);
+
+    await user.click(header);
+
+    // The click reaches only the 100 rendered IDs — it adds rows 51-100,
+    // never a row outside what this page size actually shows.
+    expect(screen.getByText("100 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 51" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 100" })).toBeChecked();
+  });
+
+  it("selects only the visible filtered page from the header, not all filtered matches", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) =>
+        query?.domain === "Investment Banking"
+          ? manyTasksPage(500, 50, 120)
+          : manyTasksPage(0, 50, 480),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
+    await user.click(
+      screen.getByRole("button", { name: "Investment Banking · 37" }),
+    );
+    await screen.findByRole("checkbox", { name: "Select Task 501" });
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+
+    expect(screen.getByRole("checkbox", { name: "Select Task 501" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 550" })).toBeChecked();
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
+  });
+
+  it("cannot select from an empty page — the header control does not exist to click", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(
+      await screen.findByText("No tasks match this filter."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears every explicit selection across pages with the Clear selection action", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => manyTasksPage(query?.offset ?? 0, 50, 200),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("100 of 480 tasks selected")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    ).not.toBeChecked();
+  });
+
+  it("does not let a slow response for an abandoned page leak into the header's current selection", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    let resolveSecondPage: ((value: CorpusTaskPage) => void) | undefined;
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      (_user, query) => {
+        const offset = query?.offset ?? 0;
+        if (offset === 0) return Promise.resolve(manyTasksPage(0, 50, 200));
+        return new Promise<CorpusTaskPage>((resolve) => {
+          resolveSecondPage = resolve;
+        });
+      },
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    // The offset-50 request is still in flight; `useCorpusTasks` renders
+    // page one's rows via placeholder data (web/src/data/hooks.ts) until it
+    // resolves, so this click can only reach what is actually on screen.
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
+
+    await act(async () => {
+      resolveSecondPage?.(manyTasksPage(50, 50, 200));
+    });
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Select Task 51" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).not.toBeChecked();
+    expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
   });
 
   it("shows the real window against the corpus total", async () => {
