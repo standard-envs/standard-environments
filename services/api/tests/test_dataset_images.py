@@ -155,6 +155,16 @@ async def test_registry_auth_failure_is_not_mistaken_for_a_missing_tag() -> None
     assert exc.value.code == "registry_unreachable"
 
 
+async def test_a_missing_docker_is_infra_not_a_gone_image() -> None:
+    # `sh -c "docker ..."` with docker absent exits 127 ("docker: not found").
+    # That must be an infra failure, not a gone image that refuses a submission.
+    registry = FakeShell(
+        ("imagetools inspect", ShellResult(127, "", "sh: docker: not found"))
+    )
+    with pytest.raises(ImagePublishError, match="command_start_failed"):
+        await publisher(FakeShell(), registry).registry_digest(f"{REGISTRY}/ds-env:1")
+
+
 async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
     async def down(argv: list[str], *, timeout: float) -> ShellResult:
         return ShellResult(255, "", "ssh: connect to host beast: No route")
@@ -304,7 +314,12 @@ async def test_inventory_reads_every_stored_bundle_not_a_sample(
         dataset_dir="inv",
         catalog_root=PurePosixPath("/catalog"),
         build_shell=FakeShell(
-            ("cat /catalog/inv/portfolio.toml", ShellResult(1, "", ""))
+            (
+                "cat /catalog/inv/portfolio.toml",
+                ShellResult(
+                    1, "", "cat: /catalog/inv/portfolio.toml: No such file or directory"
+                ),
+            )
         ),
         bundle_root=tmp_path / "bundles",
         heartbeat=beats.append,
@@ -585,7 +600,12 @@ async def test_inventory_answers_from_the_task_index_without_opening_bundles(
         dataset_dir="idx",
         catalog_root=PurePosixPath("/catalog"),
         build_shell=FakeShell(
-            ("cat /catalog/idx/portfolio.toml", ShellResult(1, "", ""))
+            (
+                "cat /catalog/idx/portfolio.toml",
+                ShellResult(
+                    1, "", "cat: /catalog/idx/portfolio.toml: No such file or directory"
+                ),
+            )
         ),
         bundle_root=tmp_path / "bundles",
     )

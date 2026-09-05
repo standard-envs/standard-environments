@@ -1427,12 +1427,19 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
     host = api_settings.image_build_host
     shell: Shell = SshShell(host) if host else LocalShell()
     catalog_root = PurePosixPath(api_settings.dataset_catalog_root)
-    publisher = DatasetImagePublisher(
-        registry=batch_registry(api_settings, core),
-        catalog_root=catalog_root,
-        build_shell=shell,
-    )
-    storage = build_object_storage(core)
+    try:
+        publisher = DatasetImagePublisher(
+            registry=batch_registry(api_settings, core),
+            catalog_root=catalog_root,
+            build_shell=shell,
+        )
+        storage = build_object_storage(core)
+    except ImagePublishError as exc:
+        # A config fault (e.g. image_registry_unset) is a coded refusal like any
+        # other; report it as a diagnostic row and exit non-zero, not a raw
+        # traceback the sibling per-dataset errors never produce (PR 230 review).
+        print(f"-\t-\t{exc.code}\t{exc.detail}", file=sys.stderr)
+        return 1
     failures = 0
     not_ready = 0
     async with session_scope() as session:

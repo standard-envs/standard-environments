@@ -46,14 +46,10 @@ _CONNECTIVITY_ERRORS = frozenset(
         "build_host_unreachable",
     }
 )
-# A portfolio.toml that exists but a `cat` could not read: distinct from an
-# absent file (nonzero exit, no such marker), which stays "no portfolio images".
-_PORTFOLIO_READ_ERRORS = (
-    "permission denied",
-    "input/output error",
-    "operation not permitted",
-    "is a directory",
-)
+# `cat portfolio.toml` failed: only a confirmed missing file is "no portfolio".
+# Any other failure (permission denied, not-a-directory, symlink loop) must not
+# read as absent and become vacuously ready (179; PR 230 review).
+_PORTFOLIO_ABSENT_MARKS = ("no such file or directory", "no such file")
 
 
 class ImagePublishError(RuntimeError):
@@ -269,6 +265,12 @@ class DatasetImagePublisher:
             if not digest.startswith("sha256:"):
                 raise ImagePublishError("registry_digest_unreadable", result.stdout)
             return digest
+        if result.code == 127:
+            # The probe binary (docker) is missing on this host: an infra failure,
+            # not an absent image. Without this, the broad "not found" marker below
+            # would read "docker: not found" as a gone image and wrongly refuse a
+            # submission instead of failing open (179; PR 230 review).
+            raise ImagePublishError("command_start_failed", result.stderr.strip()[:200])
         if any(mark in result.stderr.lower() for mark in _NOT_FOUND_MARKS):
             return None
         raise ImagePublishError("registry_unreachable", result.stderr.strip()[:300])
@@ -438,9 +440,9 @@ async def dataset_image_references(
         if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
-    elif any(mark in portfolio.stderr.lower() for mark in _PORTFOLIO_READ_ERRORS):
-        # A portfolio that exists but cannot be read (permission denied, I/O)
-        # must not pass as absent -> vacuously ready (179; PR 230 review).
+    elif not any(m in portfolio.stderr.lower() for m in _PORTFOLIO_ABSENT_MARKS):
+        # Present but unreadable (permission, ENOTDIR, symlink loop, ...): must
+        # not pass as absent -> vacuously ready (179; PR 230 review).
         raise ImagePublishError(
             "portfolio_unreadable",
             f"{portfolio_path}: {portfolio.stderr.strip()[:200]}",
