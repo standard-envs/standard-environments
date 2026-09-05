@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-03T19:30:00Z"
+timestamp: "2026-09-05T16:34:37Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,7 +21,7 @@ sources:
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-03T19:30:00Z"
+  at: "2026-09-05T16:34:37Z"
   method: "automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests"
   status: pass
 related:

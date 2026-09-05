@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from datetime import timedelta
+from typing import NamedTuple
 from uuid import UUID
 
 from temporalio.client import Client
@@ -12,6 +12,14 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+
+
+class StartedImages(NamedTuple):
+    """The images workflow started (or found running) and the exact run to await,
+    so `--wait` cannot follow a later reuse of the same workflow id (PR 230)."""
+
+    workflow_id: str
+    run_id: str | None
 
 
 class TemporalDatasetWorkflowClient:
@@ -79,18 +87,33 @@ class TemporalDatasetWorkflowClient:
         )
         return workflow_id
 
-    async def start_images(self, dataset: str, *, force: bool = False) -> str:
+    async def start_images(self, dataset: str, *, force: bool = False) -> StartedImages:
         """Mode is a path segment, so no dataset name can alias the other mode."""
         workflow_id = f"dataset-images/{'force' if force else 'plain'}/{dataset}"
         client = await self._client()
-        with contextlib.suppress(WorkflowAlreadyStartedError):
-            await client.start_workflow(
+        try:
+            handle = await client.start_workflow(
                 "DatasetImagesWorkflow",
                 {"dataset": dataset, "force": force},
                 id=workflow_id,
                 task_queue=self._settings.dataset_task_queue,
             )
-        return workflow_id
+        except WorkflowAlreadyStartedError as exc:
+            return StartedImages(workflow_id, exc.run_id)  # await the run already going
+        return StartedImages(workflow_id, handle.result_run_id)
+
+    async def await_images(
+        self,
+        workflow_id: str,
+        *,
+        run_id: str | None = None,
+        timeout: float | None = None,
+    ) -> None:
+        """Block until the images workflow (already started) finishes (179). Bound to
+        `run_id` so a later reuse of the same workflow id is not awaited (PR 230)."""
+        client = await self._client()
+        result = client.get_workflow_handle(workflow_id, run_id=run_id).result()
+        await (asyncio.wait_for(result, timeout) if timeout is not None else result)
 
     async def cancel(self, *, workflow_id: str) -> None:
         client = await self._client()

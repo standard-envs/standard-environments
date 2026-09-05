@@ -34,7 +34,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
-from ge_api.services.sandbox import ImagePublishStarter
+from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import (
@@ -218,11 +218,38 @@ def get_image_publisher(request: Request) -> ImagePublishStarter | None:
     from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 
     client = TemporalDatasetWorkflowClient(get_settings().temporal)
-    request.app.state.image_publisher = client.start_images
-    return client.start_images
+
+    async def start(dataset: str) -> str | None:
+        # The pre-flight only needs the workflow id for its refusal message;
+        # start_images also carries the run id that `--wait` binds to (PR 230).
+        return (await client.start_images(dataset)).workflow_id
+
+    request.app.state.image_publisher = start
+    return start
 
 
 ImagePublisher = Annotated[ImagePublishStarter | None, Depends(get_image_publisher)]
+
+
+def get_image_liveness(request: Request) -> ImageLiveness | None:
+    """A submit-time registry liveness check; None unless enabled, and fail-open
+    if the publisher cannot be built, so it never breaks submission (179)."""
+    configured = getattr(request.app.state, "image_liveness", None)
+    if configured is not None:
+        return cast(ImageLiveness, configured)
+    api = getattr(request.app.state, "api_settings", None) or get_api_settings()
+    from ge_api.services.dataset_images import image_liveness_from_settings
+
+    # App-scoped core settings, not the process-global get_settings(): an
+    # embedded/test app resolves its sandbox from these (179; PR 230 review).
+    checker = image_liveness_from_settings(api, get_services(request).settings)
+    if checker is None:
+        return None
+    request.app.state.image_liveness = checker
+    return checker
+
+
+ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]

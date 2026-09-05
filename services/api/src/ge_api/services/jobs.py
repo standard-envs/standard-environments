@@ -34,7 +34,7 @@ import asyncio
 import json
 import logging
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -393,6 +393,48 @@ async def _retry_gateway_route(
     )
 
 
+#: Given registry refs (`repo@digest`), the subset no longer live in the registry.
+#: Declared here rather than imported from sandbox.py, which imports this module.
+ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
+
+
+async def dead_sandbox_image_reason(
+    session: AsyncSession, source: JobSubmission, liveness: ImageLiveness | None
+) -> str | None:
+    """A retry/replay copies the source job's resolved images; re-probe them so a
+    since-deleted image is refused at requeue, not mid-trial (179; PR 230 review)."""
+    if liveness is None:
+        return None
+    targets = {
+        row.registry_reference
+        for row in source.sandbox_images
+        if row.registry_reference
+    }
+    if not targets:
+        return None
+    dead = await liveness(targets)
+    if not dead:
+        return None
+    refs = sorted(
+        row.reference for row in source.sandbox_images if row.registry_reference in dead
+    )
+    org = None
+    if source.task_id is not None:
+        org = await session.scalar(
+            sa.select(Task.org).where(Task.task_id == source.task_id)
+        )
+    hint = (
+        f"run `ge-ingest dataset-images publish {org}`"
+        if org
+        else "republish the dataset's images"
+    )
+    named = ", ".join(repr(ref) for ref in refs)
+    return (
+        f"gcpbatch refused at retry: image(s) {named} no longer live in the "
+        f"registry; {hint}"
+    )
+
+
 async def retry_agent_job(
     session: AsyncSession,
     source_job_id: UUID,
@@ -406,6 +448,7 @@ async def retry_agent_job(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
     source = await session.scalar(
@@ -658,6 +701,9 @@ async def retry_agent_job(
         user_id=submitted_by,
         credential_override=credential_id is not None,
     )
+
+    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+        raise JobSubmissionRefused(reason)
 
     replacement = JobSubmission(
         job_id=replacement_job_id,

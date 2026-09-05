@@ -912,6 +912,45 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     assert replay.json()["group_id"] == created.json()["group_id"]
 
 
+async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
+    client, session, users
+) -> None:
+    # Unattended retries copy the source's resolved images; with the liveness
+    # checker wired through the scheduler, a GC'd digest is refused at requeue
+    # instead of being cloned and dying mid-trial (179; PR 230, Macroscope).
+    from ge_api.db.tables import JobSandboxImage
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-dead-image")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 2, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.append(
+        JobSandboxImage(reference="ds-env:1", registry_reference=gone)
+    )
+    await session.flush()
+
+    async def liveness(_refs: set[str]) -> set[str]:
+        return {gone}  # the registry lost this one
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10, image_liveness=liveness
+    )
+    assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
+
+
 async def test_automatic_retry_replaces_each_current_failed_slot_once(
     client, session, users
 ) -> None:

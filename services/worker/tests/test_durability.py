@@ -3376,8 +3376,10 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
 ) -> None:
     calls = []
 
-    async def schedule(session_arg, *, now, limit, gateway_route_lifecycle):
-        calls.append((session_arg, now, limit, gateway_route_lifecycle))
+    async def schedule(
+        session_arg, *, now, limit, gateway_route_lifecycle, image_liveness
+    ):
+        calls.append((session_arg, now, limit, gateway_route_lifecycle, image_liveness))
         return SimpleNamespace(evaluated=2, created=1, exhausted=1, refused=0)
 
     monkeypatch.setattr(
@@ -3395,6 +3397,9 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     assert calls[0][0] is session
     assert calls[0][2] == 7
     assert calls[0][3] is service._services.gateway_route_lifecycle
+    # The liveness checker is threaded to the scheduler (PR 230); None here only
+    # because GE_API_IMAGE_LIVENESS_CHECK is off in tests.
+    assert calls[0][4] is None
 
 
 # --------------------------------------------------------------------------

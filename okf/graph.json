@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T03:38:44.262784+00:00",
+    "extracted_at": "2026-09-05T16:34:39.447023+00:00",
     "root_path": ".",
-    "node_count": 190,
-    "edge_count": 547,
-    "density": 0.015233,
+    "node_count": 193,
+    "edge_count": 553,
+    "density": 0.014923,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -270,12 +270,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-03T19:30:00Z",
+      "timestamp": "2026-09-05T16:34:37Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7a5eb3a98e5a6b84c869611ae0d37295ddab2e1904f4d97965f2b0dac0a2d1d6",
+        "sha256": "ccb921d45a5c123930578644bf616705f17f7e56ccd89780658aeacdd17ac7e3",
         "word_count": 626,
         "verified_count": 1
       }
@@ -360,7 +360,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dc796e5d03a6f1ee3e357f752edd8aea810a65305e02ffa046069fd381ff2f7e",
+        "sha256": "32686e93bbbfedee64c15f774963ae7458ab12476771e11853f5bc2b2b07d159",
         "word_count": 2458,
         "verified_count": 1,
         "generated": {
@@ -1183,6 +1183,34 @@
       "metadata": {
         "sha256": "f4baf03112a6b22bd307c8ad0a209a26b08c1b1f53c846a5a6e494c3235875e6",
         "word_count": 750,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/dataset-image-readiness.md",
+      "label": "Runbook: Dataset Image Readiness and Pre-Publish",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/dataset-image-readiness.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "gcp-batch",
+        "dataset-images",
+        "registry",
+        "pre-publish",
+        "verification"
+      ],
+      "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
+      "resource": "services/api/src/ge_api/services/dataset_images.py",
+      "timestamp": "2026-09-05T02:34:58Z",
+      "stale_after": "2027-09-05T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "51458a08ebbdb8ebc1184d2eed9e1c93597b9e7d0455c3618f7572fd9eaf0767",
+        "word_count": 595,
         "verified_count": 1
       }
     },
@@ -3861,6 +3889,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/relay/connector_config.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".notes/tickets/functional/179-per-dataset-image-prepublish.md",
+      "label": "179 Per Dataset Image Prepublish",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": ".notes/tickets/functional/179-per-dataset-image-prepublish.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: .notes/tickets/functional/179-per-dataset-image-prepublish.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/dataset_images.py",
+      "label": "Dataset Images",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/dataset_images.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/dataset_images.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9984,6 +10050,78 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/relay-operations.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "services/api/src/ge_api/services/sandbox.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/sandbox.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "services/api/src/ge_api/cli.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/cli.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": ".notes/tickets/functional/179-per-dataset-image-prepublish.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "services/api/src/ge_api/services/dataset_images.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/dataset_images.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "okf/runbooks/benchmark-onboarding.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/benchmark-onboarding.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
       }
     },
     {

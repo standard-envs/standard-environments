@@ -110,3 +110,53 @@ async def test_waiting_for_the_build_slot_keeps_heartbeating(monkeypatch) -> Non
     acts._build_lock.release()
     await waiter
     assert acts._build_lock.locked() and beats and "ds-env:1" in beats[0]
+
+
+async def test_inventory_drops_a_stale_mapped_reference(monkeypatch) -> None:
+    # PR 230 review: the inventory keyed on DB rows, so a deleted image was
+    # skipped, never republished. It now filters the mapping through the live
+    # registry, so a stale reference drops out of `mapped` and gets rebuilt.
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from ge_orchestrator import image_activities as ia
+
+    class _NoSession:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    async def _dir(*_a, **_k):
+        return "ds"
+
+    async def _refs(*_a, **_k):
+        return ["a-env:1", "b-grader:1"]
+
+    async def _mapping(*_a, **_k):
+        return {"a-env:1": "reg/a@sha256:1", "b-grader:1": "reg/b@sha256:2"}
+
+    def _liveness(_publisher, _heartbeat=None):
+        async def check(_references):
+            return {"reg/b@sha256:2"}  # b's image was deleted from the registry
+
+        return check
+
+    monkeypatch.setattr(ia, "build_object_storage", lambda _c: object())
+    monkeypatch.setattr(ia, "session_scope", lambda _s: _NoSession())
+    monkeypatch.setattr(ia, "dataset_dir_for", _dir)
+    monkeypatch.setattr(ia, "dataset_image_references", _refs)
+    monkeypatch.setattr(ia, "current_mapping", _mapping)
+    monkeypatch.setattr(ia, "image_liveness_strict", _liveness)
+    monkeypatch.setattr(ia.activity, "heartbeat", lambda *_a: None)
+    monkeypatch.setattr(ia.ImageActivities, "_publisher", lambda self: object())
+
+    acts = ia.ImageActivities.__new__(ia.ImageActivities)
+    acts._settings = SimpleNamespace(dataset_catalog_root="/catalog")
+    acts._core = SimpleNamespace(bundle_root=Path("/tmp"))
+    acts._shell = object()
+
+    inventory = await acts.inventory(DatasetImagesInput(dataset="ds", force=False))
+    assert inventory.mapped == ["a-env:1"]
+    assert inventory.references == ["a-env:1", "b-grader:1"]

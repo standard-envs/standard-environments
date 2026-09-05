@@ -100,6 +100,7 @@ from ge_api.services.dataset_images import (
     current_mapping,
     dataset_dir_for,
     dataset_image_references,
+    dataset_images_ready,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -159,7 +160,10 @@ from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.temporal_control import (
+    StartedImages,
+    TemporalDatasetWorkflowClient,
+)
 from ge_api.settings import get_api_settings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
@@ -507,10 +511,15 @@ def build_parser() -> argparse.ArgumentParser:
         "dataset-images",
         help="Plan or publish a dataset's task images to the Batch registry (312).",
     )
-    images.add_argument("action", choices=["plan", "publish"])
+    images.add_argument("action", choices=["plan", "publish", "verify"])
     images.add_argument("dataset", nargs="?", help="task org, e.g. ace-food")
     images.add_argument("--all", action="store_true", help="every org with tasks")
     images.add_argument("--force", action="store_true", help="re-push mapped images")
+    images.add_argument(
+        "--wait",
+        action="store_true",
+        help="publish: block for the workflow, then verify; non-zero if incomplete",
+    )
 
     taxonomy = sub.add_parser(
         "dataset-taxonomy-backfill",
@@ -1391,44 +1400,115 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
     core = get_settings()
     async with session_scope() as session:
         datasets = [args.dataset] if args.dataset else await _dataset_orgs(session)
+    workflow_failed = False
     if args.action == "publish":
         workflow = TemporalDatasetWorkflowClient(core.temporal)
+        started: list[StartedImages] = []
         for dataset in datasets:
-            workflow_id = await workflow.start_images(dataset, force=args.force)
-            print(f"{dataset}\t{workflow_id}")
-        return 0
+            try:
+                run = await workflow.start_images(dataset, force=args.force)
+            except Exception as exc:  # noqa: BLE001 -- report, not a traceback
+                workflow_failed = True
+                print(
+                    f"{dataset}\t-\tworkflow_start_failed\t{type(exc).__name__}",
+                    file=sys.stderr,
+                )
+                continue
+            print(f"{dataset}\t{run.workflow_id}")
+            started.append(run)
+        if not args.wait:
+            return 1 if workflow_failed else 0
+        for run in started:
+            try:
+                # Bound to the run we started, not just the reusable id (PR 230).
+                await workflow.await_images(run.workflow_id, run_id=run.run_id)
+            except Exception as exc:  # noqa: BLE001 -- report readiness, not a traceback
+                workflow_failed = True
+                print(
+                    f"{run.workflow_id}\t-\tworkflow_incomplete\t{type(exc).__name__}",
+                    file=sys.stderr,
+                )
     host = api_settings.image_build_host
     shell: Shell = SshShell(host) if host else LocalShell()
-    publisher = DatasetImagePublisher(
-        registry=batch_registry(api_settings, core),
-        catalog_root=PurePosixPath(api_settings.dataset_catalog_root),
-        build_shell=shell,
-    )
-    storage = build_object_storage(core)
+    catalog_root = PurePosixPath(api_settings.dataset_catalog_root)
+    try:
+        publisher = DatasetImagePublisher(
+            registry=batch_registry(api_settings, core),
+            catalog_root=catalog_root,
+            build_shell=shell,
+        )
+        storage = build_object_storage(core)
+    except ImagePublishError as exc:
+        # A config fault (e.g. image_registry_unset) is a coded refusal like any
+        # other; report it as a diagnostic row and exit non-zero, not a raw
+        # traceback the sibling per-dataset errors never produce (PR 230 review).
+        print(f"-\t-\t{exc.code}\t{exc.detail}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 -- storage/creds fault reports, not traceback
+        # build_object_storage can raise non-domain errors (no GCS ADC, an
+        # unwritable local root); same controlled exit, not a traceback (PR 230).
+        print(f"-\t-\tsetup_failed\t{type(exc).__name__}", file=sys.stderr)
+        return 1
     failures = 0
+    not_ready = 0
     async with session_scope() as session:
         for dataset in datasets:
-            dataset_dir = await dataset_dir_for(session, dataset)
             try:
-                references = await dataset_image_references(
+                dataset_dir = await dataset_dir_for(session, dataset)
+                if args.action == "plan":
+                    references = await dataset_image_references(
+                        session,
+                        storage,
+                        dataset=dataset,
+                        dataset_dir=dataset_dir,
+                        catalog_root=catalog_root,
+                        build_shell=shell,
+                        bundle_root=core.bundle_root,
+                    )
+                    mapping = await current_mapping(session, references)
+                    for reference in references:
+                        plan = await publisher.plan(
+                            reference, dataset_dir, mapped=mapping, force=args.force
+                        )
+                        print(
+                            f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}"
+                        )
+                    continue
+                readiness = await dataset_images_ready(
                     session,
                     storage,
+                    publisher,
                     dataset=dataset,
                     dataset_dir=dataset_dir,
-                    catalog_root=PurePosixPath(api_settings.dataset_catalog_root),
+                    catalog_root=catalog_root,
                     build_shell=shell,
                     bundle_root=core.bundle_root,
                 )
-                mapping = await current_mapping(session, references)
-                for reference in references:
-                    plan = await publisher.plan(
-                        reference, dataset_dir, mapped=mapping, force=args.force
+                for image in readiness.images:
+                    state = (
+                        "ready"
+                        if image.ready
+                        else (image.detail or image.action or "unmapped")
                     )
-                    print(f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}")
+                    print(f"{dataset}\t{image.reference}\t{state}")
+                if not readiness.ready:
+                    not_ready += 1
+                    if args.action == "publish" and not args.force:
+                        print(
+                            f"{dataset}\t-\thint\trerun with --force to republish",
+                            file=sys.stderr,
+                        )
             except ImagePublishError as exc:
+                # A failed query poisons the shared session; roll back so the
+                # next dataset is not lost to PendingRollbackError (PR 230 review).
+                await session.rollback()
                 failures += 1
                 print(f"{dataset}\t-\t{exc.code}\t{exc.detail}")
-    return 1 if failures else 0
+            except Exception as exc:  # noqa: BLE001 -- one dataset must not abort --all
+                await session.rollback()
+                failures += 1
+                print(f"{dataset}\t-\terror\t{type(exc).__name__}", file=sys.stderr)
+    return 1 if (failures or not_ready or workflow_failed) else 0
 
 
 async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:

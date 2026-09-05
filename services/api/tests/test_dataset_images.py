@@ -155,6 +155,16 @@ async def test_registry_auth_failure_is_not_mistaken_for_a_missing_tag() -> None
     assert exc.value.code == "registry_unreachable"
 
 
+async def test_a_missing_docker_is_infra_not_a_gone_image() -> None:
+    # `sh -c "docker ..."` with docker absent exits 127 ("docker: not found").
+    # That must be an infra failure, not a gone image that refuses a submission.
+    registry = FakeShell(
+        ("imagetools inspect", ShellResult(127, "", "sh: docker: not found"))
+    )
+    with pytest.raises(ImagePublishError, match="command_start_failed"):
+        await publisher(FakeShell(), registry).registry_digest(f"{REGISTRY}/ds-env:1")
+
+
 async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
     async def down(argv: list[str], *, timeout: float) -> ShellResult:
         return ShellResult(255, "", "ssh: connect to host beast: No route")
@@ -304,7 +314,12 @@ async def test_inventory_reads_every_stored_bundle_not_a_sample(
         dataset_dir="inv",
         catalog_root=PurePosixPath("/catalog"),
         build_shell=FakeShell(
-            ("cat /catalog/inv/portfolio.toml", ShellResult(1, "", ""))
+            (
+                "cat /catalog/inv/portfolio.toml",
+                ShellResult(
+                    1, "", "cat: /catalog/inv/portfolio.toml: No such file or directory"
+                ),
+            )
         ),
         bundle_root=tmp_path / "bundles",
         heartbeat=beats.append,
@@ -323,6 +338,46 @@ async def test_a_republished_reference_maps_to_its_newest_digest(session) -> Non
     mapping, unmapped = await registry_image_map(session, ["ds-env:1"])
     assert unmapped == []
     assert mapping["ds-env:1"].endswith(new)
+
+
+async def test_re_recording_a_reused_digest_makes_it_current_again(session) -> None:
+    # A stale newer row (d2) wins current_mapping by resolved_at. A repair that
+    # republishes the older, already-recorded d1 must refresh its resolved_at so
+    # d1 becomes current again and readiness converges (PR 230 review).
+    from ge_api.services.sandbox import registry_image_map
+
+    d1, d2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d1)
+    await session.flush()
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d2)
+    await session.flush()
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", d1)
+    await session.flush()
+    mapping, _ = await registry_image_map(session, ["ds-env:1"])
+    assert mapping["ds-env:1"].endswith(d1)
+
+
+async def test_portfolio_read_error_is_not_read_as_absent(
+    session, bundle_storage, tmp_path
+) -> None:
+    # A permission-denied portfolio.toml must raise, not read as absent and let
+    # an empty image list become vacuously ready (PR 230 review).
+    denied = FakeShell(
+        (
+            "cat /catalog/x/portfolio.toml",
+            ShellResult(1, "", "cat: /catalog/x/portfolio.toml: Permission denied"),
+        )
+    )
+    with pytest.raises(ImagePublishError, match="portfolio_unreadable"):
+        await di.dataset_image_references(
+            session,
+            bundle_storage,
+            dataset="x",
+            dataset_dir="x",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=denied,
+            bundle_root=tmp_path / "bundles",
+        )
 
 
 async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
@@ -495,16 +550,31 @@ async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() ->
 
         async def start_workflow(self, *args, **kwargs):  # type: ignore[no-untyped-def]
             if kwargs["id"] in self.started:
-                raise WorkflowAlreadyStartedError(kwargs["id"], "DatasetImagesWorkflow")
+                raise WorkflowAlreadyStartedError(
+                    kwargs["id"], "DatasetImagesWorkflow", run_id="run-existing"
+                )
             self.started.append(kwargs["id"])
 
+            class _Handle:
+                result_run_id = f"run-{len(self.started)}"
+
+            return _Handle()
+
     client = TemporalDatasetWorkflowClient(TemporalSettings(), client=Busy())  # type: ignore[arg-type]
-    assert await client.start_images("ds") == "dataset-images/plain/ds"
-    assert await client.start_images("ds", force=True) == "dataset-images/force/ds"
-    assert await client.start_images("ds") == "dataset-images/plain/ds"
-    assert await client.start_images("ds", force=True) == "dataset-images/force/ds"
+    first = await client.start_images("ds")
+    assert first.workflow_id == "dataset-images/plain/ds"
+    assert first.run_id == "run-1"  # a fresh start binds to the run it created
+    forced = await client.start_images("ds", force=True)
+    assert forced.workflow_id == "dataset-images/force/ds"
+    # A second start of a running id reuses it and binds to the run already going.
+    again = await client.start_images("ds")
+    assert again.workflow_id == "dataset-images/plain/ds"
+    assert again.run_id == "run-existing"
+    assert (await client.start_images("ds", force=True)).run_id == "run-existing"
     # A dataset literally named `ds-force` is its own run, not an alias of the above.
-    assert await client.start_images("ds-force") == "dataset-images/plain/ds-force"
+    assert (
+        await client.start_images("ds-force")
+    ).workflow_id == "dataset-images/plain/ds-force"
     assert Busy.started == [
         "dataset-images/plain/ds",
         "dataset-images/force/ds",
@@ -545,8 +615,259 @@ async def test_inventory_answers_from_the_task_index_without_opening_bundles(
         dataset_dir="idx",
         catalog_root=PurePosixPath("/catalog"),
         build_shell=FakeShell(
-            ("cat /catalog/idx/portfolio.toml", ShellResult(1, "", ""))
+            (
+                "cat /catalog/idx/portfolio.toml",
+                ShellResult(
+                    1, "", "cat: /catalog/idx/portfolio.toml: No such file or directory"
+                ),
+            )
         ),
         bundle_root=tmp_path / "bundles",
     )
     assert {f"idx-env-{i}:1" for i in range(3)} <= set(refs)
+
+
+def _ready_publisher(registry: FakeShell, build: FakeShell) -> DatasetImagePublisher:
+    return publisher(build, registry)
+
+
+async def _readiness(monkeypatch, refs, mapping, registry, build):
+    from unittest.mock import AsyncMock
+
+    async def _refs(*_a, **_k):
+        return list(refs)
+
+    async def _mapping(*_a, **_k):
+        return dict(mapping)
+
+    monkeypatch.setattr(di, "dataset_image_references", _refs)
+    monkeypatch.setattr(di, "current_mapping", _mapping)
+    return await di.dataset_images_ready(
+        AsyncMock(),
+        AsyncMock(),
+        _ready_publisher(registry, build),
+        dataset="example",
+        dataset_dir="example",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=build,
+        bundle_root=Path("/tmp/bundles"),
+    )
+
+
+async def test_dataset_images_ready_when_every_reference_is_live(monkeypatch) -> None:
+    mapped_ref = f"{REGISTRY}/a-env@{DIGEST}"
+    registry = FakeShell(("@sha256:", ShellResult(0, DIGEST, "")))
+    readiness = await _readiness(
+        monkeypatch, ["a-env:1"], {"a-env:1": mapped_ref}, registry, FakeShell()
+    )
+    assert readiness.ready is True
+    assert readiness.not_ready == ()
+    assert readiness.images[0].action == "mapped"
+
+
+async def test_dataset_images_ready_names_an_unpublished_image(monkeypatch) -> None:
+    # No row, not in the registry, not on the build host, no build.sh -> unbuildable.
+    registry = FakeShell(("imagetools inspect", MISSING))
+    build = FakeShell(
+        ("docker image inspect", MISSING),
+        ("test -x", ShellResult(1, "", "")),
+    )
+    readiness = await _readiness(monkeypatch, ["a-env:1"], {}, registry, build)
+    assert readiness.ready is False
+    assert [i.reference for i in readiness.not_ready] == ["a-env:1"]
+    assert readiness.images[0].detail == "image_unbuildable"
+
+
+async def test_dataset_images_ready_flags_a_stale_row(monkeypatch) -> None:
+    # The hil-bench case: a row maps the reference, but that digest is gone from
+    # the registry; the live tag is re-recordable, so the plan is "record", not
+    # "mapped" -> not ready. A DB row alone must not read as runnable.
+    mapped_ref = f"{REGISTRY}/a-env@{DIGEST}"
+    registry = FakeShell(
+        ("@sha256:", MISSING),  # the mapped digest is gone
+        ("a-env:1", ShellResult(0, DIGEST, "")),  # the tag still resolves
+    )
+    readiness = await _readiness(
+        monkeypatch, ["a-env:1"], {"a-env:1": mapped_ref}, registry, FakeShell()
+    )
+    assert readiness.ready is False
+    assert readiness.images[0].action == "record"
+
+
+async def test_image_liveness_reports_a_gone_image() -> None:
+    ref = f"{REGISTRY}/a@{DIGEST}"
+    registry = FakeShell((f"{REGISTRY}/a@", MISSING))
+    check = di.image_liveness_via(publisher(FakeShell(), registry))
+    assert await check({ref}) == {ref}
+
+
+async def test_image_liveness_fails_open_on_a_registry_error() -> None:
+    # First lookup records a gone image, the next raises -> the whole batch fails
+    # open, regardless of set iteration order (a flaky registry never refuses).
+    calls: list[int] = []
+
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            calls.append(1)
+            if len(calls) == 1:
+                return None  # the first image is gone
+            raise ImagePublishError("registry_unreachable", "down")
+
+    check = di.image_liveness_via(_StubPublisher())  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1", f"{REGISTRY}/b@sha256:2"}) == set()
+    assert len(calls) == 2  # recorded the gone one, then stopped at the error
+
+
+async def test_run_argv_normalizes_a_subprocess_start_failure() -> None:
+    # A missing binary raises OSError from create_subprocess_exec; it must
+    # surface as an ImagePublishError so the fail-open / retry / abort contracts
+    # apply instead of a raw 500 leaking to the caller.
+    with pytest.raises(ImagePublishError, match="command_start_failed"):
+        await di._run_argv(["/nonexistent/ge-probe-binary-xyz"], timeout=5)
+
+
+def test_dataset_suffix_pattern_escapes_like_wildcards() -> None:
+    # `foo%` must not match unrelated datasets: the name's wildcards are escaped.
+    assert di._dataset_suffix_pattern("foo%_bar") == "%/foo\\%\\_bar"
+    assert di._dataset_suffix_pattern("plain") == "%/plain"
+
+
+async def test_a_missing_catalog_dir_is_a_fault_not_an_absent_portfolio(
+    session, bundle_storage, tmp_path
+) -> None:
+    # A missing ancestor (the dataset dir) is structural, not "no portfolio images".
+    gone = FakeShell(
+        ("cat /catalog/x/portfolio.toml", ShellResult(3, "", "catalog_dir_missing"))
+    )
+    with pytest.raises(ImagePublishError, match="catalog_dir_missing"):
+        await di.dataset_image_references(
+            session,
+            bundle_storage,
+            dataset="x",
+            dataset_dir="x",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=gone,
+            bundle_root=tmp_path / "bundles",
+        )
+
+
+async def test_submit_probes_fail_open_when_every_slot_is_busy(monkeypatch) -> None:
+    # Submit-time probes run while a request holds a DB connection: with every
+    # bounded slot taken, fail open at once rather than queue on that connection.
+    calls: list[int] = []
+
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            calls.append(1)
+            return None
+
+    monkeypatch.setattr(di, "_SUBMIT_PROBES", di._ProbeBudget(slots=0, seconds=30.0))
+    check = di.image_liveness_via(_StubPublisher())  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1"}) == set()
+    assert calls == []  # never probed
+
+
+async def test_submit_probes_fail_open_past_the_budget(monkeypatch) -> None:
+    class _SlowPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            await asyncio.sleep(10)
+            return None
+
+    monkeypatch.setattr(di, "_SUBMIT_PROBES", di._ProbeBudget(slots=4, seconds=0.05))
+    check = di.image_liveness_via(_SlowPublisher())  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1"}) == set()  # slow -> fail open
+    assert di._SUBMIT_PROBES.active == 0  # the slot was released
+
+
+async def test_image_liveness_strict_reports_a_gone_image() -> None:
+    ref = f"{REGISTRY}/a@{DIGEST}"
+    registry = FakeShell((f"{REGISTRY}/a@", MISSING))
+    check = di.image_liveness_strict(publisher(FakeShell(), registry))
+    assert await check({ref}) == {ref}
+
+
+async def test_image_liveness_strict_propagates_a_registry_error() -> None:
+    # Unlike the submit-time helper, inventory must not fail open: a registry
+    # error propagates so Temporal retries rather than masking a dead image.
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            raise ImagePublishError("registry_unreachable", "down")
+
+    check = di.image_liveness_strict(_StubPublisher())  # type: ignore[arg-type]
+    with pytest.raises(ImagePublishError, match="registry_unreachable"):
+        await check({f"{REGISTRY}/a@sha256:1"})
+
+
+async def test_image_liveness_strict_heartbeats_each_probe() -> None:
+    beats: list[str] = []
+
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            return DIGEST  # all live
+
+    check = di.image_liveness_strict(_StubPublisher(), beats.append)  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1", f"{REGISTRY}/b@sha256:2"}) == set()
+    assert len(beats) == 2  # one heartbeat per reference, so a long batch stays alive
+
+
+async def test_dataset_images_ready_rejects_an_unknown_dataset(monkeypatch) -> None:
+    # A typo names no images; without the existence gate it would read as
+    # vacuously ready and silently pass the CI/launcher gate.
+    async def _unknown(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(di, "_dataset_is_known", _unknown)
+    with pytest.raises(ImagePublishError, match="dataset_unknown"):
+        await _readiness(monkeypatch, [], {}, FakeShell(), FakeShell())
+
+
+async def test_dataset_images_ready_allows_a_known_dataset_with_no_images(
+    monkeypatch,
+) -> None:
+    # A real dataset that legitimately declares no images is ready, not rejected.
+    async def _known(*_a, **_k):
+        return True
+
+    monkeypatch.setattr(di, "_dataset_is_known", _known)
+    readiness = await _readiness(monkeypatch, [], {}, FakeShell(), FakeShell())
+    assert readiness.ready is True
+    assert readiness.images == ()
+
+
+async def test_dataset_images_ready_aborts_on_a_registry_outage(monkeypatch) -> None:
+    # A registry outage must abort the sweep, not record one not-ready result and
+    # re-hit the 120s timeout on every remaining reference of a large dataset.
+    outage = FakeShell(("imagetools inspect", ShellResult(1, "", "connection refused")))
+    with pytest.raises(ImagePublishError, match="registry_unreachable"):
+        await _readiness(monkeypatch, ["a-env:1"], {}, outage, FakeShell())
+
+
+async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -> None:
+    # A build-host SSH outage is a connectivity failure too: it must abort the
+    # sweep, not stall on the SSH timeout once per reference.
+    from unittest.mock import AsyncMock
+
+    async def _refs(*_a, **_k):
+        return ["a-env:1", "b-env:1"]
+
+    async def _mapping(*_a, **_k):
+        return {}
+
+    async def _boom(*_a, **_k):
+        raise ImagePublishError("build_host_unreachable", "ssh down")
+
+    monkeypatch.setattr(di, "dataset_image_references", _refs)
+    monkeypatch.setattr(di, "current_mapping", _mapping)
+    pub = _ready_publisher(FakeShell(), FakeShell())
+    monkeypatch.setattr(pub, "plan", _boom)
+    with pytest.raises(ImagePublishError, match="build_host_unreachable"):
+        await di.dataset_images_ready(
+            AsyncMock(),
+            AsyncMock(),
+            pub,
+            dataset="example",
+            dataset_dir="example",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=FakeShell(),
+            bundle_root=Path("/tmp/bundles"),
+        )

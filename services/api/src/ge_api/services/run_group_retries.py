@@ -42,6 +42,7 @@ from ge_api.services.credentials import (
     reresolve_for_retry,
 )
 from ge_api.services.endpoints import self_hosted_route_refusal
+from ge_api.services.jobs import ImageLiveness, dead_sandbox_image_reason
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -753,6 +754,7 @@ async def create_run_group_attempt_replacement(
     jitter: timedelta = timedelta(0),
     provider_retry_after: timedelta | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> AttemptReplacementResult:
     return await _create_run_group_attempt_replacement(
         session,
@@ -765,6 +767,7 @@ async def create_run_group_attempt_replacement(
         provider_retry_after=provider_retry_after,
         gateway_route_lifecycle=gateway_route_lifecycle,
         operator_request_id=None,
+        image_liveness=image_liveness,
     )
 
 
@@ -781,6 +784,7 @@ async def _create_run_group_attempt_replacement(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     operator_request_id: UUID | None,
     acquire_idempotency_lock: bool = True,
+    image_liveness: ImageLiveness | None = None,
 ) -> AttemptReplacementResult:
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
@@ -920,6 +924,8 @@ async def _create_run_group_attempt_replacement(
         )
     except (CredentialUnusable, CredentialNotFound) as exc:
         raise RunGroupRefused(str(exc)) from exc
+    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+        raise RunGroupRefused(reason)
     replacement = _build_frozen_replacement(
         source, slot, current.attempt_number, gateway_route_lifecycle, credentials
     )
@@ -976,6 +982,7 @@ async def retry_run_group_failures(
     spend_ceiling_usd: Decimal,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> OperatorRetryResult:
     """Replace selected failed current slots under fresh operator authority."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
@@ -1174,6 +1181,7 @@ async def retry_run_group_failures(
                         gateway_route_lifecycle=gateway_route_lifecycle,
                         operator_request_id=request.request_id,
                         acquire_idempotency_lock=False,
+                        image_liveness=image_liveness,
                     )
                     source_replacements.append(result.execution.job_id)
         except RunGroupRefused:
@@ -1199,6 +1207,7 @@ async def schedule_automatic_run_group_retries(
     now: datetime,
     limit: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> AutomaticRetryBatchResult:
     """Evaluate a bounded batch of failed source jobs atomically."""
     if type(limit) is not int or limit < 1 or limit > 100:
@@ -1429,6 +1438,7 @@ async def schedule_automatic_run_group_retries(
                             slot.slot_id, current.attempt_number, source.job_id
                         ),
                         gateway_route_lifecycle=gateway_route_lifecycle,
+                        image_liveness=image_liveness,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

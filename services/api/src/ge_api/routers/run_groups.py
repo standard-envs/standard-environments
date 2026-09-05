@@ -17,6 +17,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     HarnessRegistry,
+    ImageLivenessDep,
     ImagePublisher,
     ModelCatalogs,
 )
@@ -175,6 +176,7 @@ async def create_run_group(
     harness_registry: HarnessRegistry,
     body: RunGroupSubmitRequest,
     image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
     try:
@@ -200,6 +202,7 @@ async def create_run_group(
             tasks=[selected.task for selected in prepared.tasks],
             session=session,
             image_publisher=image_publisher if principal.is_admin else None,
+            image_liveness=image_liveness,
             gateway=body.run.gateway,
             storage=services.storage,
             bundle_root=services.settings.bundle_root,
@@ -412,6 +415,7 @@ async def retry_run_group_route(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    image_liveness: ImageLivenessDep,
     group_id: UUID,
     body: RunGroupOperatorRetryRequest,
 ) -> RunGroupOperatorRetryRead:
@@ -426,6 +430,7 @@ async def retry_run_group_route(
             spend_ceiling_usd=body.spend_ceiling_usd,
             now=datetime.now(UTC),
             gateway_route_lifecycle=services.gateway_route_lifecycle,
+            image_liveness=image_liveness,
         )
         return RunGroupOperatorRetryRead(
             group_id=result.group_id,

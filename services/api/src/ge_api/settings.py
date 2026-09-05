@@ -125,6 +125,9 @@ class ApiSettings(BaseSettings):
     image_build_host: str | None = None
     #: Registry path images are pushed to; None derives it from the runner image.
     image_registry: str | None = None
+    #: Verify a mapped image is still live in the registry at submit (179):
+    #: refuses a stale row instead of dying mid-trial. Fail-open; off by default.
+    image_liveness_check: bool = False
     #: Model discovery is credential-path-specific. A model proven for an
     #: OpenAI API key must never be advertised for OpenAI OAuth (or another
     #: provider) merely because the agent name overlaps.

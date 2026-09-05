@@ -22,7 +22,11 @@ from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
 from ge_api.services.images import parse_reference
-from ge_api.services.sandbox import local_image_references, registry_image_map
+from ge_api.services.sandbox import (
+    ImageLiveness,
+    local_image_references,
+    registry_image_map,
+)
 from ge_api.settings import ApiSettings
 from ge_core.bundle import materialise_bundle
 from ge_core.config import Settings
@@ -32,6 +36,20 @@ from ge_core.ports.storage import ObjectStorage
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
+# Registry/build-host outages, not image-specific planning results: they must
+# abort a readiness sweep, not repeat a timeout per reference (179; PR 230 review).
+_CONNECTIVITY_ERRORS = frozenset(
+    {
+        "command_timeout",
+        "command_start_failed",
+        "registry_unreachable",
+        "build_host_unreachable",
+    }
+)
+# `cat portfolio.toml` failed: only a confirmed missing file is "no portfolio".
+# Any other failure (permission denied, not-a-directory, symlink loop) must not
+# read as absent and become vacuously ready (179; PR 230 review).
+_PORTFOLIO_ABSENT_MARKS = ("no such file or directory", "no such file")
 
 
 class ImagePublishError(RuntimeError):
@@ -115,13 +133,19 @@ class HeartbeatingShell:
 
 
 async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        stdin=asyncio.subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            stdin=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        # A missing binary or an OS resource error (EMFILE/ENOMEM) is an
+        # infra failure, not a registry result; normalize it so callers see
+        # the fail-open / retry / abort contract, not a raw 500 (PR 230 review).
+        raise ImagePublishError("command_start_failed", str(exc)[:200]) from exc
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
@@ -179,6 +203,13 @@ def contained_dataset_dir(catalog_root: PurePosixPath, dataset_dir: str) -> str:
     return str(catalog_root / relative)
 
 
+def _dataset_suffix_pattern(dataset: str) -> str:
+    """`%/<dataset>` for LIKE, with the name's own wildcards escaped so `foo%`
+    cannot match unrelated datasets (PR 230 review); pair with escape="\\\\"."""
+    escaped = dataset.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%/{escaped}"
+
+
 async def record_registry_image(
     session: AsyncSession, local_ref: str, registry_ref: str, digest: str
 ) -> str:
@@ -206,6 +237,11 @@ async def record_registry_image(
                 image_origin=ImageOrigin.PLATFORM,
             )
         )
+    else:
+        # Re-recording a reused digest makes it current again: `registry_image_map`
+        # picks newest `resolved_at`, so without this bump a stale newer row keeps
+        # winning and readiness never converges after a repair (179; PR 230 review).
+        row.resolved_at = datetime.now(UTC)
     return f"{repository}@{digest}"
 
 
@@ -236,6 +272,12 @@ class DatasetImagePublisher:
             if not digest.startswith("sha256:"):
                 raise ImagePublishError("registry_digest_unreadable", result.stdout)
             return digest
+        if result.code == 127:
+            # The probe binary (docker) is missing on this host: an infra failure,
+            # not an absent image. Without this, the broad "not found" marker below
+            # would read "docker: not found" as a gone image and wrongly refuse a
+            # submission instead of failing open (179; PR 230 review).
+            raise ImagePublishError("command_start_failed", result.stderr.strip()[:200])
         if any(mark in result.stderr.lower() for mark in _NOT_FOUND_MARKS):
             return None
         raise ImagePublishError("registry_unreachable", result.stderr.strip()[:300])
@@ -364,7 +406,9 @@ async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
                 DatasetPipelineDefinition.active.is_(True),
                 sa.or_(
                     DatasetPipelineDefinition.catalog_dataset_id == dataset,
-                    DatasetPipelineDefinition.catalog_dataset_id.like(f"%/{dataset}"),
+                    DatasetPipelineDefinition.catalog_dataset_id.like(
+                        _dataset_suffix_pattern(dataset), escape="\\"
+                    ),
                 ),
             )
             .distinct()
@@ -391,10 +435,16 @@ async def dataset_image_references(
     """`portfolio.toml` images plus every image the dataset's stored bundles name."""
     tick = heartbeat or (lambda _: None)
     refs: list[str] = []
-    portfolio_path = (
-        contained_dataset_dir(catalog_root, dataset_dir) + "/portfolio.toml"
+    dataset_root = contained_dataset_dir(catalog_root, dataset_dir)
+    portfolio_path = dataset_root + "/portfolio.toml"
+    # One command that tells a missing dataset directory (a structural error)
+    # apart from a missing portfolio.toml inside a real one (PR 230 review).
+    root_q, path_q = shlex.quote(dataset_root), shlex.quote(portfolio_path)
+    portfolio = await build_shell.run(
+        f"if [ -d {root_q} ]; then cat {path_q}; "
+        "else echo catalog_dir_missing >&2; exit 3; fi",
+        timeout=30,
     )
-    portfolio = await build_shell.run(f"cat {shlex.quote(portfolio_path)}", timeout=30)
     if portfolio.ok:
         try:
             images = tomllib.loads(portfolio.stdout).get("images") or []
@@ -405,6 +455,17 @@ async def dataset_image_references(
         if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
+    elif "catalog_dir_missing" in portfolio.stderr:
+        # The dataset's catalog directory itself is gone: a missing ancestor is
+        # a structural fault, not "no portfolio images" (PR 230 review).
+        raise ImagePublishError("catalog_dir_missing", dataset_root)
+    elif not any(m in portfolio.stderr.lower() for m in _PORTFOLIO_ABSENT_MARKS):
+        # Present but unreadable (permission, ENOTDIR, symlink loop, ...): must
+        # not pass as absent -> vacuously ready (179; PR 230 review).
+        raise ImagePublishError(
+            "portfolio_unreadable",
+            f"{portfolio_path}: {portfolio.stderr.strip()[:200]}",
+        )
     # Indexed tasks answer from their runtime metadata (166); only tasks the
     # index has not reached yet cost a bundle read from storage.
     indexed = await session.execute(
@@ -451,13 +512,200 @@ async def current_mapping(
     return mapping
 
 
+@dataclass(frozen=True)
+class ImageReadiness:
+    reference: str
+    ready: bool
+    #: `"mapped"` when ready; the action that would publish it otherwise; `None`
+    #: with `detail` set when the image cannot even be planned (unbuildable).
+    action: Action | None
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class DatasetReadiness:
+    dataset: str
+    images: tuple[ImageReadiness, ...]
+
+    @property
+    def ready(self) -> bool:
+        """A dataset with no referenced images is trivially ready."""
+        return all(image.ready for image in self.images)
+
+    @property
+    def not_ready(self) -> tuple[ImageReadiness, ...]:
+        return tuple(image for image in self.images if not image.ready)
+
+
+async def dataset_images_ready(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    publisher: DatasetImagePublisher,
+    *,
+    dataset: str,
+    dataset_dir: str,
+    catalog_root: PurePosixPath,
+    build_shell: Shell,
+    bundle_root: Path,
+    heartbeat: Heartbeat | None = None,
+) -> DatasetReadiness:
+    """Every referenced image is live in the registry (its `plan` is `mapped`);
+    the not-ready set names each image and how it would be published (179)."""
+    references = await dataset_image_references(
+        session,
+        storage,
+        dataset=dataset,
+        dataset_dir=dataset_dir,
+        catalog_root=catalog_root,
+        build_shell=build_shell,
+        bundle_root=bundle_root,
+        heartbeat=heartbeat,
+    )
+    if not references and not await _dataset_is_known(session, dataset):
+        # A typo names no images and would otherwise read as vacuously ready,
+        # silently passing the CI/launcher gate (179; PR 230 review).
+        raise ImagePublishError(
+            "dataset_unknown",
+            f"{dataset}: no such dataset (no images, stored tasks, or pipeline)",
+        )
+    mapping = await current_mapping(session, references)
+    images: list[ImageReadiness] = []
+    for reference in references:
+        try:
+            plan = await publisher.plan(reference, dataset_dir, mapped=mapping)
+            images.append(
+                ImageReadiness(reference, plan.action == "mapped", plan.action)
+            )
+        except ImagePublishError as exc:
+            if exc.code in _CONNECTIVITY_ERRORS:
+                raise  # a registry outage aborts the sweep, not 120s per image
+            images.append(ImageReadiness(reference, False, None, exc.code))
+    return DatasetReadiness(dataset, tuple(images))
+
+
+async def _dataset_is_known(session: AsyncSession, dataset: str) -> bool:
+    """A real dataset has an active pipeline definition or at least one stored task;
+    a misspelled name has neither and must not read as ready (179; PR 230 review)."""
+    pipeline = await session.scalar(
+        sa.select(sa.literal(1))
+        .where(
+            DatasetPipelineDefinition.active.is_(True),
+            sa.or_(
+                DatasetPipelineDefinition.catalog_dataset_id == dataset,
+                DatasetPipelineDefinition.catalog_dataset_id.like(
+                    _dataset_suffix_pattern(dataset), escape="\\"
+                ),
+            ),
+        )
+        .limit(1)
+    )
+    if pipeline is not None:
+        return True
+    task = await session.scalar(
+        sa.select(sa.literal(1)).where(Task.org == dataset).limit(1)
+    )
+    return task is not None
+
+
+class _ProbeBudget:
+    """Bounds submit-time registry probes, which run while a request holds a DB
+    connection: at most `slots` batches at once, each within `seconds` (PR 230)."""
+
+    def __init__(self, slots: int, seconds: float) -> None:
+        self.slots, self.seconds, self.active = slots, seconds, 0
+
+    def try_take(self) -> bool:
+        # Synchronous check-and-take: atomic in the event loop, never queues.
+        if self.active >= self.slots:
+            return False
+        self.active += 1
+        return True
+
+    def release(self) -> None:
+        self.active -= 1
+
+
+_SUBMIT_PROBES = _ProbeBudget(slots=4, seconds=30.0)
+
+
+def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
+    """A submit-time liveness check: a ref counts dead only when the registry
+    affirmatively lacks it; an unreachable registry fails open, never refusing (179)."""
+
+    async def probe(references: set[str]) -> set[str]:
+        dead: set[str] = set()
+        for reference in references:
+            if await publisher.registry_digest(reference) is None:
+                dead.add(reference)
+        return dead
+
+    async def check(references: set[str]) -> set[str]:
+        if not _SUBMIT_PROBES.try_take():
+            return set()  # every slot busy: fail open, never queue on a held connection
+        try:
+            return await asyncio.wait_for(
+                probe(references), timeout=_SUBMIT_PROBES.seconds
+            )
+        except (ImagePublishError, TimeoutError):
+            return set()  # registry trouble or a slow registry: fail open
+        finally:
+            _SUBMIT_PROBES.release()
+
+    return check
+
+
+def image_liveness_from_settings(
+    api: ApiSettings, core: Settings
+) -> ImageLiveness | None:
+    """The submit-time liveness checker, or None when the flag is off or the
+    publisher cannot be built -- misconfiguration must never break a submit."""
+    if not api.image_liveness_check:
+        return None
+    try:
+        # docker/gcloud live on the build host when one is configured, so the
+        # registry probe runs there too, not on the API/worker host.
+        shell: Shell = (
+            SshShell(api.image_build_host) if api.image_build_host else LocalShell()
+        )
+        publisher = DatasetImagePublisher(
+            registry=batch_registry(api, core),
+            catalog_root=PurePosixPath(api.dataset_catalog_root),
+            build_shell=shell,
+            registry_shell=shell,
+        )
+    except Exception:  # noqa: BLE001 -- misconfiguration must not break submits
+        return None
+    return image_liveness_via(publisher)
+
+
+def image_liveness_strict(
+    publisher: DatasetImagePublisher, heartbeat: Heartbeat | None = None
+) -> ImageLiveness:
+    """Inventory-time liveness: a registry error propagates (Temporal retries the
+    whole inventory) rather than failing open, so a confirmed-dead image is always
+    dropped and republished, never masked by a sibling's error (179; PR 230 review)."""
+    tick = heartbeat or (lambda _: None)
+
+    async def check(references: set[str]) -> set[str]:
+        dead: set[str] = set()
+        for reference in references:
+            tick(reference)  # long sequential probes must not starve the heartbeat
+            if await publisher.registry_digest(reference) is None:
+                dead.add(reference)
+        return dead
+
+    return check
+
+
 ImagePublishStarter = Callable[[str], Awaitable[str | None]]
 
 __all__ = [
     "AMD64",
     "Action",
     "DatasetImagePublisher",
+    "DatasetReadiness",
     "Heartbeat",
+    "ImageReadiness",
     "HeartbeatingShell",
     "ImageOutcome",
     "ImagePlan",
@@ -473,6 +721,8 @@ __all__ = [
     "current_mapping",
     "dataset_dir_for",
     "dataset_image_references",
+    "dataset_images_ready",
+    "image_liveness_via",
     "record_registry_image",
     "registry_ref_for",
     "unmapped_references",

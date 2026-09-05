@@ -1368,6 +1368,51 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert source.last_error == "runner connection reset"
 
 
+async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    # A retry copies the source job's resolved images; re-probing them refuses a
+    # since-deleted digest at requeue instead of dying mid-trial (179; PR 230).
+    from ge_api.db.tables import JobSandboxImage
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.append(
+        JobSandboxImage(reference="ds-env:1", registry_reference=gone)
+    )
+    await session.flush()
+
+    async def liveness(_refs: set[str]) -> set[str]:
+        return {gone}  # the registry lost this one
+
+    previous = getattr(api_app.state, "image_liveness", None)
+    api_app.state.image_liveness = liveness
+    try:
+        response = await client.post(
+            f"/jobs/{source.job_id}/retry-agent",
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.state.image_liveness = previous
+    assert response.status_code == 409, response.text
+    assert "no longer live in the registry" in response.text
+    assert "ds-env:1" in response.text
+
+
 async def test_agent_retry_refuses_when_the_task_is_no_longer_visible(
     client, api_app, session, users, task, tmp_path
 ) -> None:
