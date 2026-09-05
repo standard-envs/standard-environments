@@ -111,6 +111,7 @@ from ge_api.services.bundles import (
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
+    HarborDatasetManifestV1,
     ImportDiagnostic,
     ImportReport,
     ValidatedDatasetImport,
@@ -159,6 +160,9 @@ class PublicationPrecheck:
     #: Only a duplicate sets it, because only a duplicate has a publication to
     #: read it from.
     published_private_app_total: int = 0
+    #: True when an existing publication's manifest differs only in its
+    #: license fields -- a bounded exception to `identity_conflict` (ticket 134).
+    metadata_updated: bool = False
 
     @property
     def private_app_total(self) -> int:
@@ -176,7 +180,7 @@ class PublicationPrecheck:
         """
         return (
             self.published_private_app_total
-            if self.duplicate
+            if self.duplicate or self.metadata_updated
             else len(self.private_apps)
         )
 
@@ -366,8 +370,41 @@ async def _resolve_app_locked(
     )
 
 
+#: The one pair `_classify_locked` may accept differing on an otherwise
+#: byte-identical manifest (ticket 134) -- neutralised before comparison.
+_LICENSE_FIELDS_NEUTRAL = {"license_expression": "UNKNOWN", "license_source": None}
+
+
+async def _is_license_only_diff(
+    storage: ObjectStorage,
+    publication: CanonicalDatasetPublication,
+    incoming: HarborDatasetManifestV1,
+) -> bool:
+    """Select the incoming manifest only if it differs from storage in license alone.
+
+    Fails closed: an unreadable or unparsable stored manifest is never treated
+    as license-only, only as the identity_conflict it always was.
+    """
+    try:
+        stored_bytes = await storage.get_bytes(publication.manifest_digest)
+        stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
+    except Exception:
+        return False
+    stored_neutral = stored.model_copy(
+        update={
+            "provenance": stored.provenance.model_copy(update=_LICENSE_FIELDS_NEUTRAL)
+        }
+    )
+    incoming_neutral = incoming.model_copy(
+        update={
+            "provenance": incoming.provenance.model_copy(update=_LICENSE_FIELDS_NEUTRAL)
+        }
+    )
+    return stored_neutral == incoming_neutral
+
+
 async def _classify_locked(
-    session: AsyncSession, validated: ValidatedDatasetImport
+    session: AsyncSession, validated: ValidatedDatasetImport, storage: ObjectStorage
 ) -> PublicationPrecheck:
     dataset = validated.manifest.dataset
     revision = dataset.source_revision
@@ -396,6 +433,19 @@ async def _classify_locked(
                 components=(),
                 dataset_id=publication.dataset_id,
                 published_private_app_total=published_private or 0,
+            )
+        if await _is_license_only_diff(storage, publication, validated.manifest):
+            published_private = await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(DatasetPrivateApp)
+                .where(DatasetPrivateApp.dataset_id == publication.dataset_id)
+            )
+            return PublicationPrecheck(
+                duplicate=False,
+                components=(),
+                dataset_id=publication.dataset_id,
+                published_private_app_total=published_private or 0,
+                metadata_updated=True,
             )
         raise PublicationRefused("identity_conflict")
 
@@ -808,7 +858,7 @@ class PostgresDatasetPublisher:
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
-            return await _classify_locked(session, validated)
+            return await _classify_locked(session, validated, self._storage)
 
     async def upload(
         self,
@@ -1107,6 +1157,72 @@ class PostgresDatasetPublisher:
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         return dataset.dataset_id
 
+    async def _update_license_locked(
+        self,
+        session: AsyncSession,
+        validated: ValidatedDatasetImport,
+        dataset_id: UUID,
+    ) -> UUID:
+        """Rewrite one publication's manifest pointer and license columns.
+
+        The only path that mutates an existing row: `_classify_locked` has
+        already proved every other field is byte-identical (ticket 134).
+        """
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
+        if publication is None:  # pragma: no cover -- classified under this lock
+            raise PublicationRefused("identity_conflict")
+        provenance = validated.manifest.provenance
+        publication.manifest_digest = validated.manifest_digest
+        publication.license_expression = provenance.license_expression
+        publication.license_source = provenance.license_source
+        await session.flush()
+        return publication.dataset_id
+
+    async def _publish_license_update(
+        self, validated: ValidatedDatasetImport
+    ) -> ImportReport:
+        """Reached only when `precheck` found a license-only diff (ticket 134).
+
+        Uploads just the new manifest -- tasks and components are unchanged
+        and already in CAS -- then re-classifies under the final lock.
+        """
+        manifest_receipt = await self._storage.put_bytes(
+            validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
+        )
+        _require_receipt(manifest_receipt.digest, validated.manifest_digest)
+        async with self._session_scope() as session:
+            await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+            await _lock_publication_identities(session, validated)
+            final = await _classify_locked(session, validated, self._storage)
+            if final.duplicate:
+                dataset_id = final.dataset_id
+                status: Literal["accepted", "duplicate", "refused", "unsupported"] = (
+                    "duplicate"
+                )
+                diagnostic = None
+            elif final.metadata_updated and final.dataset_id is not None:
+                dataset_id = await self._update_license_locked(
+                    session, validated, final.dataset_id
+                )
+                status = "accepted"
+                dataset = validated.manifest.dataset
+                diagnostic = ImportDiagnostic(
+                    code="license_metadata_updated",
+                    record_kind="dataset",
+                    record_identity=f"{dataset.name}@{dataset.version}",
+                    detail="license_expression/license_source updated in place",
+                )
+            else:  # pragma: no cover -- see _classify_locked's identity guarantee
+                raise PublicationRefused("identity_conflict")
+            report = self._report(
+                validated,
+                status,
+                diagnostic,
+                private_app_total=final.private_app_total,
+            )
+            _record_attempt(session, report, dataset_id, self._principal.user_id)
+        return report
+
     def _report(
         self,
         validated: ValidatedDatasetImport,
@@ -1204,12 +1320,14 @@ class PostgresDatasetPublisher:
                     ),
                     initial.dataset_id,
                 )
+            if initial.metadata_updated:
+                return await self._publish_license_update(validated)
             uploaded = await self.upload(validated, initial)
             await self._require_declared_objects_present(validated)
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
-                final = await _classify_locked(session, validated)
+                final = await _classify_locked(session, validated, self._storage)
                 if final.duplicate:
                     dataset_id = final.dataset_id
                 else:

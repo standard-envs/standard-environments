@@ -35,6 +35,16 @@ _SPDX_ALIASES: dict[str, str] = {
     "gnu general public license v3.0": "GPL-3.0",
     "lgpl-2.1": "LGPL-2.1",
     "lgpl-3.0": "LGPL-3.0",
+    # Kept as the author wrote them -- never collapsed to the deprecated bare
+    # identifier, which asserts a different licensing choice than "-only" does.
+    "gpl-2.0-only": "GPL-2.0-only",
+    "gpl-2.0-or-later": "GPL-2.0-or-later",
+    "gpl-3.0-only": "GPL-3.0-only",
+    "gpl-3.0-or-later": "GPL-3.0-or-later",
+    "lgpl-2.1-only": "LGPL-2.1-only",
+    "lgpl-2.1-or-later": "LGPL-2.1-or-later",
+    "lgpl-3.0-only": "LGPL-3.0-only",
+    "lgpl-3.0-or-later": "LGPL-3.0-or-later",
     "mpl-2.0": "MPL-2.0",
     "mozilla public license 2.0": "MPL-2.0",
     "isc": "ISC",
@@ -46,11 +56,9 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc-by-sa-4.0": "CC-BY-SA-4.0",
 }
 
-# Checked only against a LICENSE file's own canonical text. Order matters: a
-# license whose text is a superset of another's must come first (LGPL before
-# GPL — the LGPL body names and incorporates the GNU General Public License).
+# Checked only against a LICENSE file's own canonical grant text, never a
+# title alone. Order matters: a superset text must come first (LGPL, BSD-3).
 _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("mit license",), "MIT"),
     (
         (
             "permission is hereby granted, free of charge, to any person "
@@ -65,8 +73,20 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("gnu general public license", "version 3"), "GPL-3.0"),
     (("gnu general public license", "version 2"), "GPL-2.0"),
     (("bsd 3-clause license",), "BSD-3-Clause"),
+    (
+        (
+            "redistribution and use in source and binary forms",
+            "neither the name of",
+        ),
+        "BSD-3-Clause",
+    ),
     (("bsd 2-clause license",), "BSD-2-Clause"),
+    (("redistribution and use in source and binary forms",), "BSD-2-Clause"),
     (("isc license",), "ISC"),
+    (
+        ("permission to use, copy, modify, and/or distribute this software",),
+        "ISC",
+    ),
     (("creative commons attribution-sharealike 4.0",), "CC-BY-SA-4.0"),
     (("creative commons attribution 4.0",), "CC-BY-4.0"),
     (("creative commons legal code", "cc0"), "CC0-1.0"),
@@ -93,10 +113,15 @@ def extract_license(
     marker = _marker_license(readmes)
     if marker is not None:
         return marker
-    for path in sorted(license_files):
-        expression = _signature_license(license_files[path])
-        if expression is not None:
-            return LicenseCandidate(expression, f"license_file:{path}")
+    matches: dict[str, str] = {
+        path: expression
+        for path in sorted(license_files)
+        if (expression := _signature_license(license_files[path])) is not None
+    }
+    if len(set(matches.values())) > 1:
+        return None  # conflicting LICENSE files -- never guess which wins
+    for path, expression in matches.items():
+        return LicenseCandidate(expression, f"license_file:{path}")
     return None
 
 
