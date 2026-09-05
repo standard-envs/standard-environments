@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import cast
 
 _LICENSE_HEADING = re.compile(
     r"^\s{0,3}(?:#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$", re.IGNORECASE
@@ -77,10 +78,16 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     ),
     (("apache license", "version 2.0"), "Apache-2.0"),
     (("mozilla public license", "version 2.0"), "MPL-2.0"),
-    (("gnu lesser general public license", "version 3"), "LGPL-3.0"),
-    (("gnu lesser general public license", "version 2.1"), "LGPL-2.1"),
-    (("gnu general public license", "version 3"), "GPL-3.0"),
-    (("gnu general public license", "version 2"), "GPL-2.0"),
+    (
+        ("gnu lesser general public license", "version 3, 29 june 2007"),
+        "LGPL-3.0",
+    ),
+    (
+        ("gnu lesser general public license", "version 2.1, february 1999"),
+        "LGPL-2.1",
+    ),
+    (("gnu general public license", "version 3, 29 june 2007"), "GPL-3.0"),
+    (("gnu general public license", "version 2, june 1991"), "GPL-2.0"),
     (("bsd 3-clause license",), "BSD-3-Clause"),
     (
         (
@@ -114,17 +121,19 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("this is free and unencumbered software",), "Unlicense"),
 )
 
-# Groups signatures that legitimately co-match one file (LGPL text also
-# satisfies GPL; BSD-4/3/2 nest; MPL's own Secondary-License clause names
-# GPL-2.0/3.0 and LGPL-2.1); two different families is a real conflict.
+# Groups signatures that legitimately co-match one file (LGPL's own dated
+# heading plus its GPL cross-reference also satisfy the same-version bare
+# GPL signature; BSD-4/3/2 nest); two different families is a real conflict.
+# MPL's own text no longer matches GPL/LGPL now that those require the
+# canonical dated version line, so MPL keeps its own family.
 _SIGNATURE_FAMILY: dict[str, str] = {
     "MIT": "MIT",
     "Apache-2.0": "Apache-2.0",
-    "MPL-2.0": "gpl",
-    "LGPL-3.0": "gpl",
-    "GPL-3.0": "gpl",
-    "LGPL-2.1": "gpl",
-    "GPL-2.0": "gpl",
+    "MPL-2.0": "MPL-2.0",
+    "LGPL-3.0": "gpl-3",
+    "GPL-3.0": "gpl-3",
+    "LGPL-2.1": "gpl-2",
+    "GPL-2.0": "gpl-2",
     "BSD-4-Clause": "bsd",
     "BSD-3-Clause": "bsd",
     "BSD-2-Clause": "bsd",
@@ -144,6 +153,15 @@ class LicenseCandidate:
     source: str
 
 
+class _Ambiguous:
+    """Sentinel: one file's own signatures span two families (ticket 134)."""
+
+
+#: Distinct from `None` ("no signature") so an ambiguous file is never
+#: silently dropped and outvoted by an unrelated file that agrees with itself.
+AMBIGUOUS = _Ambiguous()
+
+
 def extract_license(
     readmes: Mapping[str, str], license_files: Mapping[str, str]
 ) -> LicenseCandidate | None:
@@ -154,17 +172,24 @@ def extract_license(
     """
     marker = _marker_license(readmes)
     from_files = _license_file_match(license_files)
+    if isinstance(from_files, _Ambiguous):
+        return None
     if marker is not None and from_files is not None:
         return marker if marker.expression == from_files.expression else None
     return marker if marker is not None else from_files
 
 
-def _license_file_match(license_files: Mapping[str, str]) -> LicenseCandidate | None:
-    matches: dict[str, str] = {
-        path: expression
+def _license_file_match(
+    license_files: Mapping[str, str],
+) -> LicenseCandidate | _Ambiguous | None:
+    results: dict[str, str | _Ambiguous] = {
+        path: result
         for path in sorted(license_files)
-        if (expression := _signature_license(license_files[path])) is not None
+        if (result := _signature_license(license_files[path])) is not None
     }
+    if any(isinstance(result, _Ambiguous) for result in results.values()):
+        return AMBIGUOUS  # one file's own conflict is never outvoted by another
+    matches = cast("dict[str, str]", results)
     if len(set(matches.values())) > 1:
         return None  # conflicting LICENSE files -- never guess which wins
     for path, expression in matches.items():
@@ -203,11 +228,12 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | None:
     return candidates[0]
 
 
-def _signature_license(text: str) -> str | None:
+def _signature_license(text: str) -> str | _Ambiguous | None:
     """Return the one license family the text matches, else None.
 
     Bundled unrelated grants (e.g. Apache text plus a component's MIT
-    grant) span two families and never resolve to either (ticket 134).
+    grant) span two families and resolve as `AMBIGUOUS`, not silently
+    dropped (ticket 134).
     """
     haystack = text[:_MAX_SIGNATURE_SCAN_CHARS].casefold()
     matches = [
@@ -218,7 +244,7 @@ def _signature_license(text: str) -> str | None:
     if not matches:
         return None
     if len({_SIGNATURE_FAMILY[expression] for expression in matches}) > 1:
-        return None
+        return AMBIGUOUS
     return matches[0]
 
 

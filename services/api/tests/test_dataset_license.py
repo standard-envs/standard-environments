@@ -207,6 +207,27 @@ def test_mpl2_resolves_despite_naming_gpl_in_its_secondary_license_clause() -> N
     assert candidate == LicenseCandidate("MPL-2.0", "license_file:LICENSE")
 
 
+def test_mpl2_plus_a_bundled_gpl3_grant_returns_none() -> None:
+    """MPL naming GPL in its own clause is not the same as a real bundle (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Mozilla Public License Version 2.0\n"
+            "==================================\n\n"
+            "1. Definitions\n--------------\n\n"
+            '1.12. "Secondary License"\n'
+            "means either the GNU General Public License, Version 2.0, the GNU\n"
+            "Lesser General Public License, Version 2.1, the GNU Affero General\n"
+            "Public License, Version 3.0, or any later versions of those licenses.\n"
+            "\n---\n\n"
+            "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\n"
+            "Everyone is permitted to copy and distribute verbatim copies of "
+            "this license document, but changing it is not allowed."
+        )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
 def test_apache_license_mentioning_a_bundled_mit_component_is_not_mit() -> None:
     """A title mention is not a grant (P1-a): only MIT's own grant sentence counts."""
     license_files = {
@@ -232,6 +253,24 @@ def test_one_license_file_with_two_bundled_grant_texts_returns_none() -> None:
             "Permission is hereby granted, free of charge, to any person "
             "obtaining a copy of this software..."
         )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_an_ambiguous_file_is_not_outvoted_by_an_agreeing_one() -> None:
+    """A bundled-grant LICENSE stays a conflict even if another file is clean (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Apache License\nVersion 2.0, January 2004\n\n"
+            "---\n\n"
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
+        "tasks/LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
     }
 
     assert extract_license({}, license_files) is None
