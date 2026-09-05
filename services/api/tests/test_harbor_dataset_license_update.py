@@ -107,6 +107,44 @@ async def test_license_only_change_is_accepted_and_persisted(
     assert row.manifest_digest == relicensed.manifest_digest
 
 
+async def test_known_to_known_license_resubmission_is_still_refused(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """The supersession is an UNKNOWN backfill only, never a relicensing (P2)."""
+    storage = valid_storage()
+    publisher = publisher_factory(storage)
+
+    first = await publisher.publish(canonical_import)
+    assert first.status == "accepted"
+
+    mit = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": "MIT",
+            "license_source": "urn:ge:test:ticket134:license",
+        },
+    )
+    accepted = await publisher.publish(mit)
+    assert accepted.status == "accepted"
+
+    gpl = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": "GPL-3.0",
+            "license_source": "urn:ge:test:ticket134:license-resubmission",
+        },
+    )
+    second = await publisher.publish(gpl)
+
+    assert second.status == "refused"
+    assert [item.code for item in second.diagnostics] == ["identity_conflict"]
+    row = await _published_row(session, first.dataset_identity)
+    assert row.license_expression == "MIT"
+    assert row.manifest_digest == mit.manifest_digest
+
+
 async def test_change_touching_dataset_fields_is_still_refused(
     publisher_factory: PublisherFactory,
     canonical_import: ValidatedDatasetImport,

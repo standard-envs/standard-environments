@@ -380,12 +380,20 @@ async def _is_license_only_diff(
     publication: CanonicalDatasetPublication,
     incoming: HarborDatasetManifestV1,
 ) -> bool:
-    """True only if the incoming manifest differs from storage in license alone;
-    an unreadable or unparsable stored manifest fails closed (identity_conflict)."""
+    """True only for an UNKNOWN-license backfill, everything else identical.
+
+    A known-to-known license change is still `identity_conflict`, and an
+    unreadable or unparsable stored manifest fails closed the same way.
+    """
     try:
         stored_bytes = await storage.get_bytes(publication.manifest_digest)
         stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
     except Exception:
+        return False
+    if (
+        stored.provenance.license_expression != "UNKNOWN"
+        or incoming.provenance.license_expression == "UNKNOWN"
+    ):
         return False
     stored_neutral = stored.model_copy(
         update={

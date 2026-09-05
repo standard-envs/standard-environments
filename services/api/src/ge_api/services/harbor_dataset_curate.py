@@ -673,15 +673,9 @@ _LICENSE_FILENAMES: tuple[str, ...] = tuple(
 
 
 def _check_license_evidence(
-    path: PurePosixPath, content: bytes, evidence: Mapping[str, str] | None
+    path: PurePosixPath, content: bytes, evidence: Mapping[str, str]
 ) -> None:
-    """Refuse a license file edited or newly added after admission (P2-a).
-
-    No-op when `evidence` is `None` -- only a caller that actually admitted
-    this source with bound evidence pays for the check.
-    """
-    if evidence is None:
-        return
+    """Refuse a license file edited, added, or undeclared since admission (P2-a)."""
     if evidence.get(path.as_posix()) != digest_bytes(content):
         raise CurationRefused("license_evidence_mismatch", path.as_posix())
 
@@ -694,7 +688,13 @@ def _dataset_readme_license(
     source_tasks_path: PurePosixPath,
     license_evidence: Mapping[str, str] | None = None,
 ) -> tuple[str, str | None]:
-    """Extract an SPDX license from the source README/LICENSE, else UNKNOWN."""
+    """Extract an SPDX license, but only when the receipt declares evidence.
+
+    Omitted or declared-empty evidence is UNKNOWN by design (ticket 134): the
+    platform never reads README/LICENSE without an admitted attestation.
+    """
+    if not license_evidence:
+        return "UNKNOWN", None
     read_paths: set[str] = set()
     readmes: dict[str, str] = {}
     for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
@@ -726,11 +726,9 @@ def _dataset_readme_license(
 
 
 def _check_no_evidence_file_disappeared(
-    evidence: Mapping[str, str] | None, read_paths: set[str]
+    evidence: Mapping[str, str], read_paths: set[str]
 ) -> None:
     """Refuse a declared license file deleted after admission (P2-a)."""
-    if evidence is None:
-        return
     for declared_path in evidence:
         if declared_path not in read_paths:
             raise CurationRefused("license_evidence_mismatch", declared_path)
