@@ -1,9 +1,11 @@
+import type { Credential } from "@/contracts";
 import type {
   AtifStep,
   AtifTrajectory,
   RewardDetails,
   VerifierArtifacts,
 } from "@/contracts/atif";
+import { credentialFromWire, credentialWireSchema } from "@/data/client";
 import { z } from "zod";
 
 const API_BASE_URL = (
@@ -63,24 +65,141 @@ export async function fetchTrialAnalysis(
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
 }
 
+/** The five distinct repair paths the server can name (ticket 170) instead of
+ *  one boolean: each needs a different fix shown to the user. */
+export type TrialAnalysisBlockedCode =
+  | "no_credential"
+  | "credential_expired"
+  | "credential_ambiguous"
+  | "unsupported_route"
+  | "artifact_unavailable";
+
+const analysisReadinessSchema = z.object({
+  artifact_available: z.boolean(),
+  agent: z.string(),
+  model: z.string(),
+  credential_required: z.boolean(),
+  runnable: z.boolean(),
+  blocked_code: z
+    .enum([
+      "no_credential",
+      "credential_expired",
+      "credential_ambiguous",
+      "unsupported_route",
+      "artifact_unavailable",
+    ])
+    .nullable(),
+  blocked_reason: z.string().nullable(),
+  credential_options: z.array(credentialWireSchema),
+  preselected_credential_id: z.string().uuid().nullable(),
+  platform_gateway_available: z.boolean(),
+  platform_gateway_reason: z.string().nullable(),
+});
+
+export interface TrialAnalysisReadiness {
+  readonly artifactAvailable: boolean;
+  readonly agent: string;
+  readonly model: string;
+  readonly credentialRequired: boolean;
+  readonly runnable: boolean;
+  readonly blockedCode: TrialAnalysisBlockedCode | null;
+  readonly blockedReason: string | null;
+  readonly credentialOptions: readonly Credential[];
+  readonly preselectedCredentialId: string | null;
+  readonly platformGatewayAvailable: boolean;
+  readonly platformGatewayReason: string | null;
+}
+
+/** The full, un-truncated reason from a `detail` that is either a plain
+ *  string (most routes) or `{code, message}` (analysis refusals, ticket 170). */
+function refusalMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && "message" in detail) {
+      const message = (detail as { message?: unknown }).message;
+      if (typeof message === "string") return message;
+    }
+  }
+  return fallback;
+}
+
+function refusalCode(payload: unknown): TrialAnalysisBlockedCode | null {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const detail = (payload as { detail?: unknown }).detail;
+    if (detail && typeof detail === "object" && "code" in detail) {
+      const code = (detail as { code?: unknown }).code;
+      if (typeof code === "string") return code as TrialAnalysisBlockedCode;
+    }
+  }
+  return null;
+}
+
+export class TrialAnalysisRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly code: TrialAnalysisBlockedCode | null,
+  ) {
+    super(message);
+    this.name = "TrialAnalysisRefusedError";
+  }
+}
+
+/** Server-owned readiness (ticket 170): guidance for the setup control, never
+ *  authorization -- launching re-checks everything fresh. */
+export async function fetchTrialAnalysisReadiness(
+  trialId: string,
+  devUserId: string,
+): Promise<TrialAnalysisReadiness> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis-readiness`,
+    { headers: { "X-Dev-User": devUserId }, cache: "no-store" },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      refusalMessage(payload, `Analysis readiness failed (${response.status}).`),
+    );
+  }
+  const wire = analysisReadinessSchema.parse(payload);
+  return {
+    artifactAvailable: wire.artifact_available,
+    agent: wire.agent,
+    model: wire.model,
+    credentialRequired: wire.credential_required,
+    runnable: wire.runnable,
+    blockedCode: wire.blocked_code,
+    blockedReason: wire.blocked_reason,
+    credentialOptions: wire.credential_options.map(credentialFromWire),
+    preselectedCredentialId: wire.preselected_credential_id,
+    platformGatewayAvailable: wire.platform_gateway_available,
+    platformGatewayReason: wire.platform_gateway_reason,
+  };
+}
+
 export async function startTrialAnalysis(
   trialId: string,
   devUserId: string,
-  target: { agent: string; model: string },
+  target: { agent: string; model: string; credentialId?: string },
 ): Promise<TrialAnalysis> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyze`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Dev-User": devUserId },
-      body: JSON.stringify(target),
+      body: JSON.stringify({
+        agent: target.agent,
+        model: target.model,
+        ...(target.credentialId ? { credential_id: target.credentialId } : {}),
+      }),
     },
   );
   if (!response.ok) {
-    const detail = (await response.json().catch(() => null)) as
-      | { detail?: string }
-      | null;
-    throw new Error(detail?.detail ?? `Analysis launch failed (${response.status}).`);
+    const payload: unknown = await response.json().catch(() => null);
+    throw new TrialAnalysisRefusedError(
+      refusalMessage(payload, `Analysis launch failed (${response.status}).`),
+      refusalCode(payload),
+    );
   }
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
 }

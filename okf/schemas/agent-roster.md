@@ -9,15 +9,15 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-04T18:15:00Z"
+timestamp: "2026-09-05T18:48:12Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-04T18:15:00Z"
-  method: "automated-schema-check"
+  at: "2026-09-05T18:48:12Z"
+  method: "automated-schema-check; re-attested after ticket 170's trial-analysis-readiness endpoints, which do not touch /agents"
   status: pass
 stale_after: "2027-08-31"
 related:

@@ -10349,6 +10349,107 @@
         "title": "TrialAnalysisRead",
         "type": "object"
       },
+      "TrialAnalysisReadiness": {
+        "additionalProperties": false,
+        "description": "Whether the caller can launch analysis right now, and with what.\n\nServer-owned (170); guidance for the setup control, not authorization.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "artifact_available": {
+            "title": "Artifact Available",
+            "type": "boolean"
+          },
+          "blocked_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_credential",
+                  "credential_expired",
+                  "credential_ambiguous",
+                  "unsupported_route",
+                  "artifact_unavailable",
+                  "model_unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Code"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "credential_options": {
+            "items": {
+              "$ref": "#/components/schemas/UserCredentialRead"
+            },
+            "title": "Credential Options",
+            "type": "array"
+          },
+          "credential_required": {
+            "title": "Credential Required",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "platform_gateway_available": {
+            "default": false,
+            "title": "Platform Gateway Available",
+            "type": "boolean"
+          },
+          "platform_gateway_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "completed-trial Analyze does not yet route through the platform gateway; choose a direct credential for this agent instead",
+            "title": "Platform Gateway Reason"
+          },
+          "preselected_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preselected Credential Id"
+          },
+          "runnable": {
+            "title": "Runnable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_available",
+          "agent",
+          "model",
+          "credential_required",
+          "runnable"
+        ],
+        "title": "TrialAnalysisReadiness",
+        "type": "object"
+      },
       "TrialAnalyzeRequest": {
         "additionalProperties": false,
         "properties": {
@@ -19880,6 +19981,66 @@
           }
         },
         "summary": "Latest analysis of a retained trial trajectory",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/analysis-readiness": {
+      "get": {
+        "description": "Server-owned readiness (ticket 170). Guidance for the setup control,\nnever authorization -- `POST .../analyze` re-checks everything at launch.",
+        "operationId": "getTrialAnalysisReadiness",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialAnalysisReadiness"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whether the caller can launch analysis, and with which credentials",
         "tags": [
           "trials"
         ]
