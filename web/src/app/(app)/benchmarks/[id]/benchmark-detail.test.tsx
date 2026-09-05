@@ -1025,6 +1025,27 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByText("mercor/apex-agents")).toBeInTheDocument();
     expect(screen.getByText("ge-adapter-apex 0.4.0")).toBeInTheDocument();
     expect(screen.queryByText("api gap")).not.toBeInTheDocument();
+    expect(screen.getByText("licence")).toBeInTheDocument();
+    expect(screen.getByText("CC-BY-4.0")).toBeInTheDocument();
+    expect(
+      screen.getByText("https://example.invalid/licence"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the licence rows entirely when there is nothing true to say (ticket 134)", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("harbor")).toBeInTheDocument();
+    expect(screen.queryByText("licence")).not.toBeInTheDocument();
+    expect(screen.queryByText("licence source")).not.toBeInTheDocument();
+    expect(screen.queryByText("UNKNOWN")).not.toBeInTheDocument();
   });
 
   it("says nothing matched rather than showing an empty table", async () => {

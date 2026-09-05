@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T20:47:31.867263+00:00",
+    "extracted_at": "2026-09-05T21:08:18.801723+00:00",
     "root_path": ".",
     "node_count": 199,
     "edge_count": 591,
@@ -355,17 +355,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-02T12:00:00-04:00",
+      "timestamp": "2026-09-05T21:08:18Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "41b23639889d70e475640d56fc3215f582c3aae52d68ceab800423c637bfec48",
-        "word_count": 2527,
+        "sha256": "c0f53fee88b9d53b6d442827936590814d2a4d9c8b071ebe9b9dc2b07f33cca5",
+        "word_count": 2907,
         "verified_count": 1,
         "generated": {
           "by": "claude-fable/5.1",
-          "at": "2026-09-02T12:00:00-04:00",
+          "at": "2026-09-05T21:08:18Z",
           "tool": null,
           "metadata": {}
         }
@@ -6894,7 +6894,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 182,
+        "line_number": 184,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -6908,7 +6908,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 182,
+        "line_number": 184,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -6922,7 +6922,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 197,
+        "line_number": 199,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -6936,7 +6936,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 197,
+        "line_number": 199,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -6950,7 +6950,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 270,
+        "line_number": 272,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },

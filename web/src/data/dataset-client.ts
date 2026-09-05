@@ -171,6 +171,11 @@ export interface DatasetDetail extends DatasetSummary {
   readonly provenance: DatasetProvenance;
 }
 
+/** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
+export function knownLicense(expression: string | null): string | null {
+  return expression && expression !== "UNKNOWN" ? expression : null;
+}
+
 const datasetWireSchema = z.object({
   dataset_id: z.string().min(1),
   org: z.string().min(1),
