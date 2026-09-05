@@ -30,6 +30,9 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "services/api/src/ge_api/services/runs.py"
+  - "services/api/src/ge_api/services/trial_policy.py"
+  - "services/api/src/ge_api/services/reward_policy.py"
   - "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
   - "services/api/src/ge_api/services/results.py"
   - "services/api/src/ge_api/services/attempt_outcome_backfill.py"
@@ -99,6 +102,14 @@ A demoted job appears in both axes once each. The UI shows each axis's own
 failed count and never adds them. Drill-down from a child or a lineage entry
 goes to the exact run (`/tasks/<task>?job=<job>`), and a lineage chip is toned
 by the execution's status, not by current/replaced.
+
+## Run-facing projection
+
+The API run service projects retained trial IDs and reward summaries. Shared
+`trial_policy.py` excludes a predecessor only after a successful retry has
+produced a replacement trial. `reward_policy.py` prefers the `reward` dimension,
+then the highest available dimension for display; run summaries aggregate those
+retained values. This presentation policy does not recompute Harbor metrics.
 
 ## Backfill
 

@@ -30,6 +30,8 @@ implements:
 supersedes:
   - ".notes/runbooks/worker-loop.md"
 covers:
+  - "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "services/worker/src/ge_worker/*.py"
 ---
 
@@ -52,6 +54,12 @@ API submission -> PostgreSQL lease -> worker -> JobRunner -> Harbor
 The runner selects local Docker or GCP Batch through configured adapters. Harbor
 owns task execution and grading; the worker owns durable coordination. Run-group
 retries retain the original physical execution and link its replacement.
+
+The local runner persists job configuration, a durable handle, and Harbor output
+so status and collection survive a worker restart. The GCP Batch VM runner
+materializes the phase manifest and task inputs, builds the credential/model
+route specification, and invokes the same local Harbor adapter. It removes role
+secrets before publishing output artifacts and a phase completion record.
 
 ## Start and inspect
 

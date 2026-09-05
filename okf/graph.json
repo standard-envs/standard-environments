@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T19:25:23.393353+00:00",
+    "extracted_at": "2026-09-05T19:40:45.963147+00:00",
     "root_path": ".",
     "node_count": 199,
     "edge_count": 591,
@@ -421,8 +421,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "324916de05ac36c29982bd87d207d5dd9f464b04e8b4a03db464fea56fe6475f",
-        "word_count": 467,
+        "sha256": "b67912c9861690426533f98b8ab81594084b8435a8e8b4ffaf59187b83cf70a4",
+        "word_count": 503,
         "verified_count": 1
       }
     },
@@ -530,8 +530,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f5b381011b7d4cb6dd496cb4bdbe94b2e51acf40c3897b5af4593fb2c6d9dc08",
-        "word_count": 667,
+        "sha256": "67af6fe1826d0877e0fbb482fa414767834229b422230dd1f2b618c2d8af4547",
+        "word_count": 722,
         "verified_count": 1
       }
     },
@@ -555,8 +555,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b949acf4c55b6df015652353556e60666cde6f64526e2937e312deef2d78f107",
-        "word_count": 305,
+        "sha256": "e77b72a9dba0cb164a53e0ea3609a3c60d5505ffd8a8d0fee700ce2c2c184360",
+        "word_count": 343,
         "verified_count": 1
       }
     },
@@ -1397,8 +1397,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3b3e054a8e83c9d1c0490f8d394ccaa0fd29315f97b66c504a414a12c422cdf1",
-        "word_count": 341,
+        "sha256": "95397ab9fcb65480eb6dde1cc0455eaa838e60e727a4abd469752e7423cc87cd",
+        "word_count": 398,
         "verified_count": 1
       }
     },
@@ -7192,7 +7192,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 67,
+        "line_number": 73,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -7206,7 +7206,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 67,
+        "line_number": 73,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -7790,7 +7790,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 71,
+        "line_number": 78,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -7804,7 +7804,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 72,
+        "line_number": 79,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -7818,7 +7818,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 73,
+        "line_number": 80,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -7832,7 +7832,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 73,
+        "line_number": 80,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -11114,7 +11114,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 58,
+        "line_number": 66,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -11128,7 +11128,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 87,
+        "line_number": 95,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

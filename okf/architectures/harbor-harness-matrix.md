@@ -32,6 +32,8 @@ implements:
 supersedes:
   - "docs/harbor-harness-provider-matrix.md"
 covers:
+  - "services/api/src/ge_api/adapters/harbor_roster.py"
+  - "web/src/lib/harness-routing.ts"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/pin.py"
@@ -58,6 +60,10 @@ transport cannot be inferred from a harness's native subscription login.
 The API roster and agent selector consume the registry contract.
 The API `agents.py` service combines credential health, provider compatibility,
 retained gateway proof, and model availability into each caller's roster.
+The Harbor roster adapter derives native definitions and credential/provider
+compatibility from the pinned runtime. The frontend `harness-routing.ts` helper
+uses the served roster and catalog freshness to determine offered models and
+native, platform-gateway, or self-hosted route selection.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the

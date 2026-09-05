@@ -12,6 +12,8 @@ verified:
   method: "source-inspection; runtime not re-executed"
   status: pass
 covers:
+  - "services/api/src/ge_api/db/tables/model_routes.py"
+  - "services/api/src/ge_api/db/tables/gateway_routes.py"
   - "services/api/src/ge_api/services/run_group*.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/job_env.py"
@@ -48,6 +50,11 @@ API services check access, credentials, harness/model eligibility, sandbox
 configuration, and lane readiness before accepting work. Persisted submissions
 are claimed by the PostgreSQL worker under leases. A queued or provider-scheduled
 job is not evidence that an agent has started or a model has answered.
+
+The model-route tables retain admitted per-job targets, prices, credential
+references, and catalog freshness. Gateway-route rows retain protocol, budget,
+secret references, and key-release state; plaintext keys remain in SecretStore.
+These persisted contracts are consumed by launch and retry paths.
 
 ## Retry and presentation
 
