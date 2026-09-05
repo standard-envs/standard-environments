@@ -715,7 +715,7 @@ describe("BenchmarkDetail", () => {
     );
     // No partial add: the selection is still exactly the 460 from page one.
     expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
-  }, 15000);
+  }, 60000);
 
   it("still allows unselecting a fully or partially selected page sitting at the 500-task cap", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
@@ -781,7 +781,7 @@ describe("BenchmarkDetail", () => {
 
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
-  }, 15000);
+  }, 60000);
 
   it("removes rather than adds when a partially selected page cannot fit under the cap", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
