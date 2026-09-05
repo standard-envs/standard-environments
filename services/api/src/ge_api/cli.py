@@ -1477,6 +1477,9 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
             except ImagePublishError as exc:
                 failures += 1
                 print(f"{dataset}\t-\t{exc.code}\t{exc.detail}")
+            except Exception as exc:  # noqa: BLE001 -- one dataset must not abort --all
+                failures += 1
+                print(f"{dataset}\t-\terror\t{type(exc).__name__}", file=sys.stderr)
     return 1 if (failures or not_ready or workflow_failed) else 0
 
 
