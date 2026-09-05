@@ -62,8 +62,8 @@ consume database sessions. Before adding replicas, measure live connection
 high-water marks and keep headroom for Alembic and operator sessions. Managed
 transaction pooling is not placed in front of the dedicated `LISTEN` session.
 
-Development will be zonal with daily backups and seven-day PITR after the
-reviewed Terraform plan is applied. The first Cloud SQL restore drill remains
+Development is zonal with daily backups and seven-day PITR; the reviewed plan
+was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud SQL restore drill remains
 pending. Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 
@@ -109,6 +109,17 @@ LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
 run against LiteLLM.
 
 ## Later control-plane slices
+
+The 2026-09-05 offline transfer verified 105 public tables and revision
+`164a1b2c3d4e`. Main's local API on `8001` now connects through the runtime IAM
+proxy; readiness and real dataset reads passed. The retained local source has
+`CONNECTION LIMIT 0` to block ordinary old writers. This is a cutover fence,
+not evidence of exhausted Cloud SQL capacity, and does not block superusers.
+
+The database is hosted, but the application rollout remains partial: other
+worktree services and remote ingestion need coordinated connection switches,
+and the temporary laptop proxy still needs persistent supervision. Follow the
+linked cutover runbook for restart requirements, evidence, and rollback artifacts.
 
 Database hosting is the foundation, not the whole Ticket 173 workload. Gateway,
 worker, API, Temporal/orchestrator, web identity, and laptop decommissioning

@@ -36,7 +36,68 @@ supersedes: []
 
 # Runbook: GE Development Database Cloud SQL Cutover
 
-## Safety boundary
+## Deployment status and agent handoff — 2026-09-05
+
+PR #228 is merged. Terraform created all 15 planned resources and the
+post-apply plan reported no changes. The dedicated instance
+`general-envs-poc-20260824:us-east1:ge-dev-pg` is RUNNABLE. The offline data
+transfer completed after the operator authorized closing 14 idle source
+connections. Verification matched 105 public tables, their content fingerprints,
+sequences, constraints, indexes, and Alembic revision `164a1b2c3d4e`. The copied
+database contains 63,572 tasks and 428 trials.
+
+**Data migration is complete; service rollout is not.** A runtime-IAM SQL read
+and rolled-back update passed. The temporary API at `http://127.0.0.1:8031`
+reports database and object-storage readiness and returns real datasets.
+Main's API on `8001` was subsequently restarted with the runtime connection in
+the root's uncommitted `.env`. Readiness and a real dataset read both pass there.
+The worktree APIs on `8010` and `8020` have not been changed by this cutover;
+their last checks reported database errors against the fenced local source.
+Do not interpret healthy APIs as proof that workers or remote ingestion switched.
+
+The local source is retained with `CONNECTION LIMIT 0` and its read-only default
+off. This blocks ordinary reconnecting clients, not superusers; operators must
+not write to it. Keep the fence until an explicitly coordinated rollback.
+
+Protected operator artifacts on the migration Mac:
+
+- `/Users/djb/ge-cloud-sql-migration-20260905/ge-cloud-sql-cutover.4o8VMx/`:
+  source and pre-transfer target dumps plus the source-fence record.
+- `/Users/djb/ge-cloud-sql-migration-20260905/pre-cutover-source-state.txt`:
+  original source settings before the operator's connection fence.
+- `/Users/djb/ge-cloud-sql-migration-20260905/runtime.env`:
+  runtime connection environment for this Mac only. Its temporary Unix socket
+  requires the currently running runtime proxy; it is not a persistent deployment.
+
+Remaining rollout checklist:
+
+- [x] Switch main's API on `8001`; verify readiness and real dataset reads.
+- [ ] Verify the browser frontend against main's API.
+- [ ] Coordinate restart of each worktree API with its owning agent.
+- [ ] Switch orchestrator and workers; verify their database connectivity before
+      resuming queued work.
+- [ ] Give remote ingestion agents their own runtime proxy configuration and
+      confirm their reads before resuming writes.
+- [ ] Verify one end-to-end smoke run and establish persistent proxy supervision.
+
+Relay this to every agent using the shared application database:
+
+> The Cloud SQL copy is verified. Keep old local-database writers paused.
+> Coordinate switching each API, worker, orchestrator, and ingestion process
+> to the runtime Cloud SQL identity; verify connectivity before resuming it.
+> Do not restart a writer with its old local database URL.
+> Work using separate disposable test databases can continue. After cutover,
+> use the runtime IAM identity and the Cloud SQL connection instructions in
+> section 5 of this runbook. Never use the shared cloud database for tests
+> that drop schemas or tables.
+
+Each machine needs its own authenticated proxy and local socket path; do not
+copy another machine's socket URL. Dataset ingestion that requires DDL needs
+explicit coordination with the migration controller; runtime credentials
+receive DML privileges only. Keep the local source for rollback, and do not
+resume local ingestion after cloud writes begin.
+
+## Transfer boundary
 
 This procedure moves only GE control-plane PostgreSQL data. It never targets
 the LiteLLM database and never moves CAS/GCS artifacts. Provisioning and data
@@ -243,12 +304,41 @@ and confirm known pre-cutover records are present. Start the orchestrator and
 workers only after reads pass. Submit one reversible smoke run and verify its
 state is visible from a fresh API read.
 
+### Local restarts after cutover
+
+`mise run dev` reads the repository root `.env` through application settings.
+A git pull does not configure a database connection: without an override the
+application defaults to local PostgreSQL. Set `GE_API_DATABASE_URL` to the
+runtime URL generated above in each checkout's private `.env`, or export it
+in the launching terminal. An exported shell value takes precedence over `.env`.
+Never commit runtime environment files or copy another machine's socket URL.
+
+The runtime proxy must remain running. After recreating its socket directory,
+regenerate the runtime URL and update each launching environment before restarting
+APIs, workers, or orchestrators. The migration's temporary proxy is not supervised
+across a laptop reboot; persistent supervision remains a rollout item.
+
+On the migration Mac, the protected `runtime.env` listed above can be sourced
+while that proxy remains alive, then `mise run dev` starts main on `8001`.
+Verify `/health/ready` and `/datasets?limit=1` before resuming writers.
+`TooManyConnectionsError` against local `ge` can mean the intentional
+`CONNECTION LIMIT 0` fence, not a pool leak. Confirm the connected database;
+do not raise the old database's connection limit to make an old service start.
+
 ## 6. Rollback
 
-Before Cloud SQL writers are admitted, the safest rollback is to stop the new
-stack and restore every service's original local `GE_API_DATABASE_URL`. The
-transfer changes no source data; it only holds and then removes the temporary
-database-wide read-only default used as the write fence.
+Before Cloud SQL writers are admitted, stop the new stack and restore both
+source-fence settings (`CONNECTION LIMIT` and `default_transaction_read_only`)
+to their recorded pre-cutover values. Verify those settings before restoring
+services' local `GE_API_DATABASE_URL` and restarting local writers.
+
+For the 2026-09-05 cutover, the operator fenced connections before invoking the
+transfer script: use `pre-cutover-source-state.txt` for the original limit
+`-1` and read-only default `off`. The script's `source-fence.env` records its
+entry limit `0`; restoring that file alone intentionally leaves ordinary
+local clients blocked. Source data was retained, but changing URLs alone does
+not remove the operator fence. After any accepted cloud write, follow the
+reconciliation requirement below before reopening the source.
 
 To restore the pre-cutover Cloud SQL contents, keep all target clients stopped
 and use the artifact path printed by the failed cutover:
