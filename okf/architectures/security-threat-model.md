@@ -21,6 +21,8 @@ sources:
     resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
   - id: implementation-gateway
     resource: "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - id: implementation-agents-router
+    resource: "services/api/src/ge_api/routers/agents.py"
   - id: implementation-cloud-sql
     resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - id: owasp-threat-modeling
@@ -36,14 +38,14 @@ sources:
   - id: lifeos-threat-model
     resource: "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
 generated:
-  by: "process:security-threat-model-cloud-sql-update"
-  at: "2026-09-04T20:00:00Z"
+  by: "process:security-threat-model-openrouter-catalog-update"
+  at: "2026-09-05T18:36:35Z"
 verified:
-  by: "codex/cloud-sql-boundary-review"
-  at: "2026-09-04T18:30:00Z"
-  method: "implementation inspection, Terraform provider validation, and threat-boundary review"
+  by: "claude/ticket-169-openrouter-catalog"
+  at: "2026-09-05T18:36:35Z"
+  method: "implementation inspection of the OpenRouter catalog fetch and search endpoint"
   status: pass
-stale_after: "2026-09-10T00:00:00-04:00"
+stale_after: "2026-09-19T00:00:00-04:00"
 related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/architectures/oidc-byok-vaulting.md"
@@ -299,6 +301,7 @@ authoritative monitoring whose upload, access, and alerting can fail).
 | Exact direct dependency pins and 14-day package release cooldown | Implemented | `scripts/check_dependency_policy.py`, Python `exclude-newer`, and pnpm `minimumReleaseAge` |
 | Output and exact-secret redaction | Implemented in multiple read/stream paths | Redaction is defense in depth, not permission to put secrets in output; new artifact paths must opt in correctly |
 | Restless SDK telemetry redaction | Implemented in pinned SDK; vendor lifecycle controls Required | `services/api/src/ge_api/main.py` default-denies capture except for query-free `GET /health` and `GET /health/ready`, does not infer owner identity, and masks the grouping credential; `restless-sdk==0.1.0` applies default header and JSON body-key redaction before upload. Arbitrary-value redaction, vendor access control, retention, deletion, and purge verification are not confirmed. |
+| OpenRouter catalog fetch is bounded and fails closed (ticket 169) | Implemented | `packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py`: a 2 MB response-body cap and an 8192-row schema ceiling (`_CATALOG_SAFETY_CEILING`) replace the prior silent `models[:512]` truncation; a ceiling breach raises `invalid_response` instead of serving a partial catalog. `GET /agents/openrouter/models` (`services/api/src/ge_api/routers/agents.py`) paginates the retained snapshot with a server-clamped `limit`. |
 
 ## Threat register
 

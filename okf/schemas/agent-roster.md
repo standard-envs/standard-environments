@@ -9,14 +9,16 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-04T18:15:00Z"
+timestamp: "2026-09-05T18:36:35Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
+  - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - "services/api/src/ge_api/routers/agents.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T18:15:00Z"
+  by: "claude/ticket-169-openrouter-catalog"
+  at: "2026-09-05T18:36:35Z"
   method: "automated-schema-check"
   status: pass
 stale_after: "2027-08-31"
@@ -125,3 +127,51 @@ stale evidence, or a moved source proof keeps the harness unavailable.
   It is caller-private: another user's roster never lists these aliases.
 - `/judges/models` lists the `self-hosted` source with only certified
   aliases, `credential_required: false`, and `judge_route_prefix: "openai"`.
+
+## OpenRouter Catalog Completeness and Search (ticket 169)
+
+The direct OpenRouter gateway (`packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py`)
+used to sort the eligible provider catalog alphabetically and return only
+`models[:512]`, silently dropping every model past that cutoff while still
+reporting `provider_total` and `truncated`. It now retains every eligible row
+up to a documented safety ceiling (`_CATALOG_SAFETY_CEILING`, 8192 as of 2026 --
+well above OpenRouter's real catalog size). `model_catalog.truncated` is
+therefore always `false`: a ceiling breach fails the whole catalog closed
+(`invalid_response`) rather than serving a silently partial one, and
+`provider_total` always equals `len(models)`.
+
+`GET /agents/openrouter/models` is the server-owned search and pagination
+surface over that same full snapshot -- for a picker that should not need to
+load the whole catalog before the caller searches it. Query parameters:
+
+- `q` (optional): case-insensitive substring match over `provider_model_id`
+  and `display_name`; exact matches rank first, then prefix, then substring,
+  alphabetical within a tier.
+- `free_only` (optional, default `false`): keeps only models whose
+  authoritative price fields are all zero.
+- `limit` / `offset`: standard pagination, `limit` clamped server-side.
+
+Response shape:
+
+```json
+{
+  "items": [ /* AgentCatalogModelRead, the same per-model shape as model_catalog.models */ ],
+  "total": 42,
+  "limit": 20,
+  "offset": 0,
+  "provider_total": 611,
+  "freshness": "fresh",
+  "reason": null,
+  "observed_at": "2026-09-05T18:00:00Z",
+  "fresh_until": "2026-09-05T18:05:00Z",
+  "stale_until": "2026-09-05T18:30:00Z"
+}
+```
+
+`total` is the match count after `q`/`free_only`; `provider_total` is the
+whole retained catalog regardless of filter, so a client can render "showing
+X of Y matches (Z total models)". The endpoint is credential-scoped and
+revocation-checked identically to `GET /agents` (a revoked credential mid-
+request invalidates the result); it never authorizes a run by itself -- launch
+admission still re-validates the exact selected model against a fresh
+snapshot in `prepare_run`.

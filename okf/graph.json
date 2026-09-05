@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T16:34:39.447023+00:00",
+    "extracted_at": "2026-09-05T18:38:19.192914+00:00",
     "root_path": ".",
-    "node_count": 193,
-    "edge_count": 553,
-    "density": 0.014923,
+    "node_count": 194,
+    "edge_count": 556,
+    "density": 0.01485,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -393,8 +393,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bbfcba6d894f3ebcb730a98aa66524b596ec5dfcd0aa330c08d8c20742e38c7",
-        "word_count": 590,
+        "sha256": "316eed1dc6be04f42e32585c2c97830da1ff8e22d752662d16e9c1983b235073",
+        "word_count": 696,
         "verified_count": 1
       }
     },
@@ -528,17 +528,17 @@
       ],
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
-      "timestamp": "2026-09-04T20:00:00Z",
-      "stale_after": "2026-09-10T00:00:00-04:00",
+      "timestamp": "2026-09-05T18:36:35Z",
+      "stale_after": "2026-09-19T00:00:00-04:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "37e42f11e37ec67dfde0957879cc25553062e3b581e255870ff021c02cf2d1ab",
-        "word_count": 5150,
+        "sha256": "22b9dfd3028a17ff7243ffb0ab5518fd8e6a8a3624fa2d4b7d4487ad26f50ff2",
+        "word_count": 5205,
         "verified_count": 1,
         "generated": {
-          "by": "process:security-threat-model-cloud-sql-update",
-          "at": "2026-09-04T20:00:00Z",
+          "by": "process:security-threat-model-openrouter-catalog-update",
+          "at": "2026-09-05T18:36:35Z",
           "tool": null,
           "metadata": {}
         }
@@ -1153,8 +1153,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5bc2956293ec1fa68c9674be60e260fbc5504911801fa17fffba0b740820d070",
-        "word_count": 1296,
+        "sha256": "3ee1473342d0222d26ffe311431d5cc601c0880b50529cc5aeaced23c8962eb7",
+        "word_count": 2028,
         "verified_count": 1
       }
     },
@@ -1344,13 +1344,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-04T18:15:00Z",
+      "timestamp": "2026-09-05T18:36:35Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f6851d5f9f5d512a10f39bb8ce609e4b03a9b5e7db7b7eedab8b0bc11fc6bd9c",
-        "word_count": 344,
+        "sha256": "37981314c0f5129a0b53ebcf6c6533b707c86ada20807165672c04f0ec2df1ef",
+        "word_count": 617,
         "verified_count": 1
       }
     },
@@ -2863,6 +2863,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/routers/agents.py",
+      "label": "Agents",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/routers/agents.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/routers/agents.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7378,6 +7397,18 @@
     },
     {
       "source": "okf/architectures/security-threat-model.md",
+      "target": "services/api/src/ge_api/routers/agents.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/agents.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
       "target": "infra/control-plane/modules/cloud-sql/main.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -7578,7 +7609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 465,
+        "line_number": 468,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -7592,7 +7623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 466,
+        "line_number": 469,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -7606,7 +7637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 467,
+        "line_number": 470,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -7620,7 +7651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 468,
+        "line_number": 471,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -7634,7 +7665,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 469,
+        "line_number": 472,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -7648,7 +7679,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 470,
+        "line_number": 473,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -7662,7 +7693,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 471,
+        "line_number": 474,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -7676,7 +7707,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 472,
+        "line_number": 475,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -7690,7 +7721,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 473,
+        "line_number": 476,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -7704,7 +7735,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 474,
+        "line_number": 477,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -7718,7 +7749,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 475,
+        "line_number": 478,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
@@ -10530,6 +10561,30 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/openapi.json"
+      }
+    },
+    {
+      "source": "okf/schemas/agent-roster.md",
+      "target": "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+      }
+    },
+    {
+      "source": "okf/schemas/agent-roster.md",
+      "target": "services/api/src/ge_api/routers/agents.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/agents.py"
       }
     },
     {
