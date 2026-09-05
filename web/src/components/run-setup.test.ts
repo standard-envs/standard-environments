@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry } from "@/contracts";
+import * as client from "@/data/client";
 
-import { resolveRunTargets, runTargetRefusal } from "./run-setup";
+import {
+  resolveRunTargets,
+  runTargetRefusal,
+  useDelistedTargetConfirmation,
+} from "./run-setup";
 
 function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
   return {
@@ -198,6 +204,26 @@ describe("resolveRunTargets", () => {
 
     expect(resolveRunTargets(roster, chosen)).toEqual([]);
   });
+
+  it("keeps a page-absent pick current until it is confirmed delisted (ticket 169, Codex thread PRRT_kwDOT8sw5c6fmk6r)", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(resolveRunTargets(roster, chosen, new Set())).toEqual(chosen);
+  });
+
+  it("refuses a page-absent pick once a live lookup confirms it delisted", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(
+      resolveRunTargets(roster, chosen, new Set(["aider::acme/live-only"])),
+    ).toEqual([]);
+  });
 });
 
 describe("runTargetRefusal", () => {
@@ -237,5 +263,103 @@ describe("runTargetRefusal", () => {
     ];
 
     expect(runTargetRefusal(roster, chosen)).toBeNull();
+  });
+
+  it("refuses a page-absent pick with 'no longer offered' once confirmed delisted (ticket 169, Codex thread PRRT_kwDOT8sw5c6fmk6r)", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(
+      runTargetRefusal(roster, chosen, new Set(["aider::acme/live-only"])),
+    ).toBe("no longer offered");
+  });
+
+  it("does not refuse a page-absent pick that has not been confirmed delisted", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(runTargetRefusal(roster, chosen, new Set())).toBeNull();
+  });
+});
+
+describe("useDelistedTargetConfirmation", () => {
+  const roster = [agent()];
+  const chosen = [
+    { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+  ];
+
+  it("absent-but-confirmed stays current: a live lookup that finds the id confirms nothing delisted", async () => {
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [
+        {
+          providerModelId: "acme/live-only",
+          harborModelName: "openrouter/acme/live-only",
+          displayName: "acme/live-only",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      providerTotal: 1,
+    });
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    );
+
+    await waitFor(() =>
+      expect(client.fetchOpenRouterModelSearch).toHaveBeenCalled(),
+    );
+    expect(result.current.has("aider::acme/live-only")).toBe(false);
+    expect(
+      runTargetRefusal(roster, chosen, result.current),
+    ).toBeNull();
+  });
+
+  it("absent-and-unconfirmed becomes not-current with the reason: an empty live result marks it delisted", async () => {
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+    });
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    );
+
+    await waitFor(() => expect(result.current.has("aider::acme/live-only")).toBe(true));
+    expect(runTargetRefusal(roster, chosen, result.current)).toBe(
+      "no longer offered",
+    );
+  });
+
+  it("lookup error leaves state unchanged: a rejected search never marks a delisting", async () => {
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockRejectedValue(
+      new Error("network down"),
+    );
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    );
+
+    await waitFor(() =>
+      expect(client.fetchOpenRouterModelSearch).toHaveBeenCalled(),
+    );
+    expect(result.current.size).toBe(0);
+    expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
   });
 });

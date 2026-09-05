@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type {
@@ -9,7 +9,11 @@ import type {
   Credential,
   RunTargetSelection,
 } from "@/contracts";
-import type { JudgeSourceCatalog, SandboxProvider } from "@/data/client";
+import {
+  fetchOpenRouterModelSearch,
+  type JudgeSourceCatalog,
+  type SandboxProvider,
+} from "@/data/client";
 import {
   type PlatformRunSubject,
   queryKeys,
@@ -38,6 +42,15 @@ import {
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
+const NO_LONGER_OFFERED_REFUSAL = "no longer offered";
+const NO_CONFIRMED_DELISTED: ReadonlySet<string> = new Set();
+const NO_CHOSEN_TARGETS: readonly RunTargetSelection[] = [];
+
+/** Composite key for a confirmed-delisted target (ticket 169, Codex thread
+ *  PRRT_kwDOT8sw5c6fmk6r) -- scoped per harness so ids never collide. */
+function delistedTargetKey(harness: string, providerModelId: string): string {
+  return `${harness}::${providerModelId}`;
+}
 
 function credentialsForProvider(
   credentials: readonly Credential[],
@@ -74,6 +87,7 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
 function targetIsCurrent(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
+  confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
 ): boolean {
   const agent = roster.find((candidate) => candidate.name === target.harness);
   if (!agent || agent.state !== "available") return false;
@@ -112,7 +126,12 @@ function targetIsCurrent(
     const model = liveModels.find(
       (candidate) => candidate.providerModelId === target.providerModelId,
     );
-    return !model || model.available;
+    if (model) return model.available;
+    // A page-absent pick stays current until a live lookup confirms it
+    // delisted (Codex thread PRRT_kwDOT8sw5c6fmk6r).
+    return !confirmedDelisted.has(
+      delistedTargetKey(target.harness, target.providerModelId),
+    );
   }
   return target.providerModelId
     ? agent.modelCatalog.choices.includes(target.providerModelId)
@@ -122,6 +141,7 @@ function targetIsCurrent(
 export function selectAvailableTargets(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[],
+  confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
 ): readonly RunTargetSelection[] {
   if (chosenTargets.length === 0) {
     let fallback: RunTargetSelection | null = null;
@@ -149,7 +169,9 @@ export function selectAvailableTargets(
   ) {
     return [];
   }
-  return chosenTargets.every((target) => targetIsCurrent(roster, target))
+  return chosenTargets.every((target) =>
+    targetIsCurrent(roster, target, confirmedDelisted),
+  )
     ? chosenTargets
     : [];
 }
@@ -157,23 +179,26 @@ export function selectAvailableTargets(
 export function resolveRunTargets(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[] | null,
+  confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
 ): readonly RunTargetSelection[] {
   if (chosenTargets === null || chosenTargets.length === 0) return [];
-  return selectAvailableTargets(roster, chosenTargets);
+  return selectAvailableTargets(roster, chosenTargets, confirmedDelisted);
 }
 
 export function resolveRunTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[] | null,
+  confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
 ): string | null {
   if (chosenTargets === null) return null;
   if (chosenTargets.length === 0) return NO_TARGET_REFUSAL;
-  return runTargetRefusal(roster, chosenTargets);
+  return runTargetRefusal(roster, chosenTargets, confirmedDelisted);
 }
 
 export function runTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[],
+  confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
 ): string | null {
   if (chosenTargets.length === 0) return null;
   const credentials = new Set(
@@ -247,9 +272,19 @@ export function runTargetRefusal(
       const model = agent.modelCatalog.models.find(
         (candidate) => candidate.providerModelId === target.providerModelId,
       );
-      // Absent from this snapshot is not proof it doesn't exist (ticket 169
-      // §2): only an explicit unavailable match refuses a fresh-catalog pick.
-      if (model && !model.available) return model.availabilityReason ?? "unavailable";
+      if (model) {
+        // Only an explicit unavailable match refuses a fresh-catalog pick
+        // (ticket 169 §2) -- absence alone is handled below.
+        if (!model.available) return model.availabilityReason ?? "unavailable";
+      } else if (
+        confirmedDelisted.has(
+          delistedTargetKey(target.harness, target.providerModelId),
+        )
+      ) {
+        // A live lookup confirmed this id no longer exists upstream (Codex
+        // thread PRRT_kwDOT8sw5c6fmk6r) -- page-absence alone stayed silent.
+        return NO_LONGER_OFFERED_REFUSAL;
+      }
     } else if (!target.providerModelId) {
       if (agent.modelCatalog.choices.length > 0) {
         return "Pick a model to start the run.";
@@ -259,6 +294,64 @@ export function runTargetRefusal(
     }
   }
   return null;
+}
+
+/** Confirms an absent pick still exists upstream, one live lookup per id
+ *  per roster refresh (Codex thread PRRT_kwDOT8sw5c6fmk6r); never blocks. */
+export function useDelistedTargetConfirmation(
+  devUserId: string,
+  roster: readonly AgentRosterEntry[],
+  chosenTargets: readonly RunTargetSelection[],
+): ReadonlySet<string> {
+  const [confirmedDelisted, setConfirmedDelisted] =
+    useState<ReadonlySet<string>>(NO_CONFIRMED_DELISTED);
+  const checkedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    // A roster refresh invalidates prior dedupe: a delisted model can come
+    // back, and a fresh one can vanish.
+    checkedRef.current = new Set();
+  }, [roster]);
+
+  useEffect(() => {
+    let cancelled = false;
+    for (const target of chosenTargets) {
+      if (!target.providerModelId) continue;
+      const agent = roster.find((candidate) => candidate.name === target.harness);
+      if (!agent || agent.credentialProvider !== "openrouter") continue;
+      const liveModels = agent.modelCatalog.models;
+      if (!liveModels) continue;
+      const present = liveModels.some(
+        (candidate) => candidate.providerModelId === target.providerModelId,
+      );
+      if (present) continue;
+      const key = delistedTargetKey(target.harness, target.providerModelId);
+      if (checkedRef.current.has(key)) continue;
+      checkedRef.current.add(key);
+      fetchOpenRouterModelSearch(devUserId, {
+        q: target.providerModelId,
+        limit: 1,
+      })
+        .then((result) => {
+          if (cancelled) return;
+          const stillOffered = result.items.some(
+            (item) => item.providerModelId === target.providerModelId,
+          );
+          if (stillOffered) return;
+          setConfirmedDelisted((current) =>
+            current.has(key) ? current : new Set(current).add(key),
+          );
+        })
+        .catch(() => {
+          // Network failure proves nothing -- keep the permissive default.
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [devUserId, roster, chosenTargets]);
+
+  return confirmedDelisted;
 }
 
 export function useRunSetupController(
@@ -283,13 +376,18 @@ export function useRunSetupController(
   const run = usePlatformRun(subject, devUserId, initialJobId);
   const agents = useAgentRoster(devUserId);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
+  const confirmedDelisted = useDelistedTargetConfirmation(
+    devUserId,
+    roster,
+    chosenTargets ?? NO_CHOSEN_TARGETS,
+  );
   const selectedTargets = useMemo(
-    () => resolveRunTargets(roster, chosenTargets),
-    [chosenTargets, roster],
+    () => resolveRunTargets(roster, chosenTargets, confirmedDelisted),
+    [chosenTargets, roster, confirmedDelisted],
   );
   const targetRefusal = useMemo(
     () =>
-      resolveRunTargetRefusal(roster, chosenTargets) ??
+      resolveRunTargetRefusal(roster, chosenTargets, confirmedDelisted) ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
         judgeSources,
@@ -301,6 +399,7 @@ export function useRunSetupController(
       judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets),
     [
       chosenTargets,
+      confirmedDelisted,
       selectedTargets,
       judgeBackend,
       judgeCatalogRefusal,

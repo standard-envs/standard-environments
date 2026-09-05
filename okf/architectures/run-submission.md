@@ -4,11 +4,11 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-05T20:59:50Z"
+timestamp: "2026-09-05T21:15:28Z"
 status: stable
 verified:
   by: "process:okf-source-reconciliation"
-  at: "2026-09-05T20:59:50Z"
+  at: "2026-09-05T21:15:28Z"
   method: "source-inspection; runtime not re-executed"
   status: pass
 covers:
@@ -87,6 +87,13 @@ A pick carrying its own live-fresh source freshness (`modelFreshness`,
 populated by the combobox search in `openrouter-model-combobox.tsx`)
 overrides a stale embedded snapshot: the pick's own proof outranks the
 snapshot it was found outside of.
+
+Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
+confirms an absent-but-selected pick with one exact live lookup per id per
+roster refresh, deduped, and never blocking on a failed lookup. Once that
+lookup comes back with no match, the pick is refused with `"no longer
+offered"` instead of staying silently current until the provider itself
+rejects it at execution time.
 
 ## Related contracts and evidence
 

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T21:04:41.535314+00:00",
+    "extracted_at": "2026-09-05T21:15:42.415601+00:00",
     "root_path": ".",
     "node_count": 201,
     "edge_count": 595,
@@ -550,13 +550,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-05T20:59:50Z",
+      "timestamp": "2026-09-05T21:15:28Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc9246b4fb498c80a3fd6c8762da1fe5a319c1522b08b97b996ff9e3c25f084b",
-        "word_count": 471,
+        "sha256": "d77e7e5d56351645646a106b9a94afd3baabe2245396fb3671c4fa3b503d7fce",
+        "word_count": 530,
         "verified_count": 1
       }
     },
@@ -7828,7 +7828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 93,
+        "line_number": 100,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -7842,7 +7842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 94,
+        "line_number": 101,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -7856,7 +7856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 95,
+        "line_number": 102,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -7870,7 +7870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 95,
+        "line_number": 102,
         "raw_target": "platform-gateway.md"
       }
     },

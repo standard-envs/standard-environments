@@ -8,6 +8,7 @@ import { AgentSelector } from "@/components/agent-selector";
 import {
   JudgeControls,
   resolveRunTargetRefusal,
+  useDelistedTargetConfirmation,
   useJudgeSetup,
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
@@ -118,8 +119,13 @@ function BenchmarkRunLauncherIntent({
       ? totalTasks
       : selectedIds.size;
   const plannedTrials = selectedCount * targets.length * rounds;
+  const confirmedDelisted = useDelistedTargetConfirmation(
+    devUserId,
+    roster,
+    targets,
+  );
   const refusal =
-    resolveRunTargetRefusal(roster, targets) ??
+    resolveRunTargetRefusal(roster, targets, confirmedDelisted) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
