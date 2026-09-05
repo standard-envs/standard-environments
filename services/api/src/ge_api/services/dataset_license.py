@@ -1,0 +1,248 @@
+"""Deterministic SPDX license extraction from a source README or LICENSE file.
+Only an explicit marker or an unambiguous text match counts, never a guess (134)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import cast
+
+_LICENSE_HEADING = re.compile(
+    r"^\s{0,3}(?:#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$", re.IGNORECASE
+)
+_MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
+
+#: The candidate filenames this extractor reads, shared with the admission
+#: side (ticket 134 P2-a) so both name the same evidence in one place.
+LICENSE_EVIDENCE_FILENAMES: tuple[str, ...] = (
+    "README.md",
+    "LICENSE",
+    "LICENSE.md",
+    "LICENSE.txt",
+)
+
+# Conservative: unambiguous SPDX identifiers and common spellings only, never
+# a fuzzy or partial match.
+_SPDX_ALIASES: dict[str, str] = {
+    "mit": "MIT",
+    "mit license": "MIT",
+    "apache-2.0": "Apache-2.0",
+    "apache 2.0": "Apache-2.0",
+    "apache license 2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0",
+    "bsd-2-clause": "BSD-2-Clause",
+    "bsd 2-clause": "BSD-2-Clause",
+    "bsd 2-clause license": "BSD-2-Clause",
+    "bsd-3-clause": "BSD-3-Clause",
+    "bsd 3-clause": "BSD-3-Clause",
+    "bsd 3-clause license": "BSD-3-Clause",
+    "gpl-2.0": "GPL-2.0",
+    "gpl-3.0": "GPL-3.0",
+    "gnu general public license v2.0": "GPL-2.0",
+    "gnu general public license v3.0": "GPL-3.0",
+    "lgpl-2.1": "LGPL-2.1",
+    "lgpl-3.0": "LGPL-3.0",
+    # Kept as the author wrote them -- never collapsed to the deprecated bare
+    # identifier, which asserts a different licensing choice than "-only" does.
+    "gpl-2.0-only": "GPL-2.0-only",
+    "gpl-2.0-or-later": "GPL-2.0-or-later",
+    "gpl-3.0-only": "GPL-3.0-only",
+    "gpl-3.0-or-later": "GPL-3.0-or-later",
+    "lgpl-2.1-only": "LGPL-2.1-only",
+    "lgpl-2.1-or-later": "LGPL-2.1-or-later",
+    "lgpl-3.0-only": "LGPL-3.0-only",
+    "lgpl-3.0-or-later": "LGPL-3.0-or-later",
+    "mpl-2.0": "MPL-2.0",
+    "mozilla public license 2.0": "MPL-2.0",
+    "isc": "ISC",
+    "isc license": "ISC",
+    "unlicense": "Unlicense",
+    "cc0-1.0": "CC0-1.0",
+    "cc0": "CC0-1.0",
+    "cc-by-4.0": "CC-BY-4.0",
+    "cc-by-sa-4.0": "CC-BY-SA-4.0",
+}
+
+# Checked only against a LICENSE file's own canonical grant text, never a
+# title alone. Order matters: a superset text must come first (LGPL, BSD-4/3).
+_TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        (
+            "permission is hereby granted, free of charge, to any person "
+            "obtaining a copy",
+        ),
+        "MIT",
+    ),
+    (("apache license", "version 2.0"), "Apache-2.0"),
+    (("mozilla public license", "version 2.0"), "MPL-2.0"),
+    (
+        ("gnu lesser general public license", "version 3, 29 june 2007"),
+        "LGPL-3.0",
+    ),
+    (
+        ("gnu lesser general public license", "version 2.1, february 1999"),
+        "LGPL-2.1",
+    ),
+    (("gnu general public license", "version 3, 29 june 2007"), "GPL-3.0"),
+    (("gnu general public license", "version 2, june 1991"), "GPL-2.0"),
+    (("bsd 3-clause license",), "BSD-3-Clause"),
+    (
+        (
+            "redistribution and use in source and binary forms",
+            "neither the name of",
+            "all advertising materials mentioning features or use of this software",
+        ),
+        "BSD-4-Clause",
+    ),
+    (
+        (
+            "redistribution and use in source and binary forms",
+            "neither the name of",
+        ),
+        "BSD-3-Clause",
+    ),
+    (("bsd 2-clause license",), "BSD-2-Clause"),
+    (("redistribution and use in source and binary forms",), "BSD-2-Clause"),
+    (("isc license",), "ISC"),
+    (
+        (
+            "permission to use, copy, modify, and/or distribute this software",
+            "provided that the above copyright notice and this permission "
+            "notice appear in all copies",
+        ),
+        "ISC",
+    ),
+    (("creative commons attribution-sharealike 4.0",), "CC-BY-SA-4.0"),
+    (("creative commons attribution 4.0",), "CC-BY-4.0"),
+    (("creative commons legal code", "cc0"), "CC0-1.0"),
+    (("this is free and unencumbered software",), "Unlicense"),
+)
+
+# Groups signatures that legitimately co-match one file (LGPL's own dated
+# heading plus its GPL cross-reference also satisfy the same-version bare
+# GPL signature; BSD-4/3/2 nest); two different families is a real conflict.
+# MPL's own text no longer matches GPL/LGPL now that those require the
+# canonical dated version line, so MPL keeps its own family.
+_SIGNATURE_FAMILY: dict[str, str] = {
+    "MIT": "MIT",
+    "Apache-2.0": "Apache-2.0",
+    "MPL-2.0": "MPL-2.0",
+    "LGPL-3.0": "gpl-3",
+    "GPL-3.0": "gpl-3",
+    "LGPL-2.1": "gpl-2",
+    "GPL-2.0": "gpl-2",
+    "BSD-4-Clause": "bsd",
+    "BSD-3-Clause": "bsd",
+    "BSD-2-Clause": "bsd",
+    "ISC": "ISC",
+    "CC-BY-SA-4.0": "CC-BY-SA-4.0",
+    "CC-BY-4.0": "CC-BY-4.0",
+    "CC0-1.0": "CC0-1.0",
+    "Unlicense": "Unlicense",
+}
+
+_MAX_SIGNATURE_SCAN_CHARS = 4000
+
+
+@dataclass(frozen=True, slots=True)
+class LicenseCandidate:
+    expression: str
+    source: str
+
+
+class _Ambiguous:
+    """Sentinel: one file's own signatures span two families (ticket 134)."""
+
+
+#: Distinct from `None` ("no signature") so an ambiguous file is never
+#: silently dropped and outvoted by an unrelated file that agrees with itself.
+AMBIGUOUS = _Ambiguous()
+
+
+def extract_license(
+    readmes: Mapping[str, str], license_files: Mapping[str, str]
+) -> LicenseCandidate | None:
+    """Require the README marker and a LICENSE file to agree when both exist.
+    README prose is never signature-scanned; only an explicit marker line counts."""
+    marker = _marker_license(readmes)
+    from_files = _license_file_match(license_files)
+    if isinstance(marker, _Ambiguous) or isinstance(from_files, _Ambiguous):
+        return None
+    if marker is not None and from_files is not None:
+        return marker if marker.expression == from_files.expression else None
+    return marker if marker is not None else from_files
+
+
+def _license_file_match(
+    license_files: Mapping[str, str],
+) -> LicenseCandidate | _Ambiguous | None:
+    results: dict[str, str | _Ambiguous] = {
+        path: result
+        for path in sorted(license_files)
+        if (result := _signature_license(license_files[path])) is not None
+    }
+    if any(isinstance(result, _Ambiguous) for result in results.values()):
+        return AMBIGUOUS  # one file's own conflict is never outvoted by another
+    matches = cast("dict[str, str]", results)
+    if len(set(matches.values())) > 1:
+        return AMBIGUOUS  # files disagree -- never guess which wins, never fall back
+    for path, expression in matches.items():
+        return LicenseCandidate(expression, f"license_file:{path}")
+    return None
+
+
+def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous | None:
+    """Collect every README marker; two that disagree are `AMBIGUOUS`, not None.
+    Covers two different READMEs and two markers in one README alike."""
+    candidates: list[LicenseCandidate] = []
+    for path in sorted(readmes):
+        for line in readmes[path].splitlines():
+            heading = _LICENSE_HEADING.fullmatch(line)
+            if heading is not None:
+                expression = _resolve_alias(heading.group(1))
+                if expression is not None:
+                    candidates.append(
+                        LicenseCandidate(expression, f"readme.heading.license:{path}")
+                    )
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) != 2 or cells[0].casefold() != "license" or not cells[1]:
+                continue
+            expression = _resolve_alias(cells[1])
+            if expression is not None:
+                candidates.append(
+                    LicenseCandidate(expression, f"readme.table.license:{path}")
+                )
+    if not candidates:
+        return None
+    if len({candidate.expression for candidate in candidates}) > 1:
+        return AMBIGUOUS
+    return candidates[0]
+
+
+def _signature_license(text: str) -> str | _Ambiguous | None:
+    """Return the one license family the text matches, else None.
+    Text spanning two families (Apache plus a bundled MIT grant) is `AMBIGUOUS`."""
+    # Collapse wrapping first: a canonical body line-wrapped mid-phrase (ISC
+    # after "any", BSD-3 after "above") must still match a single-space needle.
+    haystack = " ".join(text.split())[:_MAX_SIGNATURE_SCAN_CHARS].casefold()
+    matches = [
+        expression
+        for needles, expression in _TEXT_SIGNATURES
+        if all(needle in haystack for needle in needles)
+    ]
+    if not matches:
+        return None
+    if len({_SIGNATURE_FAMILY[expression] for expression in matches}) > 1:
+        return AMBIGUOUS
+    return matches[0]
+
+
+def _resolve_alias(value: str) -> str | None:
+    stripped = value.strip()
+    link = _MARKDOWN_LINK.fullmatch(stripped)
+    if link is not None:
+        stripped = link.group(1).strip()
+    normalized = stripped.rstrip(".").casefold()
+    return _SPDX_ALIASES.get(normalized)

@@ -1,0 +1,456 @@
+"""Unit tests for `dataset_license.extract_license` (ticket 134)."""
+
+from ge_api.services.dataset_license import LicenseCandidate, extract_license
+
+
+def test_extracts_spdx_from_readme_heading_marker() -> None:
+    readmes = {"README.md": "# Example\n## License: MIT\n"}
+
+    candidate = extract_license(readmes, {})
+
+    assert candidate == LicenseCandidate("MIT", "readme.heading.license:README.md")
+
+
+def test_extracts_spdx_from_readme_table_row() -> None:
+    readmes = {"README.md": "| Field | Value |\n| License | Apache-2.0 |\n"}
+
+    candidate = extract_license(readmes, {})
+
+    assert candidate == LicenseCandidate("Apache-2.0", "readme.table.license:README.md")
+
+
+def test_resolves_markdown_link_marker_to_spdx() -> None:
+    readmes = {"README.md": "License: [MIT](LICENSE)\n"}
+
+    candidate = extract_license(readmes, {})
+
+    assert candidate is not None
+    assert candidate.expression == "MIT"
+
+
+def test_unrecognised_marker_value_is_not_a_match() -> None:
+    readmes = {"README.md": "License: Proprietary, all rights reserved\n"}
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_extracts_from_license_file_canonical_text() -> None:
+    license_files = {
+        "LICENSE": (
+            "Apache License\nVersion 2.0, January 2004\n"
+            "http://www.apache.org/licenses/\n"
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("Apache-2.0", "license_file:LICENSE")
+
+
+def test_extracts_mit_from_license_file_body_without_heading() -> None:
+    license_files = {
+        "LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software and associated documentation "
+            'files (the "Software")...'
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("MIT", "license_file:LICENSE")
+
+
+def test_conflicting_readme_marker_and_license_file_is_unknown() -> None:
+    """README says MIT, the LICENSE file says Apache-2.0: never guess (P2)."""
+    readmes = {"README.md": "License: MIT\n"}
+    license_files = {"LICENSE": "Apache License\nVersion 2.0\n"}
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_agreeing_readme_marker_and_license_file_resolves() -> None:
+    readmes = {"README.md": "License: Apache-2.0\n"}
+    license_files = {"LICENSE": "Apache License\nVersion 2.0\n"}
+
+    candidate = extract_license(readmes, license_files)
+
+    assert candidate is not None
+    assert candidate.expression == "Apache-2.0"
+
+
+def test_readme_marker_with_no_license_file_still_resolves() -> None:
+    readmes = {"README.md": "License: MIT\n"}
+
+    candidate = extract_license(readmes, {})
+
+    assert candidate is not None
+    assert candidate.expression == "MIT"
+
+
+def test_license_file_with_no_readme_marker_still_resolves() -> None:
+    license_files = {"LICENSE": "Apache License\nVersion 2.0\n"}
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate is not None
+    assert candidate.expression == "Apache-2.0"
+
+
+def test_two_readmes_with_conflicting_markers_return_none() -> None:
+    """The root and tasks README disagreeing is unknown, not a first-wins pick (P2)."""
+    readmes = {
+        "README.md": "License: MIT\n",
+        "tasks/README.md": "License: Apache-2.0\n",
+    }
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_one_readme_with_two_conflicting_markers_returns_none() -> None:
+    readmes = {"README.md": "License: MIT\n\n| License | Apache-2.0 |\n"}
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_conflicting_readme_markers_are_not_outvoted_by_a_matching_license() -> None:
+    """An ambiguous marker refuses even when a LICENSE agrees with one side (P2)."""
+    readmes = {
+        "README.md": "License: MIT\n",
+        "tasks/README.md": "License: Apache-2.0\n",
+    }
+    license_files = {"LICENSE": "Apache License\nVersion 2.0, January 2004\n"}
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_conflicting_license_files_are_not_outvoted_by_a_readme_marker() -> None:
+    """Two disagreeing LICENSE files refuse even with a clean marker present (P2)."""
+    readmes = {"README.md": "License: MIT\n"}
+    license_files = {
+        "LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
+        "tasks/LICENSE": "Apache License\nVersion 2.0, January 2004\n",
+    }
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_readme_prose_mentioning_a_license_name_is_not_a_match() -> None:
+    readmes = {
+        "README.md": (
+            "This benchmark's tasks were curated from repositories that use "
+            "the MIT license, among others.\n"
+        )
+    }
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_no_evidence_anywhere_returns_none() -> None:
+    assert extract_license({"README.md": "# Just a benchmark.\n"}, {}) is None
+
+
+def test_extracts_lgpl3_from_realistic_opening_paragraph() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU LESSER GENERAL PUBLIC LICENSE\n"
+            "Version 3, 29 June 2007\n\n"
+            "This version of the GNU Lesser General Public License incorporates "
+            "the terms and conditions of version 3 of the GNU General Public "
+            "License, supplemented by the additional permissions listed below."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("LGPL-3.0", "license_file:LICENSE")
+
+
+def test_extracts_lgpl21_from_realistic_opening_paragraph() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU LESSER GENERAL PUBLIC LICENSE\n"
+            "Version 2.1, February 1999\n\n"
+            "This is the first released version of the Lesser GPL. It also "
+            "counts as the successor of the GNU Library Public License, "
+            "version 2, hence the version number 2.1."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("LGPL-2.1", "license_file:LICENSE")
+
+
+def test_gpl3_still_resolves_correctly_after_lgpl_reordering() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\n"
+            "Everyone is permitted to copy and distribute verbatim copies of "
+            "this license document, but changing it is not allowed."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("GPL-3.0", "license_file:LICENSE")
+
+
+def test_gpl2_still_resolves_correctly_after_lgpl_reordering() -> None:
+    license_files = {
+        "LICENSE": (
+            "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\n"
+            "Everyone is permitted to copy and distribute verbatim copies of "
+            "this license document, but changing it is not allowed."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("GPL-2.0", "license_file:LICENSE")
+
+
+def test_mpl2_resolves_despite_naming_gpl_in_its_secondary_license_clause() -> None:
+    """MPL-2.0's own Secondary License definition names GPL-2.0/LGPL-2.1 (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Mozilla Public License Version 2.0\n"
+            "==================================\n\n"
+            "1. Definitions\n--------------\n\n"
+            '1.12. "Secondary License"\n'
+            "means either the GNU General Public License, Version 2.0, the GNU\n"
+            "Lesser General Public License, Version 2.1, the GNU Affero General\n"
+            "Public License, Version 3.0, or any later versions of those licenses."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("MPL-2.0", "license_file:LICENSE")
+
+
+def test_mpl2_plus_a_bundled_gpl3_grant_returns_none() -> None:
+    """MPL naming GPL in its own clause is not the same as a real bundle (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Mozilla Public License Version 2.0\n"
+            "==================================\n\n"
+            "1. Definitions\n--------------\n\n"
+            '1.12. "Secondary License"\n'
+            "means either the GNU General Public License, Version 2.0, the GNU\n"
+            "Lesser General Public License, Version 2.1, the GNU Affero General\n"
+            "Public License, Version 3.0, or any later versions of those licenses.\n"
+            "\n---\n\n"
+            "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\n"
+            "Everyone is permitted to copy and distribute verbatim copies of "
+            "this license document, but changing it is not allowed."
+        )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_apache_license_mentioning_a_bundled_mit_component_is_not_mit() -> None:
+    """A title mention is not a grant (P1-a): only MIT's own grant sentence counts."""
+    license_files = {
+        "LICENSE": (
+            "Apache License\nVersion 2.0, January 2004\n"
+            "http://www.apache.org/licenses/\n\n"
+            "This product bundles a component distributed under the MIT License, "
+            "see NOTICE for details."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("Apache-2.0", "license_file:LICENSE")
+
+
+def test_one_license_file_with_two_bundled_grant_texts_returns_none() -> None:
+    """A real MIT grant plus real Apache text in one file is a conflict (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Apache License\nVersion 2.0, January 2004\n\n"
+            "---\n\n"
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_an_ambiguous_file_is_not_outvoted_by_an_agreeing_one() -> None:
+    """A bundled-grant LICENSE stays a conflict even if another file is clean (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Apache License\nVersion 2.0, January 2004\n\n"
+            "---\n\n"
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
+        "tasks/LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_conflicting_license_files_return_none() -> None:
+    license_files = {
+        "LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software..."
+        ),
+        "tasks/LICENSE": "Apache License\nVersion 2.0, January 2004\n",
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_agreeing_license_files_still_return_the_license() -> None:
+    apache = (
+        "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n"
+    )
+    license_files = {"LICENSE": apache, "tasks/LICENSE": apache}
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate is not None
+    assert candidate.expression == "Apache-2.0"
+
+
+def test_extracts_bsd3_from_unheaded_canonical_text() -> None:
+    license_files = {
+        "LICENSE": (
+            "Redistribution and use in source and binary forms, with or "
+            "without modification, are permitted provided that the following "
+            "conditions are met...\n"
+            "3. Neither the name of the copyright holder nor the names of its "
+            "contributors may be used to endorse or promote products."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("BSD-3-Clause", "license_file:LICENSE")
+
+
+def test_extracts_bsd3_from_a_line_wrapped_canonical_body() -> None:
+    """A needle phrase split across a hard-wrapped line still matches (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Redistribution and use in source and binary\n"
+            "forms, with or without modification, are permitted provided that\n"
+            "the following conditions are met...\n"
+            "3. Neither the name\n"
+            "of the copyright holder nor the names of its contributors may be\n"
+            "used to endorse or promote products."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("BSD-3-Clause", "license_file:LICENSE")
+
+
+def test_extracts_bsd2_from_unheaded_canonical_text() -> None:
+    license_files = {
+        "LICENSE": (
+            "Redistribution and use in source and binary forms, with or "
+            "without modification, are permitted provided that the following "
+            "conditions are met: redistributions of source code must retain "
+            "the above copyright notice."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("BSD-2-Clause", "license_file:LICENSE")
+
+
+def test_extracts_isc_from_unheaded_canonical_text() -> None:
+    license_files = {
+        "LICENSE": (
+            "Permission to use, copy, modify, and/or distribute this software "
+            "for any purpose with or without fee is hereby granted, provided "
+            "that the above copyright notice and this permission notice "
+            "appear in all copies."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("ISC", "license_file:LICENSE")
+
+
+def test_extracts_isc_from_the_canonical_body_as_actually_wrapped() -> None:
+    """The real ISC text wraps after "any" and "above" mid-phrase (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Permission to use, copy, modify, and/or distribute this software for any\n"
+            "purpose with or without fee is hereby granted, provided that the above\n"
+            "copyright notice and this permission notice appear in all copies."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("ISC", "license_file:LICENSE")
+
+
+def test_0bsd_text_is_not_misdetected_as_isc() -> None:
+    """0BSD opens like ISC but drops the notice-retention clause (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Permission to use, copy, modify, and/or distribute this software "
+            "for any purpose with or without fee is hereby granted.\n\n"
+            "THE SOFTWARE IS PROVIDED 'AS IS' AND THE AUTHOR DISCLAIMS ALL "
+            "WARRANTIES."
+        )
+    }
+
+    assert extract_license({}, license_files) is None
+
+
+def test_extracts_bsd4_from_canonical_text_with_advertising_clause() -> None:
+    license_files = {
+        "LICENSE": (
+            "Redistribution and use in source and binary forms, with or "
+            "without modification, are permitted provided that the following "
+            "conditions are met...\n"
+            "3. All advertising materials mentioning features or use of this "
+            "software must display the following acknowledgement.\n"
+            "4. Neither the name of the copyright holder nor the names of its "
+            "contributors may be used to endorse or promote products."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("BSD-4-Clause", "license_file:LICENSE")
+
+
+def test_accepts_gpl_and_lgpl_only_and_or_later_forms() -> None:
+    cases = {
+        "GPL-2.0-only": "GPL-2.0-only",
+        "GPL-2.0-or-later": "GPL-2.0-or-later",
+        "GPL-3.0-only": "GPL-3.0-only",
+        "GPL-3.0-or-later": "GPL-3.0-or-later",
+        "LGPL-2.1-only": "LGPL-2.1-only",
+        "LGPL-2.1-or-later": "LGPL-2.1-or-later",
+        "LGPL-3.0-only": "LGPL-3.0-only",
+        "LGPL-3.0-or-later": "LGPL-3.0-or-later",
+    }
+    for written, expected in cases.items():
+        readmes = {"README.md": f"License: {written}\n"}
+
+        candidate = extract_license(readmes, {})
+
+        assert candidate is not None
+        assert candidate.expression == expected, written

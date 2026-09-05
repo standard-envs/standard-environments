@@ -222,6 +222,21 @@ def _prepare_attempt_root(attempt_root: Path) -> None:
     shutil.rmtree(attempt_root)
 
 
+def _curation_relative_license_evidence(
+    context: _Context, admission_report: AdmissionReport
+) -> dict[str, str]:
+    """Rebase admission's `dataset_root`-relative paths onto curation's own root.
+
+    `curate_dataset` reads relative to `context.source_root`, already
+    `dataset_root`-joined -- the two path conventions must agree (ticket 134).
+    """
+    dataset_root = context.definition.dataset_root
+    return {
+        PurePosixPath(path).relative_to(dataset_root).as_posix(): digest
+        for path, digest in admission_report.license_evidence
+    }
+
+
 def _curate_candidate(
     context: _Context,
     admission_report: AdmissionReport,
@@ -246,6 +261,9 @@ def _curate_candidate(
                 "category": metadata.category,
             }
         ),
+        # Empty when the receipt declares none -- curate_dataset treats that
+        # like omitted evidence and records UNKNOWN (ticket 134 P2-a).
+        license_evidence=_curation_relative_license_evidence(context, admission_report),
     )
     expected_trees = {
         task_tree.identity: task_tree.digest

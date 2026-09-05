@@ -5,7 +5,7 @@ import Link from "next/link";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import type { DatasetSummary } from "@/data/dataset-client";
+import { knownLicense, type DatasetSummary } from "@/data/dataset-client";
 import { useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 
@@ -135,6 +135,7 @@ function publishedLine(value: string): string {
 }
 
 function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
+  const license = knownLicense(benchmark.licenseExpression);
   return (
     <Link
       href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
@@ -144,7 +145,10 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
         <h2 className="text-[16px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
           {prettyBenchmarkName(benchmark)}
         </h2>
-        {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}
+        <div className="flex items-center gap-1.5">
+          {license ? <Chip tone="neutral">{license}</Chip> : null}
+          {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}
+        </div>
       </div>
 
       <span className="block font-mono text-[11px] text-faint">

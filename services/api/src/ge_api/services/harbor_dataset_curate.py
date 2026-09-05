@@ -63,6 +63,7 @@ from ge_api.services.bundles import (
     infer_dataset_summary,
     parse_bundle,
 )
+from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES, extract_license
 
 # The private names below are imported rather than reimplemented on purpose.
 # Every one of them is an algorithm the importer re-derives and compares against
@@ -664,6 +665,83 @@ def _dataset_readme_taxonomy(
     )
 
 
+#: LICENSE_EVIDENCE_FILENAMES minus README.md, which the taxonomy reader
+#: already covers separately below.
+_LICENSE_FILENAMES: tuple[str, ...] = tuple(
+    name for name in LICENSE_EVIDENCE_FILENAMES if name != "README.md"
+)
+
+
+def _check_license_evidence(
+    path: PurePosixPath, content: bytes, evidence: Mapping[str, str]
+) -> None:
+    """Refuse a license file edited, added, or undeclared since admission (P2-a)."""
+    if evidence.get(path.as_posix()) != digest_bytes(content):
+        raise CurationRefused("license_evidence_mismatch", path.as_posix())
+
+
+def _check_undeclared_candidate_refusal(
+    path: PurePosixPath, exc: _Refusal, evidence: Mapping[str, str]
+) -> None:
+    """An undeclared candidate refused for any reason but missing is not absent."""
+    if path.as_posix() in evidence or isinstance(exc.__cause__, FileNotFoundError):
+        return
+    raise CurationRefused("license_evidence_mismatch", path.as_posix())
+
+
+def _dataset_readme_license(
+    reader: LocalManifestReader,
+    root_fd: int,
+    limits: ImportLimits,
+    dataset: DatasetRecord,
+    source_tasks_path: PurePosixPath,
+    license_evidence: Mapping[str, str] | None = None,
+) -> tuple[str, str | None]:
+    """Extract an SPDX license, but only when the receipt declares evidence.
+    Omitted or empty evidence is UNKNOWN by design (134); never read unattested."""
+    if not license_evidence:
+        return "UNKNOWN", None
+    read_paths: set[str] = set()
+    readmes: dict[str, str] = {}
+    for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
+        try:
+            content = reader.read_manifest(root_fd, path, limits)
+        except _Refusal as exc:
+            _check_undeclared_candidate_refusal(path, exc, license_evidence)
+            continue
+        read_paths.add(path.as_posix())
+        _check_license_evidence(path, content, license_evidence)
+        readmes[path.as_posix()] = content.decode("utf-8", errors="replace")
+    license_files: dict[str, str] = {}
+    for name in _LICENSE_FILENAMES:
+        for path in (PurePosixPath(name), source_tasks_path / name):
+            try:
+                content = reader.read_manifest(root_fd, path, limits)
+            except _Refusal as exc:
+                _check_undeclared_candidate_refusal(path, exc, license_evidence)
+                continue
+            read_paths.add(path.as_posix())
+            _check_license_evidence(path, content, license_evidence)
+            license_files[path.as_posix()] = content.decode("utf-8", errors="replace")
+    _check_no_evidence_file_disappeared(license_evidence, read_paths)
+    candidate = extract_license(readmes, license_files)
+    if candidate is None:
+        return "UNKNOWN", None
+    return (
+        candidate.expression,
+        f"urn:ge:harbor-dataset-license:{dataset.name}:{candidate.source}",
+    )
+
+
+def _check_no_evidence_file_disappeared(
+    evidence: Mapping[str, str], read_paths: set[str]
+) -> None:
+    """Refuse a declared license file deleted after admission (P2-a)."""
+    for declared_path in evidence:
+        if declared_path not in read_paths:
+            raise CurationRefused("license_evidence_mismatch", declared_path)
+
+
 def _walk(
     store: _ObjectStore,
     source_fd: int,
@@ -988,6 +1066,7 @@ def curate_dataset(
     source_upstream: str | None = None,
     source_published_at: datetime | None = None,
     product_metadata: Mapping[str, str | None] | None = None,
+    license_evidence: Mapping[str, str] | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a deterministic V1 envelope."""
     limits = limits or ImportLimits()
@@ -1017,6 +1096,9 @@ def curate_dataset(
             dataset, members = _dataset_record(raw)
             dataset = _dataset_readme_taxonomy(
                 reader, root_fd, limits, dataset, source_tasks_path
+            )
+            license_expression, license_source = _dataset_readme_license(
+                reader, root_fd, limits, dataset, source_tasks_path, license_evidence
             )
             if product_metadata is not None:
                 dataset = dataset.model_copy(
@@ -1122,8 +1204,8 @@ def curate_dataset(
             objects=sorted(store.records.values(), key=lambda item: item.digest),
             provenance=ProvenanceRecord(
                 upstream=(source_upstream or f"urn:ge:harbor-dataset:{dataset.name}"),
-                license_expression="UNKNOWN",
-                license_source=None,
+                license_expression=license_expression,
+                license_source=license_source,
                 source_digest=f"sha256:{dataset.source_revision.value}",
                 source_published_at=source_published_at,
                 notices=[],

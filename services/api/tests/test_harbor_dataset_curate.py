@@ -207,6 +207,210 @@ def test_curator_reads_only_explicit_dataset_taxonomy_from_readme(
     ).read_text() == original_instruction
 
 
+def test_curator_omits_extraction_when_evidence_is_not_declared(
+    tmp_path: Path,
+) -> None:
+    """Omitted license_evidence is UNKNOWN even with a real marker (P2)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text("# Overview\n## License: MIT\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.provenance.license_expression == "UNKNOWN"
+    assert envelope.manifest.provenance.license_source is None
+
+
+def test_curator_declared_empty_evidence_is_unknown_even_with_a_readme_marker(
+    tmp_path: Path,
+) -> None:
+    """Declared-empty license_evidence behaves like omitted (P2)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text("# Overview\n## License: MIT\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope", license_evidence={})
+
+    assert envelope.manifest.provenance.license_expression == "UNKNOWN"
+    assert envelope.manifest.provenance.license_source is None
+
+
+def test_curator_extracts_license_from_declared_readme_marker(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    readme_bytes = b"# Overview\n## License: MIT\n"
+    (source / "README.md").write_bytes(readme_bytes)
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        license_evidence={"README.md": digest_bytes(readme_bytes)},
+    )
+
+    assert envelope.manifest.provenance.license_expression == "MIT"
+    assert envelope.manifest.provenance.license_source == (
+        "urn:ge:harbor-dataset-license:fixture/strict-harbor:"
+        "readme.heading.license:README.md"
+    )
+
+
+def test_curator_defaults_to_unknown_license_without_explicit_evidence(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text(
+        "This benchmark mentions the MIT license in passing.\n"
+    )
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.provenance.license_expression == "UNKNOWN"
+    assert envelope.manifest.provenance.license_source is None
+
+
+def test_curator_trusts_a_license_file_matching_admitted_evidence(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: unchanged evidence passes."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    license_bytes = b"Apache License\nVersion 2.0, January 2004\n"
+    (source / "LICENSE").write_bytes(license_bytes)
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        license_evidence={"LICENSE": digest_bytes(license_bytes)},
+    )
+
+    assert envelope.manifest.provenance.license_expression == "Apache-2.0"
+
+
+def test_curator_refuses_a_license_file_edited_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: an edited LICENSE file is refused, not silently trusted."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={"LICENSE": digest_bytes(b"a different admitted file")},
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
+def test_curator_refuses_a_license_file_that_appeared_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: a new README/LICENSE not covered by evidence is refused."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            # Evidence is active for this admission, but only ever named a
+            # different file -- this LICENSE was never reviewed.
+            license_evidence={"README.md": digest_bytes(b"unrelated evidence")},
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
+def test_curator_refuses_an_oversize_undeclared_license_file(tmp_path: Path) -> None:
+    """An undeclared candidate refused for any reason but missing is not absent (P2)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    readme_bytes = b"# Overview\n"
+    (source / "README.md").write_bytes(readme_bytes)
+    (source / "LICENSE").write_bytes(b"x" * 500)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            limits=ImportLimits(max_manifest_bytes=300),
+            license_evidence={"README.md": digest_bytes(readme_bytes)},
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
+def test_curator_is_unaffected_by_a_genuinely_missing_undeclared_license(
+    tmp_path: Path,
+) -> None:
+    """A merely-absent undeclared candidate is not the same as a refused one (P2)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    readme_bytes = b"# Overview\n## License: MIT\n"
+    (source / "README.md").write_bytes(readme_bytes)
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        license_evidence={"README.md": digest_bytes(readme_bytes)},
+    )
+
+    assert envelope.manifest.provenance.license_expression == "MIT"
+
+
+def test_curator_refuses_a_declared_readme_deleted_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: evidence for a README that no longer exists refuses."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
+    license_bytes = (source / "LICENSE").read_bytes()
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={
+                "README.md": digest_bytes(b"the README admission reviewed"),
+                "LICENSE": digest_bytes(license_bytes),
+            },
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "README.md"
+
+
+def test_curator_refuses_a_declared_license_deleted_after_admission(
+    tmp_path: Path,
+) -> None:
+    """Ticket 134 P2-a: evidence for a LICENSE that no longer exists refuses."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text("# Overview\n")
+    readme_bytes = (source / "README.md").read_bytes()
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={
+                "README.md": digest_bytes(readme_bytes),
+                "LICENSE": digest_bytes(b"the LICENSE admission reviewed"),
+            },
+        )
+
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "LICENSE"
+
+
 def test_curator_projects_approved_product_metadata_and_null_waivers(
     tmp_path: Path,
 ) -> None:
