@@ -41,7 +41,11 @@ query_to_file() {
 table_fingerprints_to_file() {
   local database_url="$1"
   local output_file="$2"
-  psql "${database_url}" -XAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
+  psql "${database_url}" -qXAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
+SET TimeZone TO 'UTC';
+SET DateStyle TO 'ISO, YMD';
+SET IntervalStyle TO 'postgres';
+SET bytea_output TO 'hex';
 SELECT format(
   $query$SELECT %L || E'\t' || count(*) || E'\t' ||
     md5(COALESCE(string_agg(row_hash, '' ORDER BY row_hash), ''))

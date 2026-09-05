@@ -14,7 +14,7 @@ run "dev_database_contract" {
   }
 
   assert {
-    condition     = module.ge_database.disk_size_gb == 20
+    condition     = module.ge_database.initial_disk_size_gb == 20
     error_message = "GE dev must keep the approved 20 GiB starting disk."
   }
 

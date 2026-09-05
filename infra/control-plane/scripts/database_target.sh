@@ -8,10 +8,57 @@ bind_ge_dev_target() {
   GE_DB_LOCAL_TEST_TARGET_ACTIVE=false
 
   if [[ "${GE_DB_ALLOW_LOCAL_TEST_TARGET:-}" == "local-integration-test" ]]; then
+    require_env GE_DB_LOCAL_TEST_CLUSTER_ROOT
+    if [[ ! -d "${GE_DB_LOCAL_TEST_CLUSTER_ROOT}" || "${GE_DB_LOCAL_TEST_CLUSTER_ROOT}" != /* ]]; then
+      echo "GE_DB_LOCAL_TEST_CLUSTER_ROOT must be an existing absolute directory" >&2
+      exit 2
+    fi
+    local local_target
+    if ! local_target="$(python3 - "${TARGET_DATABASE_URL:-}" "${GE_DB_LOCAL_TEST_CLUSTER_ROOT}" <<'PY'
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit, urlunsplit
+
+url, cluster_root = sys.argv[1:]
+try:
+    parsed = urlsplit(url)
+except ValueError:
+    raise SystemExit(1)
+query = parse_qs(parsed.query)
+socket_hosts = query.get("host", [])
+is_loopback = parsed.hostname in {"127.0.0.1", "localhost", "::1"} and not socket_hosts
+is_private_socket = (
+    parsed.hostname is None
+    and len(socket_hosts) == 1
+    and Path(socket_hosts[0]).is_absolute()
+    and Path(socket_hosts[0]).resolve().is_relative_to(Path(cluster_root).resolve())
+)
+if (
+    parsed.scheme not in {"postgres", "postgresql"}
+    or not (is_loopback or is_private_socket)
+    or parsed.path != "/ge"
+    or not parsed.username
+):
+    raise SystemExit(1)
+api_url = urlunsplit(("postgresql+asyncpg", parsed.netloc, parsed.path, parsed.query, parsed.fragment))
+print(api_url)
+PY
+    )"; then
+      echo "refusing local integration target: expected a loopback or private-socket URI for database ge" >&2
+      exit 2
+    fi
+    local cluster_root target_data_directory
+    cluster_root="$(cd "${GE_DB_LOCAL_TEST_CLUSTER_ROOT}" && pwd -P)"
+    target_data_directory="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c 'SHOW data_directory')"
+    target_data_directory="$(cd "${target_data_directory}" && pwd -P)"
+    if [[ "${target_data_directory}/" != "${cluster_root}/"* ]]; then
+      echo "refusing local integration target outside disposable cluster root" >&2
+      exit 2
+    fi
     GE_DB_LOCAL_TEST_TARGET_ACTIVE=true
-    require_env TARGET_DATABASE_URL
     require_env GE_DB_RUNTIME_USER
     require_env GE_DB_MIGRATOR_USER
+    TARGET_API_DATABASE_URL="${local_target}"
     return
   fi
 
@@ -53,4 +100,30 @@ bind_ge_dev_target() {
   migrator_user_encoded="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "${GE_DB_MIGRATOR_USER}")"
   TARGET_DATABASE_URL="host=127.0.0.1 port=${proxy_port} dbname=ge user=${GE_DB_MIGRATOR_USER}"
   TARGET_API_DATABASE_URL="postgresql+asyncpg://${migrator_user_encoded}@127.0.0.1:${proxy_port}/ge"
+}
+
+database_identity() {
+  local database_url="$1"
+  psql "${database_url}" -XAt -F $'\t' -v ON_ERROR_STOP=1 \
+    -c 'SELECT system_identifier::text, current_database() FROM pg_control_system()'
+}
+
+fence_target_runtime() {
+  psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
+    -v runtime_user="${GE_DB_RUNTIME_USER}" >/dev/null <<'SQL'
+SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database()) \gexec
+SELECT format('REVOKE CONNECT ON DATABASE %I FROM %I', current_database(), :'runtime_user') \gexec
+SELECT format('REVOKE CONNECT ON DATABASE %I FROM ge_runtime', current_database())
+WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ge_runtime') \gexec
+SELECT pg_terminate_backend(pid)
+FROM pg_stat_activity
+WHERE datname = current_database() AND pid <> pg_backend_pid();
+SQL
+  local other_target_sessions
+  other_target_sessions="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
+    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")"
+  if [[ "${other_target_sessions}" != "0" ]]; then
+    echo "refusing operation: ${other_target_sessions} target session(s) remain" >&2
+    exit 2
+  fi
 }

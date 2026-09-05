@@ -142,15 +142,21 @@ mise run control-plane:db:cutover
 ```
 
 The command verifies that the live proxy PID, port, and instance name match the
-Terraform `ge-dev-pg` output and that the database session uses the migrator
-identity. It then installs a database-wide source read-only fence, creates a
-target rollback snapshot and consistent custom source dump, restores in one
+Terraform `ge-dev-pg` output, that the database session uses the migrator
+identity, and that source and target resolve to different PostgreSQL
+system/database identities. It blocks ordinary source connections and defaults
+transactions read-only; the privileged offline dump identity is the only
+connection-class exception. It fences target runtime connections before the
+rollback snapshot, replaces the target public schema, restores in one
 transaction, applies Alembic, grants the runtime role, and invokes the reusable
-verifier. The exit trap releases the source fence on success or failure. Both
-dumps are retained on any failure.
+verifier. The exit trap restores the source's prior connection limit and
+read-only setting on success or failure. Both dumps and the prior fence values
+are retained on any failure.
 
 If the cutover process is forcibly killed after fencing and cannot run its exit
-trap, keep every source service stopped and release the fence explicitly:
+trap, keep every source service stopped. Read `source-fence.env` from the
+retained protected artifact directory and restore its recorded connection
+limit after releasing the read-only default:
 
 ```sh
 PGOPTIONS='-c default_transaction_read_only=off' \
@@ -159,11 +165,14 @@ SELECT format(
   'ALTER DATABASE %I RESET default_transaction_read_only',
   current_database()
 ) \gexec
+SELECT format('ALTER DATABASE %I CONNECTION LIMIT -1', current_database()) \gexec
 SQL
 ```
 
-Confirm `SHOW default_transaction_read_only` returns `off` before restarting a
-source writer.
+Replace `-1` with the recorded `SOURCE_CONNECTION_LIMIT` when it differs.
+Restore the recorded read-only value instead of resetting it when
+`SOURCE_DEFAULT_TRANSACTION_READ_ONLY` is not `unset`. Confirm the settings
+before restarting a source writer.
 
 ## 5. Switch to the runtime identity
 
@@ -216,7 +225,7 @@ or reactivate the local database until those writes are reconciled.
 
 Record summaries in Ticket 173. `GE_DB_CUTOVER_ARTIFACT_ROOT` must identify an
 explicit absolute directory on encrypted, non-repository storage; the cutover
-refuses an implicit `/tmp` location. Store dumps and raw logs there and delete
-them after the rollback window closes. A
+refuses an implicit `/tmp` location and any path resolving inside the checkout.
+Store dumps and raw logs there and delete them after the rollback window. A
 verified rehearsal may set `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` when no
 rollback artifact needs to survive.

@@ -35,8 +35,10 @@ Exercise the complete data path locally before any cloud operation:
 mise run control-plane:db:test-transfer
 ```
 
-The task creates and removes a disposable PostgreSQL 18 cluster. It verifies
-copy integrity, runtime least privilege, and snapshot rollback.
+The task creates and removes a disposable PostgreSQL 18 cluster with no TCP
+listener; its private Unix socket lives inside the mode-700 cluster directory.
+It verifies copy integrity, runtime least privilege, enforced source fencing,
+and complete snapshot rollback, including removal of archive-absent objects.
 
 ## Connect through automatic IAM authentication
 
@@ -48,7 +50,9 @@ gcloud auth application-default login \
 mise run control-plane:db:proxy
 ```
 
-The proxy binds only `127.0.0.1:55432` and writes a private identity record
+Mise is locked to the committed per-platform URLs and SHA-256 digests in
+`mise.lock`; an install refuses an unresolved tool. The proxy binds only
+`127.0.0.1:55432` and writes a private identity record
 containing its PID, port, and Terraform-derived instance connection name. The
 cutover and rollback commands refuse a stale proxy or one that is not bound to
 the protected `ge-dev-pg` target. Generate correctly percent-encoded API URLs
@@ -65,12 +69,14 @@ clients. The script verifies the client against both server major versions.
 ## Offline development cutover
 
 Stop the API, every worker, and the orchestrator before running the cutover.
-The command refuses any other source database session, requires an exact
-confirmation value, and holds a database-wide source read-only fence through
-verification. It snapshots the target, dumps the source, restores in one
-transaction, applies Alembic, grants runtime DML, and checks table counts and
-content fingerprints, sequence positions, Alembic revision, constraints, and
-indexes.
+The command compares PostgreSQL system/database identities, refuses any other
+source session, and requires an exact confirmation value. It blocks ordinary
+source connections and defaults transactions read-only while the privileged
+offline dump identity remains connected. It also revokes target runtime
+connections before taking the rollback snapshot. The restore replaces the
+target public schema, applies Alembic, grants runtime DML, and checks table
+counts and content fingerprints, sequence positions, Alembic revision,
+constraints, and indexes.
 
 ```sh
 # Set SOURCE_DATABASE_URL externally; do not commit its credential.
@@ -82,7 +88,8 @@ mise run control-plane:db:cutover
 ```
 
 The artifact root must be an explicitly selected absolute directory on
-encrypted storage; the command never falls back to `/tmp`. It prints the
+encrypted storage and outside the repository; the command never falls back to
+`/tmp`. It prints the
 protected directory holding both the source dump and
 the pre-cutover target snapshot. It retains them by default for rollback;
 `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` removes them after successful

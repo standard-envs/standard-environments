@@ -1,6 +1,7 @@
 locals {
   required_apis = toset([
     "iam.googleapis.com",
+    "iamcredentials.googleapis.com",
     "sqladmin.googleapis.com",
   ])
 }

@@ -18,8 +18,8 @@ output "tier" {
   value = module.ge_database.tier
 }
 
-output "disk_size_gb" {
-  value = module.ge_database.disk_size_gb
+output "initial_disk_size_gb" {
+  value = module.ge_database.initial_disk_size_gb
 }
 
 output "availability_type" {

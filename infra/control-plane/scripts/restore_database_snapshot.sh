@@ -44,13 +44,11 @@ if [[ "${target_user}" != "${GE_DB_MIGRATOR_USER}" ]]; then
   exit 2
 fi
 
-other_target_sessions="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 -c \
-  "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")"
-if [[ "${other_target_sessions}" != "0" ]]; then
-  echo "refusing rollback: ${other_target_sessions} other target session(s) remain" >&2
-  exit 2
-fi
+fence_target_runtime
 
+psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
+  -c 'DROP SCHEMA public CASCADE' \
+  -c 'CREATE SCHEMA public' >/dev/null
 pg_restore "${GE_DB_ROLLBACK_DUMP}" \
   --dbname="${TARGET_DATABASE_URL}" \
   --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction

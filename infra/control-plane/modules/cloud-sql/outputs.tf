@@ -18,7 +18,7 @@ output "tier" {
   value = google_sql_database_instance.this.settings[0].tier
 }
 
-output "disk_size_gb" {
+output "initial_disk_size_gb" {
   value = var.disk_size_gb
 }
 

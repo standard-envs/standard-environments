@@ -7,6 +7,9 @@
 # Pinned per repo rule 1 (== or nothing — a range is a standing invitation
 # to a hijacked patch release).
 
+[settings]
+locked = true
+
 [tools]
 temporal = "1.31.2"
 "aqua:GoogleCloudPlatform/cloud-sql-proxy" = "2.25.0"

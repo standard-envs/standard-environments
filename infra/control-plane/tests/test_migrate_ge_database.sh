@@ -31,24 +31,25 @@ run_failure "missing required environment variable: SOURCE_DATABASE_URL" \
 common_env=(
   SOURCE_DATABASE_URL=postgresql://source.invalid/ge
   TARGET_DATABASE_URL=postgresql://target.invalid/ge
-  TARGET_API_DATABASE_URL=postgresql+asyncpg://target.invalid/ge
   GE_DB_RUNTIME_USER=ge-runtime@example.iam
   GE_DB_MIGRATOR_USER=ge-migrator@example.iam
   GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test
 )
 
 run_failure "refusing destructive cutover" "${common_env[@]}"
-run_failure "source and target database URLs must differ" \
-  SOURCE_DATABASE_URL=postgresql://same.invalid/ge \
-  TARGET_DATABASE_URL=postgresql://same.invalid/ge \
-  TARGET_API_DATABASE_URL=postgresql+asyncpg://same.invalid/ge \
-  GE_DB_RUNTIME_USER=ge-runtime@example.iam \
-  GE_DB_MIGRATOR_USER=ge-migrator@example.iam \
-  GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
-  GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
-
 run_failure "missing required environment variable: GE_DB_CUTOVER_ARTIFACT_ROOT" \
   "${common_env[@]}" \
+  GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
+
+run_failure "refusing local integration target" \
+  "${common_env[@]}" \
+  GE_DB_LOCAL_TEST_CLUSTER_ROOT="${test_dir}" \
+  GE_DB_CUTOVER_ARTIFACT_ROOT="${test_dir}" \
+  GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
+
+run_failure "GE_DB_CUTOVER_ARTIFACT_ROOT must be outside the repository" \
+  "${common_env[@]}" \
+  GE_DB_CUTOVER_ARTIFACT_ROOT="${repo_root}" \
   GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 
 run_script_failure "${verify}" \
@@ -64,11 +65,13 @@ run_script_failure "${rollback}" \
   "refusing rollback" \
   TARGET_DATABASE_URL=postgresql://target.invalid/ge \
   GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+  GE_DB_LOCAL_TEST_CLUSTER_ROOT="${test_dir}" \
   GE_DB_ROLLBACK_DUMP="${test_dir}/target-before.dump"
 run_script_failure "${rollback}" \
   "rollback dump is not readable" \
   TARGET_DATABASE_URL=postgresql://target.invalid/ge \
   GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+  GE_DB_LOCAL_TEST_CLUSTER_ROOT="${test_dir}" \
   GE_DB_ROLLBACK_DUMP="${test_dir}/absent.dump" \
   GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target
 

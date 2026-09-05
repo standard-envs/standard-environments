@@ -13,28 +13,43 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for command_name in createdb find initdb pg_ctl pg_dump psql uv; do
+for command_name in createdb find initdb pg_ctl pg_dump psql python3 uv; do
   if ! command -v "${command_name}" >/dev/null 2>&1; then
     echo "required command is unavailable: ${command_name}" >&2
     exit 2
   fi
 done
 
-initdb -D "${cluster_dir}" --auth=trust --no-instructions >/dev/null
-pg_ctl -D "${cluster_dir}" -o "-h 127.0.0.1 -p ${cluster_port}" -w start >/dev/null
-createdb -h 127.0.0.1 -p "${cluster_port}" ge_source
-createdb -h 127.0.0.1 -p "${cluster_port}" ge
-psql -h 127.0.0.1 -p "${cluster_port}" -d postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE ge_transfer_runtime LOGIN; CREATE ROLE ge_transfer_outsider LOGIN" >/dev/null
+initdb -D "${cluster_dir}" --auth-local=trust --auth-host=reject --no-instructions >/dev/null
+pg_ctl -D "${cluster_dir}" -o "-k ${cluster_dir} -h '' -p ${cluster_port}" -w start >/dev/null
+psql -h "${cluster_dir}" -p "${cluster_port}" -d postgres -v ON_ERROR_STOP=1 \
+  <<'SQL' >/dev/null
+CREATE ROLE ge_transfer_runtime LOGIN;
+CREATE ROLE ge_transfer_outsider LOGIN;
+CREATE ROLE ge_transfer_writer LOGIN;
+SQL
 
-source_url="postgresql://${database_user}@127.0.0.1:${cluster_port}/ge_source"
-target_url="postgresql://${database_user}@127.0.0.1:${cluster_port}/ge"
-target_api_url="postgresql+asyncpg://${database_user}@127.0.0.1:${cluster_port}/ge"
-runtime_url="postgresql://ge_transfer_runtime@127.0.0.1:${cluster_port}/ge"
+url_parts="$(python3 - "${database_user}" "${cluster_dir}" <<'PY'
+import sys
+from urllib.parse import quote
+
+print(*(quote(value, safe="") for value in sys.argv[1:]), sep="\t")
+PY
+)"
+IFS=$'\t' read -r database_user_encoded socket_dir_encoded <<<"${url_parts}"
+createdb -h "${cluster_dir}" -p "${cluster_port}" ge_source
+createdb -h "${cluster_dir}" -p "${cluster_port}" ge
+
+socket_query="host=${socket_dir_encoded}&port=${cluster_port}"
+source_url="postgresql://${database_user_encoded}@/ge_source?${socket_query}"
+target_url="postgresql://${database_user_encoded}@/ge?${socket_query}"
+runtime_url="postgresql://ge_transfer_runtime@/ge?${socket_query}"
+outsider_url="postgresql://ge_transfer_outsider@/ge?${socket_query}"
+writer_url="postgresql://ge_transfer_writer@/ge_source?${socket_query}"
 
 (
   cd "${repo_root}/services/api"
-  GE_API_DATABASE_URL="postgresql+asyncpg://${database_user}@127.0.0.1:${cluster_port}/ge_source" \
+  GE_API_DATABASE_URL="${source_url/postgresql:/postgresql+asyncpg:}" \
     uv run alembic upgrade head >/dev/null 2>&1
 )
 psql "${source_url}" -v ON_ERROR_STOP=1 <<'SQL' >/dev/null
@@ -44,18 +59,47 @@ CREATE TABLE cutover_probe (
 );
 INSERT INTO cutover_probe (payload) VALUES ('alpha'), ('beta'), ('gamma');
 SELECT nextval(pg_get_serial_sequence('cutover_probe', 'id'));
+GRANT CONNECT ON DATABASE ge_source TO ge_transfer_writer;
+GRANT INSERT ON cutover_probe TO ge_transfer_writer;
 SQL
 
-SOURCE_DATABASE_URL="${source_url}" \
+psql "${target_url}" -v ON_ERROR_STOP=1 \
+  -c 'CREATE TABLE target_only_probe (id integer)' >/dev/null
+
+same_database_url="postgresql://${database_user_encoded}@/ge?port=${cluster_port}&host=${socket_dir_encoded}"
+same_identity_exit=0
+SOURCE_DATABASE_URL="${same_database_url}" \
 TARGET_DATABASE_URL="${target_url}" \
-TARGET_API_DATABASE_URL="${target_api_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
 GE_DB_MIGRATOR_USER="${database_user}" \
 GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
+GE_DB_CUTOVER_ARTIFACT_ROOT="${cluster_dir}" \
+GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target \
+  "${repo_root}/infra/control-plane/scripts/migrate_ge_database.sh" \
+  >"${cluster_dir}/same-identity.stdout" 2>"${cluster_dir}/same-identity.stderr" || same_identity_exit=$?
+if [[ "${same_identity_exit}" != "2" ]] \
+  || ! grep -Fq 'source and target resolve to the same database' "${cluster_dir}/same-identity.stderr"; then
+  echo "cutover accepted alternate URLs for the same database" >&2
+  exit 1
+fi
+
+SOURCE_DATABASE_URL="${source_url}" \
+TARGET_DATABASE_URL="${target_url}" \
+GE_DB_RUNTIME_USER=ge_transfer_runtime \
+GE_DB_MIGRATOR_USER="${database_user}" \
+GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
+GE_DB_SOURCE_FENCE_PROBE_URL="${writer_url}" \
 GE_DB_CUTOVER_ARTIFACT_ROOT="${cluster_dir}" \
 GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target \
 DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1 \
   "${repo_root}/infra/control-plane/scripts/migrate_ge_database.sh"
+
+if psql "${target_url}" -XAt -c "SELECT to_regclass('public.target_only_probe')" | grep -q target_only_probe; then
+  echo "cutover retained a target-only object absent from the source dump" >&2
+  exit 1
+fi
 
 SOURCE_DATABASE_URL="${source_url}" TARGET_DATABASE_URL="${target_url}" \
   "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
@@ -76,7 +120,7 @@ if [[ "${public_connect}" != "f" ]]; then
   echo "PUBLIC retained database CONNECT" >&2
   exit 1
 fi
-if psql "postgresql://ge_transfer_outsider@127.0.0.1:${cluster_port}/ge" \
+if psql "${outsider_url}" \
   -XAt -c 'SELECT 1' >/dev/null 2>&1; then
   echo "unprivileged role unexpectedly connected to the target" >&2
   exit 1
@@ -84,11 +128,13 @@ fi
 
 pg_dump "${target_url}" --format=custom --no-owner --no-acl --file="${rollback_dump}"
 psql "${target_url}" -v ON_ERROR_STOP=1 \
-  -c "INSERT INTO cutover_probe (payload) VALUES ('must disappear')" >/dev/null
+  -c "INSERT INTO cutover_probe (payload) VALUES ('must disappear')" \
+  -c 'CREATE TABLE rollback_only_probe (id integer)' >/dev/null
 TARGET_DATABASE_URL="${target_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
 GE_DB_MIGRATOR_USER="${database_user}" \
 GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
 GE_DB_ROLLBACK_DUMP="${rollback_dump}" \
 GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target \
   "${repo_root}/infra/control-plane/scripts/restore_database_snapshot.sh"
@@ -96,6 +142,10 @@ GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target \
 rollback_count="$(psql "${target_url}" -XAt -c 'SELECT count(*) FROM cutover_probe')"
 if [[ "${rollback_count}" != "3" ]]; then
   echo "rollback did not restore the verified snapshot" >&2
+  exit 1
+fi
+if psql "${target_url}" -XAt -c "SELECT to_regclass('public.rollback_only_probe')" | grep -q rollback_only_probe; then
+  echo "rollback retained an object absent from the snapshot" >&2
   exit 1
 fi
 rollback_runtime_count="$(psql "${runtime_url}" -XAt -c 'SELECT count(*) FROM cutover_probe')"
