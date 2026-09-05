@@ -24,6 +24,7 @@ from pydantic import (
     StringConstraints,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     model_validator,
 )
 
@@ -311,6 +312,40 @@ class AdmissionReceipt(_ClosedModel):
     execution_evidence: ExecutionEvidence
     decision: ReceiptDecision
     license_evidence: tuple[LicenseArtifact, ...] = ()
+
+    @model_validator(mode="after")
+    def license_evidence_paths_are_unique(self) -> Self:
+        paths = [artifact.path for artifact in self.license_evidence]
+        if len(paths) != len(set(paths)):
+            raise ValueError("license evidence paths must be unique")
+        return self
+
+    @model_validator(mode="after")
+    def license_evidence_paths_match_the_dataset_layout(
+        self, info: ValidationInfo
+    ) -> Self:
+        """Reject a path outside `<dataset_root>/` or `<tasks_path>/` (ticket 134).
+
+        Skipped when parsed without layout context (e.g. a standalone schema
+        check that has no `DatasetPipelineDefinition` to compare against).
+        """
+        context = info.context or {}
+        dataset_root = context.get("dataset_root")
+        tasks_path = context.get("tasks_path")
+        if dataset_root is None or tasks_path is None:
+            return self
+        allowed = {
+            (root / name).as_posix()
+            for root in (dataset_root, tasks_path)
+            for name in LICENSE_EVIDENCE_FILENAMES
+        }
+        for artifact in self.license_evidence:
+            if artifact.path.as_posix() not in allowed:
+                raise ValueError(
+                    "license evidence path must be directly under the dataset "
+                    f"root or the tasks path: {artifact.path}"
+                )
+        return self
 
 
 DatasetAdmissionReceipt = AdmissionReceipt
@@ -804,6 +839,7 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
     conversion-coverage obligation.
     """
     findings: list[AdmissionFinding] = []
+    evidence_bytes = 0
     for artifact in context.receipt.license_evidence:
         logical = artifact.path
         evidence_path = logical.as_posix()
@@ -817,6 +853,17 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
                 AdmissionFinding(
                     code="license_evidence:missing_file",
                     detail="declared license artifact is unavailable",
+                    evidence_path=evidence_path,
+                )
+            )
+            continue
+        evidence_bytes += opened.initial.st_size
+        if evidence_bytes > context.limits.max_license_evidence_bytes:
+            _close_regular(opened)
+            findings.append(
+                AdmissionFinding(
+                    code="license_evidence:shape_mismatch",
+                    detail="license evidence exceeds max_license_evidence_bytes",
                     evidence_path=evidence_path,
                 )
             )
@@ -2057,7 +2104,13 @@ def _validate_receipt_bytes(
             )
         )
     try:
-        receipt = AdmissionReceipt.model_validate_json(receipt_bytes)
+        receipt = AdmissionReceipt.model_validate_json(
+            receipt_bytes,
+            context={
+                "dataset_root": definition.dataset_root,
+                "tasks_path": definition.tasks_path,
+            },
+        )
     except ValidationError:
         findings.append(
             AdmissionFinding(

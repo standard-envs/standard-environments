@@ -73,6 +73,9 @@ class ManifestLocation:
 class ImportLimits:
     max_manifest_bytes: int = 32 * 1024 * 1024
     max_source_validation_bytes: int = 512 * 1024 * 1024
+    #: Aggregate across all declared license_evidence files, not per-file
+    #: (ticket 134): README/LICENSE text is realistically kilobytes, not GiB.
+    max_license_evidence_bytes: int = 8 * 1024 * 1024
     # Task count is not publication policy; callers may opt into a finite limit.
     # Normal imports remain bounded by byte, file, and time limits.
     max_tasks: int | None = None

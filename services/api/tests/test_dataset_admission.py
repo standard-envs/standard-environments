@@ -1265,6 +1265,62 @@ def test_license_evidence_path_outside_candidate_set_is_rejected_by_the_contract
         _validate(receipt)
 
 
+def test_license_evidence_duplicate_paths_are_rejected_by_the_contract(
+    tmp_path: Path,
+) -> None:
+    """One path declared twice is never legitimate evidence (P2)."""
+    _, receipt = _write_valid_catalog(tmp_path)
+    digest = _digest(b"MIT License\n")
+    receipt["license_evidence"] = [
+        {"digest": digest, "path": "enterpriseops/LICENSE"},
+        {"digest": digest, "path": "enterpriseops/LICENSE"},
+    ]
+
+    with pytest.raises(ValidationError):
+        _validate(receipt)
+
+
+def test_license_evidence_over_the_aggregate_byte_budget_is_blocked(
+    tmp_path: Path,
+) -> None:
+    """Many small files cannot evade the per-file cap by summing past it (P2)."""
+    definition, receipt = _write_valid_catalog(tmp_path)
+    (tmp_path / "enterpriseops" / "LICENSE").write_bytes(b"MIT License\n")
+    (tmp_path / "enterpriseops" / "LICENSE.md").write_bytes(b"MIT License\n")
+    receipt["license_evidence"] = [
+        {"digest": _digest(b"MIT License\n"), "path": "enterpriseops/LICENSE"},
+        {"digest": _digest(b"MIT License\n"), "path": "enterpriseops/LICENSE.md"},
+    ]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_license_evidence_bytes=10),
+    )
+
+    assert "license_evidence:shape_mismatch" in _codes(report)
+
+
+def test_license_evidence_nested_path_is_rejected_by_the_receipt_layout_check(
+    tmp_path: Path,
+) -> None:
+    """A valid basename in the wrong location fails to parse, not silently (P2)."""
+    definition, receipt = _write_valid_catalog(tmp_path)
+    (tmp_path / "enterpriseops" / "docs").mkdir()
+    (tmp_path / "enterpriseops" / "docs" / "LICENSE").write_bytes(b"MIT License\n")
+    receipt["license_evidence"] = [
+        {"digest": _digest(b"MIT License\n"), "path": "enterpriseops/docs/LICENSE"}
+    ]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert "admission_receipt:identity_mismatch" in _codes(report)
+
+
 @pytest.mark.parametrize(
     "tabular",
     [
