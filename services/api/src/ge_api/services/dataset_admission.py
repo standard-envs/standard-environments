@@ -27,6 +27,7 @@ from pydantic import (
     model_validator,
 )
 
+from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES
 from ge_api.services.harbor_dataset_import import (
     ImportLimits,
     verifier_environment_mode,
@@ -278,12 +279,22 @@ class ReceiptDecision(_ClosedModel):
         return self
 
 
-class LicenseEvidenceArtifact(_ClosedModel):
-    """One README/LICENSE file pinned at admission (ticket 134); not a
-    `SourceArtifact`, so it carries no conversion-coverage obligation."""
+class LicenseArtifact(_ClosedModel):
+    """One README/LICENSE file pinned at admission (ticket 134 P2-a).
+
+    Not a `SourceArtifact`: these carry no conversion-coverage obligation.
+    """
 
     path: RelativePath
-    digest: Digest
+    sha256: Digest
+
+    @model_validator(mode="after")
+    def path_is_a_license_candidate(self) -> Self:
+        if self.path.name not in LICENSE_EVIDENCE_FILENAMES:
+            raise ValueError(
+                f"license evidence path must be one of {LICENSE_EVIDENCE_FILENAMES}"
+            )
+        return self
 
 
 class AdmissionReceipt(_ClosedModel):
@@ -296,7 +307,7 @@ class AdmissionReceipt(_ClosedModel):
     product_metadata: ProductMetadata
     execution_evidence: ExecutionEvidence
     decision: ReceiptDecision
-    license_evidence: tuple[LicenseEvidenceArtifact, ...] = ()
+    license_evidence: tuple[LicenseArtifact, ...] = ()
 
 
 DatasetAdmissionReceipt = AdmissionReceipt
@@ -413,7 +424,7 @@ def build_admission_report(
         document["source_manifest_digest"] = source_manifest_digest
     if license_evidence:
         document["license_evidence"] = [
-            {"path": path, "digest": digest} for path, digest in license_evidence
+            {"path": path, "sha256": sha256} for path, sha256 in license_evidence
         ]
     report_bytes = (
         json.dumps(
@@ -776,16 +787,19 @@ def _source_member_summary(
 
 
 def _license_evidence(receipt: AdmissionReceipt) -> tuple[tuple[str, str], ...]:
-    """(path, digest) for every artifact `_validate_license_evidence` proved correct."""
+    """(path, sha256) for every artifact `_validate_license_evidence` proved correct."""
     return tuple(
-        (artifact.path.as_posix(), artifact.digest)
+        (artifact.path.as_posix(), artifact.sha256)
         for artifact in receipt.license_evidence
     )
 
 
 def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFinding]:
-    """Re-hash every declared README/LICENSE artifact (ticket 134); separate from
-    the source inventory because these files are not conversion members."""
+    """Re-hash every declared README/LICENSE artifact (ticket 134 P2-a).
+
+    Separate from `_validate_source_inventory`: these files carry no
+    conversion-coverage obligation.
+    """
     findings: list[AdmissionFinding] = []
     for artifact in context.receipt.license_evidence:
         logical = artifact.path
@@ -798,7 +812,7 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
         if opened is None:
             findings.append(
                 AdmissionFinding(
-                    code="license_evidence:missing",
+                    code="license_evidence:missing_file",
                     detail="declared license artifact is unavailable",
                     evidence_path=evidence_path,
                 )
@@ -819,12 +833,12 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
         if artifact_bytes is None:
             findings.append(
                 AdmissionFinding(
-                    code="license_evidence:missing",
+                    code="license_evidence:missing_file",
                     detail="declared license artifact is unreadable",
                     evidence_path=evidence_path,
                 )
             )
-        elif _digest_bytes(artifact_bytes) != artifact.digest:
+        elif _digest_bytes(artifact_bytes) != artifact.sha256:
             findings.append(
                 AdmissionFinding(
                     code="license_evidence:digest_mismatch",

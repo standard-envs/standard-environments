@@ -1186,8 +1186,8 @@ def test_license_evidence_surfaces_declared_readme_and_license_digests(
     license_bytes = b"MIT License\n"
     (tmp_path / "enterpriseops" / "LICENSE").write_bytes(license_bytes)
     receipt["license_evidence"] = [
-        {"digest": _digest(readme_bytes), "path": "enterpriseops/README.md"},
-        {"digest": _digest(license_bytes), "path": "enterpriseops/LICENSE"},
+        {"sha256": _digest(readme_bytes), "path": "enterpriseops/README.md"},
+        {"sha256": _digest(license_bytes), "path": "enterpriseops/LICENSE"},
     ]
     definition = _rewrite_receipt(tmp_path, definition, receipt)
 
@@ -1205,7 +1205,7 @@ def test_license_evidence_blocks_on_digest_drift(tmp_path: Path) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     (tmp_path / "enterpriseops" / "LICENSE").write_bytes(b"MIT License\n")
     receipt["license_evidence"] = [
-        {"digest": _digest(b"Apache License 2.0\n"), "path": "enterpriseops/LICENSE"}
+        {"sha256": _digest(b"Apache License 2.0\n"), "path": "enterpriseops/LICENSE"}
     ]
     definition = _rewrite_receipt(tmp_path, definition, receipt)
 
@@ -1217,13 +1217,25 @@ def test_license_evidence_blocks_on_digest_drift(tmp_path: Path) -> None:
 def test_license_evidence_blocks_on_a_missing_declared_file(tmp_path: Path) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     receipt["license_evidence"] = [
-        {"digest": _digest(b"MIT License\n"), "path": "enterpriseops/LICENSE"}
+        {"sha256": _digest(b"MIT License\n"), "path": "enterpriseops/LICENSE"}
     ]
     definition = _rewrite_receipt(tmp_path, definition, receipt)
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
-    assert "license_evidence:missing" in _codes(report)
+    assert "license_evidence:missing_file" in _codes(report)
+
+
+def test_license_evidence_path_outside_candidate_set_is_rejected_by_the_contract(
+    tmp_path: Path,
+) -> None:
+    _, receipt = _write_valid_catalog(tmp_path)
+    receipt["license_evidence"] = [
+        {"sha256": _digest(b"not a license file"), "path": "enterpriseops/NOTES.txt"}
+    ]
+
+    with pytest.raises(ValidationError):
+        _validate(receipt)
 
 
 @pytest.mark.parametrize(
