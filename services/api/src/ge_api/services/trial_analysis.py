@@ -99,11 +99,8 @@ async def _resolve_analysis_credential(
     credential_id: UUID | None,
     submitted_by: str,
 ) -> UUID | None:
-    """The one credential id this analysis will use, or None for `nop`.
-
-    Resolved once, before any active-analysis comparison, so a duplicate
-    check and the actual launch can never disagree about the real target.
-    """
+    """The one credential id this analysis will use (None for `nop`), resolved
+    once before the duplicate check so launch and comparison cannot disagree."""
     if agent == "nop":
         return None
     if credential_id is None and agent == trial.agent_name:
