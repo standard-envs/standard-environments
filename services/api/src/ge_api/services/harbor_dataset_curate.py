@@ -63,6 +63,7 @@ from ge_api.services.bundles import (
     infer_dataset_summary,
     parse_bundle,
 )
+from ge_api.services.dataset_license import extract_license
 
 # The private names below are imported rather than reimplemented on purpose.
 # Every one of them is an algorithm the importer re-derives and compares against
@@ -664,6 +665,41 @@ def _dataset_readme_taxonomy(
     )
 
 
+_LICENSE_FILENAMES: tuple[str, ...] = ("LICENSE", "LICENSE.md", "LICENSE.txt")
+
+
+def _dataset_readme_license(
+    reader: LocalManifestReader,
+    root_fd: int,
+    limits: ImportLimits,
+    dataset: DatasetRecord,
+    source_tasks_path: PurePosixPath,
+) -> tuple[str, str | None]:
+    """Extract an SPDX license from the source README/LICENSE, else UNKNOWN."""
+    readmes: dict[str, str] = {}
+    for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
+        try:
+            content = reader.read_manifest(root_fd, path, limits)
+        except _Refusal:
+            continue
+        readmes[path.as_posix()] = content.decode("utf-8", errors="replace")
+    license_files: dict[str, str] = {}
+    for name in _LICENSE_FILENAMES:
+        for path in (PurePosixPath(name), source_tasks_path / name):
+            try:
+                content = reader.read_manifest(root_fd, path, limits)
+            except _Refusal:
+                continue
+            license_files[path.as_posix()] = content.decode("utf-8", errors="replace")
+    candidate = extract_license(readmes, license_files)
+    if candidate is None:
+        return "UNKNOWN", None
+    return (
+        candidate.expression,
+        f"urn:ge:harbor-dataset-license:{dataset.name}:{candidate.source}",
+    )
+
+
 def _walk(
     store: _ObjectStore,
     source_fd: int,
@@ -1018,6 +1054,9 @@ def curate_dataset(
             dataset = _dataset_readme_taxonomy(
                 reader, root_fd, limits, dataset, source_tasks_path
             )
+            license_expression, license_source = _dataset_readme_license(
+                reader, root_fd, limits, dataset, source_tasks_path
+            )
             if product_metadata is not None:
                 dataset = dataset.model_copy(
                     update={
@@ -1122,8 +1161,8 @@ def curate_dataset(
             objects=sorted(store.records.values(), key=lambda item: item.digest),
             provenance=ProvenanceRecord(
                 upstream=(source_upstream or f"urn:ge:harbor-dataset:{dataset.name}"),
-                license_expression="UNKNOWN",
-                license_source=None,
+                license_expression=license_expression,
+                license_source=license_source,
                 source_digest=f"sha256:{dataset.source_revision.value}",
                 source_published_at=source_published_at,
                 notices=[],

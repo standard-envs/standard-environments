@@ -207,6 +207,50 @@ def test_curator_reads_only_explicit_dataset_taxonomy_from_readme(
     ).read_text() == original_instruction
 
 
+def test_curator_extracts_license_from_readme_marker(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text("# Overview\n## License: MIT\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.provenance.license_expression == "MIT"
+    assert envelope.manifest.provenance.license_source == (
+        "urn:ge:harbor-dataset-license:fixture/strict-harbor:"
+        "readme.heading.license:README.md"
+    )
+
+
+def test_curator_extracts_license_from_license_file_text(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "LICENSE").write_text(
+        "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n"
+    )
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.provenance.license_expression == "Apache-2.0"
+    assert envelope.manifest.provenance.license_source == (
+        "urn:ge:harbor-dataset-license:fixture/strict-harbor:license_file:LICENSE"
+    )
+
+
+def test_curator_defaults_to_unknown_license_without_explicit_evidence(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_text(
+        "This benchmark mentions the MIT license in passing.\n"
+    )
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.provenance.license_expression == "UNKNOWN"
+    assert envelope.manifest.provenance.license_source is None
+
+
 def test_curator_projects_approved_product_metadata_and_null_waivers(
     tmp_path: Path,
 ) -> None:
