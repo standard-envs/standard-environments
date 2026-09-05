@@ -318,9 +318,8 @@ def _normalize(
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.provider_model_id)
     total = len(models)
-    # Every eligible row is retained up to `_CATALOG_SAFETY_CEILING`; a breach
-    # of that ceiling already failed closed above via `_ProviderResponse`'s
-    # own bound, so nothing reaches here silently partial (ticket 169).
+    # A ceiling breach already failed closed above via `_ProviderResponse`'s
+    # bound, so nothing reaches here silently partial (ticket 169).
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
         credential_id=credential.credential_id,

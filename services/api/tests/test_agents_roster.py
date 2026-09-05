@@ -683,11 +683,8 @@ async def test_a_model_past_the_old_512_cutoff_needs_no_gateway_smoke_fallback(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """Ticket 169: the reported failure was the desired model appearing only
-    as a bottom "Platform LiteLLM" entry because the native catalog dropped it
-    past `models[:512]`. With the adapter fix it is a normal native choice at
-    its own alphabetical position, so the client never needs the smoke-model
-    fallback to surface it."""
+    """Ticket 169: the model dropped past `models[:512]` used to reappear only
+    as a bottom "Platform LiteLLM" entry; it is now a normal native choice."""
     from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,

@@ -1919,9 +1919,8 @@ class AgentModelCatalogRead(BaseModel):
 
 
 class OpenRouterModelSearchRead(BaseModel):
-    """A bounded, searched page over the caller's full OpenRouter snapshot
-    (ticket 169). `total` is the match count after `q`/`free_only`;
-    `provider_total` is the whole retained catalog regardless of filter."""
+    """A searched page over the full OpenRouter snapshot (ticket 169).
+    `total` is post-filter; `provider_total` is the whole catalog."""
 
     items: list[AgentCatalogModelRead]
     total: int

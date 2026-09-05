@@ -81,9 +81,8 @@ def rank_and_filter_models(
     query: str | None = None,
     free_only: bool = False,
 ) -> list[CatalogModel]:
-    """Search a retained catalog snapshot (ticket 169): case-insensitive over
-    id and display name, exact then prefix then substring, alphabetical
-    within a tier; ``models`` is expected pre-sorted by provider model id."""
+    """Search a retained snapshot (ticket 169): id/display name, exact then
+    prefix then substring; ``models`` is expected pre-sorted by id."""
     needle = query.strip().lower() if query else ""
     matched = [
         model

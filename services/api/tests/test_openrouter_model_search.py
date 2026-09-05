@@ -1,10 +1,5 @@
-"""The bounded, searchable OpenRouter catalog query (ticket 169).
-
-The picker's own catalog (`GET /agents`) already carries every retained model
-now that the adapter no longer slices to `models[:512]`; this endpoint is the
-server-owned search and pagination surface over that same full snapshot, so a
-model past any client-side page never becomes undiscoverable.
-"""
+"""The bounded, searchable OpenRouter catalog query (ticket 169): search and
+page over the full retained snapshot, not just the first page sent."""
 
 from __future__ import annotations
 
@@ -158,9 +153,8 @@ async def test_search_ranks_exact_and_prefix_ahead_of_substring(
     response = await client.get("/agents/openrouter/models?q=ling", headers=headers)
 
     assert response.status_code == 200, response.text
-    # "acme/ling" is an exact display-name match ("Ling"); "acme/ling-flash"
-    # is a display-name prefix match ("Ling Flash"); "acme/flash-ling" is a
-    # substring-only match on both id and display name -- ranked last.
+    # Exact display-name match ("Ling"), then a display-name prefix match
+    # ("Ling Flash"), then a substring-only match -- ranked last.
     assert [item["provider_model_id"] for item in response.json()["items"]] == [
         "acme/ling",
         "acme/ling-flash",

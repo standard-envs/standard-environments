@@ -87,9 +87,8 @@ async def search_openrouter_models(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> OpenRouterModelSearchRead:
-    """Search and page over the full snapshot (ticket 169), not the first
-    page already sent to the browser: exact/prefix ranked ahead of
-    substring, alphabetical within a tier, optional free-only filter."""
+    """Search and page over the full snapshot (ticket 169), not just the
+    first page already sent to the browser."""
     limit = min(limit, settings.max_page_size)
     catalog = await single_provider_catalog(
         session, catalogs, "openrouter", user_id=principal.user_id

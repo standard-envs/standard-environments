@@ -158,8 +158,7 @@ async def single_provider_catalog(
     freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
 ) -> ModelCatalog:
     """One provider's catalog, credential-scoped and revocation-checked --
-    the single-provider sibling of `surface_catalogs` for a bounded query
-    endpoint (ticket 169) with no reason to fetch every other provider too."""
+    `surface_catalogs`'s single-provider sibling (ticket 169)."""
     provider = service.providers[provider_id]
     credentials = await list_credentials(session, user_id=user_id)
     scope = credential_scope({provider_id: provider}, credentials)
