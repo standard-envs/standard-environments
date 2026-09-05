@@ -56,6 +56,9 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 _MAX_BODY = 2 * 1024 * 1024
 _FRESH = timedelta(seconds=300)
 _STALE = timedelta(seconds=1800)
+#: Above OpenRouter's real catalog size (low thousands as of 2026, ticket 169).
+#: A breach fails the whole response closed rather than silently truncating.
+_CATALOG_SAFETY_CEILING = 8192
 
 
 @dataclass(frozen=True)
@@ -201,7 +204,7 @@ class _ProviderModel(_Tolerant):
 
 
 class _ProviderResponse(_Tolerant):
-    data: Annotated[list[_ProviderModel], Field(max_length=2048)]
+    data: Annotated[list[_ProviderModel], Field(max_length=_CATALOG_SAFETY_CEILING)]
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -315,17 +318,20 @@ def _normalize(
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.provider_model_id)
     total = len(models)
+    # Every eligible row is retained up to `_CATALOG_SAFETY_CEILING`; a breach
+    # of that ceiling already failed closed above via `_ProviderResponse`'s
+    # own bound, so nothing reaches here silently partial (ticket 169).
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
         credential_id=credential.credential_id,
         endpoint=endpoint,
         freshness=CatalogFreshness.FRESH,
-        models=tuple(models[:512]),
+        models=tuple(models),
         observed_at=observed_at,
         fresh_until=observed_at + _FRESH,
         stale_until=observed_at + _STALE,
         provider_total=total,
-        truncated=total > 512,
+        truncated=False,
     )
 
 

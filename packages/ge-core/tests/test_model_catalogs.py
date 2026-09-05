@@ -2,15 +2,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 
-from ge_core.adapters.model_catalogs import ClaudeCliCatalog, CodexCliCatalog
+from ge_core.adapters.model_catalogs import (
+    ClaudeCliCatalog,
+    CodexCliCatalog,
+    rank_and_filter_models,
+)
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogModel,
     CatalogUnavailableReason,
     FreshnessRequirement,
+    ModelPrice,
 )
 
 
@@ -297,3 +305,72 @@ async def test_one_unknown_claude_alias_does_not_hide_admitted_models(
 
     assert catalog.freshness is CatalogFreshness.FRESH
     assert [model.provider_model_id for model in catalog.models] == ["sonnet", "opus"]
+
+
+_OBSERVED = datetime(2026, 9, 3, tzinfo=UTC)
+
+
+def _model(
+    model_id: str, name: str | None = None, *, price_usd: str | None = "0.000002"
+) -> CatalogModel:
+    price = (
+        ModelPrice(
+            input_usd_per_token=Decimal(price_usd),
+            output_usd_per_token=Decimal(price_usd),
+            observed_at=_OBSERVED,
+        )
+        if price_usd is not None
+        else None
+    )
+    return CatalogModel(
+        provider_model_id=model_id,
+        harbor_model_name=f"openrouter/{model_id}",
+        display_name=name or model_id,
+        price=price,
+    )
+
+
+def test_rank_and_filter_ranks_exact_then_prefix_then_substring() -> None:
+    models = [
+        _model("acme/ling-flash"),
+        _model("acme/flash-ling", "Flash Ling"),
+        _model("acme/ling", "Ling"),
+    ]
+
+    ranked = rank_and_filter_models(models, query="ling")
+
+    assert [model.provider_model_id for model in ranked] == [
+        "acme/ling",
+        "acme/flash-ling",
+        "acme/ling-flash",
+    ]
+
+
+def test_rank_and_filter_is_case_insensitive_over_id_and_display_name() -> None:
+    models = [_model("acme/model-a", "Totally Unrelated")]
+
+    assert rank_and_filter_models(models, query="ACME/MODEL-A")
+    assert rank_and_filter_models(models, query="unrelated")
+    assert not rank_and_filter_models(models, query="no-match")
+
+
+def test_rank_and_filter_free_only_keeps_zero_priced_and_drops_the_rest() -> None:
+    models = [
+        _model("acme/free", price_usd="0"),
+        _model("acme/paid", price_usd="0.000002"),
+        _model("acme/priceless", price_usd=None),
+    ]
+
+    filtered = rank_and_filter_models(models, free_only=True)
+
+    assert [model.provider_model_id for model in filtered] == ["acme/free"]
+
+
+def test_rank_and_filter_without_a_query_preserves_sorted_order() -> None:
+    models = [_model("acme/b"), _model("acme/a"), _model("acme/c")]
+
+    assert [model.provider_model_id for model in rank_and_filter_models(models)] == [
+        "acme/b",
+        "acme/a",
+        "acme/c",
+    ]

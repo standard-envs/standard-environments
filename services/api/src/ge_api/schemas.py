@@ -1918,6 +1918,27 @@ class AgentModelCatalogRead(BaseModel):
     truncated: bool = False
 
 
+class OpenRouterModelSearchRead(BaseModel):
+    """A bounded, searched page over the caller's full OpenRouter snapshot
+    (ticket 169). `total` is the match count after `q`/`free_only`;
+    `provider_total` is the whole retained catalog regardless of filter."""
+
+    items: list[AgentCatalogModelRead]
+    total: int
+    limit: int
+    offset: int
+    provider_total: int
+    freshness: CatalogFreshness | None = None
+    reason: CatalogUnavailableReason | None = None
+    observed_at: datetime | None = None
+    fresh_until: datetime | None = None
+    stale_until: datetime | None = None
+
+    @property
+    def has_more(self) -> bool:
+        return self.offset + len(self.items) < self.total
+
+
 class HarnessRoutingRead(BaseModel):
     """Retained pinned-Harbor route facts, never frontend inference."""
 

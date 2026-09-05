@@ -12,7 +12,7 @@ import contextlib
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
@@ -43,6 +43,7 @@ __all__ = [
     "GatewayCatalogSource",
     "ModelCatalogService",
     "build_model_catalog_service",
+    "rank_and_filter_models",
     "unavailable_catalog",
 ]
 
@@ -61,6 +62,43 @@ def unavailable_catalog(
         fresh_until=None,
         stale_until=None,
         reason=reason,
+    )
+
+
+def _rank(model: CatalogModel, needle: str) -> int:
+    """0 exact, 1 prefix, 2 substring -- over id and display name."""
+    haystacks = (model.provider_model_id.lower(), model.display_name.lower())
+    if any(haystack == needle for haystack in haystacks):
+        return 0
+    if any(haystack.startswith(needle) for haystack in haystacks):
+        return 1
+    return 2
+
+
+def rank_and_filter_models(
+    models: Sequence[CatalogModel],
+    *,
+    query: str | None = None,
+    free_only: bool = False,
+) -> list[CatalogModel]:
+    """Search a retained catalog snapshot (ticket 169): case-insensitive over
+    id and display name, exact then prefix then substring, alphabetical
+    within a tier; ``models`` is expected pre-sorted by provider model id."""
+    needle = query.strip().lower() if query else ""
+    matched = [
+        model
+        for model in models
+        if (not free_only or model.is_free)
+        and (
+            not needle
+            or needle in model.provider_model_id.lower()
+            or needle in model.display_name.lower()
+        )
+    ]
+    if not needle:
+        return matched
+    return sorted(
+        matched, key=lambda model: (_rank(model, needle), model.provider_model_id)
     )
 
 

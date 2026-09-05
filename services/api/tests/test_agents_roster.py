@@ -677,6 +677,105 @@ async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
     ]
 
 
+async def test_a_model_past_the_old_512_cutoff_needs_no_gateway_smoke_fallback(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Ticket 169: the reported failure was the desired model appearing only
+    as a bottom "Platform LiteLLM" entry because the native catalog dropped it
+    past `models[:512]`. With the adapter fix it is a normal native choice at
+    its own alphabetical position, so the client never needs the smoke-model
+    fallback to surface it."""
+    from ge_api.deps import get_harness_registry
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 8, 30, 12, tzinfo=UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+    target = "inclusionai/ling-3.0-flash-fin:free"
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["anthropic", "openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": f"openrouter/{target}",
+                    }
+                ],
+            }
+        )
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=headers,
+    )
+    # 550 ids sorting before "inclusionai/", so the target lands well past
+    # the retired `models[:512]` cutoff -- exactly the trigger evidence.
+    filler = [f"aaa/model-{i:04d}" for i in range(550)]
+    ids = sorted([*filler, target])
+    models = tuple(
+        CatalogModel(
+            provider_model_id=model_id,
+            harbor_model_name=f"openrouter/{model_id}",
+            display_name=model_id,
+        )
+        for model_id in ids
+    )
+    gateway = _RosterGateway(
+        ModelCatalog(
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=UUID(created.json()["credential_id"]),
+            endpoint="https://openrouter.example/api/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=len(models),
+        )
+    )
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        model_gateway=gateway,
+    )
+
+    response = await client.get("/agents?limit=200", headers=headers)
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    catalog = goose["model_catalog"]
+    assert ids.index(target) > 512
+    assert catalog["provider_total"] == 551
+    assert catalog["truncated"] is False
+    assert catalog["choices"].count(f"openrouter/{target}") == 1
+    assert catalog["choices"][ids.index(target)] == f"openrouter/{target}"
+
+
 async def test_retained_gateway_transport_prefers_the_proxy_catalog(
     session: AsyncSession,
 ) -> None:

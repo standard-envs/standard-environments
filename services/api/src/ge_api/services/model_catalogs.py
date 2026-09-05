@@ -12,7 +12,11 @@ from dataclasses import dataclass, replace
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
-from ge_api.services.credentials import credential_health, preferred_credential
+from ge_api.services.credentials import (
+    credential_health,
+    list_credentials,
+    preferred_credential,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.models.model_providers import (
@@ -29,7 +33,12 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
 )
 
-__all__ = ["CredentialScope", "credential_scope", "surface_catalogs"]
+__all__ = [
+    "CredentialScope",
+    "credential_scope",
+    "single_provider_catalog",
+    "surface_catalogs",
+]
 
 
 @dataclass(frozen=True)
@@ -138,3 +147,39 @@ async def surface_catalogs(
             reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
         )
     return catalogs, frozenset(revoked)
+
+
+async def single_provider_catalog(
+    session: AsyncSession,
+    service: ModelCatalogService,
+    provider_id: str,
+    *,
+    user_id: str,
+    freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+) -> ModelCatalog:
+    """One provider's catalog, credential-scoped and revocation-checked --
+    the single-provider sibling of `surface_catalogs` for a bounded query
+    endpoint (ticket 169) with no reason to fetch every other provider too."""
+    provider = service.providers[provider_id]
+    credentials = await list_credentials(session, user_id=user_id)
+    scope = credential_scope({provider_id: provider}, credentials)
+    ref = scope.refs.get(provider_id)
+    if ref is None:
+        return unavailable_catalog(
+            provider, provider_id, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        )
+    catalog = await service.catalog(provider_id, credential=ref, freshness=freshness)
+    # Same revocation-safety window as `surface_catalogs`: provider I/O holds
+    # no DB lock, so health is re-read after the await, not before it.
+    held = scope.held[provider_id]
+    await session.refresh(held)
+    if credential_health(held) in RUNNABLE_HEALTH:
+        return catalog
+    return replace(
+        catalog,
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        fresh_until=None,
+        stale_until=None,
+        reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+    )
