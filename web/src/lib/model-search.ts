@@ -1,0 +1,187 @@
+import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
+import { gatewayModelId } from "@/lib/harness-routing";
+
+export type ModelRoute = "direct" | "platform";
+
+/** One OpenRouter model id, deduplicated across every route that offers it
+ *  (ticket 169 §4) — never a separate row per route. */
+export interface OpenRouterModelOption {
+  readonly providerModelId: string;
+  readonly displayName: string;
+  readonly isFree?: boolean;
+  readonly price?: AgentCatalogModel["price"];
+  readonly contextLength?: number | null;
+  readonly inputModalities?: readonly string[];
+  readonly outputModalities?: readonly string[];
+  readonly supportedParameters?: readonly string[];
+  readonly available: boolean;
+  readonly availabilityReason?: string;
+  readonly routes: readonly ModelRoute[];
+  /** The freshest catalog that actually offered this option (PR 236,
+   *  Greptile P1) -- carried through to the launch target as proof. */
+  readonly sourceFreshness?: CatalogFreshness;
+}
+
+const FRESHNESS_RANK: Record<CatalogFreshness, number> = {
+  fresh: 2,
+  stale: 1,
+  unavailable: 0,
+};
+
+/** The best (freshest) of two sources' freshness -- mirrors the `available`
+ *  OR-rescue below: one fresh source is enough to trust the option. */
+function betterFreshness(
+  a: CatalogFreshness | undefined,
+  b: CatalogFreshness | undefined,
+): CatalogFreshness | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return FRESHNESS_RANK[a] >= FRESHNESS_RANK[b] ? a : b;
+}
+
+/** Exported for the combobox's live-page overlay -- the same per-model shape
+ *  either source of "direct" rows must produce. */
+export function catalogModelToOption(
+  model: AgentCatalogModel,
+  route: ModelRoute,
+  sourceFreshness?: CatalogFreshness,
+): OpenRouterModelOption {
+  return {
+    providerModelId: model.providerModelId,
+    displayName: model.displayName,
+    isFree: model.isFree,
+    price: model.price,
+    contextLength: model.contextLength,
+    inputModalities: model.inputModalities,
+    outputModalities: model.outputModalities,
+    supportedParameters: model.supportedParameters,
+    available: model.available,
+    ...(model.availabilityReason
+      ? { availabilityReason: model.availabilityReason }
+      : {}),
+    routes: [route],
+    ...(sourceFreshness ? { sourceFreshness } : {}),
+  };
+}
+
+/** Exported so a picker can pin a selected id it has no metadata for yet. */
+export function idOnlyOption(id: string, route: ModelRoute): OpenRouterModelOption {
+  return { providerModelId: id, displayName: id, available: true, routes: [route] };
+}
+
+/** The embedded OpenRouter catalog, gated like `agentOffersModel`: a
+ *  non-"fresh" catalog offers nothing selectable (ticket 169 §2). */
+export function directModelOptions(
+  agent: AgentRosterEntry,
+): readonly OpenRouterModelOption[] {
+  if (agent.state !== "available") return [];
+  if (agent.modelCatalog.models) {
+    const catalogFresh = agent.modelCatalog.freshness === "fresh";
+    return agent.modelCatalog.models.map((model) => {
+      const option = catalogModelToOption(model, "direct", agent.modelCatalog.freshness);
+      if (catalogFresh) return option;
+      return {
+        ...option,
+        available: false,
+        availabilityReason:
+          option.availabilityReason ?? agent.modelCatalog.reason,
+      };
+    });
+  }
+  return agent.modelCatalog.choices.map((id) => idOnlyOption(id, "direct"));
+}
+
+/** Platform LiteLLM routes, gated like `agentOffersGatewayModel` -- "stale"
+ *  still offers, only "unavailable" empties the proxy catalog rows. */
+export function platformModelOptions(
+  agent: AgentRosterEntry,
+): readonly OpenRouterModelOption[] {
+  if (agent.state !== "available") return [];
+  const options: OpenRouterModelOption[] = [];
+  const catalog = agent.gatewayModels;
+  if (catalog && catalog.freshness !== "unavailable") {
+    if (catalog.models) {
+      options.push(
+        ...catalog.models.map((model) =>
+          catalogModelToOption(model, "platform", catalog.freshness),
+        ),
+      );
+    } else if (catalog.choices) {
+      options.push(
+        ...catalog.choices.map((id) => idOnlyOption(id, "platform")),
+      );
+    }
+  }
+  const smoke = gatewayModelId(agent);
+  if (smoke && !options.some((option) => option.providerModelId === smoke)) {
+    options.push(idOnlyOption(smoke, "platform"));
+  }
+  return options;
+}
+
+/** Whether an option carries real metadata, not just its id echoed back as
+ *  a display name (`idOnlyOption`'s shape). */
+function hasMetadata(option: OpenRouterModelOption): boolean {
+  return option.displayName !== option.providerModelId;
+}
+
+/** One row per model id: routes union, the OR of every source's availability,
+ *  and a later real-metadata option overrides pricing/capabilities (Codex P2). */
+export function mergeModelOptions(
+  ...groups: readonly (readonly OpenRouterModelOption[])[]
+): OpenRouterModelOption[] {
+  const byId = new Map<string, OpenRouterModelOption>();
+  for (const group of groups) {
+    for (const option of group) {
+      const existing = byId.get(option.providerModelId);
+      if (!existing) {
+        byId.set(option.providerModelId, option);
+        continue;
+      }
+      const base = hasMetadata(option) ? option : existing;
+      byId.set(option.providerModelId, {
+        ...base,
+        available: existing.available || option.available,
+        routes: [...new Set([...existing.routes, ...option.routes])],
+        sourceFreshness: betterFreshness(existing.sourceFreshness, option.sourceFreshness),
+      });
+    }
+  }
+  return [...byId.values()];
+}
+
+function tier(option: OpenRouterModelOption, needle: string): 0 | 1 | 2 {
+  const haystacks = [
+    option.providerModelId.toLowerCase(),
+    option.displayName.toLowerCase(),
+  ];
+  if (haystacks.some((haystack) => haystack === needle)) return 0;
+  if (haystacks.some((haystack) => haystack.startsWith(needle))) return 1;
+  return 2;
+}
+
+export interface ModelSearchFilter {
+  readonly query?: string;
+  readonly freeOnly?: boolean;
+}
+
+/** Case-insensitive over id and display name: exact, then prefix, then
+ *  substring, alphabetical within a tier -- mirrors the server (ticket 169). */
+export function rankAndFilterModelOptions(
+  options: readonly OpenRouterModelOption[],
+  { query, freeOnly = false }: ModelSearchFilter = {},
+): OpenRouterModelOption[] {
+  const needle = query?.trim().toLowerCase() ?? "";
+  const matched = options.filter(
+    (option) =>
+      (!freeOnly || option.isFree) &&
+      (!needle ||
+        option.providerModelId.toLowerCase().includes(needle) ||
+        option.displayName.toLowerCase().includes(needle)),
+  );
+  if (!needle) return matched;
+  return [...matched].sort((left, right) => {
+    const delta = tier(left, needle) - tier(right, needle);
+    return delta !== 0 ? delta : left.providerModelId.localeCompare(right.providerModelId);
+  });
+}

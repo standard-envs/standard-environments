@@ -362,6 +362,59 @@ async def test_alias_and_meta_entries_are_excluded_from_the_catalog() -> None:
     assert catalog.provider_total == 3
 
 
+def _minimal_row(model_id: str) -> dict:
+    return {
+        "id": model_id,
+        "name": "N",
+        "description": "d",
+        "context_length": 1,
+        "architecture": {
+            "modality": "t",
+            "tokenizer": "t",
+            "instruct_type": None,
+            "input_modalities": ["a"],
+            "output_modalities": ["a"],
+        },
+        "pricing": {"prompt": "0", "completion": "0"},
+        "supported_parameters": [],
+    }
+
+
+async def test_a_catalog_past_the_old_512_cutoff_is_retained_and_discoverable() -> None:
+    """Ticket 169: the whole eligible catalog survives, not `models[:512]`."""
+    rows = [_minimal_row(f"vendor/model-{i:04d}") for i in range(600)]
+    catalog = await _list_models(json.dumps({"data": rows}).encode())
+
+    assert catalog.freshness is _gateway_module().CatalogFreshness.FRESH
+    assert catalog.provider_total == 600
+    assert catalog.truncated is False
+    assert len(catalog.models) == 600
+    # Index 512 in sorted order is exactly what the old `models[:512]` slice
+    # discarded; it must now be present and exactly findable.
+    assert catalog.models[512].provider_model_id == "vendor/model-0512"
+    by_id = {model.provider_model_id for model in catalog.models}
+    assert "vendor/model-0512" in by_id
+    assert "vendor/model-0599" in by_id
+
+
+async def test_a_ceiling_breach_fails_the_whole_catalog_closed_not_partial() -> None:
+    """More rows than the documented safety ceiling: an explicit failure, never
+    a silently truncated catalog (ticket 169, acceptance test 7)."""
+    from pydantic import ValidationError
+
+    from ge_core.adapters.direct_openrouter_gateway import (
+        _CATALOG_SAFETY_CEILING,
+        _ProviderResponse,
+    )
+
+    rows = [
+        _minimal_row(f"vendor/model-{i}") for i in range(_CATALOG_SAFETY_CEILING + 1)
+    ]
+
+    with pytest.raises(ValidationError):
+        _ProviderResponse.model_validate({"data": rows})
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -461,11 +514,14 @@ async def test_oversized_body_is_refused_before_parsing() -> None:
 
 
 def test_provider_response_item_cap_is_retained() -> None:
-    from ge_core.adapters.direct_openrouter_gateway import _ProviderResponse
+    from ge_core.adapters.direct_openrouter_gateway import (
+        _CATALOG_SAFETY_CEILING,
+        _ProviderResponse,
+    )
 
     schema = _ProviderResponse.model_json_schema()
 
-    assert schema["properties"]["data"]["maxItems"] == 2048
+    assert schema["properties"]["data"]["maxItems"] == _CATALOG_SAFETY_CEILING
 
 
 _PRECISION_FIXTURE = Path(__file__).with_name("openrouter_catalog_precision.json")

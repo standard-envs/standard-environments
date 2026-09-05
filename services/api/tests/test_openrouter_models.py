@@ -261,6 +261,43 @@ async def test_fresh_cache_survives_outage_then_expires_visible_unavailable() ->
     assert expired.models == ()
 
 
+async def test_a_second_search_inside_the_fresh_window_serves_the_cache() -> None:
+    """A debounced search must not re-fetch the catalog every keystroke."""
+    port, adapter = _modules()
+    clock = FakeClock(datetime(2026, 8, 23, 17, tzinfo=UTC))
+    transport = ControlledTransport(
+        [_response(adapter, _body()), _response(adapter, _body())]
+    )
+    gateway = adapter.DirectOpenRouterGateway(
+        secret_store=FakeStore("sk-or-v1-shape-A9x_Kd3Qw8Ex2m"),
+        transport=transport,
+        resolver=ControlledResolver("8.8.8.8"),
+        base_url="https://openrouter.example/api/v1",
+        clock=clock,
+    )
+    ref = _credential(port)
+
+    first = await gateway.list_models(
+        ref, port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    clock.now += timedelta(seconds=1)
+    second = await gateway.list_models(
+        ref, port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert len(transport.calls) == 1
+    assert first.freshness is port.CatalogFreshness.FRESH
+    assert second is first
+
+    clock.now += timedelta(seconds=300)
+    refreshed = await gateway.list_models(
+        ref, port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert len(transport.calls) == 2
+    assert refreshed.freshness is port.CatalogFreshness.FRESH
+
+
 @pytest.mark.parametrize(
     ("body", "expected"),
     [

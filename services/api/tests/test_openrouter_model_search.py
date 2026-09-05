@@ -1,0 +1,273 @@
+"""The bounded, searchable OpenRouter catalog query (ticket 169): search and
+page over the full retained snapshot, not just the first page sent."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID
+
+import httpx
+
+from ge_api.testing import as_user
+from ge_core.models.credential import CredentialProvider
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    ModelCatalog,
+    ModelPrice,
+)
+
+
+class _FakeGateway:
+    def __init__(self, catalog: ModelCatalog) -> None:
+        self.catalog = catalog
+        self.calls: list[object] = []
+
+    async def list_models(self, credential, freshness):
+        self.calls.append((credential, freshness))
+        return dataclasses.replace(self.catalog, credential_id=credential.credential_id)
+
+
+async def _register_openrouter_credential(
+    client: httpx.AsyncClient, headers: dict[str, str]
+) -> UUID:
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return UUID(created.json()["credential_id"])
+
+
+def _catalog(credential_id: UUID, models: tuple[CatalogModel, ...]) -> ModelCatalog:
+    observed = datetime(2026, 9, 3, tzinfo=UTC)
+    return ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=credential_id,
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=models,
+        observed_at=observed,
+        fresh_until=observed + timedelta(seconds=300),
+        stale_until=observed + timedelta(seconds=1800),
+        provider_total=len(models),
+    )
+
+
+def _bulk_models(count: int) -> tuple[CatalogModel, ...]:
+    return tuple(
+        CatalogModel(
+            provider_model_id=f"vendor/model-{i:04d}",
+            harbor_model_name=f"openrouter/vendor/model-{i:04d}",
+            display_name=f"Model {i:04d}",
+        )
+        for i in range(count)
+    )
+
+
+async def test_search_finds_a_model_past_the_old_512_cutoff_by_exact_id(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
+    )
+
+    response = await client.get(
+        "/agents/openrouter/models?q=vendor/model-0550", headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["provider_total"] == 600
+    assert [item["provider_model_id"] for item in body["items"]] == [
+        "vendor/model-0550"
+    ]
+
+
+async def test_pagination_covers_the_whole_snapshot_without_duplicates_or_omissions(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
+    )
+
+    seen: list[str] = []
+    offset = 0
+    while True:
+        response = await client.get(
+            f"/agents/openrouter/models?limit=100&offset={offset}", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["total"] == 600
+        if not body["items"]:
+            break
+        seen.extend(item["provider_model_id"] for item in body["items"])
+        offset += 100
+
+    assert len(seen) == 600
+    assert len(set(seen)) == 600
+
+
+async def test_response_serializes_has_more(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    """PR 236, CodeRabbit minor: a plain @property never reaches the wire."""
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
+    )
+
+    first_page = await client.get(
+        "/agents/openrouter/models?limit=100&offset=0", headers=headers
+    )
+    assert first_page.status_code == 200, first_page.text
+    assert first_page.json()["has_more"] is True
+
+    last_page = await client.get(
+        "/agents/openrouter/models?limit=100&offset=500", headers=headers
+    )
+    assert last_page.status_code == 200, last_page.text
+    assert last_page.json()["has_more"] is False
+
+
+async def test_search_ranks_exact_and_prefix_ahead_of_substring(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    models = (
+        CatalogModel(
+            provider_model_id="acme/ling-flash",
+            harbor_model_name="openrouter/acme/ling-flash",
+            display_name="Ling Flash",
+        ),
+        CatalogModel(
+            provider_model_id="acme/flash-ling",
+            harbor_model_name="openrouter/acme/flash-ling",
+            display_name="Flash Ling",
+        ),
+        CatalogModel(
+            provider_model_id="acme/ling",
+            harbor_model_name="openrouter/acme/ling",
+            display_name="Ling",
+        ),
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, models)),
+    )
+
+    response = await client.get("/agents/openrouter/models?q=ling", headers=headers)
+
+    assert response.status_code == 200, response.text
+    # Exact display-name match ("Ling"), then a display-name prefix match
+    # ("Ling Flash"), then a substring-only match -- ranked last.
+    assert [item["provider_model_id"] for item in response.json()["items"]] == [
+        "acme/ling",
+        "acme/ling-flash",
+        "acme/flash-ling",
+    ]
+
+
+async def test_free_only_filter_keeps_zero_priced_models_and_drops_paid(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    observed = datetime(2026, 9, 3, tzinfo=UTC)
+    free_price = ModelPrice(
+        input_usd_per_token=Decimal("0"),
+        output_usd_per_token=Decimal("0"),
+        observed_at=observed,
+    )
+    paid_price = ModelPrice(
+        input_usd_per_token=Decimal("0.000002"),
+        output_usd_per_token=Decimal("0.000008"),
+        observed_at=observed,
+    )
+    models = (
+        CatalogModel(
+            provider_model_id="acme/free-model",
+            harbor_model_name="openrouter/acme/free-model",
+            display_name="Free Model",
+            price=free_price,
+        ),
+        CatalogModel(
+            provider_model_id="acme/paid-model",
+            harbor_model_name="openrouter/acme/paid-model",
+            display_name="Paid Model",
+            price=paid_price,
+        ),
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, models)),
+    )
+
+    response = await client.get(
+        "/agents/openrouter/models?free_only=true", headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert [item["provider_model_id"] for item in response.json()["items"]] == [
+        "acme/free-model"
+    ]
+
+
+async def test_revoking_the_credential_invalidates_the_search_result(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(3))),
+    )
+
+    before = await client.get("/agents/openrouter/models", headers=headers)
+    assert before.status_code == 200, before.text
+    assert before.json()["total"] == 3
+
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=headers
+    )
+    assert revoked.status_code == 200, revoked.text
+
+    after = await client.get("/agents/openrouter/models", headers=headers)
+
+    assert after.status_code == 200, after.text
+    body = after.json()
+    assert body["items"] == []
+    assert body["reason"] == "credential_unusable"
+
+
+async def test_no_openrouter_credential_returns_an_honest_empty_snapshot(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+
+    response = await client.get("/agents/openrouter/models", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["items"] == []
+    assert body["total"] == 0
+    assert body["provider_total"] == 0
+    assert body["reason"] == "credential_unusable"

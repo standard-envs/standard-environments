@@ -1,0 +1,306 @@
+import { describe, expect, it } from "vitest";
+
+import type { AgentRosterEntry } from "@/contracts";
+import {
+  directModelOptions,
+  mergeModelOptions,
+  platformModelOptions,
+  rankAndFilterModelOptions,
+  type OpenRouterModelOption,
+} from "@/lib/model-search";
+
+function option(
+  providerModelId: string,
+  overrides: Partial<OpenRouterModelOption> = {},
+): OpenRouterModelOption {
+  return {
+    providerModelId,
+    displayName: providerModelId,
+    available: true,
+    routes: ["direct"],
+    ...overrides,
+  };
+}
+
+describe("rankAndFilterModelOptions", () => {
+  it("ranks an exact match ahead of a prefix match ahead of a substring match", () => {
+    const options = [
+      option("acme/ling-flash", { displayName: "Ling Flash" }),
+      option("acme/flash-ling", { displayName: "Flash Ling" }),
+      option("acme/ling", { displayName: "Ling" }),
+    ];
+
+    const ranked = rankAndFilterModelOptions(options, { query: "ling" });
+
+    expect(ranked.map((item) => item.providerModelId)).toEqual([
+      "acme/ling",
+      "acme/ling-flash",
+      "acme/flash-ling",
+    ]);
+  });
+
+  it("matches case-insensitively over id and display name", () => {
+    const options = [option("acme/model-a", { displayName: "Totally Unrelated" })];
+
+    expect(rankAndFilterModelOptions(options, { query: "ACME/MODEL-A" })).toHaveLength(1);
+    expect(rankAndFilterModelOptions(options, { query: "unrelated" })).toHaveLength(1);
+    expect(rankAndFilterModelOptions(options, { query: "no-match" })).toHaveLength(0);
+  });
+
+  it("keeps only zero-priced models under the free-only filter", () => {
+    const options = [
+      option("acme/free", { isFree: true }),
+      option("acme/paid", { isFree: false }),
+      option("acme/unknown"),
+    ];
+
+    const filtered = rankAndFilterModelOptions(options, { freeOnly: true });
+
+    expect(filtered.map((item) => item.providerModelId)).toEqual(["acme/free"]);
+  });
+
+  it("preserves incoming order when there is no query", () => {
+    const options = [option("acme/b"), option("acme/a"), option("acme/c")];
+
+    expect(rankAndFilterModelOptions(options).map((item) => item.providerModelId)).toEqual([
+      "acme/b",
+      "acme/a",
+      "acme/c",
+    ]);
+  });
+});
+
+describe("mergeModelOptions", () => {
+  it("unions routes for a model id offered by more than one source", () => {
+    const direct = [option("acme/shared", { routes: ["direct"] })];
+    const platform = [option("acme/shared", { routes: ["platform"] })];
+
+    const merged = mergeModelOptions(direct, platform);
+
+    expect(merged).toHaveLength(1);
+    expect([...merged[0].routes].sort()).toEqual(["direct", "platform"]);
+  });
+
+  it("keeps distinct ids as separate rows", () => {
+    const direct = [option("acme/native")];
+    const platform = [option("acme/gateway-only", { routes: ["platform"] })];
+
+    expect(mergeModelOptions(direct, platform).map((o) => o.providerModelId).sort()).toEqual([
+      "acme/gateway-only",
+      "acme/native",
+    ]);
+  });
+
+  it("prefers a real display name over an id echoed back as a name", () => {
+    const direct = [option("acme/shared", { displayName: "Real Name" })];
+    const platform = [
+      option("acme/shared", { displayName: "acme/shared", routes: ["platform"] }),
+    ];
+
+    const merged = mergeModelOptions(direct, platform);
+
+    expect(merged[0].displayName).toBe("Real Name");
+  });
+
+  it("is available if any contributing source reports it available", () => {
+    const direct = [option("acme/shared", { available: false })];
+    const platform = [option("acme/shared", { available: true, routes: ["platform"] })];
+
+    expect(mergeModelOptions(direct, platform)[0].available).toBe(true);
+  });
+
+  it("prefers the later option's pricing and capabilities when both carry real metadata (PR 236, Codex P2, PRRT_kwDOT8sw5c6fmsfh)", () => {
+    const embedded = [
+      option("acme/shared", {
+        displayName: "Shared Model",
+        isFree: false,
+        price: null,
+        contextLength: 8_000,
+        sourceFreshness: "fresh",
+      }),
+    ];
+    const live = [
+      option("acme/shared", {
+        displayName: "Shared Model",
+        isFree: true,
+        price: null,
+        contextLength: 128_000,
+        sourceFreshness: "fresh",
+      }),
+    ];
+
+    const merged = mergeModelOptions(embedded, live);
+
+    expect(merged[0].isFree).toBe(true);
+    expect(merged[0].contextLength).toBe(128_000);
+  });
+
+  it("still keeps the embedded metadata when the later option is an id-only stub", () => {
+    const embedded = [
+      option("acme/shared", { displayName: "Shared Model", contextLength: 8_000 }),
+    ];
+    const platform = [
+      option("acme/shared", { displayName: "acme/shared", routes: ["platform"] }),
+    ];
+
+    const merged = mergeModelOptions(embedded, platform);
+
+    expect(merged[0].displayName).toBe("Shared Model");
+    expect(merged[0].contextLength).toBe(8_000);
+  });
+});
+
+function openRouterAgent(
+  overrides: Partial<AgentRosterEntry> = {},
+): AgentRosterEntry {
+  return {
+    name: "aider",
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["openrouter"],
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: { state: "credential_derived", choices: [] },
+    ...overrides,
+  };
+}
+
+describe("directModelOptions", () => {
+  it("reads the embedded live model catalog when present", () => {
+    const agent = openRouterAgent({
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["acme/model"],
+        models: [
+          {
+            providerModelId: "acme/model",
+            harborModelName: "openrouter/acme/model",
+            displayName: "Acme Model",
+            contextLength: 1000,
+            inputModalities: [],
+            outputModalities: [],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    });
+
+    expect(directModelOptions(agent)).toEqual([
+      expect.objectContaining({ providerModelId: "acme/model", routes: ["direct"] }),
+    ]);
+  });
+
+  it("falls back to bare id choices when no live model list exists", () => {
+    const agent = openRouterAgent({
+      modelCatalog: { state: "credential_derived", choices: ["acme/legacy"] },
+    });
+
+    expect(directModelOptions(agent)).toEqual([
+      { providerModelId: "acme/legacy", displayName: "acme/legacy", available: true, routes: ["direct"] },
+    ]);
+  });
+
+  it("gates a stale embedded catalog unselectable without hiding its rows (ticket 169 §2)", () => {
+    const agent = openRouterAgent({
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["acme/model"],
+        freshness: "stale",
+        reason: "cache_expired",
+        models: [
+          {
+            providerModelId: "acme/model",
+            harborModelName: "openrouter/acme/model",
+            displayName: "Acme Model",
+            contextLength: 1000,
+            inputModalities: [],
+            outputModalities: [],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    });
+
+    expect(directModelOptions(agent)).toEqual([
+      expect.objectContaining({
+        providerModelId: "acme/model",
+        available: false,
+        availabilityReason: "cache_expired",
+      }),
+    ]);
+  });
+});
+
+describe("platformModelOptions", () => {
+  it("retains the gateway-smoke model as a platform route when no proxy catalog lists it", () => {
+    const agent = openRouterAgent({
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/canary",
+      },
+    });
+
+    expect(platformModelOptions(agent)).toEqual([
+      expect.objectContaining({ providerModelId: "acme/canary", routes: ["platform"] }),
+    ]);
+  });
+
+  it("does not duplicate the smoke model once the proxy catalog already lists it", () => {
+    const agent = openRouterAgent({
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/canary",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["acme/canary"],
+        freshness: "fresh",
+      },
+    });
+
+    expect(platformModelOptions(agent)).toHaveLength(1);
+  });
+
+  it("empties the proxy catalog rows when unavailable but keeps the retained canary (ticket 169 §2)", () => {
+    const agent = openRouterAgent({
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/canary",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["acme/other"],
+        freshness: "unavailable",
+        reason: "credential_unusable",
+      },
+    });
+
+    expect(platformModelOptions(agent)).toEqual([
+      expect.objectContaining({ providerModelId: "acme/canary", routes: ["platform"] }),
+    ]);
+  });
+});

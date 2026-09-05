@@ -4,11 +4,11 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-05T18:50:21Z"
+timestamp: "2026-09-05T21:15:28Z"
 status: stable
 verified:
   by: "process:okf-source-reconciliation"
-  at: "2026-09-05T18:50:21Z"
+  at: "2026-09-05T21:15:28Z"
   method: "source-inspection; runtime not re-executed"
   status: pass
 covers:
@@ -72,6 +72,28 @@ state and comparison-safe evidence rather than inventing scores.
 Delivery submission has a separate eligibility service over validity-gate
 history and credential provenance. Permission to run a task is not proof that
 its evidence is eligible for a delivery target.
+
+## Launch-gate freshness rule (ticket 169)
+
+`web/src/components/run-setup.tsx` gates a chosen target through
+`targetIsCurrent` and `runTargetRefusal`, which `benchmark-run-launcher.tsx`
+calls before submission. The rule: refuse a pick only on an explicitly
+unavailable match in the provider's snapshot, or when the whole embedded
+catalog is stale and the pick itself was never proven fresh. A model's mere
+absence from the embedded snapshot is not staleness and is not grounds for
+refusal, because the OpenRouter roster is now a bounded page, not the full
+catalog — a pick can be real and simply outside the page that was embedded.
+A pick carrying its own live-fresh source freshness (`modelFreshness`,
+populated by the combobox search in `openrouter-model-combobox.tsx`)
+overrides a stale embedded snapshot: the pick's own proof outranks the
+snapshot it was found outside of.
+
+Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
+confirms an absent-but-selected pick with one exact live lookup per id per
+roster refresh, deduped, and never blocking on a failed lookup. Once that
+lookup comes back with no match, the pick is refused with `"no longer
+offered"` instead of staying silently current until the provider itself
+rejects it at execution time.
 
 ## Related contracts and evidence
 

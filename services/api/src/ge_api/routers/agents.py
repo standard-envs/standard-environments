@@ -14,10 +14,17 @@ from ge_api.deps import (
     HarnessRegistry,
     ModelCatalogs,
 )
-from ge_api.schemas import AgentRosterRead, Page
+from ge_api.schemas import (
+    AgentCatalogModelRead,
+    AgentRosterRead,
+    OpenRouterModelSearchRead,
+    Page,
+)
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog
+from ge_api.services.model_catalogs import single_provider_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+from ge_core.adapters.model_catalogs import rank_and_filter_models
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -62,4 +69,44 @@ async def list_agents(
         total=len(roster),
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get(
+    "/openrouter/models",
+    response_model=OpenRouterModelSearchRead,
+    summary="Search the caller's full retained OpenRouter model catalog",
+)
+async def search_openrouter_models(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    free_only: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> OpenRouterModelSearchRead:
+    """Search and page over the full snapshot (ticket 169), not just the
+    first page already sent to the browser."""
+    limit = min(limit, settings.max_page_size)
+    catalog = await single_provider_catalog(
+        session, catalogs, "openrouter", user_id=principal.user_id
+    )
+    ranked = rank_and_filter_models(catalog.models, query=q, free_only=free_only)
+    page = ranked[offset : offset + limit]
+    return OpenRouterModelSearchRead(
+        items=[
+            AgentCatalogModelRead.model_validate(model, from_attributes=True)
+            for model in page
+        ],
+        total=len(ranked),
+        limit=limit,
+        offset=offset,
+        provider_total=catalog.provider_total,
+        freshness=catalog.freshness,
+        reason=catalog.reason,
+        observed_at=catalog.observed_at,
+        fresh_until=catalog.fresh_until,
+        stale_until=catalog.stale_until,
     )

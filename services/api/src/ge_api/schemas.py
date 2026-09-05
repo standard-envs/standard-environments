@@ -31,6 +31,7 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -1947,6 +1948,27 @@ class AgentModelCatalogRead(BaseModel):
     stale_until: datetime | None = None
     provider_total: int = 0
     truncated: bool = False
+
+
+class OpenRouterModelSearchRead(BaseModel):
+    """A searched page over the full OpenRouter snapshot (ticket 169).
+    `total` is post-filter; `provider_total` is the whole catalog."""
+
+    items: list[AgentCatalogModelRead]
+    total: int
+    limit: int
+    offset: int
+    provider_total: int
+    freshness: CatalogFreshness | None = None
+    reason: CatalogUnavailableReason | None = None
+    observed_at: datetime | None = None
+    fresh_until: datetime | None = None
+    stale_until: datetime | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_more(self) -> bool:
+        return self.offset + len(self.items) < self.total
 
 
 class HarnessRoutingRead(BaseModel):

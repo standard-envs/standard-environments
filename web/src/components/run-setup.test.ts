@@ -1,0 +1,407 @@
+import { renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import type { AgentRosterEntry } from "@/contracts";
+import * as client from "@/data/client";
+
+import {
+  resolveRunTargets,
+  runTargetRefusal,
+  useDelistedTargetConfirmation,
+} from "./run-setup";
+
+function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
+  return {
+    name: "aider",
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: "cred-1",
+    satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["openrouter"],
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["acme/one"],
+      freshness: "fresh",
+      models: [
+        {
+          providerModelId: "acme/one",
+          harborModelName: "openrouter/acme/one",
+          displayName: "acme/one",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+describe("resolveRunTargets", () => {
+  it("keeps a live-only pick that is fresh but outside the embedded snapshot (PR 236, Greptile P1)", () => {
+    const roster = [agent()];
+    const chosen = [
+      {
+        harness: "aider",
+        providerModelId: "acme/live-only",
+        credentialId: "cred-1",
+      },
+    ];
+
+    expect(resolveRunTargets(roster, chosen)).toEqual(chosen);
+  });
+
+  it("still refuses an explicitly unavailable model", () => {
+    const roster = [
+      agent({
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["acme/one"],
+          freshness: "fresh",
+          models: [
+            {
+              providerModelId: "acme/one",
+              harborModelName: "openrouter/acme/one",
+              displayName: "acme/one",
+              contextLength: 32_000,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: true,
+              available: false,
+              availabilityReason: "provider_unavailable",
+            },
+          ],
+        },
+      }),
+    ];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1" },
+    ];
+
+    expect(resolveRunTargets(roster, chosen)).toEqual([]);
+  });
+
+  it("still refuses a stale catalog even for a previously-embedded model", () => {
+    const roster = [
+      agent({
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["acme/one"],
+          freshness: "stale",
+          reason: "cache_expired",
+          models: [
+            {
+              providerModelId: "acme/one",
+              harborModelName: "openrouter/acme/one",
+              displayName: "acme/one",
+              contextLength: 32_000,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: true,
+              available: true,
+            },
+          ],
+        },
+      }),
+    ];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1" },
+    ];
+
+    expect(resolveRunTargets(roster, chosen)).toEqual([]);
+  });
+
+  it("accepts a live-fresh pick despite a stale embedded catalog (PR 236, Greptile P1)", () => {
+    const roster = [
+      agent({
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["acme/one"],
+          freshness: "stale",
+          reason: "cache_expired",
+          models: [
+            {
+              providerModelId: "acme/one",
+              harborModelName: "openrouter/acme/one",
+              displayName: "acme/one",
+              contextLength: 32_000,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: true,
+              available: true,
+            },
+          ],
+        },
+      }),
+    ];
+    const chosen = [
+      {
+        harness: "aider",
+        providerModelId: "acme/one",
+        credentialId: "cred-1",
+        modelFreshness: "fresh" as const,
+      },
+    ];
+
+    expect(resolveRunTargets(roster, chosen)).toEqual(chosen);
+  });
+
+  it("still refuses a live-fresh pick that is explicitly unavailable in the snapshot", () => {
+    const roster = [
+      agent({
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["acme/one"],
+          freshness: "stale",
+          reason: "cache_expired",
+          models: [
+            {
+              providerModelId: "acme/one",
+              harborModelName: "openrouter/acme/one",
+              displayName: "acme/one",
+              contextLength: 32_000,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: true,
+              available: false,
+              availabilityReason: "provider_unavailable",
+            },
+          ],
+        },
+      }),
+    ];
+    const chosen = [
+      {
+        harness: "aider",
+        providerModelId: "acme/one",
+        credentialId: "cred-1",
+        modelFreshness: "fresh" as const,
+      },
+    ];
+
+    expect(resolveRunTargets(roster, chosen)).toEqual([]);
+  });
+
+  it("keeps a page-absent pick current until it is confirmed delisted (ticket 169, Codex thread PRRT_kwDOT8sw5c6fmk6r)", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(resolveRunTargets(roster, chosen, new Set())).toEqual(chosen);
+  });
+
+  it("refuses a page-absent pick once a live lookup confirms it delisted", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(
+      resolveRunTargets(roster, chosen, new Set(["aider::acme/live-only"])),
+    ).toEqual([]);
+  });
+});
+
+describe("runTargetRefusal", () => {
+  it("does not refuse a live-fresh pick despite a stale embedded catalog (PR 236, Greptile P1)", () => {
+    const roster = [
+      agent({
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["acme/one"],
+          freshness: "stale",
+          reason: "cache_expired",
+          models: [
+            {
+              providerModelId: "acme/one",
+              harborModelName: "openrouter/acme/one",
+              displayName: "acme/one",
+              contextLength: 32_000,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: true,
+              available: true,
+            },
+          ],
+        },
+      }),
+    ];
+    const chosen = [
+      {
+        harness: "aider",
+        providerModelId: "acme/one",
+        credentialId: "cred-1",
+        modelFreshness: "fresh" as const,
+      },
+    ];
+
+    expect(runTargetRefusal(roster, chosen)).toBeNull();
+  });
+
+  it("refuses a page-absent pick with 'no longer offered' once confirmed delisted (ticket 169, Codex thread PRRT_kwDOT8sw5c6fmk6r)", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(
+      runTargetRefusal(roster, chosen, new Set(["aider::acme/live-only"])),
+    ).toBe("no longer offered");
+  });
+
+  it("does not refuse a page-absent pick that has not been confirmed delisted", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+    ];
+
+    expect(runTargetRefusal(roster, chosen, new Set())).toBeNull();
+  });
+});
+
+describe("useDelistedTargetConfirmation", () => {
+  const roster = [agent()];
+  const chosen = [
+    { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
+  ];
+
+  it("absent-but-confirmed stays current: a live lookup that finds the id confirms nothing delisted", async () => {
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [
+        {
+          providerModelId: "acme/live-only",
+          harborModelName: "openrouter/acme/live-only",
+          displayName: "acme/live-only",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      providerTotal: 1,
+    });
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    );
+
+    await waitFor(() =>
+      expect(client.fetchOpenRouterModelSearch).toHaveBeenCalled(),
+    );
+    expect(result.current.has("aider::acme/live-only")).toBe(false);
+    expect(
+      runTargetRefusal(roster, chosen, result.current),
+    ).toBeNull();
+  });
+
+  it("absent-and-unconfirmed becomes not-current with the reason: an empty live result marks it delisted", async () => {
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+    });
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    );
+
+    await waitFor(() => expect(result.current.has("aider::acme/live-only")).toBe(true));
+    expect(runTargetRefusal(roster, chosen, result.current)).toBe(
+      "no longer offered",
+    );
+  });
+
+  it("clears a delisting once a roster refresh finds the model offered again (PR 236, Greptile P1)", async () => {
+    const spy = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+    });
+    const { result, rerender } = renderHook(
+      (props: { roster: typeof roster }) =>
+        useDelistedTargetConfirmation("dev-user", props.roster, chosen),
+      { initialProps: { roster } },
+    );
+    await waitFor(() => expect(result.current.has("aider::acme/live-only")).toBe(true));
+
+    spy.mockResolvedValue({
+      items: [
+        {
+          providerModelId: "acme/live-only",
+          harborModelName: "openrouter/acme/live-only",
+          displayName: "acme/live-only",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      providerTotal: 1,
+    });
+    rerender({ roster: [...roster] });
+
+    await waitFor(() => expect(result.current.has("aider::acme/live-only")).toBe(false));
+    expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
+  });
+
+  it("lookup error leaves state unchanged: a rejected search never marks a delisting", async () => {
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockRejectedValue(
+      new Error("network down"),
+    );
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, chosen),
+    );
+
+    await waitFor(() =>
+      expect(client.fetchOpenRouterModelSearch).toHaveBeenCalled(),
+    );
+    expect(result.current.size).toBe(0);
+    expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
+  });
+});

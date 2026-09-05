@@ -2286,3 +2286,106 @@ describe("self-hosted endpoints (ticket 144)", () => {
     expect(sources[1]).not.toHaveProperty("judgeRoutePrefix");
   });
 });
+
+describe("fetchOpenRouterModelSearch", () => {
+  it("sends q/free_only/limit/offset and maps a searched page", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              provider_model_id: "acme/ling",
+              harbor_model_name: "openrouter/acme/ling",
+              display_name: "Ling",
+              context_length: 131072,
+              input_modalities: ["text"],
+              output_modalities: ["text"],
+              supported_parameters: [],
+              price: null,
+              efforts: [],
+              is_free: true,
+              available: true,
+            },
+          ],
+          total: 1,
+          limit: 20,
+          offset: 0,
+          provider_total: 600,
+          freshness: "fresh",
+          reason: null,
+          observed_at: "2026-09-05T12:00:00Z",
+          fresh_until: "2026-09-05T12:05:00Z",
+          stale_until: "2026-09-05T12:30:00Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await client.fetchOpenRouterModelSearch("dev-contributor", {
+      q: "ling",
+      freeOnly: true,
+      limit: 20,
+      offset: 0,
+    });
+
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://localhost:8000/agents/openrouter/models?q=ling&free_only=true&limit=20&offset=0",
+    );
+    expect(init.headers).toMatchObject({ "X-Dev-User": "dev-contributor" });
+    expect(result).toEqual({
+      items: [
+        expect.objectContaining({
+          providerModelId: "acme/ling",
+          displayName: "Ling",
+          isFree: true,
+        }),
+      ],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 600,
+      freshness: "fresh",
+      observedAt: "2026-09-05T12:00:00Z",
+      freshUntil: "2026-09-05T12:05:00Z",
+      staleUntil: "2026-09-05T12:30:00Z",
+    });
+  });
+
+  it("omits empty query parameters rather than sending them blank", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [],
+          total: 0,
+          limit: 50,
+          offset: 0,
+          provider_total: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.fetchOpenRouterModelSearch("dev-contributor");
+
+    const [url] = fetch.mock.calls[0] as [string];
+    expect(url).toBe("http://localhost:8000/agents/openrouter/models");
+  });
+
+  it("propagates a non-2xx response as an error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "credential unusable" }), {
+          status: 403,
+        }),
+      ),
+    );
+
+    await expect(
+      client.fetchOpenRouterModelSearch("dev-contributor"),
+    ).rejects.toThrow();
+  });
+});

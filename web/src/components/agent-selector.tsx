@@ -17,6 +17,8 @@ import {
   harnessOptionLabel,
   selfHostedCatalogFresh,
 } from "@/lib/harness-routing";
+import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import type { OpenRouterModelOption } from "@/lib/model-search";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -204,16 +206,48 @@ function targetForModel(
   };
 }
 
+/** The combobox's own routes are the source of truth (ticket 169 §2): a
+ *  live-only pick still builds a valid target without re-deriving membership. */
+function targetForSelectedOption(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  option: OpenRouterModelOption,
+): RunTargetSelection {
+  const providerModelId = option.providerModelId;
+  const gatewayModel = gatewayModelId(agent);
+  const hasDirect = option.routes.includes("direct");
+  const hasPlatform = option.routes.includes("platform");
+  const gatewayRouted =
+    agentOffersSelfHostedModel(agent, providerModelId) ||
+    (hasPlatform && (!hasDirect || target.gateway === "litellm")) ||
+    (gatewayModel === providerModelId && (!hasDirect || target.gateway === "litellm"));
+  return {
+    harness: agent.name,
+    providerModelId,
+    ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+    ...(!gatewayRouted && agent.satisfyingCredentialId
+      ? { credentialId: agent.satisfyingCredentialId }
+      : {}),
+    ...(!gatewayRouted && agent.satisfyingCredentialSource
+      ? { credentialSource: agent.satisfyingCredentialSource }
+      : {}),
+    ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
+  };
+}
+
 export function AgentSelector({
   agents,
   targets,
   onTargetsChange,
   isLoading = false,
+  devUserId,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
   onTargetsChange: (targets: readonly RunTargetSelection[]) => void;
   isLoading?: boolean;
+  /** Enables the OpenRouter model picker's live search (ticket 169). */
+  devUserId?: string;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
   const addable = useMemo(
@@ -342,7 +376,12 @@ export function AgentSelector({
                   agent.modelCatalog.freshness !== "fresh"
                 ? agent.modelCatalog.reason
                 : undefined;
+          // Embedded staleness must never disable the live picker itself
+          // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
+          const liveSearchAvailable =
+            agent.credentialProvider === "openrouter" && Boolean(devUserId);
           const nothingSelectable =
+            !liveSearchAvailable &&
             agent.modelCatalog.freshness !== "fresh" &&
             agent.gatewayModels?.freshness !== "fresh" &&
             !firstSelfHostedModel(agent);
@@ -359,7 +398,48 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Model
                 </span>
-                {models || gatewayModels ? (
+                {agent.credentialProvider === "openrouter" &&
+                (models ||
+                  gatewayModels ||
+                  agent.modelCatalog.choices.length > 0 ||
+                  Boolean(gatewayChoices?.length) ||
+                  gatewayModel ||
+                  agent.selfHostedModels) ? (
+                  <>
+                    <OpenRouterModelCombobox
+                      id={`target-${index}-model`}
+                      label={`${target.harness} model`}
+                      agent={agent}
+                      value={target.providerModelId ?? ""}
+                      disabled={nothingSelectable}
+                      devUserId={devUserId}
+                      onSelect={(option: OpenRouterModelOption) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? targetForSelectedOption(agent, item, option)
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    {selectedModel ? (
+                      <details className="font-mono text-[10px] text-faint">
+                        <summary className="cursor-pointer">
+                          Model capabilities
+                        </summary>
+                        <span>
+                          {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
+                          context · {selectedModel.inputModalities.join(", ")} →{" "}
+                          {selectedModel.outputModalities.join(", ")}
+                          {selectedModel.supportedParameters.length
+                            ? ` · ${selectedModel.supportedParameters.join(", ")}`
+                            : ""}
+                        </span>
+                      </details>
+                    ) : null}
+                  </>
+                ) : models || gatewayModels ? (
                   <>
                     <label
                       htmlFor={`target-${index}-model`}

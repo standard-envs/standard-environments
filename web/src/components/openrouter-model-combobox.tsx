@@ -1,0 +1,482 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
+import {
+  fetchOpenRouterModelSearch,
+  type OpenRouterModelSearchResult,
+} from "@/data/client";
+import {
+  catalogModelToOption,
+  directModelOptions,
+  idOnlyOption,
+  mergeModelOptions,
+  platformModelOptions,
+  rankAndFilterModelOptions,
+  type ModelRoute,
+  type OpenRouterModelOption,
+} from "@/lib/model-search";
+import { cn } from "@/lib/utils";
+
+const PAGE_SIZE = 20;
+
+export type SearchOpenRouterModels = (
+  params: {
+    q?: string;
+    freeOnly?: boolean;
+    limit?: number;
+    offset?: number;
+  },
+  signal?: AbortSignal,
+) => Promise<OpenRouterModelSearchResult>;
+
+function routeLabel(route: ModelRoute): string {
+  return route === "direct" ? "Direct OpenRouter" : "Platform LiteLLM";
+}
+
+function optionSummary(option: OpenRouterModelOption): string {
+  const tier = option.isFree === undefined ? "" : option.isFree ? "Free" : "Paid";
+  const price = option.price
+    ? `$${option.price.inputUsdPerToken} input · $${option.price.outputUsdPerToken} output / ${option.price.tokenUnit}`
+    : tier
+      ? "subscription"
+      : "";
+  const context = option.contextLength
+    ? `${option.contextLength.toLocaleString()} context`
+    : "";
+  return [tier, price, context].filter(Boolean).join(" · ");
+}
+
+function optionAccessibleName(option: OpenRouterModelOption): string {
+  const summary = optionSummary(option);
+  const routes = option.routes.map(routeLabel).join(" + ");
+  const reason = !option.available ? ` — ${option.availabilityReason ?? "unavailable"}` : "";
+  return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
+}
+
+export interface OpenRouterModelComboboxProps {
+  readonly id: string;
+  readonly label: string;
+  readonly agent: AgentRosterEntry;
+  readonly value: string;
+  readonly disabled?: boolean;
+  /** Hands back the full option, not just its id -- a live-only pick
+   *  carries its own routes into target construction (ticket 169 §2). */
+  readonly onSelect: (option: OpenRouterModelOption) => void;
+  /** Enables the live search endpoint (ticket 169) once a caller identity is
+   *  known; omitted, the picker searches only the already-fetched catalog. */
+  readonly devUserId?: string;
+  /** Overrides the search transport -- tests inject a controlled fake here. */
+  readonly searchModels?: SearchOpenRouterModels;
+  readonly debounceMs?: number;
+}
+
+export function OpenRouterModelCombobox({
+  id,
+  label,
+  agent,
+  value,
+  disabled = false,
+  onSelect,
+  devUserId,
+  searchModels,
+  debounceMs = 250,
+}: OpenRouterModelComboboxProps) {
+  const listboxId = `${id}-listbox`;
+  const fetcher = useMemo<SearchOpenRouterModels | undefined>(
+    () =>
+      searchModels ??
+      (devUserId
+        ? (params, signal) => fetchOpenRouterModelSearch(devUserId, params, signal)
+        : undefined),
+    [searchModels, devUserId],
+  );
+
+  // A fully local, always-browsable filter: never mirrors `value`, so it
+  // never starts pre-filtered to just the selected row (ticket 169 §5).
+  const [query, setQuery] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [active, setActive] = useState(0);
+  // The current query's accumulated pages (ticket 169 §3): replaced on a
+  // new query/filter, appended to by "Show more".
+  const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);
+  // The query+freeOnly `liveItems` was actually fetched for (PR 236, Codex
+  // P2) -- lets "Show more" tell a landed page from one still in flight.
+  const [liveItemsKey, setLiveItemsKey] = useState("");
+  const [liveResult, setLiveResult] =
+    useState<OpenRouterModelSearchResult | null>(null);
+  const [liveError, setLiveError] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  // A failed "Show more" page, distinct from `liveError` (PR 236, Codex P2,
+  // PRRT_kwDOT8sw5c6fmsff): never discards already-loaded live items.
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  // Searching starts true whenever a live transport exists: render-time
+  // state, not a setState in the effect, says so from the very first run.
+  const [isSearching, setIsSearching] = useState(() => Boolean(fetcher));
+  const [focusNonce, setFocusNonce] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const requestId = useRef(0);
+
+  // Only a page that belongs to the query/filter on screen right now may be
+  // extended (PR 236, Codex P2) -- a page still in flight is not that page.
+  const currentLiveKey = `${query}|${freeOnly}`;
+  const [lastLiveKey, setLastLiveKey] = useState(currentLiveKey);
+  if (lastLiveKey !== currentLiveKey) {
+    // Adjusting state during render (react.dev-sanctioned): a new search
+    // invalidates any Show-more page it interrupted (PR 236, Codex P2).
+    setLastLiveKey(currentLiveKey);
+    if (isLoadingMore) setIsLoadingMore(false);
+    if (loadMoreError) setLoadMoreError(false);
+  }
+
+  useEffect(() => {
+    if (!fetcher) return undefined;
+    const requestGeneration = ++requestId.current;
+    const requestKey = currentLiveKey;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetcher(
+        { q: query || undefined, freeOnly, limit: PAGE_SIZE, offset: 0 },
+        controller.signal,
+      )
+        .then((result) => {
+          if (requestGeneration !== requestId.current) return;
+          setLiveResult(result);
+          setLiveItems(result.items);
+          setLiveItemsKey(requestKey);
+          setLiveError(false);
+        })
+        .catch(() => {
+          if (requestGeneration !== requestId.current) return;
+          setLiveError(true);
+        })
+        .finally(() => {
+          if (requestGeneration !== requestId.current) return;
+          setIsSearching(false);
+        });
+    }, debounceMs);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fetcher, query, freeOnly, debounceMs, currentLiveKey]);
+  const liveItemsCurrent = liveItemsKey === currentLiveKey;
+
+  const loadMore = useCallback(() => {
+    if (!fetcher || isLoadingMore || !liveItemsCurrent) return;
+    const requestGeneration = ++requestId.current;
+    const requestKey = currentLiveKey;
+    setIsLoadingMore(true);
+    setLoadMoreError(false);
+    fetcher({
+      q: query || undefined,
+      freeOnly,
+      limit: PAGE_SIZE,
+      offset: liveItems.length,
+    })
+      .then((result) => {
+        if (requestGeneration !== requestId.current) return;
+        setLiveResult(result);
+        setLiveItems((previous) => [...previous, ...result.items]);
+        setLiveItemsKey(requestKey);
+      })
+      .catch(() => {
+        if (requestGeneration !== requestId.current) return;
+        // A page failure keeps every already-loaded item (Codex P2,
+        // PRRT_kwDOT8sw5c6fmsff) -- only `liveError` would discard them.
+        setLoadMoreError(true);
+      })
+      .finally(() => {
+        // Cleared unconditionally (PR 236, Codex P2): an invalidated
+        // request must still release the button when it settles.
+        setIsLoadingMore(false);
+      });
+  }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
+
+  // Every loaded live page is an overlay merged onto the embedded catalog,
+  // never a replacement -- a live-only pick still shows up (ticket 169 §2).
+  const directOptions = useMemo(() => {
+    const embedded = directModelOptions(agent);
+    if (!fetcher || liveError) return embedded;
+    // A live "stale" or "unavailable" response outranks an embedded snapshot
+    // (PR 236, Codex P2): disable, never OR-rescue it back to selectable.
+    if (liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale") {
+      return embedded.map((option) => ({
+        ...option,
+        available: false,
+        availabilityReason: liveResult.reason ?? option.availabilityReason,
+      }));
+    }
+    const overlay = liveItems.map((model) =>
+      catalogModelToOption(model, "direct", liveResult?.freshness),
+    );
+    return mergeModelOptions(embedded, overlay);
+  }, [fetcher, liveItems, liveError, liveResult, agent]);
+
+  const merged = useMemo(() => {
+    const base = mergeModelOptions(directOptions, platformModelOptions(agent));
+    if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
+      return base;
+    }
+    // A live-reported stale or unavailable direct route never survives in a
+    // route badge or a launch target (PR 236, Codex P2) -- platform still can.
+    return base.map((option) =>
+      option.routes.includes("direct") && option.routes.includes("platform")
+        ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
+        : option,
+    );
+  }, [directOptions, agent, liveResult]);
+  const ranked = useMemo(
+    () => rankAndFilterModelOptions(merged, { query, freeOnly }),
+    [merged, query, freeOnly],
+  );
+
+  const rawSelfHostedOptions = useMemo(() => {
+    const models = agent.selfHostedModels?.models ?? [];
+    // A self-hosted alias always runs through the platform LiteLLM gateway
+    // (targetForSelectedOption), so it carries that real route, not none.
+    return models.map((model) => ({
+      providerModelId: model.providerModelId,
+      displayName: model.displayName,
+      isFree: model.isFree,
+      price: model.price,
+      contextLength: model.contextLength,
+      available: model.available,
+      ...(model.availabilityReason
+        ? { availabilityReason: model.availabilityReason }
+        : {}),
+      routes: ["platform"] as ModelRoute[],
+    }));
+  }, [agent.selfHostedModels]);
+  const selfHostedOptions = useMemo(
+    () => rankAndFilterModelOptions(rawSelfHostedOptions, { query, freeOnly }),
+    [rawSelfHostedOptions, query, freeOnly],
+  );
+  const selfHostedFresh = Boolean(
+    agent.selfHostedModels && agent.selfHostedModels.freshness !== "unavailable",
+  );
+  const selfHostedReason = agent.selfHostedModels?.reason;
+
+  // The chosen target is always a row, pinned into whichever section it
+  // actually belongs to, never a fake "direct" row (ticket 169 §3).
+  const pinnedFromMerged = value
+    ? merged.find((option) => option.providerModelId === value)
+    : undefined;
+  const pinnedFromSelfHosted =
+    !pinnedFromMerged && value
+      ? rawSelfHostedOptions.find((option) => option.providerModelId === value)
+      : undefined;
+  // An id-only pin never bypasses a stale/unavailable live verdict
+  // (PR 236, Greptile P1): it is shown, but not selectable.
+  const liveDirectBlocked =
+    liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale";
+  const pinnedOpenRouter =
+    pinnedFromMerged ??
+    (!pinnedFromSelfHosted && value
+      ? liveDirectBlocked
+        ? {
+            ...idOnlyOption(value, "direct"),
+            available: false,
+            availabilityReason: liveResult?.reason,
+          }
+        : idOnlyOption(value, "direct")
+      : undefined);
+  const pinnedOpenRouterVisible = Boolean(
+    pinnedOpenRouter &&
+      ranked.some((option) => option.providerModelId === pinnedOpenRouter.providerModelId),
+  );
+  // A paid pin must not survive Free only just because it was selected
+  // before the filter was checked (PR 236, Greptile P1).
+  const openRouterRows =
+    pinnedOpenRouter &&
+    !pinnedOpenRouterVisible &&
+    (!freeOnly || pinnedOpenRouter.isFree)
+      ? [pinnedOpenRouter, ...ranked]
+      : ranked;
+
+  const pinnedSelfHostedVisible = Boolean(
+    pinnedFromSelfHosted &&
+      selfHostedOptions.some(
+        (option) => option.providerModelId === pinnedFromSelfHosted.providerModelId,
+      ),
+  );
+  const selfHostedRows =
+    pinnedFromSelfHosted &&
+    !pinnedSelfHostedVisible &&
+    (!freeOnly || pinnedFromSelfHosted.isFree)
+      ? [pinnedFromSelfHosted, ...selfHostedOptions]
+      : selfHostedOptions;
+
+  const rows = [...openRouterRows, ...selfHostedRows];
+  const openRouterCount = openRouterRows.length;
+  // Derived, not stored: a shrinking result set must not leave `active`
+  // pointing past the end without a render-time effect writing state back.
+  const activeIndex = Math.min(active, Math.max(rows.length - 1, 0));
+
+  // The focus restore reads `inputRef` only inside this effect -- never in a
+  // click handler closure -- so a row click stays a plain state update.
+  useEffect(() => {
+    if (focusNonce > 0) inputRef.current?.focus();
+  }, [focusNonce]);
+
+  const select = useCallback(
+    (option: OpenRouterModelOption) => {
+      onSelect(option);
+      setQuery("");
+      setFocusNonce((nonce) => nonce + 1);
+    },
+    [onSelect],
+  );
+
+  function selectableAt(index: number): boolean {
+    if (index < openRouterCount) return openRouterRows[index]?.available ?? false;
+    return selfHostedFresh && (selfHostedRows[index - openRouterCount]?.available ?? false);
+  }
+
+  // A live result speaks for itself once it exists: its own freshness and
+  // reason, not the roster snapshot from before the search (ticket 169 §4).
+  const haveLiveResult = Boolean(fetcher && liveResult && !liveError);
+  const effectiveFreshness = haveLiveResult
+    ? liveResult!.freshness
+    : agent.modelCatalog.freshness;
+  const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
+  const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
+
+  const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
+  const hasMore =
+    haveLiveResult && liveItemsCurrent && liveItems.length < liveResult!.total;
+
+  return (
+    <div className="grid min-w-0 gap-1">
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          ref={inputRef}
+          id={id}
+          role="combobox"
+          aria-label={label}
+          aria-expanded="true"
+          aria-controls={listboxId}
+          aria-activedescendant={
+            rows[activeIndex] ? `${id}-option-${activeIndex}` : undefined
+          }
+          autoComplete="off"
+          value={query}
+          disabled={disabled}
+          placeholder="Search models…"
+          className="h-7 min-w-0 flex-1 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(0);
+            if (fetcher) setIsSearching(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setActive(Math.min(activeIndex + 1, rows.length - 1));
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setActive(Math.max(activeIndex - 1, 0));
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              if (selectableAt(activeIndex)) select(rows[activeIndex]);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setQuery("");
+            }
+          }}
+        />
+        <label className="flex items-center gap-1 font-mono text-[10px] text-faint">
+          <input
+            type="checkbox"
+            checked={freeOnly}
+            disabled={disabled}
+            onChange={(event) => {
+              setFreeOnly(event.target.checked);
+              if (fetcher) setIsSearching(true);
+            }}
+          />
+          Free only
+        </label>
+      </div>
+      <p className="font-mono text-[10px] text-faint">
+        {isSearching ? "searching… · " : ""}
+        {liveError ? "live search unavailable — showing last known catalog · " : ""}
+        showing {ranked.length} of {matchTotal ?? ranked.length}
+        {effectiveFreshness === "stale" ? " · stale catalog" : ""}
+      </p>
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label={`${label} results`}
+        className="grid max-h-56 min-w-0 gap-0.5 overflow-y-auto"
+      >
+        {liveUnavailable ? (
+          <p role="status" className="px-1 py-1 font-mono text-[10.5px] text-warn">
+            catalog unavailable: {effectiveReason ?? "unknown reason"}
+          </p>
+        ) : null}
+        {rows.length === 0 && !liveUnavailable ? (
+          <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
+            No models match{query ? ` "${query}"` : ""}.
+          </p>
+        ) : (
+          rows.map((option, index) => {
+            const isSelfHosted = index >= openRouterCount;
+            const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
+            const reason = isSelfHosted
+              ? enabled
+                ? undefined
+                : (selfHostedReason ?? option.availabilityReason)
+              : option.availabilityReason;
+            const isCurrent = option.providerModelId === value;
+            return (
+              <button
+                key={`${isSelfHosted ? "self-hosted" : "openrouter"}-${option.providerModelId}`}
+                type="button"
+                id={`${id}-option-${index}`}
+                role="option"
+                aria-selected={isCurrent}
+                disabled={!enabled}
+                title={reason}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => {
+                  if (enabled) select(option);
+                }}
+                className={cn(
+                  "flex min-w-0 items-center gap-2 px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
+                  isCurrent && "font-semibold",
+                  index === activeIndex && "bg-accent-dim text-accent",
+                )}
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {optionAccessibleName(option)}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+      {hasMore ? (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={isLoadingMore}
+            className="justify-self-start font-mono text-[10px] text-faint hover:text-accent disabled:opacity-50"
+          >
+            {isLoadingMore ? "loading…" : "Show more"}
+          </button>
+          {loadMoreError ? (
+            <span role="status" className="font-mono text-[10px] text-warn">
+              failed to load more — retry
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

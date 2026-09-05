@@ -265,6 +265,72 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
   });
 
+  it("accepts a live-search pick outside the embedded roster page as a launch-acceptable target (ticket 169 §2)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [
+        {
+          providerModelId: "vendor/live-only",
+          harborModelName: "openrouter/vendor/live-only",
+          displayName: "Vendor live-only model",
+          contextLength: 16_000,
+          efforts: [],
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          isFree: false,
+          available: true,
+        },
+      ],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "fresh",
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.type(
+      screen.getByRole("combobox", { name: "aider model" }),
+      "live-only",
+    );
+    await user.click(
+      await screen.findByRole("option", { name: /Vendor live-only model/ }),
+    );
+
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
+    expect(screen.queryByText(/^unavailable$/i)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.targets).toEqual([
+      { harness: "aider", providerModelId: "vendor/live-only" },
+    ]);
+  });
+
   it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -382,9 +448,16 @@ describe("BenchmarkRunLauncher", () => {
     expect(within(rows[1]).getByRole("combobox", { name: "goose model" })).toBeVisible();
     expect(within(rows[1]).getByRole("button", { name: "Remove goose target" })).toBeVisible();
 
-    expect(screen.getAllByText("Model capabilities")).toHaveLength(2);
-    for (const detail of screen.getAllByText(/32,000 context/)) {
-      expect(detail).not.toBeVisible();
+    const summaries = screen.getAllByText("Model capabilities");
+    expect(summaries).toHaveLength(2);
+    // The combobox row also names the context length (ticket 169 §3); only
+    // the collapsed "Model capabilities" panel's own copy must stay hidden.
+    for (const summary of summaries) {
+      const details = summary.closest("details");
+      expect(details).not.toBeNull();
+      expect(
+        within(details as HTMLElement).getByText(/32,000 context/),
+      ).not.toBeVisible();
     }
 
     await user.click(within(rows[0]).getByRole("button", { name: "Remove aider target" }));

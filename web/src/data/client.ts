@@ -12,8 +12,11 @@
  */
 
 import type {
+  AgentCatalogModel,
   AgentModelCatalog,
   AgentRosterEntry,
+  CatalogFreshness,
+  CatalogUnavailableReason,
   Credential,
   CredentialDraft,
   EndpointCreated,
@@ -825,6 +828,45 @@ export async function fetchJudgeCatalog(
   }));
 }
 
+function catalogModelFromWire(
+  model: z.infer<typeof agentCatalogModelWireSchema>,
+): AgentCatalogModel {
+  return {
+    providerModelId: model.provider_model_id,
+    harborModelName: model.harbor_model_name,
+    displayName: model.display_name,
+    contextLength: model.context_length ?? null,
+    inputModalities: model.input_modalities,
+    outputModalities: model.output_modalities,
+    supportedParameters: model.supported_parameters,
+    price: model.price
+      ? {
+          inputUsdPerToken: model.price.input_usd_per_token,
+          outputUsdPerToken: model.price.output_usd_per_token,
+          requestUsd: model.price.request_usd,
+          imageUsd: model.price.image_usd,
+          webSearchUsd: model.price.web_search_usd,
+          internalReasoningUsd: model.price.internal_reasoning_usd,
+          inputCacheReadUsdPerToken: model.price.input_cache_read_usd_per_token,
+          inputCacheWriteUsdPerToken:
+            model.price.input_cache_write_usd_per_token,
+          currency: model.price.currency,
+          tokenUnit: model.price.token_unit,
+          requestUnit: model.price.request_unit,
+          imageUnit: model.price.image_unit,
+          observedAt: model.price.observed_at,
+        }
+      : null,
+    efforts: model.efforts,
+    ...(model.default_effort ? { defaultEffort: model.default_effort } : {}),
+    isFree: model.is_free,
+    available: model.available,
+    ...(model.availability_reason
+      ? { availabilityReason: model.availability_reason }
+      : {}),
+  };
+}
+
 function modelCatalogFromWire(
   wire: z.infer<typeof agentModelCatalogWireSchema>,
 ): AgentModelCatalog {
@@ -834,45 +876,7 @@ function modelCatalogFromWire(
     ...(wire.freshness ? { freshness: wire.freshness } : {}),
     ...(wire.reason ? { reason: wire.reason } : {}),
     ...(wire.models
-      ? {
-          models: wire.models.map((model) => ({
-            providerModelId: model.provider_model_id,
-            harborModelName: model.harbor_model_name,
-            displayName: model.display_name,
-            contextLength: model.context_length ?? null,
-            inputModalities: model.input_modalities,
-            outputModalities: model.output_modalities,
-            supportedParameters: model.supported_parameters,
-            price: model.price
-              ? {
-                  inputUsdPerToken: model.price.input_usd_per_token,
-                  outputUsdPerToken: model.price.output_usd_per_token,
-                  requestUsd: model.price.request_usd,
-                  imageUsd: model.price.image_usd,
-                  webSearchUsd: model.price.web_search_usd,
-                  internalReasoningUsd: model.price.internal_reasoning_usd,
-                  inputCacheReadUsdPerToken:
-                    model.price.input_cache_read_usd_per_token,
-                  inputCacheWriteUsdPerToken:
-                    model.price.input_cache_write_usd_per_token,
-                  currency: model.price.currency,
-                  tokenUnit: model.price.token_unit,
-                  requestUnit: model.price.request_unit,
-                  imageUnit: model.price.image_unit,
-                  observedAt: model.price.observed_at,
-                }
-              : null,
-            efforts: model.efforts,
-            ...(model.default_effort
-              ? { defaultEffort: model.default_effort }
-              : {}),
-            isFree: model.is_free,
-            available: model.available,
-            ...(model.availability_reason
-              ? { availabilityReason: model.availability_reason }
-              : {}),
-          })),
-        }
+      ? { models: wire.models.map(catalogModelFromWire) }
       : {}),
     ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),
     ...(wire.fresh_until ? { freshUntil: wire.fresh_until } : {}),
@@ -947,6 +951,74 @@ export async function fetchAgentRoster(
         ? { selfHostedModels: modelCatalogFromWire(agent.self_hosted_models) }
         : {}),
     })),
+  };
+}
+
+const openRouterModelSearchWireSchema = z.object({
+  items: z.array(agentCatalogModelWireSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+  provider_total: z.number().int().nonnegative(),
+  freshness: z.enum(["fresh", "stale", "unavailable"]).nullable().optional(),
+  reason: catalogReasonWireSchema.nullable().optional(),
+  observed_at: z.string().datetime({ offset: true }).nullable().optional(),
+  fresh_until: z.string().datetime({ offset: true }).nullable().optional(),
+  stale_until: z.string().datetime({ offset: true }).nullable().optional(),
+});
+
+export interface OpenRouterModelSearchResult {
+  readonly items: readonly AgentCatalogModel[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly providerTotal: number;
+  readonly freshness?: CatalogFreshness;
+  readonly reason?: CatalogUnavailableReason;
+  readonly observedAt?: string;
+  readonly freshUntil?: string;
+  readonly staleUntil?: string;
+}
+
+export interface OpenRouterModelSearchParams {
+  readonly q?: string;
+  readonly freeOnly?: boolean;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+/** Search and page the caller's full retained OpenRouter catalog (ticket
+    169) — the server-owned surface a picker searches instead of the first
+    page already embedded in the roster response. */
+export async function fetchOpenRouterModelSearch(
+  devUserId: string,
+  params: OpenRouterModelSearchParams = {},
+  signal?: AbortSignal,
+): Promise<OpenRouterModelSearchResult> {
+  const query = new URLSearchParams();
+  if (params.q) query.set("q", params.q);
+  if (params.freeOnly) query.set("free_only", "true");
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  if (params.offset !== undefined) query.set("offset", String(params.offset));
+  const suffix = query.toString();
+  const response = await fetch(
+    `${API_BASE_URL}/agents/openrouter/models${suffix ? `?${suffix}` : ""}`,
+    { method: "GET", headers: { "X-Dev-User": devUserId }, signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  const wire = openRouterModelSearchWireSchema.parse(payload);
+  return {
+    items: wire.items.map(catalogModelFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+    providerTotal: wire.provider_total,
+    ...(wire.freshness ? { freshness: wire.freshness } : {}),
+    ...(wire.reason ? { reason: wire.reason } : {}),
+    ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),
+    ...(wire.fresh_until ? { freshUntil: wire.fresh_until } : {}),
+    ...(wire.stale_until ? { staleUntil: wire.stale_until } : {}),
   };
 }
 
