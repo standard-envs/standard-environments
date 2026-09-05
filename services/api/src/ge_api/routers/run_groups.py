@@ -415,6 +415,7 @@ async def retry_run_group_route(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    image_liveness: ImageLivenessDep,
     group_id: UUID,
     body: RunGroupOperatorRetryRequest,
 ) -> RunGroupOperatorRetryRead:
@@ -429,6 +430,7 @@ async def retry_run_group_route(
             spend_ceiling_usd=body.spend_ceiling_usd,
             now=datetime.now(UTC),
             gateway_route_lifecycle=services.gateway_route_lifecycle,
+            image_liveness=image_liveness,
         )
         return RunGroupOperatorRetryRead(
             group_id=result.group_id,
