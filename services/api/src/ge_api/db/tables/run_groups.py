@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check, pg_enum
@@ -115,6 +117,9 @@ class RunGroupPlacementDecision(Base):
     zone: Mapped[str | None] = mapped_column(sa.Text)
     #: The machine type the group's headroom was sized on (Macroscope r2).
     machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    #: `{metric, headroom_vcpus, limit_vcpus, wave_size, group_size}` when the
+    #: current candidate can't yet take every sibling; null on a full fit (180).
+    quota_paced: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     decided_by_job_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL")
     )
