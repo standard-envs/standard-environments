@@ -380,11 +380,8 @@ async def _is_license_only_diff(
     publication: CanonicalDatasetPublication,
     incoming: HarborDatasetManifestV1,
 ) -> bool:
-    """Select the incoming manifest only if it differs from storage in license alone.
-
-    Fails closed: an unreadable or unparsable stored manifest is never treated
-    as license-only, only as the identity_conflict it always was.
-    """
+    """True only if the incoming manifest differs from storage in license alone;
+    an unreadable or unparsable stored manifest fails closed (identity_conflict)."""
     try:
         stored_bytes = await storage.get_bytes(publication.manifest_digest)
         stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
@@ -1163,11 +1160,8 @@ class PostgresDatasetPublisher:
         validated: ValidatedDatasetImport,
         dataset_id: UUID,
     ) -> UUID:
-        """Rewrite one publication's manifest pointer and license columns.
-
-        The only path that mutates an existing row: `_classify_locked` has
-        already proved every other field is byte-identical (ticket 134).
-        """
+        """Rewrite one publication's manifest pointer and license columns; the only
+        row mutation, after `_classify_locked` proved all else identical (134)."""
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
         if publication is None:  # pragma: no cover -- classified under this lock
             raise PublicationRefused("identity_conflict")
@@ -1181,11 +1175,8 @@ class PostgresDatasetPublisher:
     async def _publish_license_update(
         self, validated: ValidatedDatasetImport
     ) -> ImportReport:
-        """Reached only when `precheck` found a license-only diff (ticket 134).
-
-        Uploads just the new manifest -- tasks and components are unchanged
-        and already in CAS -- then re-classifies under the final lock.
-        """
+        """License-only diff path (ticket 134): upload just the new manifest, then
+        re-classify under the final lock before touching the row."""
         manifest_receipt = await self._storage.put_bytes(
             validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
         )
