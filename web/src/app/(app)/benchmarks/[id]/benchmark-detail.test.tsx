@@ -27,6 +27,30 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }));
 
+/* Stubs the real launcher with one that renders its exact props, so ticket
+   172's mode/count contract can be asserted without driving a full launch. */
+vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../runs/benchmark-run-launcher")>();
+  return {
+    ...actual,
+    BenchmarkRunLauncher: (props: {
+      taskSelection?: { mode: "all" } | { mode: "subset"; taskIds: readonly string[] };
+      selectedTaskCount?: number;
+      totalTaskCount?: number;
+    }) => (
+      <section role="region" aria-label="Launch benchmark">
+        <span>
+          {props.selectedTaskCount} of {props.totalTaskCount} tasks selected
+        </span>
+        <pre data-testid="task-selection">
+          {JSON.stringify(props.taskSelection)}
+        </pre>
+      </section>
+    ),
+  };
+});
+
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 
@@ -99,9 +123,8 @@ function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage 
   return { items: [task(index)], total, limit: 50, offset };
 }
 
-/** A page of `count` sequential tasks starting at `offset + 1` — the fixture
- * shape ticket 172 needs to prove the header checkbox never reaches past the
- * rendered page into the rest of the benchmark. */
+/** A page of `count` sequential tasks starting at `offset + 1` (ticket 172:
+ * proves the header checkbox never reaches past the rendered page). */
 function manyTasksPage(
   offset: number,
   count: number,
@@ -326,13 +349,8 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
   });
 
-  /*
-   * Ticket 172: a page-level checkbox must select only the rendered page,
-   * never the whole benchmark — the reported bug was a 200-task benchmark
-   * at 50-per-page turning one header click into all 200 tasks selected.
-   * These replace the retired "selects the whole benchmark" and "off-page
-   * all-selection" tests, which enshrined that exact defect.
-   */
+  /* Ticket 172: replaces the retired "whole benchmark" and "off-page
+     all-selection" tests, which enshrined the page-checkbox bug. */
   it("selects exactly the visible 50-row page from the TASK header, never the whole 200-task benchmark", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
@@ -577,6 +595,157 @@ describe("BenchmarkDetail", () => {
     ).not.toBeChecked();
     expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
   });
+
+  /* PR 232 review: a >500-task benchmark still needs a full-launch path,
+     separate from the page-scoped header (ticket 172). */
+  it("offers a separate Select entire benchmark control that emits mode \"all\", distinct from the page header", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 50, 600),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    const wholeBenchmarkButton = await screen.findByRole("button", {
+      name: "Select entire benchmark (600 tasks)",
+    });
+
+    // The header reaches only the page — a >500-task benchmark cannot be
+    // fully selected through it, and it never emits mode "all".
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("50 of 600 tasks selected")).toBeVisible();
+    const afterHeaderClick = JSON.parse(
+      screen.getByTestId("task-selection").textContent ?? "null",
+    );
+    expect(afterHeaderClick.mode).toBe("subset");
+    expect(afterHeaderClick.taskIds).toHaveLength(50);
+
+    await user.click(wholeBenchmarkButton);
+
+    expect(screen.getByText("All 600 tasks selected.")).toBeVisible();
+    expect(screen.getByText("600 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByTestId("task-selection").textContent).toBe(
+      JSON.stringify({ mode: "all" }),
+    );
+
+    // While whole-benchmark mode is on, the page's own controls are inert.
+    const header = screen.getByRole("checkbox", {
+      name: "Select all tasks on this page",
+    });
+    expect(header).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeDisabled();
+  });
+
+  it("lets Clear selection turn off whole-benchmark mode and re-enable the page controls", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      manyTasksPage(0, 50, 600),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select entire benchmark (600 tasks)",
+      }),
+    );
+    expect(screen.getByText("All 600 tasks selected.")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).not.toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Task 1" }),
+    ).not.toBeChecked();
+  });
+
+  /* PR 232 review: an enabled header must never add a partial, iteration-
+     order-dependent prefix once the 500-task subset cap is close. */
+  it("disables the header checkbox, with an explanatory title, when the page cannot fit under the 500-task cap", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => {
+        const offset = query?.offset ?? 0;
+        if (offset === 0) return manyTasksPage(0, 460, 600, 500);
+        return manyTasksPage(460, 50, 600, 500);
+      },
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.selectOptions(await screen.findByLabelText("per page"), "500");
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("460 of 480 tasks selected")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    const header = await screen.findByRole("checkbox", {
+      name: "Select all tasks on this page",
+    });
+
+    expect(header).toBeDisabled();
+    expect(header).toHaveAttribute(
+      "title",
+      expect.stringContaining("500-task subset limit"),
+    );
+    // No partial add: the selection is still exactly the 460 from page one.
+    expect(screen.getByText("460 of 480 tasks selected")).toBeVisible();
+  }, 15000);
+
+  it("still allows unselecting a fully selected page sitting at the 500-task cap", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => {
+        const offset = query?.offset ?? 0;
+        return offset === 0
+          ? manyTasksPage(0, 500, 600, 500)
+          : manyTasksPage(500, 100, 600, 500);
+      },
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.selectOptions(await screen.findByLabelText("per page"), "500");
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("500 of 480 tasks selected")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    const header = await screen.findByRole("checkbox", {
+      name: "Select all tasks on this page",
+    });
+    expect(header).toBeChecked();
+    expect(header).not.toBeDisabled();
+
+    await user.click(header);
+
+    expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+  }, 15000);
 
   it("shows the real window against the corpus total", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
