@@ -11,6 +11,13 @@ sources:
   - resource: "services/api/src/ge_api/routers/identity.py"
   - resource: "web/src/lib/auth-session.ts"
   - resource: "web/src/lib/api-transport.ts"
+  - resource: "packages/ge-core/src/ge_core/config.py"
+  - resource: "services/worker/src/ge_worker/main.py"
+  - resource: "services/api/openapi.json"
+  - resource: "web/next.config.ts"
+  - resource: "web/src/data/run-groups-client.ts"
+  - resource: "web/src/data/runs-client.ts"
+  - resource: "web/src/data/trial-stream.ts"
   - resource: "https://workos.com/docs/authkit/sessions"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"

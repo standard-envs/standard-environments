@@ -603,7 +603,8 @@ CLI exposure, deferred replacements, and vault/backend decisions. Author review 
 dependency gaps and failure cases: authenticated streaming, reserved secret writes,
 external rotation/commit races, direct-origin gateway access, cancellation, and restored
 revocations. These are planning checks, not independent security review or completed user
-review rounds. Application tests were not run because this change is documentation only.
+review rounds. Application tests were not run during the original documentation-only planning pass.
+Implementation verification is recorded in the execution ledger and foundation runbook.
 
 References consulted on 2026-09-05; verify again against pinned versions when implementing:
 
