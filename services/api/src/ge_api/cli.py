@@ -1402,11 +1402,19 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
         workflow = TemporalDatasetWorkflowClient(core.temporal)
         started: list[str] = []
         for dataset in datasets:
-            workflow_id = await workflow.start_images(dataset, force=args.force)
+            try:
+                workflow_id = await workflow.start_images(dataset, force=args.force)
+            except Exception as exc:  # noqa: BLE001 -- report, not a traceback
+                workflow_failed = True
+                print(
+                    f"{dataset}\t-\tworkflow_start_failed\t{type(exc).__name__}",
+                    file=sys.stderr,
+                )
+                continue
             print(f"{dataset}\t{workflow_id}")
             started.append(workflow_id)
         if not args.wait:
-            return 0
+            return 1 if workflow_failed else 0
         for workflow_id in started:
             try:
                 await workflow.await_images(workflow_id)
