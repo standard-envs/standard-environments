@@ -550,16 +550,31 @@ async def test_forced_and_plain_publishes_have_their_own_ids_and_are_reused() ->
 
         async def start_workflow(self, *args, **kwargs):  # type: ignore[no-untyped-def]
             if kwargs["id"] in self.started:
-                raise WorkflowAlreadyStartedError(kwargs["id"], "DatasetImagesWorkflow")
+                raise WorkflowAlreadyStartedError(
+                    kwargs["id"], "DatasetImagesWorkflow", run_id="run-existing"
+                )
             self.started.append(kwargs["id"])
 
+            class _Handle:
+                result_run_id = f"run-{len(self.started)}"
+
+            return _Handle()
+
     client = TemporalDatasetWorkflowClient(TemporalSettings(), client=Busy())  # type: ignore[arg-type]
-    assert await client.start_images("ds") == "dataset-images/plain/ds"
-    assert await client.start_images("ds", force=True) == "dataset-images/force/ds"
-    assert await client.start_images("ds") == "dataset-images/plain/ds"
-    assert await client.start_images("ds", force=True) == "dataset-images/force/ds"
+    first = await client.start_images("ds")
+    assert first.workflow_id == "dataset-images/plain/ds"
+    assert first.run_id == "run-1"  # a fresh start binds to the run it created
+    forced = await client.start_images("ds", force=True)
+    assert forced.workflow_id == "dataset-images/force/ds"
+    # A second start of a running id reuses it and binds to the run already going.
+    again = await client.start_images("ds")
+    assert again.workflow_id == "dataset-images/plain/ds"
+    assert again.run_id == "run-existing"
+    assert (await client.start_images("ds", force=True)).run_id == "run-existing"
     # A dataset literally named `ds-force` is its own run, not an alias of the above.
-    assert await client.start_images("ds-force") == "dataset-images/plain/ds-force"
+    assert (
+        await client.start_images("ds-force")
+    ).workflow_id == "dataset-images/plain/ds-force"
     assert Busy.started == [
         "dataset-images/plain/ds",
         "dataset-images/force/ds",
@@ -709,6 +724,59 @@ async def test_run_argv_normalizes_a_subprocess_start_failure() -> None:
     # apply instead of a raw 500 leaking to the caller.
     with pytest.raises(ImagePublishError, match="command_start_failed"):
         await di._run_argv(["/nonexistent/ge-probe-binary-xyz"], timeout=5)
+
+
+def test_dataset_suffix_pattern_escapes_like_wildcards() -> None:
+    # `foo%` must not match unrelated datasets: the name's wildcards are escaped.
+    assert di._dataset_suffix_pattern("foo%_bar") == "%/foo\\%\\_bar"
+    assert di._dataset_suffix_pattern("plain") == "%/plain"
+
+
+async def test_a_missing_catalog_dir_is_a_fault_not_an_absent_portfolio(
+    session, bundle_storage, tmp_path
+) -> None:
+    # A missing ancestor (the dataset dir) is structural, not "no portfolio images".
+    gone = FakeShell(
+        ("cat /catalog/x/portfolio.toml", ShellResult(3, "", "catalog_dir_missing"))
+    )
+    with pytest.raises(ImagePublishError, match="catalog_dir_missing"):
+        await di.dataset_image_references(
+            session,
+            bundle_storage,
+            dataset="x",
+            dataset_dir="x",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=gone,
+            bundle_root=tmp_path / "bundles",
+        )
+
+
+async def test_submit_probes_fail_open_when_every_slot_is_busy(monkeypatch) -> None:
+    # Submit-time probes run while a request holds a DB connection: with every
+    # bounded slot taken, fail open at once rather than queue on that connection.
+    calls: list[int] = []
+
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            calls.append(1)
+            return None
+
+    monkeypatch.setattr(di, "_SUBMIT_PROBES", di._ProbeBudget(slots=0, seconds=30.0))
+    check = di.image_liveness_via(_StubPublisher())  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1"}) == set()
+    assert calls == []  # never probed
+
+
+async def test_submit_probes_fail_open_past_the_budget(monkeypatch) -> None:
+    class _SlowPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            await asyncio.sleep(10)
+            return None
+
+    monkeypatch.setattr(di, "_SUBMIT_PROBES", di._ProbeBudget(slots=4, seconds=0.05))
+    check = di.image_liveness_via(_SlowPublisher())  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1"}) == set()  # slow -> fail open
+    assert di._SUBMIT_PROBES.active == 0  # the slot was released
 
 
 async def test_image_liveness_strict_reports_a_gone_image() -> None:

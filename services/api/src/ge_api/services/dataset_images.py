@@ -203,6 +203,13 @@ def contained_dataset_dir(catalog_root: PurePosixPath, dataset_dir: str) -> str:
     return str(catalog_root / relative)
 
 
+def _dataset_suffix_pattern(dataset: str) -> str:
+    """`%/<dataset>` for LIKE, with the name's own wildcards escaped so `foo%`
+    cannot match unrelated datasets (PR 230 review); pair with escape="\\\\"."""
+    escaped = dataset.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%/{escaped}"
+
+
 async def record_registry_image(
     session: AsyncSession, local_ref: str, registry_ref: str, digest: str
 ) -> str:
@@ -399,7 +406,9 @@ async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
                 DatasetPipelineDefinition.active.is_(True),
                 sa.or_(
                     DatasetPipelineDefinition.catalog_dataset_id == dataset,
-                    DatasetPipelineDefinition.catalog_dataset_id.like(f"%/{dataset}"),
+                    DatasetPipelineDefinition.catalog_dataset_id.like(
+                        _dataset_suffix_pattern(dataset), escape="\\"
+                    ),
                 ),
             )
             .distinct()
@@ -426,10 +435,16 @@ async def dataset_image_references(
     """`portfolio.toml` images plus every image the dataset's stored bundles name."""
     tick = heartbeat or (lambda _: None)
     refs: list[str] = []
-    portfolio_path = (
-        contained_dataset_dir(catalog_root, dataset_dir) + "/portfolio.toml"
+    dataset_root = contained_dataset_dir(catalog_root, dataset_dir)
+    portfolio_path = dataset_root + "/portfolio.toml"
+    # One command that tells a missing dataset directory (a structural error)
+    # apart from a missing portfolio.toml inside a real one (PR 230 review).
+    root_q, path_q = shlex.quote(dataset_root), shlex.quote(portfolio_path)
+    portfolio = await build_shell.run(
+        f"if [ -d {root_q} ]; then cat {path_q}; "
+        "else echo catalog_dir_missing >&2; exit 3; fi",
+        timeout=30,
     )
-    portfolio = await build_shell.run(f"cat {shlex.quote(portfolio_path)}", timeout=30)
     if portfolio.ok:
         try:
             images = tomllib.loads(portfolio.stdout).get("images") or []
@@ -440,6 +455,10 @@ async def dataset_image_references(
         if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
+    elif "catalog_dir_missing" in portfolio.stderr:
+        # The dataset's catalog directory itself is gone: a missing ancestor is
+        # a structural fault, not "no portfolio images" (PR 230 review).
+        raise ImagePublishError("catalog_dir_missing", dataset_root)
     elif not any(m in portfolio.stderr.lower() for m in _PORTFOLIO_ABSENT_MARKS):
         # Present but unreadable (permission, ENOTDIR, symlink loop, ...): must
         # not pass as absent -> vacuously ready (179; PR 230 review).
@@ -573,7 +592,9 @@ async def _dataset_is_known(session: AsyncSession, dataset: str) -> bool:
             DatasetPipelineDefinition.active.is_(True),
             sa.or_(
                 DatasetPipelineDefinition.catalog_dataset_id == dataset,
-                DatasetPipelineDefinition.catalog_dataset_id.like(f"%/{dataset}"),
+                DatasetPipelineDefinition.catalog_dataset_id.like(
+                    _dataset_suffix_pattern(dataset), escape="\\"
+                ),
             ),
         )
         .limit(1)
@@ -586,19 +607,49 @@ async def _dataset_is_known(session: AsyncSession, dataset: str) -> bool:
     return task is not None
 
 
+class _ProbeBudget:
+    """Bounds submit-time registry probes, which run while a request holds a DB
+    connection: at most `slots` batches at once, each within `seconds` (PR 230)."""
+
+    def __init__(self, slots: int, seconds: float) -> None:
+        self.slots, self.seconds, self.active = slots, seconds, 0
+
+    def try_take(self) -> bool:
+        # Synchronous check-and-take: atomic in the event loop, never queues.
+        if self.active >= self.slots:
+            return False
+        self.active += 1
+        return True
+
+    def release(self) -> None:
+        self.active -= 1
+
+
+_SUBMIT_PROBES = _ProbeBudget(slots=4, seconds=30.0)
+
+
 def image_liveness_via(publisher: DatasetImagePublisher) -> ImageLiveness:
     """A submit-time liveness check: a ref counts dead only when the registry
     affirmatively lacks it; an unreachable registry fails open, never refusing (179)."""
 
-    async def check(references: set[str]) -> set[str]:
+    async def probe(references: set[str]) -> set[str]:
         dead: set[str] = set()
         for reference in references:
-            try:
-                if await publisher.registry_digest(reference) is None:
-                    dead.add(reference)
-            except ImagePublishError:
-                return set()  # any registry trouble: fail open for the whole batch
+            if await publisher.registry_digest(reference) is None:
+                dead.add(reference)
         return dead
+
+    async def check(references: set[str]) -> set[str]:
+        if not _SUBMIT_PROBES.try_take():
+            return set()  # every slot busy: fail open, never queue on a held connection
+        try:
+            return await asyncio.wait_for(
+                probe(references), timeout=_SUBMIT_PROBES.seconds
+            )
+        except (ImagePublishError, TimeoutError):
+            return set()  # registry trouble or a slow registry: fail open
+        finally:
+            _SUBMIT_PROBES.release()
 
     return check
 

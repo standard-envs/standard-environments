@@ -76,8 +76,12 @@ environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`
   uv run ge-ingest dataset-images publish <ds> --wait
   ```
 
-Publishing runs a dataset's `build.sh` on the build host and stays an explicit
-operator action (auto-publish is off; ticket 175 owns that security decision).
+Publishing reuses an existing live mapping or registry tag, or pushes an
+already-present local image; it runs a dataset's `build.sh` on the build host
+**only when the image is absent locally**. So after changing `build.sh`, rebuild
+the image locally first (or remove the stale local image) before publishing, or
+the registry keeps the old build. Publishing stays an explicit operator action
+(auto-publish is off; ticket 175 owns that security decision).
 
 ## The submit-time gate
 

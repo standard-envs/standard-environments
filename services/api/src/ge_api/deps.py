@@ -218,8 +218,14 @@ def get_image_publisher(request: Request) -> ImagePublishStarter | None:
     from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 
     client = TemporalDatasetWorkflowClient(get_settings().temporal)
-    request.app.state.image_publisher = client.start_images
-    return client.start_images
+
+    async def start(dataset: str) -> str | None:
+        # The pre-flight only needs the workflow id for its refusal message;
+        # start_images also carries the run id that `--wait` binds to (PR 230).
+        return (await client.start_images(dataset)).workflow_id
+
+    request.app.state.image_publisher = start
+    return start
 
 
 ImagePublisher = Annotated[ImagePublishStarter | None, Depends(get_image_publisher)]
@@ -245,15 +251,17 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
     )
 
     try:
+        # docker/gcloud live on the build host when one is configured, so the
+        # registry probe must run there too, not on the API host (PR 230 review).
+        shell = SshShell(api.image_build_host) if api.image_build_host else LocalShell()
         publisher = DatasetImagePublisher(
             # App-scoped core settings, not the process-global get_settings(): an
             # embedded/test app resolves its sandbox from these, so the liveness
             # gate must probe the same registry (179; PR 230 review).
             registry=batch_registry(api, get_services(request).settings),
             catalog_root=PurePosixPath(api.dataset_catalog_root),
-            build_shell=SshShell(api.image_build_host)
-            if api.image_build_host
-            else LocalShell(),
+            build_shell=shell,
+            registry_shell=shell,
         )
     except Exception:  # noqa: BLE001 -- misconfiguration must not break submits
         return None

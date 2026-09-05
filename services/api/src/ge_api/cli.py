@@ -160,7 +160,10 @@ from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.temporal_control import (
+    StartedImages,
+    TemporalDatasetWorkflowClient,
+)
 from ge_api.settings import get_api_settings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
@@ -1400,10 +1403,10 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
     workflow_failed = False
     if args.action == "publish":
         workflow = TemporalDatasetWorkflowClient(core.temporal)
-        started: list[str] = []
+        started: list[StartedImages] = []
         for dataset in datasets:
             try:
-                workflow_id = await workflow.start_images(dataset, force=args.force)
+                run = await workflow.start_images(dataset, force=args.force)
             except Exception as exc:  # noqa: BLE001 -- report, not a traceback
                 workflow_failed = True
                 print(
@@ -1411,17 +1414,18 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 continue
-            print(f"{dataset}\t{workflow_id}")
-            started.append(workflow_id)
+            print(f"{dataset}\t{run.workflow_id}")
+            started.append(run)
         if not args.wait:
             return 1 if workflow_failed else 0
-        for workflow_id in started:
+        for run in started:
             try:
-                await workflow.await_images(workflow_id)
+                # Bound to the run we started, not just the reusable id (PR 230).
+                await workflow.await_images(run.workflow_id, run_id=run.run_id)
             except Exception as exc:  # noqa: BLE001 -- report readiness, not a traceback
                 workflow_failed = True
                 print(
-                    f"{workflow_id}\t-\tworkflow_incomplete\t{type(exc).__name__}",
+                    f"{run.workflow_id}\t-\tworkflow_incomplete\t{type(exc).__name__}",
                     file=sys.stderr,
                 )
     host = api_settings.image_build_host
