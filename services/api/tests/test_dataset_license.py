@@ -97,6 +97,22 @@ def test_license_file_with_no_readme_marker_still_resolves() -> None:
     assert candidate.expression == "Apache-2.0"
 
 
+def test_two_readmes_with_conflicting_markers_return_none() -> None:
+    """The root and tasks README disagreeing is unknown, not a first-wins pick (P2)."""
+    readmes = {
+        "README.md": "License: MIT\n",
+        "tasks/README.md": "License: Apache-2.0\n",
+    }
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_one_readme_with_two_conflicting_markers_returns_none() -> None:
+    readmes = {"README.md": "License: MIT\n\n| License | Apache-2.0 |\n"}
+
+    assert extract_license(readmes, {}) is None
+
+
 def test_readme_prose_mentioning_a_license_name_is_not_a_match() -> None:
     readmes = {
         "README.md": (
@@ -170,6 +186,25 @@ def test_gpl2_still_resolves_correctly_after_lgpl_reordering() -> None:
     candidate = extract_license({}, license_files)
 
     assert candidate == LicenseCandidate("GPL-2.0", "license_file:LICENSE")
+
+
+def test_mpl2_resolves_despite_naming_gpl_in_its_secondary_license_clause() -> None:
+    """MPL-2.0's own Secondary License definition names GPL-2.0/LGPL-2.1 (P2)."""
+    license_files = {
+        "LICENSE": (
+            "Mozilla Public License Version 2.0\n"
+            "==================================\n\n"
+            "1. Definitions\n--------------\n\n"
+            '1.12. "Secondary License"\n'
+            "means either the GNU General Public License, Version 2.0, the GNU\n"
+            "Lesser General Public License, Version 2.1, the GNU Affero General\n"
+            "Public License, Version 3.0, or any later versions of those licenses."
+        )
+    }
+
+    candidate = extract_license({}, license_files)
+
+    assert candidate == LicenseCandidate("MPL-2.0", "license_file:LICENSE")
 
 
 def test_apache_license_mentioning_a_bundled_mit_component_is_not_mit() -> None:

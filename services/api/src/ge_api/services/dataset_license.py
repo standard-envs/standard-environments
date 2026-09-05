@@ -115,15 +115,16 @@ _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 # Groups signatures that legitimately co-match one file (LGPL text also
-# satisfies GPL; BSD-4/3/2 nest); two different families is a real conflict.
+# satisfies GPL; BSD-4/3/2 nest; MPL's own Secondary-License clause names
+# GPL-2.0/3.0 and LGPL-2.1); two different families is a real conflict.
 _SIGNATURE_FAMILY: dict[str, str] = {
     "MIT": "MIT",
     "Apache-2.0": "Apache-2.0",
-    "MPL-2.0": "MPL-2.0",
-    "LGPL-3.0": "gpl-3",
-    "GPL-3.0": "gpl-3",
-    "LGPL-2.1": "gpl-2",
-    "GPL-2.0": "gpl-2",
+    "MPL-2.0": "gpl",
+    "LGPL-3.0": "gpl",
+    "GPL-3.0": "gpl",
+    "LGPL-2.1": "gpl",
+    "GPL-2.0": "gpl",
     "BSD-4-Clause": "bsd",
     "BSD-3-Clause": "bsd",
     "BSD-2-Clause": "bsd",
@@ -172,14 +173,19 @@ def _license_file_match(license_files: Mapping[str, str]) -> LicenseCandidate | 
 
 
 def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | None:
+    """Collect every README marker; two that disagree resolve to no candidate.
+
+    Covers both two different READMEs and two markers in one README (P2).
+    """
+    candidates: list[LicenseCandidate] = []
     for path in sorted(readmes):
         for line in readmes[path].splitlines():
             heading = _LICENSE_HEADING.fullmatch(line)
             if heading is not None:
                 expression = _resolve_alias(heading.group(1))
                 if expression is not None:
-                    return LicenseCandidate(
-                        expression, f"readme.heading.license:{path}"
+                    candidates.append(
+                        LicenseCandidate(expression, f"readme.heading.license:{path}")
                     )
                 continue
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -187,8 +193,14 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | None:
                 continue
             expression = _resolve_alias(cells[1])
             if expression is not None:
-                return LicenseCandidate(expression, f"readme.table.license:{path}")
-    return None
+                candidates.append(
+                    LicenseCandidate(expression, f"readme.table.license:{path}")
+                )
+    if not candidates:
+        return None
+    if len({candidate.expression for candidate in candidates}) > 1:
+        return None
+    return candidates[0]
 
 
 def _signature_license(text: str) -> str | None:
