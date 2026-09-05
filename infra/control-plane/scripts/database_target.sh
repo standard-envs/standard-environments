@@ -92,8 +92,11 @@ PY
   require_env GE_DB_RUNTIME_USER
   require_env GE_DB_MIGRATOR_USER
   local target_instance="${GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME}"
-  if [[ "${target_instance}" != *:ge-dev-pg ]]; then
-    echo "refusing prepared target '${target_instance}'; expected ge-dev-pg" >&2
+  # This immutable destructive-operation boundary mirrors the reviewed dev root
+  # rather than trusting every field in the generated identity file.
+  local expected_target_instance="general-envs-poc-20260824:us-east1:ge-dev-pg"
+  if [[ "${target_instance}" != "${expected_target_instance}" ]]; then
+    echo "refusing prepared target '${target_instance}'; expected ${expected_target_instance}" >&2
     exit 2
   fi
 

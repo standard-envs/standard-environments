@@ -69,6 +69,10 @@ on those two accounts. It must not reference `ge-litellm-poc-pg`, contain a
 database password, disable either deletion-protection control, or move the
 backend from `control-plane/dev`.
 
+Deletion protection covers both the Cloud SQL instance and the separately
+managed `ge` database resource. Any intentional replacement requires an
+explicit reviewed code change before Terraform can destroy either boundary.
+
 Apply only the reviewed saved plan:
 
 ```sh
@@ -157,8 +161,9 @@ export GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target
 mise run control-plane:db:cutover
 ```
 
-The command verifies that the live proxy PID, private socket, and instance name match the
-Terraform `ge-dev-pg` output, that the database session uses the migrator
+The command verifies that the live proxy PID, private socket, and full instance
+connection name match the committed
+`general-envs-poc-20260824:us-east1:ge-dev-pg` boundary, that the database session uses the migrator
 identity, that the migrator inherits ownership of both the `ge` database and
 its `public` schema, and that source and target have different physical
 database identities. The data directory and database OID comparison remains

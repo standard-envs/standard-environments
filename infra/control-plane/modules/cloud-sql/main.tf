@@ -126,6 +126,10 @@ resource "google_sql_database" "ge" {
   instance  = google_sql_database_instance.this.name
   charset   = "UTF8"
   collation = var.database_collation
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_sql_user" "runtime" {

@@ -22,13 +22,17 @@ require_env SOURCE_DATABASE_URL
 
 if ! python3 - "${SOURCE_DATABASE_URL}" <<'PY'
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 try:
     parsed = urlsplit(sys.argv[1])
 except ValueError:
     raise SystemExit(1)
-if parsed.scheme not in {"postgres", "postgresql"} or parsed.password is not None:
+query_has_password = any(
+    key.casefold() == "password"
+    for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+)
+if parsed.scheme not in {"postgres", "postgresql"} or parsed.password is not None or query_has_password:
     raise SystemExit(1)
 PY
 then

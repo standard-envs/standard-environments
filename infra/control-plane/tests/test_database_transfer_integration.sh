@@ -44,6 +44,9 @@ PY
 IFS=$'\t' read -r database_user_encoded socket_dir_encoded <<<"${url_parts}"
 createdb -h "${cluster_dir}" -p "${cluster_port}" ge_source
 createdb -h "${cluster_dir}" -p "${cluster_port}" --owner=cloudsqlsuperuser ge
+psql -h "${cluster_dir}" -p "${cluster_port}" -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE ge_source SET extra_float_digits = 0' \
+  -c 'ALTER DATABASE ge SET extra_float_digits = 1' >/dev/null
 
 socket_query="host=${socket_dir_encoded}&port=${cluster_port}"
 source_url="postgresql://${database_user_encoded}@/ge_source?${socket_query}"

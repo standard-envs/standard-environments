@@ -59,7 +59,8 @@ Mise is locked to the committed per-platform URLs and SHA-256 digests in
 mode-700, per-user Unix-socket directory and writes a private identity record
 containing its PID, socket root, and prepared instance connection name. The
 cutover and rollback commands refuse a stale proxy or one that is not bound to
-the protected `ge-dev-pg` target. Generate correctly percent-encoded API URLs
+the exact protected `general-envs-poc-20260824:us-east1:ge-dev-pg` target.
+Generate correctly percent-encoded API URLs
 and libpq settings without a static password:
 
 ```sh
@@ -83,7 +84,8 @@ requires the migrator to inherit ownership of both `ge` and `public`; Cloud SQL
 API-created databases are owned by `cloudsqlsuperuser`, which Terraform grants
 to only the migrator identity. The restore replaces the target public schema
 and loads the archive in one transaction, applies Alembic, verifies table
-counts and content fingerprints, sequence values and `is_called` state,
+counts and deterministic content fingerprints (including float rendering),
+sequence values and `is_called` state,
 database locale/provider compatibility, Alembic revision,
 constraints, and indexes, and only then grants runtime access.
 

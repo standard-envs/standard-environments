@@ -30,6 +30,8 @@ run_failure "missing required environment variable: SOURCE_DATABASE_URL" \
   SOURCE_DATABASE_URL=
 run_failure "SOURCE_DATABASE_URL must be a password-free PostgreSQL URI" \
   SOURCE_DATABASE_URL=postgresql://operator:secret@source.invalid/ge
+run_failure "SOURCE_DATABASE_URL must be a password-free PostgreSQL URI" \
+  'SOURCE_DATABASE_URL=postgresql://operator@source.invalid/ge?password=secret'
 
 common_env=(
   SOURCE_DATABASE_URL=postgresql://source.invalid/ge
@@ -82,7 +84,7 @@ terraform() {
   local last=""
   for last in "$@"; do :; done
   case "${last}" in
-    instance_connection_name) printf '%s\n' 'example:us-east1:ge-dev-pg' ;;
+    instance_connection_name) printf '%s\n' 'general-envs-poc-20260824:us-east1:ge-dev-pg' ;;
     runtime_database_user) printf '%s\n' 'ge-dev-runtime@example.iam' ;;
     migrator_database_user) printf '%s\n' 'ge-dev-migrator@example.iam' ;;
     runtime_service_account) printf '%s\n' 'ge-dev-runtime@example.iam.gserviceaccount.com' ;;
@@ -93,7 +95,7 @@ terraform() {
 export -f terraform
 
 ps() {
-  printf '%s\n' "cloud-sql-proxy --unix-socket ${GE_TEST_PROXY_SOCKET_ROOT} --auto-iam-authn example:us-east1:ge-dev-pg"
+  printf '%s\n' "cloud-sql-proxy --unix-socket ${GE_TEST_PROXY_SOCKET_ROOT} --auto-iam-authn general-envs-poc-20260824:us-east1:ge-dev-pg"
 }
 export -f ps
 
@@ -105,7 +107,7 @@ terraform() {
 }
 export -f terraform
 proxy_socket_root="$(mktemp -d /tmp/ge-proxy-test.XXXXXX)"
-proxy_socket_dir="${proxy_socket_root}/example:us-east1:ge-dev-pg"
+proxy_socket_dir="${proxy_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
 mkdir -m 700 -p "${proxy_socket_dir}"
 python3 - "${proxy_socket_dir}/.s.PGSQL.5432" <<'PY' &
 import socket
@@ -130,7 +132,7 @@ for _ in {1..50}; do
 done
 export GE_TEST_PROXY_SOCKET_ROOT="${proxy_socket_root}"
 printf 'GE_CLOUD_SQL_PROXY_PID=%q\nGE_CLOUD_SQL_PROXY_INSTANCE=%q\nGE_CLOUD_SQL_PROXY_SOCKET_ROOT=%q\n' \
-  4242 example:us-east1:ge-dev-pg "${proxy_socket_root}" >"${test_dir}/proxy.identity"
+  4242 general-envs-poc-20260824:us-east1:ge-dev-pg "${proxy_socket_root}" >"${test_dir}/proxy.identity"
 chmod 600 "${test_dir}/proxy.identity"
 require_env() {
   local name="$1"
@@ -142,6 +144,21 @@ GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \
   bind_ge_dev_target cutover
 [[ "${TARGET_DATABASE_URL}" == *"host=${proxy_socket_dir} dbname=ge user=ge-dev-migrator@example.iam" ]]
 [[ "${TARGET_API_DATABASE_URL}" == *'ge-dev-migrator%40example.iam@/ge?host='* ]]
+
+sed 's/general-envs-poc-20260824/other-project/' "${test_dir}/target.env" >"${test_dir}/wrong-target.env"
+chmod 600 "${test_dir}/wrong-target.env"
+wrong_target_exit=0
+(
+  GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity" \
+  GE_DB_TARGET_IDENTITY_FILE="${test_dir}/wrong-target.env" \
+    bind_ge_dev_target cutover
+) >"${test_dir}/wrong-target.stdout" 2>"${test_dir}/wrong-target.stderr" || wrong_target_exit=$?
+if [[ "${wrong_target_exit}" != "2" ]] \
+  || ! grep -Fq 'expected general-envs-poc-20260824:us-east1:ge-dev-pg' "${test_dir}/wrong-target.stderr"; then
+  cat "${test_dir}/wrong-target.stderr" >&2
+  echo "cutover accepted an identically named instance from another project" >&2
+  exit 1
+fi
 
 database_env="$(GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity" \
   GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \

@@ -52,6 +52,7 @@ SET TimeZone TO 'UTC';
 SET DateStyle TO 'ISO, YMD';
 SET IntervalStyle TO 'postgres';
 SET bytea_output TO 'hex';
+SET extra_float_digits TO 3;
 SELECT format(
   $query$SELECT %L || E'\t' || count(*) || E'\t' ||
     md5(COALESCE(string_agg(row_hash, '' ORDER BY row_hash), ''))
