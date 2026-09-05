@@ -23,13 +23,14 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Job,
+    JobCredential,
     JobSubmission,
     Task,
     Trial,
@@ -40,6 +41,7 @@ from ge_api.db.tables import (
 from ge_api.services.trial_analysis import prepare_trial_analysis, record_trial_analysis
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -187,6 +189,316 @@ async def test_stranger_reads_a_benchmark_tasks_trial(client, corpus) -> None:
     response = await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
     assert response.status_code == 200, response.text
     assert response.json()["trial_id"] == trial_id
+
+
+async def _retain(
+    session: AsyncSession,
+    trial: Trial,
+    tmp_path,
+    *,
+    submitted_by: str = RUNNER,
+    agent_credential_id=None,
+) -> JobSubmission:
+    """Give `trial` a retained, finished source job, so `enqueue_trial_analysis`
+    finds a real trajectory on disk and analysis readiness is not blocked on
+    the artifact itself (ticket 170's credential-route tests all start here)."""
+    source_output = tmp_path / f"source-{trial.trial_id}" / "jobs" / "source-job"
+    (source_output / trial.trial_name).mkdir(parents=True)
+    credentials = (
+        [JobCredential(role=CredentialRole.AGENT, credential_id=agent_credential_id)]
+        if agent_credential_id is not None
+        else []
+    )
+    source = JobSubmission(
+        submitted_by=submitted_by,
+        status=RunStatus.SUCCEEDED,
+        output_dir=str(source_output),
+        harbor_job_config={},
+        credentials=credentials,
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    await session.flush()
+    trial.job_id = source.job_id
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    return source
+
+
+# --------------------------------------------------------------------------
+# credential-aware analysis readiness and launch (ticket 170)
+# --------------------------------------------------------------------------
+
+
+async def test_readiness_blocks_with_no_credential_reason_when_none_registered(
+    client, session, corpus, tmp_path
+) -> None:
+    """A retained trial with no matching credential is a named blocker, not a
+    dead one-click button (170's whole trigger evidence)."""
+    trial = corpus["private_trial"]  # agent_name="claude-code" (anthropic)
+    await _retain(session, trial, tmp_path)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["artifact_available"] is True
+    assert body["runnable"] is False
+    assert body["blocked_code"] == "no_credential"
+    assert "runnable credential" in body["blocked_reason"]
+    assert body["credential_options"] == []
+    assert body["preselected_credential_id"] is None
+
+
+async def test_readiness_lists_multiple_credentials_without_choosing_one(
+    client, session, corpus, tmp_path
+) -> None:
+    """169's ambiguity refusal has a UI-visible counterpart: readiness must
+    hand back every candidate rather than silently preferring one."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    for label in ("first anthropic key", "second anthropic key"):
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "api_key",
+                "label": label,
+                "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8 + label[:1],
+            },
+            headers=as_user(RUNNER),
+        )
+        assert created.status_code == 201, created.text
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["runnable"] is True
+    assert body["blocked_code"] is None
+    assert len(body["credential_options"]) == 2
+    assert body["preselected_credential_id"] is None
+
+
+async def test_readiness_preselects_the_sources_own_credential(
+    client, session, corpus, tmp_path
+) -> None:
+    """Preselection follows provenance, not "is it the default" -- the other,
+    later-created, default-flagged credential must not win instead."""
+    trial = corpus["private_trial"]
+    source_cred = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "source route key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert source_cred.status_code == 201, source_cred.text
+    source_credential_id = source_cred.json()["credential_id"]
+    await _retain(session, trial, tmp_path, agent_credential_id=source_credential_id)
+
+    other_cred = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "unrelated newer key",
+            "secret": "sk-ant-api03-" + "Rx9Fy3n" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert other_cred.status_code == 201, other_cred.text
+    await client.put(
+        f"/settings/credentials/{other_cred.json()['credential_id']}/default",
+        headers=as_user(RUNNER),
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["credential_options"]) == 2
+    assert body["preselected_credential_id"] == source_credential_id
+
+
+async def test_readiness_distinguishes_expired_from_missing_credential(
+    client, session, corpus, tmp_path
+) -> None:
+    """A revoked credential is a different repair than never having registered
+    one -- "re-register it" versus "add one" (170 acceptance test 4)."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "revoked key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert created.status_code == 201, created.text
+    revoked = await client.delete(
+        f"/settings/credentials/{created.json()['credential_id']}",
+        headers=as_user(RUNNER),
+    )
+    assert revoked.status_code == 200, revoked.text
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["runnable"] is False
+    assert body["blocked_code"] == "credential_expired"
+    assert "revoked" in body["blocked_reason"]
+    assert body["credential_options"] == []
+
+
+async def test_direct_openrouter_credential_analysis_launches(
+    client, session, corpus, tmp_path
+) -> None:
+    """The categorical OpenRouter refusal is gone.
+
+    `oracle` is the one agent where an explicit OpenRouter credential used to
+    reach the refusal at all: it is credential-optional (`SPENDLESS_AGENTS`),
+    so `select_credentials_for_job` returns whatever credential is named
+    without checking it against a roster provider requirement -- exactly the
+    combination the removed `if credential.provider is OPENROUTER` line
+    refused (170 §3). Every other native harness has a fixed non-OpenRouter
+    provider today, so this is the reachable regression case, not a stand-in.
+    """
+    trial = corpus["private_trial"]
+    trial.agent_name = "oracle"
+    await session.flush()
+    await _retain(session, trial, tmp_path)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "openrouter direct key",
+            "secret": "sk-or-v1-" + "A9x_Kd3Qw8Ex2m" * 2,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert credential.status_code == 201, credential.text
+    credential_id = credential.json()["credential_id"]
+
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    assert readiness.status_code == 200, readiness.text
+    assert readiness.json()["runnable"] is True
+    assert readiness.json()["preselected_credential_id"] == credential_id
+
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "oracle",
+            "model": "openrouter/anthropic/claude-3-haiku",
+            "credential_id": credential_id,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert launched.status_code == 202, launched.text
+    assert launched.json()["agent"] == "oracle"
+    job = await session.get(JobSubmission, launched.json()["job_id"])
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) == UUID(credential_id)
+
+
+async def test_analyze_refusal_carries_a_structured_reason_code(
+    client, session, corpus, tmp_path
+) -> None:
+    """The setup control needs a machine-readable code, not just a message
+    beside the button truncated to a fragment (170 §5)."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "claude-code", "model": "anthropic/claude-sonnet-5"},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "no_credential"
+    assert detail["message"] == ("analysis requires one exact runnable credential")
+
+
+async def test_analyze_with_a_different_credential_does_not_overwrite_active(
+    client, session, corpus, tmp_path
+) -> None:
+    """Same agent and model but a different credential is still a different
+    target (170 acceptance test 7): it must not silently reuse the pending
+    analysis of somebody else's credential choice."""
+    trial = corpus["private_trial"]
+    await _retain(session, trial, tmp_path)
+    first = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "first key",
+            "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    second = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "second key",
+            "secret": "sk-ant-api03-" + "Rx9Fy3n" * 8,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert first.status_code == 201 and second.status_code == 201
+
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": first.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+    assert launched.status_code == 202, launched.text
+
+    conflicting = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": second.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+    assert conflicting.status_code == 409, conflicting.text
+    assert "different credential" in conflicting.json()["detail"]
+
+    repeated = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5",
+            "credential_id": first.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+    assert repeated.status_code == 202, repeated.text
+    assert repeated.json()["job_id"] == launched.json()["job_id"]
 
 
 async def test_owner_can_launch_and_read_completed_trial_analysis(

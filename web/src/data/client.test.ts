@@ -1960,8 +1960,14 @@ describe("credentials", () => {
     const names = Object.keys(await freshClient()).filter((name) =>
       /credential/i.test(name),
     );
+    // `credentialFromWire`/`credentialWireSchema` exported for ticket 170's
+    // analysis-readiness reader (`trial-stream.ts`), which needs the same
+    // wire-to-`Credential` mapping this module already had -- neither carries
+    // a secret field, so reusing them here is the whole guarantee, not a gap.
     expect(names.sort()).toEqual([
       "addCredential",
+      "credentialFromWire",
+      "credentialWireSchema",
       "fetchCredentials",
       "revokeCredential",
       "setDefaultCredential",

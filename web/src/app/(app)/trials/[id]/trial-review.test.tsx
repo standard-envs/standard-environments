@@ -151,10 +151,25 @@ it("normalizes a non-JSON accepted retry response", async () => {
   );
 });
 
-it("offers Analyze on a completed trial and renders Harbor's report", async () => {
+it("opens a setup dialog, launches on an exact route, and renders Harbor's report", async () => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 })) // GET .../analysis
+    .mockResolvedValueOnce(
+      Response.json({
+        artifact_available: true,
+        agent: "antigravity-cli",
+        model: "gemini-3.7-flash-medium",
+        credential_required: false,
+        runnable: true,
+        blocked_code: null,
+        blocked_reason: null,
+        credential_options: [],
+        preselected_credential_id: null,
+        platform_gateway_available: true,
+        platform_gateway_reason: null,
+      }),
+    ) // GET .../analysis-readiness
     .mockResolvedValueOnce(
       Response.json(
         {
@@ -176,7 +191,7 @@ it("offers Analyze on a completed trial and renders Harbor's report", async () =
         },
         { status: 202 },
       ),
-    );
+    ); // POST .../analyze
   vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup();
   const queryClient = new QueryClient({
@@ -194,12 +209,19 @@ it("offers Analyze on a completed trial and renders Harbor's report", async () =
   );
 
   await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const dialog = await screen.findByRole("dialog", { name: "Trial analysis" });
+  // Clicking Analyze must open a setup control, not POST -- the dialog shows
+  // the exact route before anything is submitted.
+  expect(fetchMock.mock.calls[1]?.[0]).toContain("/analysis-readiness");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 
+  await user.click(await screen.findByRole("button", { name: "Launch analysis" }));
+
+  expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "POST" });
   expect(
-    await screen.findByRole("dialog", { name: "Trial analysis" }),
-  ).toBeInTheDocument();
-  expect(screen.getByText("The run completed the workbook update.")).toBeVisible();
-  expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "POST" });
+    await screen.findByText("The run completed the workbook update."),
+  ).toBeVisible();
+  expect(dialog).toHaveAttribute("aria-label", "Trial analysis");
 });
 
 it("labels a retained analysis failure as a view action", async () => {
@@ -237,6 +259,146 @@ it("labels a retained analysis failure as a view action", async () => {
   expect(
     await screen.findByRole("dialog", { name: "Trial analysis" }),
   ).toHaveTextContent("Harbor retained no analysis report.");
+});
+
+it("shows the full blocked reason and a repair link when nothing is runnable", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analysis-readiness")) {
+        return Response.json({
+          artifact_available: true,
+          agent: "claude-code",
+          model: "anthropic/claude-sonnet-5",
+          credential_required: true,
+          runnable: false,
+          blocked_code: "no_credential",
+          blocked_reason:
+            "analysis requires one exact runnable credential; register a " +
+            "anthropic credential to continue",
+          credential_options: [],
+          preselected_credential_id: null,
+          platform_gateway_available: false,
+          platform_gateway_reason: "not implemented",
+        });
+      }
+      return new Response(null, { status: 404 });
+    }),
+  );
+  const user = userEvent.setup();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialAnalysisControl
+        trialId={TRIAL}
+        devUserId="dev-contributor"
+        agent="claude-code"
+        model="anthropic/claude-sonnet-5"
+      />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+
+  // The full sentence, not a truncated fragment beside the button.
+  expect(
+    await screen.findByText(
+      "analysis requires one exact runnable credential; register a " +
+        "anthropic credential to continue",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "Manage credentials" }),
+  ).toHaveAttribute("href", "/settings");
+  expect(
+    screen.queryByRole("button", { name: "Launch analysis" }),
+  ).not.toBeInTheDocument();
+});
+
+it("requires an exact credential pick before Launch is enabled", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analysis-readiness")) {
+        return Response.json({
+          artifact_available: true,
+          agent: "claude-code",
+          model: "anthropic/claude-sonnet-5",
+          credential_required: true,
+          runnable: true,
+          blocked_code: null,
+          blocked_reason: null,
+          credential_options: [
+            {
+              credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+              provider: "anthropic",
+              kind: "api_key",
+              label: "first key",
+              fingerprint: "fp-1",
+              hint: "sk-ant-...1111",
+              credential_source: "byo_api_key",
+              health: "valid",
+              usable: true,
+              is_default: false,
+              unusable_reason: null,
+              created_at: "2026-08-01T00:00:00Z",
+              last_used_at: null,
+              expires_at: null,
+              revoked_at: null,
+            },
+            {
+              credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+              provider: "anthropic",
+              kind: "api_key",
+              label: "second key",
+              fingerprint: "fp-2",
+              hint: "sk-ant-...2222",
+              credential_source: "byo_api_key",
+              health: "valid",
+              usable: true,
+              is_default: false,
+              unusable_reason: null,
+              created_at: "2026-08-02T00:00:00Z",
+              last_used_at: null,
+              expires_at: null,
+              revoked_at: null,
+            },
+          ],
+          preselected_credential_id: null,
+          platform_gateway_available: false,
+          platform_gateway_reason: "not implemented",
+        });
+      }
+      return new Response(null, { status: 404 });
+    }),
+  );
+  const user = userEvent.setup();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialAnalysisControl
+        trialId={TRIAL}
+        devUserId="dev-contributor"
+        agent="claude-code"
+        model="anthropic/claude-sonnet-5"
+      />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Analyze" }));
+  const launchButton = await screen.findByRole("button", { name: "Launch analysis" });
+  // Two usable credentials and neither preselected: the API does not choose
+  // one silently, so Launch must stay disabled until the user picks.
+  expect(launchButton).toBeDisabled();
+
+  await user.selectOptions(screen.getByRole("combobox"), "second key (anthropic)");
+  expect(launchButton).toBeEnabled();
 });
 
 it.each(["agent-trajectory", "agent-transcript"] as const)(

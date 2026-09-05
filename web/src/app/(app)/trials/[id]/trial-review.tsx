@@ -255,6 +255,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
             devUserId={identity.userId}
             name={TRAJECTORY}
             label="Download ATIF"
+            title="Downloads the recorded trajectory as run. This is not the generated analysis report."
           />
         ) : null}
         {capabilities.canReview ? (
@@ -358,17 +359,20 @@ function DownloadTrace({
   devUserId,
   name,
   label,
+  title,
 }: {
   trialId: string;
   devUserId: string;
   name: string;
   label: string;
+  title?: string;
 }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
 
   return (
     <button
       type="button"
+      title={title}
       disabled={state === "busy"}
       onClick={async () => {
         setState("busy");
