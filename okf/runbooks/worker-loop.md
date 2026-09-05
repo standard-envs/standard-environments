@@ -86,6 +86,18 @@ The local ingestion CLI exposes `ge-ingest job-submit`; consult its `--help`
 for current submission arguments. The web run detail links an exact job using
 `/tasks/<task-id>?job=<job-id>` and exposes retained evidence and failure stage.
 
+## Run-group placement waves (ticket 180)
+
+A run group's shared placement decision advances in waves rather than
+requiring one candidate region to fit every sibling. `group_eligible_candidates`
+(`ge_core.gcp_batch.placement`) reports, per candidate, how many VMs fit now
+under the tighter of the project-wide `CPUS_ALL_REGIONS` cap and the
+candidate's own regional headroom; `PlacementDecisionObserver._advance`
+(`ge_worker.placement_observer`) persists that as `quota_paced` on the
+decision and logs once per state change, not once per ~25s poll. A wave
+smaller than the group is normal, not a stall; a wave of zero waits quietly
+until headroom frees up.
+
 ## Recovery and diagnosis
 
 - A default lease lasts 300 seconds (`WorkerSettings.lease_seconds`); expired
