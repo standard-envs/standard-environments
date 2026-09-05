@@ -37,6 +37,15 @@ depends_on:
   - "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
 implements:
   - "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+covers:
+  - "packages/ge-core/src/ge_core/ports/model_gateway.py"
+  - "packages/ge-core/src/ge_core/ports/gateway_route.py"
+  - "packages/ge-core/src/ge_core/ports/meter.py"
+  - "packages/ge-core/src/ge_core/adapters/litellm*.py"
+  - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
+  - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - "packages/ge-core/src/ge_core/models/model_*.py"
+  - "infra/litellm/gcp/**"
 ---
 
 # Platform Gateway Architecture
@@ -130,3 +139,12 @@ than 1 GiB at startup (Prisma client generation), the Cloud SQL API defaults to
 the Enterprise Plus edition which rejects `db-f1-micro`, and Cloud Run resolves
 image digests against Artifact Registry, not the digest Docker reports locally
 after a cross-registry push.
+
+## Evidence status — 2026-09-05
+
+The address and virtual-key contracts above describe implementation. The Cloud Run
+section records prior deployment observations; this OKF reconciliation did not
+contact that service or mint a key. Harness eligibility still depends on the
+[registry and retained proof](harbor-harness-matrix.md). Job/trial/phase usage
+attribution limitations remain documented in [outcomes](run-outcome-classification.md)
+and private Ticket 177.

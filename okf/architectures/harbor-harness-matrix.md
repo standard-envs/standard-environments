@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Harbor Harness and Provider Matrix Architecture"
-description: "Comprehensive architectural matrix and credential routing contract for the 40 native Harbor 0.21.0 agent harnesses."
+description: "Registry authority, credential channels, and retained proof for Harbor model routing."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags:
   - architecture
@@ -31,70 +31,55 @@ implements:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 supersedes:
   - "docs/harbor-harness-provider-matrix.md"
+covers:
+  - "services/api/src/ge_api/adapters/harbor_roster.py"
+  - "web/src/lib/harness-routing.ts"
+  - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+  - "packages/ge-core/src/ge_core/harbor/provider_support.py"
+  - "packages/ge-core/src/ge_core/harbor/pin.py"
+  - "packages/ge-core/src/ge_core/models/agent_roster.py"
+  - "services/api/src/ge_api/routers/agents.py"
+  - "services/api/src/ge_api/services/model_catalogs.py"
+  - "services/api/src/ge_api/services/agents.py"
+  - "web/src/components/agent-selector.tsx"
 ---
 
 # Harbor Harness and Provider Matrix Architecture
 
-## Overview and Background
+## Implemented contract (source checked 2026-09-05)
 
-Harbor (version 0.21.0) provides a unified benchmark execution harness supporting 40 distinct autonomous software agents. However, each agent harness imposes unique assumptions regarding model name formats, authentication channels, environment variables, and supported model providers.
+Harbor's installed factory, pinned revision, provider declarations, and retained
+smoke ledger determine available routes. The registry in `harness_registry.py`
+binds its snapshot to those inputs. A handwritten harness count or table copied
+from an older Harbor release is not current admission authority.
 
-The `ge-core` provider support layer (`packages/ge-core/src/ge_core/harbor/provider_support.py`) establishes a formal gatekeeper and routing architecture that validates model-agent compatibility prior to launching sandbox trials.
+The registry distinguishes a source-supported route from retained runtime proof
+and from an explicit blocker. Credential delivery channels and wire protocols
+are separate facts: OpenAI-compatible, Anthropic-compatible, and Responses
+transport cannot be inferred from a harness's native subscription login.
+The API roster and agent selector consume the registry contract.
+The API `agents.py` service combines credential health, provider compatibility,
+retained gateway proof, and model availability into each caller's roster.
+The Harbor roster adapter derives native definitions and credential/provider
+compatibility from the pinned runtime. The frontend `harness-routing.ts` helper
+uses the served roster and catalog freshness to determine offered models and
+native, platform-gateway, or self-hosted route selection.
 
-The per-harness route matrix with source, smoke, and blocker evidence lives in
-`okf/research/harbor-gateway-route-matrix.md`; the retained proof ledger is
-`okf/research/gateway-smokes.json`.
+The API `model_catalogs.py` service supplies both agent and judge catalogs. It
+selects runnable credentials by provider and skips live CLI enumeration when the
+caller lacks a runnable subscription credential. After provider I/O, it rechecks
+API-key credential health and removes catalog models if the credential was revoked.
 
-## Harness Verification Taxonomy
+The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
+[gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.
+They do not prove an untested model, a changed harness revision, or a different
+execution lane works. Refresh/proof commands are explicit operations; this
+source reconciliation did not run them or make paid model calls.
 
-Every agent harness in Harbor 0.21.0 is evaluated and classified across three rigorous tiers of verification:
+## Historical proof and self-hosted routing
 
-1. **Source-Proven**: The harness possesses a measured static provider gate in `provider_support.py`, documented model separators (e.g. `/` vs `:`), verified credential paths, and pinned implementation SHA references.
-2. **Runtime-Proven**: The harness has successfully executed in a live production environment with full trajectory streaming and retained trial artifacts (e.g., `grok-build` on OpenRouter `openrouter/stealth/ox-alpha`).
-3. **Unverified / Unsupported**: The harness lacks static gating, expects unsupported environment configurations (e.g., direct host `os.environ` mutation), or fails model name canonicalization checks.
-
-```
-+-------------------------------------------------------------------------+
-|                    HARBOR 0.21.0 AGENT HARNESS ROSTER                   |
-|                                                                         |
-|  Source-Proven & Runtime-Proven:                                        |
-|    - deerflow        (agent env, OpenRouter / OpenAI / Anthropic)       |
-|    - grok-build      (agent env, OpenRouter / xAI / OpenAI)             |
-|    - trae-agent      (connection, OpenRouter / OpenAI / Anthropic)      |
-|    - claude-code     (OAuth or Anthropic-compatible gateway)            |
-|    - aider           (connection, Multi-provider via LiteLLM)           |
-|    - goose           (connection, Block Inc. Tool Execution Framework)  |
-|                                                                         |
-|  Specialized Provider Gated:                                            |
-|    - qwen-coder      (DashScope / Qwen API key channel)                 |
-|    - gemini-cli      (Google Vertex / AI Studio API channel)            |
-|                                                                         |
-|  Unverified in GE Sandboxes (Fail-Closed Gate):                         |
-|    - codex           (OAuth or OpenAI-compatible gateway, fork d18be1ce) |
-|    - cline-cli       (expects provider:model formatted strings)         |
-|    - hermes          (requires host os.environ bypass)                  |
-|    - kimi-cli        (untested credential delivery channel)             |
-+-------------------------------------------------------------------------+
-```
-
-## Credential Delivery Channels
-
-The architecture categorizes agent auth mechanisms into three explicit delivery channels:
-
-1. **`connection` Channel**: The agent harness accepts a structured `MODEL_CONNECTION` configuration dictionary defining endpoint base URLs, API keys, and model identifiers. Used by Codex, Claude Code, Aider, Goose, Qwen-Coder, and Trae-Agent.
-2. **`agent env` Channel**: The agent expects environment variables injected directly into the agent container runtime via `_get_env` or `_resolve_env` (e.g., `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`). Used by Cline, DeerFlow, and Grok-Build.
-3. **`host env` Channel**: The agent attempts to read directly from the host operating system's `os.environ`. This channel is intentionally disabled and blocked in General Environments to preserve sandbox multi-tenancy and security boundaries.
-
-## OpenRouter Routing Compatibility Gate
-
-OpenRouter serves as the multi-model virtual gateway in General Environments. Four harnesses meet the dual criteria of **source-gate eligibility** and **safe credential injection** for an OpenRouter-backed route:
-
-- **`deerflow`**: Injects `OPENROUTER_API_KEY` into container environment; standard `/` model separator.
-- **`grok-build`**: Injects `OPENROUTER_API_KEY` with OpenRouter base URL; proven in S4 acceptance trials.
-- **`trae-agent`**: Passes custom OpenAI-compatible endpoint configurations via connection settings.
-- **`claude-code`**: Preserves its primary subscription-CLI identity while an alternative Anthropic-compatible LiteLLM route supplies `ANTHROPIC_BASE_URL` and a scoped gateway key. A retained canary proved exact model identity and reward through LiteLLM's `/v1/messages` endpoint.
-
-Other harnesses targeting OpenRouter virtual models remain fail-closed until their exact pinned source and retained runtime evidence prove the route. In particular, the pinned Codex adapter keeps only the final slash-delimited model segment before `--model`. The registry and submission preflight expose that exact blocker while leaving Codex's native OAuth and OpenAI API-key route available.
+The following records retain their original dates and limitations. Consult the
+current registry for admission rather than treating this prose as a live roster.
 
 ## Self-Hosted Route (ticket 144, ADR-0006)
 

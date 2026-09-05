@@ -303,7 +303,9 @@ async def test_readiness_preselects_the_sources_own_credential(
     )
     assert source_cred.status_code == 201, source_cred.text
     source_credential_id = source_cred.json()["credential_id"]
-    await _retain(session, trial, tmp_path, agent_credential_id=source_credential_id)
+    source_job = await _retain(
+        session, trial, tmp_path, agent_credential_id=UUID(source_credential_id)
+    )
 
     other_cred = await client.post(
         "/settings/credentials",
@@ -328,6 +330,7 @@ async def test_readiness_preselects_the_sources_own_credential(
     body = response.json()
     assert len(body["credential_options"]) == 2
     assert body["preselected_credential_id"] == source_credential_id
+    assert source_job.gateway_route is None
 
 
 async def test_readiness_distinguishes_expired_from_missing_credential(

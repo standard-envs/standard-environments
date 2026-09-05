@@ -1,6 +1,6 @@
 ---
 type: runbook
-title: "Runbook: Task Execution through the Internal Worker Queue"
+title: "Task Execution through the Internal Worker Queue"
 description: "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence."
 resource: "services/worker/src/ge_worker/main.py"
 tags:
@@ -9,15 +9,15 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-05T18:49:04Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "process:okf-source-reconciliation"
+  at: "2026-09-05T18:49:04Z"
+  method: "source-inspection; runtime not re-executed"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -29,77 +29,70 @@ implements:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 supersedes:
   - ".notes/runbooks/worker-loop.md"
+covers:
+  - "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "services/worker/src/ge_worker/*.py"
 ---
 
-# Runbook: Task Execution through the Internal Worker Queue
+# Task Execution through the Internal Worker Queue
 
-## Purpose
+## Implemented path (source checked 2026-09-05)
 
-This runbook guides operators and developers through submitting, monitoring, and debugging evaluation jobs executed via the internal worker loop (`services/worker/src/ge_worker/`).
+`JobSubmission` rows in PostgreSQL are claimed by `ge_worker` under expiring
+leases. The current lease holder must present its token when acknowledging work.
+The external runner handle is persisted so worker recovery resumes polling
+instead of blindly launching a second job. Result ingestion is idempotent.
 
-## Execution Architecture Flow
-
-```
-[ Developer / API ]
-        |
-        v  (Submit Job)
-[ PostgreSQL Job Queue ] <--- (Poll / Acquire Lease) --- [ ge-worker Daemon ]
-                                                                 |
-                                                                 +---> Materialize Task Bundle from CAS
-                                                                 +---> Launch Sandbox Container
-                                                                 +---> Stream Trajectory (SSE)
-                                                                 +---> Run Verifier
-                                                                 +---> Write Trial Evidence & CTRF
+```text
+API submission -> PostgreSQL lease -> worker -> JobRunner -> Harbor
+                                      |                       |
+                                      +<-- retained output ---+
+                                      -> ingest trials/rewards -> terminal job
 ```
 
-## Step-by-Step Operator Guide
+The runner selects local Docker or GCP Batch through configured adapters. Harbor
+owns task execution and grading; the worker owns durable coordination. Run-group
+retries retain the original physical execution and link its replacement.
 
-### 1. Start Local Worker Daemon
-Ensure database and local services are healthy:
+The local runner persists job configuration, a durable handle, and Harbor output
+so status and collection survive a worker restart. The GCP Batch VM runner
+materializes the phase manifest and task inputs, builds the credential/model
+route specification, and invokes the same local Harbor adapter. It removes role
+secrets before publishing output artifacts and a phase completion record.
+
+## Start and inspect
+
+Use the [isolated development stack runbook](isolated-worktree-dev-stack.md)
+for environment, database, and port selection before starting services. The worker
+entrypoint reads settings from the environment, not `--concurrency` or
+`--log-level` command-line flags:
 
 ```bash
-# Start local PostgreSQL and Worker
-mise run dev
-# OR run worker directly in debug mode
-uv run -m ge_worker.main --concurrency 4 --log-level debug
+uv run python -m ge_worker.main
 ```
 
-### 2. Submit a Task Run via CLI
-Enqueue an evaluation trial against a target task:
+Before claiming work it checks schema currency and verifier image parity.
+The local ingestion CLI exposes `ge-ingest job-submit`; consult its `--help`
+for current submission arguments. The web run detail links an exact job using
+`/tasks/<task-id>?job=<job-id>` and exposes retained evidence and failure stage.
 
-```bash
-uv run ge job-submit task-apex-001 \
-  --agent grok-build \
-  --model openrouter/stealth/ox-alpha \
-  --runner local
-```
+## Recovery and diagnosis
 
-The CLI outputs a unique `job_id` (e.g. `8bedb05f-14f5-492c-9efa-d3aa75e6e7be`).
+- A default lease lasts 300 seconds (`WorkerSettings.lease_seconds`); expired
+  leases are reclaimable. Graceful shutdown lets the current tick finish and
+  closes clients; it does not deliberately kill every external Harbor process.
+- Missing task bytes or incompatible schema require fixing the authoritative
+  artifact or migration state before retrying.
+- Capacity, credential, agent, and verifier failures must retain their structured
+  stage and reason. Consult job/provider evidence rather than interpreting a
+  queue status as proof that a model was reached.
+- Ordinary job retries are diagnosed through the worker and persisted lineage.
+  Temporal Web is for the workflows actually registered with Temporal.
 
-### 3. Inspect Live Execution & Streaming Logs
-Monitor the trial live from the terminal:
+## Evidence limits
 
-```bash
-# Stream execution trajectory in real time
-uv run ge stream <job_id>
-```
-
-### 4. Inspect Completed Trial Evidence
-Once execution completes, inspect the trial summary and verified evidence:
-
-```bash
-# View structured trial results
-uv run ge trial-inspect <trial_id> --format json
-```
-
-Key fields in the output:
-- `status`: `COMPLETED` | `FAILED` | `TIMED_OUT`
-- `reward`: Floating point reward (typically `0.0` or `1.0`)
-- `total_steps`: Number of interaction turns executed by the agent
-- `artifacts_digest`: CAS digest of captured execution files
-
-## Troubleshooting Common Failure Modes
-
-1. **Stale Lease**: If a worker crashes, the lease timeout (default 300s) expires, allowing other healthy workers to claim the job automatically.
-2. **Missing CAS Bundle**: If the worker fails with `DigestNotFound in CAS`, re-run the dataset import workflow for the parent dataset.
-3. **LLM Provider Rate Limits**: In case of `HTTP 429` from model providers, check Temporal stage-aware retry logs in the Temporal Web UI (`http://localhost:8233`).
+These procedures were reconciled against worker startup, settings, and store
+source on 2026-09-05. No worker was started for this documentation change.
+[Outcome classification](../architectures/run-outcome-classification.md)
+describes why a terminal job is not sufficient evidence of a valid score.

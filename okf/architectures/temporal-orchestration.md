@@ -1,8 +1,8 @@
 ---
 type: architecture
-title: "Temporal Workflow Orchestration Architecture"
-description: "Durable workflow orchestration for long-running dataset conversion, distributed batch runs, and multi-task evaluation campaigns."
-resource: "services/orchestrator/src/ge_orchestrator/run_workflow.py"
+title: "Temporal and Worker Orchestration"
+description: "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue."
+resource: "services/orchestrator/src/ge_orchestrator/main.py"
 tags:
   - architecture
   - temporal
@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-05T18:49:04Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/154-multi-task-run-groups.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "process:okf-source-reconciliation"
+  at: "2026-09-05T18:49:04Z"
+  method: "source-inspection; runtime not re-executed"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -30,61 +30,47 @@ depends_on:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 implements:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+covers:
+  - "services/orchestrator/src/ge_orchestrator/*.py"
 ---
 
-# Temporal Workflow Orchestration Architecture
+# Temporal and Worker Orchestration
 
-## Overview and State Machine Design
+## Implemented boundary (source checked 2026-09-05)
 
-`general-environments` utilizes Temporal as its core durable workflow engine (`services/orchestrator/src/ge_orchestrator/`), governing asynchronous, distributed, and long-running operations. Replacing error-prone database row locking (`FOR UPDATE SKIP LOCKED`) with event-sourced workflow state machines guarantees high reliability, transparent observability, and resilient recovery from worker crashes.
+The orchestrator entrypoint registers `DatasetPublishWorkflow` and
+`DatasetImagesWorkflow` on the configured dataset task queue. Temporal retains
+workflow history; activities perform external work. Publication runs prepare,
+convert, curate, publish, verify, replay, and cleanup, and refuses incomplete
+curation. Image publication is a separate child workflow, with automatic launch
+explicitly gated by `auto_publish_images` (default false).
 
-```
-                               TEMPORAL WORKFLOW ARCHITECTURE
+Ordinary evaluation submissions use the PostgreSQL queue in
+`services/worker/src/ge_worker/store.py`. Workers claim leases using
+`FOR UPDATE SKIP LOCKED`, persist external runner handles, resume polling after
+restart, and ingest results idempotently. The queue provides at-least-once
+processing; it does not promise exactly-once execution.
 
-    [ Client / API ] ---> Temporal Client ---> Temporal Server (State History & Queues)
-                                                    |
-         +------------------------------------------+------------------------------------------+
-         |                                          |                                          |
-         v                                          v                                          v
-   [ DatasetConversionWorkflow ]              [ TaskExecutionWorkflow ]                 [ MultiTaskCampaignWorkflow ]
-   - Fetch native repo sources                - Lease sandbox instance (VM 1)            - Enqueue 500 tasks in parallel
-   - Chunk & normalize tasks                  - Materialize CAS task bundle              - Fan-out to worker activity pools
-   - Compose & tag OCI images                 - Execute agent harness                    - Monitor pass@k sample rounds
-   - Emit CAS blobs & manifest                - Collect artifacts to CAS                 - Aggregate CTRF score reports
-   - Trigger synchronous DB import            - Lease verifier instance (VM 2)           - Emit campaign completion event
-                                              - Run RewardKit grading
-                                              - Ingest evidence & update state
-```
+`RunWorkflow` exists and has isolated workflow tests, but the shipped orchestrator
+entrypoint does not register it. Its presence does not establish that ordinary
+jobs or multi-task run groups run through Temporal. No `MultiTaskCampaignWorkflow`
+is registered by that entrypoint.
 
-## Primary Workflow Domains
+## Run groups and retries
 
-### 1. Dataset Conversion Workflow (`DatasetWorkflow`)
-- Manages multi-stage benchmark ingestion across hundreds of tasks.
-- Employs heartbeat monitoring for long conversion loops.
-- Checkpoints progress after every converted task, enabling resumable execution if a converter worker terminates prematurely.
+The API persists selected tasks, targets, logical attempt slots, and physical
+execution lineage. The worker coordinates durable execution and bounded retry
+reconciliation; Harbor remains the authority for numeric evaluation metrics.
+Agent and verifier failures have different recovery paths. A valid low score is
+not an infrastructure retry reason.
 
-### 2. Task Execution Workflow (`RunWorkflow`)
-- Orchestrates individual trial execution across the Two-VM topology.
-- Manages timeouts, heartbeats, and live status propagation.
-- Coordinates artifact transfer between Phase 1 (Agent) and Phase 2 (Grader).
+See [run submission](run-submission.md), [outcomes](run-outcome-classification.md),
+and the [worker runbook](../runbooks/worker-loop.md) for the active execution path.
 
-### 3. Multi-Task Run Groups & Campaigns (Ticket 154)
-- Coordinates batch evaluations over large task sets (e.g. all 480 APEX tasks).
-- Implements concurrency throttles to prevent exceeding provider API rate limits.
-- Aggregates overall benchmark accuracy metrics (e.g., pass@1, cost per solve).
+## Deployment and proof
 
-## Stage-Aware Retry Engine (PR 132 / Ticket 155)
-
-The orchestration engine distinguishes execution failures across granular stages, applying tailored retry and error-handling policies (`packages/ge-core/src/ge_core/retry_policy.py`):
-
-| Failure Type | Trigger Condition | Policy Action | Rationale |
-|---|---|---|---|
-| **Agent Syntax/Logic Failure** | Agent exits non-zero or produces incorrect solution | Proceed to Grading (Score: 0) | Agent errors are valid evaluation results, not infrastructure failures. |
-| **Grader Transient Flake** | LLM judge rate limit (HTTP 429) or transient network error | Retry Grader Phase Only (Backoff) | Prevents re-running costly agent inference when only grading flaked. |
-| **Infrastructure Crash** | Sandbox VM termination or network drop during execution | Retry Trial on Fresh Instance | Replaces faulty hardware with zero corruption of historical state. |
-| **Manifest Digest Mismatch** | CAS blob corruption or missing task file | Abort Workflow (Fail Closed) | Integrity violations require immediate human/operator intervention. |
-
-## Invariants and Guarantees
-
-1. **Deterministic Workflow Logic**: Workflow definitions contain pure state transition logic; all network requests, database writes, and container launches occur inside Temporal Activities.
-2. **Crash Resilience**: If any worker node fails mid-execution, Temporal migrates the workflow state to another healthy worker without data loss.
+This page records source wiring, not a new live Temporal or Batch acceptance.
+[Dataset loading](dataset-loading-pipeline.md) carries the publication seam and
+its dated observations. [Control-plane hosting](gcp-control-plane.md) records
+which hosting slices have deployment evidence. Registering a new workflow,
+changing queue ownership, or changing retry authority requires updating this page.

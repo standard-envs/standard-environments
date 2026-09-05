@@ -41,6 +41,11 @@ depends_on:
 implements:
   - "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
 supersedes: []
+covers:
+  - "services/api/src/ge_api/routers/endpoints.py"
+  - "services/api/src/ge_api/services/endpoints.py"
+  - "services/api/src/ge_api/services/relay*.py"
+  - "packages/ge-core/src/ge_core/models/self_hosted.py"
 ---
 
 # Self-Hosted Model Relay Architecture
@@ -238,3 +243,12 @@ Recorded with the principal's direction to document now and fix later.
 | The Anthropic-dialect chip is inferred from a 400/422 on an empty `POST /v1/messages`, verified for LM Studio only. | Ollama and vLLM statuses unverified. | Verify per server and replace the inference with per-kind facts. |
 | Self-hosted spend provenance is derived from the alias prefix. | No provenance column yet. | A `CostRecord` provenance column (ticket 142 invariant). |
 | Assigned relay ports and the loopback gateway URL are unauthenticated plaintext on the host (frps proxies raw TCP; the master key travels over `http://127.0.0.1`). | frps has no per-port auth; the hosts are platform-owned. | Host obligation in `relay-operations.md`: platform services only, TLS between hosts if split. Longer term, a per-port token at the gateway hop. |
+
+## Evidence status — 2026-09-05
+
+Endpoint registration and relay routing have source implementations. Dated probes
+and smokes above prove their exact tested combinations, not universal harness or
+model compatibility. This documentation pass did not contact a relay or model.
+Use the [harness registry contract](harbor-harness-matrix.md) for current admission
+and the [threat model](security-threat-model.md) for required controls that remain
+unproven, including serving-path egress treatment.

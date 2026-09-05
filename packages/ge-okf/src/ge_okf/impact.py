@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -33,10 +34,12 @@ class ImpactReport:
     changed_concepts: tuple[str, ...]
     unmapped_paths: tuple[str, ...]
     missing_updates: tuple[MissingConceptUpdate, ...]
+    required_unmapped_paths: tuple[str, ...] = ()
+    excluded_paths: tuple[str, ...] = ()
 
     @property
     def is_current(self) -> bool:
-        return not self.missing_updates
+        return not self.missing_updates and not self.required_unmapped_paths
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,89 @@ class _CoverageRule:
 class _CoverageIndex:
     rules: tuple[_CoverageRule, ...]
     concept_paths: frozenset[str]
+
+
+@dataclass(frozen=True)
+class CoveragePolicy:
+    """Critical source patterns and explicit exemptions from mandatory mapping."""
+
+    required: tuple[str, ...] = ()
+    exclusions: tuple[str, ...] = ()
+
+    @classmethod
+    def parse(cls, content: str, label: str) -> CoveragePolicy:
+        try:
+            value = json.loads(content)
+        except ValueError as exc:
+            raise ImpactConfigurationError(
+                f"invalid OKF policy {label}: {exc}"
+            ) from exc
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"version", "required", "exclusions"}
+            or type(value["version"]) is not int
+            or value["version"] != 1
+        ):
+            raise ImpactConfigurationError(
+                f"{label}: expected policy version 1, required and exclusions"
+            )
+        required = _coverage_patterns(value["required"], label)
+        if not required or not isinstance(value["exclusions"], list):
+            raise ImpactConfigurationError(
+                f"{label}: required must be nonempty and exclusions a list"
+            )
+        excluded: list[str] = []
+        for entry in value["exclusions"]:
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"pattern", "reason"}
+                or not isinstance(entry["reason"], str)
+                or not entry["reason"].strip()
+            ):
+                raise ImpactConfigurationError(
+                    f"{label}: each exclusion requires a pattern and nonempty reason"
+                )
+            excluded.extend(_coverage_patterns([entry["pattern"]], label))
+        for pattern in (*required, *excluded):
+            _validate_pattern(pattern, label)
+            if pattern == ".":
+                raise ImpactConfigurationError(f"{label}: invalid coverage pattern '.'")
+        return cls(required, tuple(excluded))
+
+
+def _load_policy(
+    path: Path, workspace: Path, revision: str
+) -> tuple[CoveragePolicy, ...]:
+    try:
+        relative = path.resolve().relative_to(workspace).as_posix()
+        current = CoveragePolicy.parse(path.read_text(encoding="utf-8"), relative)
+    except (OSError, ValueError) as exc:
+        raise ImpactConfigurationError(
+            f"cannot load repository OKF policy {path}: {exc}"
+        ) from exc
+    previous = subprocess.run(
+        ["git", "show", f"{revision}:{relative}"],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if previous.returncode == 0:
+        original = CoveragePolicy.parse(previous.stdout, relative)
+        return current, original
+    # A new policy has no merge-base blob; other Git failures must not erase protection.
+    exists = subprocess.run(
+        ["git", "ls-tree", revision, "--", relative],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if exists.returncode or exists.stdout.strip():
+        raise ImpactConfigurationError(
+            f"cannot read merge-base policy {relative}: {previous.stderr.strip()}"
+        )
+    return (current,)
 
 
 def _git_merge_base(workspace_root: Path, base: str) -> str:
@@ -275,6 +361,7 @@ def check_impact(
     *,
     base: str,
     workspace_root: str | Path | None = None,
+    policy: str | Path | None = None,
 ) -> ImpactReport:
     """Compare changes since base with explicit OKF coverage metadata."""
     target = Path(okf_root).resolve()
@@ -288,6 +375,11 @@ def check_impact(
     except ValueError as exc:
         raise ImpactConfigurationError("OKF root must be inside the workspace") from exc
     merge_base = _git_merge_base(workspace, base)
+    coverage_policies = (
+        _load_policy(workspace / policy, workspace, merge_base)
+        if policy is not None
+        else ()
+    )
     changed = _git_changed_paths(workspace, merge_base, base)
     current_coverage = _coverage_index(target, workspace)
     base_coverage = _coverage_rules_at_revision(workspace, okf_relative, merge_base)
@@ -338,10 +430,32 @@ def check_impact(
         elif changed_concepts.isdisjoint(covering):
             missing.append(MissingConceptUpdate(source_path, covering))
 
+    required_unmapped = tuple(
+        path
+        for path in unmapped
+        if any(
+            any(_matches(path, pattern) for pattern in policy.required)
+            and not any(_matches(path, pattern) for pattern in policy.exclusions)
+            for policy in coverage_policies
+        )
+    )
+    excluded = tuple(
+        path
+        for path in unmapped
+        if path not in required_unmapped
+        and any(
+            _matches(path, pattern)
+            for policy in coverage_policies
+            for pattern in policy.exclusions
+        )
+    )
+
     return ImpactReport(
         base=base,
         changed_paths=changed,
         changed_concepts=tuple(sorted(changed_concepts)),
         unmapped_paths=tuple(unmapped),
         missing_updates=tuple(missing),
+        required_unmapped_paths=required_unmapped,
+        excluded_paths=excluded,
     )

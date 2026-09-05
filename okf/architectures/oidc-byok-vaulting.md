@@ -1,6 +1,6 @@
 ---
 type: architecture
-title: "OIDC and BYOK Credential Vaulting Architecture"
+title: "Identity and BYOK Credential Vaulting"
 description: "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture."
 resource: "packages/ge-core/src/ge_core/models/credential.py"
 tags:
@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-05T18:49:04Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - ".notes/tickets/PROGRESS.md"
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "process:okf-source-reconciliation"
+  at: "2026-09-05T18:49:04Z"
+  method: "source-inspection; runtime not re-executed"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -32,67 +32,71 @@ implements:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 supersedes:
   - ".notes/planning/138-agy-oauth-transport.md"
+covers:
+  - "packages/ge-core/src/ge_core/models/credential.py"
+  - "packages/ge-core/src/ge_core/credentials/**/*.py"
+  - "packages/ge-core/src/ge_core/credential_channel.py"
+  - "packages/ge-core/src/ge_core/adapters/local_secrets.py"
+  - "packages/ge-core/src/ge_core/ports/secrets.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/credentials.py"
+  - "services/api/src/ge_api/services/credential*.py"
+  - "services/api/src/ge_api/db/tables/credentials.py"
+  - "web/src/modules/credential-vault/manifest.ts"
+  - "web/src/modules/credential-vault/module.tsx"
+  - "web/src/lib/credential-catalog.ts"
+  - "web/src/lib/credential-patterns.mjs"
+  - "web/src/app/(app)/settings/credentials-settings-section.tsx"
 ---
 
-# OIDC and BYOK Credential Vaulting Architecture
+# Identity and BYOK Credential Vaulting
 
-## Multi-Tenant Security Model
+## Implemented boundary (source checked 2026-09-05)
 
-`general-environments` operates on a zero-trust, multi-tenant credential model combining OpenID Connect (OIDC) principal authentication with Bring-Your-Own-Key (BYOK) credential vaulting. The system isolates tenant API keys, OAuth session tokens, and cloud credentials from both persistent database logs and untrusted agent execution environments.
+The API uses a provider-independent `Principal` and authorization checks. Identity
+backend selection and credential storage are separate concerns; the presence of
+OIDC contracts is not proof that a deployment authenticates public users.
 
-```
- +------------------+        OIDC Bearer JWT
- | Client / User /  | -----------------------------> +-----------------------+
- | CI Pipeline      |                                |  API Gateway (FastAPI)|
- +------------------+                                +-----------+-----------+
-                                                                 |
-                                       Extract Principal Claims  | (sub, org, roles)
-                                                                 v
-                                                     +-----------------------+
-                                                     | Security Context      |
-                                                     | (Tenant Isolation)    |
-                                                     +-----------+-----------+
-                                                                 |
-                                                                 v
-                                                     +-----------------------+
-                                                     | BYOK Key Vault        |
-                                                     | (AES-256-GCM / KMS)   |
-                                                     +-----------+-----------+
-                                                                 |
-               +-------------------------------------------------+-------------------------------------------------+
-               |                                                                                                   |
-               v                                                                                                   v
-+-----------------------------+                                                                     +-----------------------------+
-| AGENT RUNTIME (VM 1)        |                                                                     | GRADER RUNTIME (VM 2)       |
-| Injects:                    |                                                                     | Injects:                    |
-| - OPENROUTER_API_KEY        |                                                                     | - REWARDKIT_JUDGE (Codex)   |
-| - Claude/Codex User Token   |                                                                     | - OPENAI_API_KEY            |
-| (NO verifier keys injected) |                                                                     | (NO agent keys accessible)  |
-+-----------------------------+                                                                     +-----------------------------+
-```
+Credential rows hold owner, provider, kind, health, role/default metadata, and an
+opaque secret reference. The general `SecretStore` factory currently implements
+`FILE` using `LocalFileSecretStore`: owner-only directories (0700), secret files
+(0600), atomic replacement, and serialized writes/deletes. This is a filesystem
+plaintext store protected by filesystem permissions, not an AES-encrypted vault.
+Selecting `KMS` raises `NotImplementedError`; it does not enable a working general
+BYOK cloud backend. Batch Secret Manager transport and Cloud Run deployment
+secrets are separate integrations.
 
-## Supported Credential Types
+## Selection and delivery
 
-The vault (`packages/ge-core/src/ge_core/models/credential.py` and `ge_core/adapters/local_secrets.py`) supports three primary classes of evaluation credentials:
+The credential model and channel registry determine supported provider/kind
+combinations and role-specific material. Supported paths include API keys and
+selected subscription bundles such as Codex auth JSON, Claude OAuth tokens, and
+Antigravity auth JSON. Provider support is specific; no universal OAuth path is
+implied. The runner removes conflicting inherited credential variables before
+applying the selected role's material.
 
-1. **OAuth Subscription Tokens**:
-   - OpenAI Codex `auth.json` session bundles.
-   - Claude Code `CLAUDE_CODE_OAUTH_TOKEN` strings.
-   - Antigravity OAuth tokens passed via transient environment bridges.
-2. **First-Party API Keys**:
-   - `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`.
-3. **Virtual Gateway Credentials**:
-   - `OPENROUTER_API_KEY` scoped to specific upstream models or spending caps.
+API registration, health checks, defaults, revocation, and run selection live in
+`services/api/src/ge_api/services/credentials.py`; the settings UI consumes those
+contracts. Secrets are resolved for execution rather than returned as ordinary
+credential metadata. Agent and verifier roles must remain separately scoped;
+see the [two-VM boundary](two-vm-gcp-batch.md) and the
+[threat model](security-threat-model.md) for controls and outstanding risks.
 
-## AGY OAuth Transport Seam (Ticket 138.D)
+## Refresh and known limits
 
-When executing LLM judge evaluations or subscription-backed agent runs, the platform transports user OAuth tokens without baking sensitive files into container images:
+[ADR-0008](../adrs/adr-0008-platform-owned-subscription-refresh.md) records the
+platform-owned Codex refresh decision, preflight and sweep triggers, and dedicated
+login requirement. Refresh transaction rollback and concurrent secret collection
+remain explicit follow-up work in private Ticket 174; an accepted ADR does not
+prove those races are resolved.
 
-- **Ephemeral Injection**: The runner mounts tokens into `/tmp/.agy_auth/` as an in-memory `tmpfs` volume or injects them as transient environment variables immediately before binary execution.
-- **Short-Lived Lifetime**: Tokens are cleared from memory upon container termination.
-- **Automatic Scrubber Ingestion**: Ingest pipelines filter any strings resembling OAuth JWTs, `sk-ant-*`, `sk-proj-*`, or `ghp_*` before saving raw logs to CAS.
+The [platform gateway](platform-gateway.md) supplies per-job virtual keys.
+Job-scoped usage cannot always identify which trial or phase made a request;
+[outcome classification](run-outcome-classification.md) records the conservative
+behavior, with attribution policy retained in private Ticket 177.
 
-## Anti-Exfiltration Invariants
+## Deployment and proof
 
-1. **Never Persisted in Database**: Raw API keys and OAuth secrets are never written to PostgreSQL tables or query parameters.
-2. **Unidirectional Grader Shield**: Agent execution containers run with an empty verifier secret scope. Even if an agent gains root access within its VM, no verifier credentials exist in the memory space or filesystem.
+This reconciliation inspected factory, store, credential model, and service
+source. It did not register credentials, execute a refresh, or validate a deployed
+identity service. Hosted identity and a general KMS store remain separate work;
+[control-plane architecture](gcp-control-plane.md) tracks hosting evidence.
