@@ -98,13 +98,15 @@ function targetIsCurrent(
   }
   const liveModels = agent.modelCatalog.models;
   if (liveModels) {
-    return (
-      agent.modelCatalog.freshness === "fresh" &&
-      liveModels.some(
-        (model) =>
-          model.providerModelId === target.providerModelId && model.available,
-      )
+    if (agent.modelCatalog.freshness !== "fresh" || !target.providerModelId) {
+      return false;
+    }
+    // Absent from this snapshot is not proof it doesn't exist (ticket 169
+    // §2): only an explicit unavailable match makes a fresh pick stale.
+    const model = liveModels.find(
+      (candidate) => candidate.providerModelId === target.providerModelId,
     );
+    return !model || model.available;
   }
   return target.providerModelId
     ? agent.modelCatalog.choices.includes(target.providerModelId)
