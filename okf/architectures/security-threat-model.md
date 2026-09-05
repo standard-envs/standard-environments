@@ -21,6 +21,8 @@ sources:
     resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
   - id: implementation-gateway
     resource: "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - id: implementation-cloud-sql
+    resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - id: owasp-threat-modeling
     resource: "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
   - id: nist-data-centric-threat-modeling
@@ -34,15 +36,16 @@ sources:
   - id: lifeos-threat-model
     resource: "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
 generated:
-  by: "process:security-threat-model-research"
-  at: "2026-09-03T18:47:09-04:00"
+  by: "process:security-threat-model-cloud-sql-update"
+  at: "2026-09-04T20:00:00Z"
 verified:
-  by: "codex/source-and-primary-guidance-review"
-  at: "2026-09-03T18:47:09-04:00"
-  method: "implementation inspection plus primary-source threat-model research"
+  by: "codex/cloud-sql-boundary-review"
+  at: "2026-09-04T18:30:00Z"
+  method: "implementation inspection, Terraform provider validation, and threat-boundary review"
   status: pass
 stale_after: "2026-09-10T00:00:00-04:00"
 related:
+  - "okf/architectures/gcp-control-plane.md"
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/architectures/content-addressed-storage.md"
@@ -121,7 +124,7 @@ provider credentials, judge isolation, and score/evidence integrity.
 
 ### In scope
 
-- The web client, FastAPI API, PostgreSQL metadata, local and GCS
+- The web client, FastAPI API, local and Cloud SQL PostgreSQL metadata, local and GCS
   content-addressed storage, workers, Temporal orchestration, Harbor harnesses,
   local Docker execution, GCP Batch execution, agent and grader images,
   provider/model gateways, self-hosted model relay, credential storage and
@@ -198,7 +201,7 @@ flowchart LR
   U[User or CLI]
   WEB[Web client]
   API[FastAPI API]
-  DB[(PostgreSQL metadata)]
+  DB[(Local or Cloud SQL PostgreSQL metadata)]
   SEC[(Secret store)]
   CAS[(Local or GCS CAS)]
   T[Temporal or job queue]
@@ -238,7 +241,7 @@ flowchart LR
 | Boundary | Crossing | Required checks |
 |---|---|---|
 | TB1 Client to API | Identity, user input, browser rendering | Real authentication outside local-only mode; server-side authorization; schema/size limits; CSRF/XSS protections appropriate to auth mode |
-| TB2 API to metadata | Tenant-owned rows and state transitions | Owner/capability predicate on every operation; transaction and concurrency invariants; audit attribution |
+| TB2 API to metadata | Tenant-owned rows and state transitions | Owner/capability predicate on every operation; transaction and concurrency invariants; connector-only IAM access; separate runtime/migrator roles; audit attribution |
 | TB3 API/worker to secrets | Secret material by opaque reference | Owner and role binding; least privilege; encryption/private filesystem; no value in DB/log/ref; revocation and refresh concurrency |
 | TB4 Services to CAS | Task, dataset, run, and evidence bytes | Digest and size verification; non-symlink safe paths; immutable writes; type and decompression limits |
 | TB5 API to asynchronous control plane | Durable commands, retries, cancellation | Authenticated submitter identity; idempotency; bounded retries/fan-out; truthful terminal state |
@@ -328,7 +331,7 @@ short for open Critical and High items.
 | TM-18 | Poisoned benchmark/converter | Imported content changes task intent, embeds hostile apps/tools, leaks data, or maps one source identity to deceptive output. | Conversion/import seam, schema/digest checks, private-app ringfence, promotion gate are documented. | 4 | 5 | 20 Critical | **Mitigate**: isolate conversion, no production DB write, signed admission receipt, human review for executable content, provenance and differential re-ingest tests. Owner: Dataset platform. Review by 2026-09-17. |
 | TM-19 | CAS tampering/replay | An attacker deletes an object, serves bytes under the wrong digest, swaps a manifest, or replays valid evidence for another job/task/model. | SHA-256 addressing, immutable writes, identity-bound evidence and replay checks. | 2 | 5 | 10 High | **Mitigate**: bucket IAM/versioning/retention, conditional creates, restore drills, bind every receipt to tenant/job/task/model/image. Owner: Storage. Review by 2026-10-01. |
 | TM-20 | Image/sandbox escape | A malicious task or harness escapes a container/VM, attacks the daemon, host, adjacent jobs, or cloud metadata/control plane. | Containers locally and separate Batch VMs remotely; digest-pinned runner is configurable. | 3 | 5 | 15 Critical | **Mitigate**: rootless/least-privilege runtime, no host socket, restricted syscalls/caps, network policy, one workload identity/job, patched base images, escape tests. Owner: Runtime. Review by 2026-09-17. |
-| TM-21 | Availability/data loss | Database, CAS, secret store, Temporal, or relay loss makes runs unrecoverable or leaves metadata pointing to absent authority data. | CAS/content identity and durable workflow designs exist; complete backups/restores are not proven here. | 3 | 5 | 15 Critical | **Mitigate**: backup/restore objectives and drills, reconciliation, multi-zone service plans, fail-closed missing authority data. Owner: Reliability. Review by 2026-10-01. |
+| TM-21 | Availability/data loss | Database, CAS, secret store, Temporal, or relay loss makes runs unrecoverable or leaves metadata pointing to absent authority data. | CAS/content identity and durable workflow designs exist. A disposable PostgreSQL 18 copy and snapshot rollback are proven; dedicated Cloud SQL backups/PITR are declared but not deployed or restore-proven. | 3 | 5 | 15 Critical | **Mitigate**: backup/restore objectives and drills, reconciliation, multi-zone production services, fail-closed missing authority data. Owner: Reliability. Review by 2026-10-01. |
 | TM-22 | Monitoring blind spot | Secrets leak or jobs fail/spend while logs or Restless captures omit transitions, uploads fail, telemetry is accessed improperly, metrics disagree, or alerts observe only database intent rather than external state. | Structured service logs and several reconciliation paths exist; Restless adds request IDs and sanitized request/response capture but is best-effort and external. | 4 | 4 | 16 Critical | **Mitigate**: end-to-end correlation IDs, external-state metrics, secret-safe logs and telemetry, upload-health signals, least-privilege telemetry access, stuck/cost/orphan alerts, synthetic security probes, and independent authoritative audit/reconciliation. Owner: Observability. Review by 2026-09-17. |
 | TM-23 | Admin misuse/error | An admin bypass, bulk delete, catalog promotion, retry, kill, or credential operation affects the wrong tenant or irreversibly destroys evidence. | Admin role/capabilities and some idempotent deletion semantics exist. | 2 | 5 | 10 High | **Mitigate**: narrow capabilities, scoped previews, step-up auth for destructive actions, recoverable operations, audit, dual control where warranted. Owner: Product/security. Review by 2026-10-01. |
 | TM-24 | Dependency/control bypass | A review or local hook is bypassed, tests are scoped incorrectly, generated artifacts drift, or a documented mitigation is not present in the deployed revision. | Pull-request review, impacted-surface checks, OKF validation, dependency policy. | 3 | 4 | 12 High | **Mitigate**: protected required CI on canonical commit, deployment provenance, control tests, exception ledger with expiry. Owner: Engineering. Review by 2026-10-01. |
@@ -346,6 +349,8 @@ not evidence that the threat is controlled.
   separate surfaces.
 - Background work rehydrates the submitter's server-side principal and does not
   trust a role, tenant, or credential ID copied from client input.
+- GE, LiteLLM, development, and production use separate database instances and
+  service identities; a runtime identity cannot run schema migrations.
 
 ### Credential containment
 

@@ -67,6 +67,7 @@ System blueprints, component topologies, and runtime data flows:
 - [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
 - [Platform Gateway Architecture](architectures/platform-gateway.md)
+- [GCP Control Plane Architecture](architectures/gcp-control-plane.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:
@@ -90,6 +91,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Relay Operations](runbooks/relay-operations.md)
 - [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
 - [Runbook: Platform Gateway on Cloud Run](runbooks/platform-gateway-cloud-run.md)
+- [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

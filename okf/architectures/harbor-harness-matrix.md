@@ -14,7 +14,6 @@ timestamp: "2026-09-02T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
-  - ".notes/tickets/functional/152-harbor-harness-provider-matrix.md"
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-09-02T13:31:00Z"
