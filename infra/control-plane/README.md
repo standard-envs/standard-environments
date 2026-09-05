@@ -69,11 +69,14 @@ clients. The script verifies the client against both server major versions.
 ## Offline development cutover
 
 Stop the API, every worker, and the orchestrator before running the cutover.
-The command compares PostgreSQL system/database identities, refuses any other
+The command compares PostgreSQL server-endpoint/database identities, refuses any other
 source session, and requires an exact confirmation value. It blocks ordinary
 source connections and defaults transactions read-only while the privileged
 offline dump identity remains connected. It also revokes target runtime
-connections before taking the rollback snapshot. The restore replaces the
+connections before taking the rollback snapshot. Before destructive work, it
+requires the migrator to inherit ownership of both `ge` and `public`; Cloud SQL
+API-created databases are owned by `cloudsqlsuperuser`, which Terraform grants
+to only the migrator identity. The restore replaces the
 target public schema, applies Alembic, grants runtime DML, and checks table
 counts and content fingerprints, sequence positions, Alembic revision,
 constraints, and indexes.

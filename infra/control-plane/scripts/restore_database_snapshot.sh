@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
 
 require_env() {
   local name="$1"
@@ -43,6 +43,7 @@ if [[ "${target_user}" != "${GE_DB_MIGRATOR_USER}" ]]; then
   echo "refusing target user '${target_user}'; expected ${GE_DB_MIGRATOR_USER}" >&2
   exit 2
 fi
+assert_target_destructive_privileges
 
 fence_target_runtime
 

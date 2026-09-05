@@ -24,6 +24,11 @@ initdb -D "${cluster_dir}" --auth-local=trust --auth-host=reject --no-instructio
 pg_ctl -D "${cluster_dir}" -o "-k ${cluster_dir} -h '' -p ${cluster_port}" -w start >/dev/null
 psql -h "${cluster_dir}" -p "${cluster_port}" -d postgres -v ON_ERROR_STOP=1 \
   <<'SQL' >/dev/null
+CREATE ROLE cloudsqlsuperuser NOLOGIN CREATEDB;
+GRANT pg_signal_backend TO cloudsqlsuperuser;
+GRANT pg_read_all_settings TO cloudsqlsuperuser;
+CREATE ROLE ge_transfer_migrator LOGIN;
+GRANT cloudsqlsuperuser TO ge_transfer_migrator;
 CREATE ROLE ge_transfer_runtime LOGIN;
 CREATE ROLE ge_transfer_outsider LOGIN;
 CREATE ROLE ge_transfer_writer LOGIN;
@@ -38,11 +43,11 @@ PY
 )"
 IFS=$'\t' read -r database_user_encoded socket_dir_encoded <<<"${url_parts}"
 createdb -h "${cluster_dir}" -p "${cluster_port}" ge_source
-createdb -h "${cluster_dir}" -p "${cluster_port}" ge
+createdb -h "${cluster_dir}" -p "${cluster_port}" --owner=cloudsqlsuperuser ge
 
 socket_query="host=${socket_dir_encoded}&port=${cluster_port}"
 source_url="postgresql://${database_user_encoded}@/ge_source?${socket_query}"
-target_url="postgresql://${database_user_encoded}@/ge?${socket_query}"
+target_url="postgresql://ge_transfer_migrator@/ge?${socket_query}"
 runtime_url="postgresql://ge_transfer_runtime@/ge?${socket_query}"
 outsider_url="postgresql://ge_transfer_outsider@/ge?${socket_query}"
 writer_url="postgresql://ge_transfer_writer@/ge_source?${socket_query}"
@@ -63,6 +68,12 @@ GRANT CONNECT ON DATABASE ge_source TO ge_transfer_writer;
 GRANT INSERT ON cutover_probe TO ge_transfer_writer;
 SQL
 
+# Prove the writer can write before the migration applies the source fence.
+psql "${writer_url}" -v ON_ERROR_STOP=1 \
+  -c "INSERT INTO cutover_probe (payload) VALUES ('fence probe control')" >/dev/null
+psql "${source_url}" -v ON_ERROR_STOP=1 \
+  -c "DELETE FROM cutover_probe WHERE payload = 'fence probe control'" >/dev/null
+
 psql "${target_url}" -v ON_ERROR_STOP=1 \
   -c 'CREATE TABLE target_only_probe (id integer)' >/dev/null
 
@@ -71,7 +82,7 @@ same_identity_exit=0
 SOURCE_DATABASE_URL="${same_database_url}" \
 TARGET_DATABASE_URL="${target_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
-GE_DB_MIGRATOR_USER="${database_user}" \
+GE_DB_MIGRATOR_USER=ge_transfer_migrator \
 GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
 GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
 GE_DB_CUTOVER_ARTIFACT_ROOT="${cluster_dir}" \
@@ -80,6 +91,7 @@ GE_DB_CUTOVER_CONFIRM=replace-ge-dev-target \
   >"${cluster_dir}/same-identity.stdout" 2>"${cluster_dir}/same-identity.stderr" || same_identity_exit=$?
 if [[ "${same_identity_exit}" != "2" ]] \
   || ! grep -Fq 'source and target resolve to the same database' "${cluster_dir}/same-identity.stderr"; then
+  cat "${cluster_dir}/same-identity.stderr" >&2
   echo "cutover accepted alternate URLs for the same database" >&2
   exit 1
 fi
@@ -87,7 +99,7 @@ fi
 SOURCE_DATABASE_URL="${source_url}" \
 TARGET_DATABASE_URL="${target_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
-GE_DB_MIGRATOR_USER="${database_user}" \
+GE_DB_MIGRATOR_USER=ge_transfer_migrator \
 GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
 GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
 GE_DB_SOURCE_FENCE_PROBE_URL="${writer_url}" \
@@ -132,7 +144,7 @@ psql "${target_url}" -v ON_ERROR_STOP=1 \
   -c 'CREATE TABLE rollback_only_probe (id integer)' >/dev/null
 TARGET_DATABASE_URL="${target_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
-GE_DB_MIGRATOR_USER="${database_user}" \
+GE_DB_MIGRATOR_USER=ge_transfer_migrator \
 GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
 GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
 GE_DB_ROLLBACK_DUMP="${rollback_dump}" \

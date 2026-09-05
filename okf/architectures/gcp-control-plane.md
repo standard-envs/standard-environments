@@ -75,9 +75,10 @@ Automatic IAM database authentication removes long-lived database passwords.
 
 The migration service account owns schema changes and receives
 `cloudsqlsuperuser` on only the dedicated development instance. The runtime
-service account receives DML through the `ge_runtime` database role and cannot
-run Alembic. Terraform state contains neither a database password nor a secret
-version.
+service account receives DML grants directly and cannot run Alembic. The
+cutover preflight requires the migrator to inherit database and `public` schema
+ownership before it can fence connections or replace the schema. Terraform
+state contains neither a database password nor a secret version.
 
 Public IPv4 remains enabled only as transport for developer-side connectors;
 there are no authorized networks and connector enforcement rejects direct

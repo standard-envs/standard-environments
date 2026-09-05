@@ -105,16 +105,34 @@ PY
 database_identity() {
   local database_url="$1"
   psql "${database_url}" -XAt -F $'\t' -v ON_ERROR_STOP=1 \
-    -c 'SELECT system_identifier::text, current_database() FROM pg_control_system()'
+    -c "SELECT COALESCE(inet_server_addr()::text, 'local-socket'), inet_server_port(), current_database()"
+}
+
+assert_target_destructive_privileges() {
+  local ownership_ready
+  ownership_ready="$(psql "${TARGET_DATABASE_URL}" -XAt -v ON_ERROR_STOP=1 <<'SQL'
+SELECT
+  pg_has_role(current_user, database_owner.oid, 'USAGE')
+  AND pg_has_role(current_user, schema_owner.oid, 'USAGE')
+FROM pg_database AS database
+JOIN pg_roles AS database_owner ON database_owner.oid = database.datdba
+JOIN pg_namespace AS namespace ON namespace.nspname = 'public'
+JOIN pg_roles AS schema_owner ON schema_owner.oid = namespace.nspowner
+WHERE database.datname = current_database();
+SQL
+)"
+  if [[ "${ownership_ready}" != "t" ]]; then
+    echo "refusing operation: target migrator must inherit ownership of database ge and schema public" >&2
+    exit 2
+  fi
 }
 
 fence_target_runtime() {
   psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
     -v runtime_user="${GE_DB_RUNTIME_USER}" >/dev/null <<'SQL'
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), current_user) \gexec
 SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database()) \gexec
 SELECT format('REVOKE CONNECT ON DATABASE %I FROM %I', current_database(), :'runtime_user') \gexec
-SELECT format('REVOKE CONNECT ON DATABASE %I FROM ge_runtime', current_database())
-WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ge_runtime') \gexec
 SELECT pg_terminate_backend(pid)
 FROM pg_stat_activity
 WHERE datname = current_database() AND pid <> pg_backend_pid();
