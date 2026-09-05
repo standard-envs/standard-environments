@@ -175,10 +175,10 @@ function BenchmarkDetailForDataset({
   const pageFullySelected =
     pageTaskIds.length > 0 && pageUnselectedIds.length === 0;
   const remainingCapacity = MAX_SUBSET_TASKS - selectedTaskIds.size;
-  /* A page click must add every unselected row or none — never a partial,
-     iteration-order-dependent prefix once the 500-task cap is close. */
+  /* Only an empty page blocks the header outright — removing an already
+     partially selected page never exceeds the cap (PR 232 review). */
   const pageCannotFitSelection =
-    !pageFullySelected && pageUnselectedIds.length > remainingCapacity;
+    pageSelectedCount === 0 && pageUnselectedIds.length > remainingCapacity;
   const pageAllSelected = wholeBenchmarkSelected || pageFullySelected;
   const pageSomeSelected =
     !wholeBenchmarkSelected && pageSelectedCount > 0 && !pageAllSelected;
@@ -211,8 +211,8 @@ function BenchmarkDetailForDataset({
     });
   }
 
-  /** Adds every unselected page ID, or none — never a partial add past the
-   * 500-task cap — or removes the page if it is already fully selected. */
+  /** Adds all unselected page IDs, or none; removes the page's selected
+   * IDs instead when the rest can't fit — removal never exceeds the cap. */
   function toggleCurrentPageSelection() {
     setSelectionState((current) => {
       const currentWhole =
@@ -226,10 +226,11 @@ function BenchmarkDetailForDataset({
           : EMPTY_TASK_IDS;
       const next = new Set(currentTaskIds);
       const unselected = ids.filter((id) => !next.has(id));
-      if (unselected.length === 0) {
-        for (const id of ids) next.delete(id);
+      const selected = ids.filter((id) => next.has(id));
+      if (unselected.length === 0 || unselected.length > MAX_SUBSET_TASKS - next.size) {
+        if (selected.length === 0) return current;
+        for (const id of selected) next.delete(id);
       } else {
-        if (unselected.length > MAX_SUBSET_TASKS - next.size) return current;
         for (const id of unselected) next.add(id);
       }
       return {

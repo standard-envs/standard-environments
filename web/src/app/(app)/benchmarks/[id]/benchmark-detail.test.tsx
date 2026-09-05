@@ -680,6 +680,12 @@ describe("BenchmarkDetail", () => {
      order-dependent prefix once the 500-task subset cap is close. */
   it("disables the header checkbox, with an explanatory title, when the page cannot fit under the 500-task cap", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
       async (_user, query) => {
         const offset = query?.offset ?? 0;
@@ -694,30 +700,37 @@ describe("BenchmarkDetail", () => {
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    expect(screen.getByText("460 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Next page" }));
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
     });
 
+    // Zero selected on this page, and it cannot fit — stays disabled.
     expect(header).toBeDisabled();
     expect(header).toHaveAttribute(
       "title",
       expect.stringContaining("500-task subset limit"),
     );
     // No partial add: the selection is still exactly the 460 from page one.
-    expect(screen.getByText("460 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
   }, 15000);
 
-  it("still allows unselecting a fully selected page sitting at the 500-task cap", async () => {
+  it("still allows unselecting a fully or partially selected page sitting at the 500-task cap", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
       async (_user, query) => {
         const offset = query?.offset ?? 0;
         return offset === 0
-          ? manyTasksPage(0, 500, 600, 500)
-          : manyTasksPage(500, 100, 600, 500);
+          ? manyTasksPage(0, 499, 600, 500)
+          : manyTasksPage(499, 100, 600, 500);
       },
     );
     const user = userEvent.setup();
@@ -727,11 +740,34 @@ describe("BenchmarkDetail", () => {
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    expect(screen.getByText("500 of 480 tasks selected")).toBeVisible();
+    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
 
+    // One free slot remains: select exactly one row on page two, leaving it
+    // partially selected (1 of 100) and the benchmark sitting at the cap.
     await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 500" }),
+    );
+    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
+
+    // A partially selected page stays enabled even though it cannot fit —
+    // clicking it removes this page's row rather than adding the other 99.
+    const partialHeader = screen.getByRole("checkbox", {
+      name: "Select all tasks on this page",
+    });
+    expect(partialHeader).not.toBeDisabled();
+    expect(partialHeader).not.toBeChecked();
+    expect((partialHeader as HTMLInputElement).indeterminate).toBe(true);
+
+    await user.click(partialHeader);
+
+    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
     expect(
-      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+      screen.getByRole("checkbox", { name: "Select Task 500" }),
+    ).not.toBeChecked();
+    // Now empty and still unable to fit — the header goes back to disabled.
+    expect(
+      screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
     ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Previous page" }));
@@ -745,6 +781,52 @@ describe("BenchmarkDetail", () => {
 
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+  }, 15000);
+
+  it("removes rather than adds when a partially selected page cannot fit under the cap", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
+      items: [],
+      total: 600,
+      derived: false,
+      truncated: false,
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
+      async (_user, query) => {
+        const offset = query?.offset ?? 0;
+        if (offset === 0) return manyTasksPage(0, 50, 600);
+        return manyTasksPage(50, 455, 600, 455);
+      },
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    // One selected row on a 50-row page — 49 unselected on it.
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select Task 1" }),
+    );
+
+    // Fill the rest of the cap elsewhere, leaving only 44 free slots — not
+    // enough for page one's other 49 rows.
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
+    );
+    expect(screen.getByText("456 of 600 tasks selected")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    const header = await screen.findByRole("checkbox", {
+      name: "Select all tasks on this page",
+    });
+    expect(header).not.toBeDisabled();
+    expect((header as HTMLInputElement).indeterminate).toBe(true);
+
+    await user.click(header);
+
+    // Removed the one selected row — never added the other 49.
+    expect(screen.getByText("455 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
   }, 15000);
 
   it("shows the real window against the corpus total", async () => {
