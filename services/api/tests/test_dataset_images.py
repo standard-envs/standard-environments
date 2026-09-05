@@ -696,3 +696,11 @@ async def test_dataset_images_ready_allows_a_known_dataset_with_no_images(
     readiness = await _readiness(monkeypatch, [], {}, FakeShell(), FakeShell())
     assert readiness.ready is True
     assert readiness.images == ()
+
+
+async def test_dataset_images_ready_aborts_on_a_registry_outage(monkeypatch) -> None:
+    # A registry outage must abort the sweep, not record one not-ready result and
+    # re-hit the 120s timeout on every remaining reference of a large dataset.
+    outage = FakeShell(("imagetools inspect", ShellResult(1, "", "connection refused")))
+    with pytest.raises(ImagePublishError, match="registry_unreachable"):
+        await _readiness(monkeypatch, ["a-env:1"], {}, outage, FakeShell())

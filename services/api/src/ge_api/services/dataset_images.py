@@ -36,6 +36,9 @@ from ge_core.ports.storage import ObjectStorage
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
+# Registry outages, not image-specific planning results: they must abort a
+# readiness sweep, not repeat a 120s timeout per reference (179; PR 230 review).
+_CONNECTIVITY_ERRORS = frozenset({"command_timeout", "registry_unreachable"})
 
 
 class ImagePublishError(RuntimeError):
@@ -520,6 +523,8 @@ async def dataset_images_ready(
                 ImageReadiness(reference, plan.action == "mapped", plan.action)
             )
         except ImagePublishError as exc:
+            if exc.code in _CONNECTIVITY_ERRORS:
+                raise  # a registry outage aborts the sweep, not 120s per image
             images.append(ImageReadiness(reference, False, None, exc.code))
     return DatasetReadiness(dataset, tuple(images))
 
