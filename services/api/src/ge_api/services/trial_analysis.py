@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -16,29 +18,54 @@ from ge_api.db.tables import (
     JobSubmission,
     Trial,
     TrialAnalysis,
+    UserCredential,
 )
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.credentials import (
+    SPENDLESS_AGENTS,
     CredentialForbidden,
     CredentialNotFound,
     CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    candidate_credentials_for_agent,
+    credential_health,
+    read_credential,
     select_credentials_for_job,
+    unusable_reason,
 )
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     read_artifact,
 )
-from ge_core.models.credential import CredentialProvider, CredentialRole
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 
 TRIAL_ANALYZE_KIND = "trial_analyze"
 
+#: The reasons readiness or launch can refuse admission (ticket 170, PR 235).
+#: `TrialAnalysisBlockedCode` on the API schema mirrors this exact literal.
+BlockedCode = Literal[
+    "no_credential",
+    "credential_expired",
+    "credential_ambiguous",
+    "unsupported_route",
+    "artifact_unavailable",
+    "model_unknown",
+]
+BLOCKED_NO_CREDENTIAL: BlockedCode = "no_credential"
+BLOCKED_CREDENTIAL_EXPIRED: BlockedCode = "credential_expired"
+BLOCKED_CREDENTIAL_AMBIGUOUS: BlockedCode = "credential_ambiguous"
+BLOCKED_UNSUPPORTED_ROUTE: BlockedCode = "unsupported_route"
+BLOCKED_MODEL_UNKNOWN: BlockedCode = "model_unknown"
+BLOCKED_ARTIFACT_UNAVAILABLE: BlockedCode = "artifact_unavailable"
+
 
 class TrialAnalysisRefused(RuntimeError):
-    pass
+    def __init__(self, message: str, *, code: BlockedCode | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _config(wrapper: Path, *, agent: str, model: str) -> dict:
@@ -47,6 +74,71 @@ def _config(wrapper: Path, *, agent: str, model: str) -> dict:
         "agents": [{"name": agent, "model_name": model}],
         "tasks": [{"path": str(wrapper)}],
     }
+
+
+async def _source_job(session: AsyncSession, trial: Trial) -> JobSubmission | None:
+    if trial.job_id is None:
+        return None
+    return await session.get(JobSubmission, trial.job_id)
+
+
+def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:
+    return (
+        trial.finished_at is not None
+        and source_job is not None
+        and source_job.output_dir is not None
+    )
+
+
+async def _resolve_analysis_credential(
+    session: AsyncSession,
+    *,
+    agent: str,
+    trial: Trial,
+    source_job: JobSubmission,
+    credential_id: UUID | None,
+    submitted_by: str,
+) -> UUID | None:
+    """The one credential id this analysis will use (None for `nop`), resolved
+    once before the duplicate check so launch and comparison cannot disagree."""
+    if agent == "nop":
+        return None
+    if credential_id is None and agent == trial.agent_name:
+        credential_id = source_job.credential_for(CredentialRole.AGENT)
+    try:
+        selected = await select_credentials_for_job(
+            session,
+            user_id=submitted_by,
+            agents=[agent],
+            agent_credential_id=credential_id,
+            judge_credential_id=None,
+        )
+    except CredentialSelectionAmbiguous as exc:
+        raise TrialAnalysisRefused(str(exc), code=BLOCKED_CREDENTIAL_AMBIGUOUS) from exc
+    except (CredentialForbidden, CredentialNotFound) as exc:
+        raise TrialAnalysisRefused(str(exc), code=BLOCKED_NO_CREDENTIAL) from exc
+    except (CredentialRolesConflict, CredentialUnusable) as exc:
+        code = BLOCKED_UNSUPPORTED_ROUTE
+        if credential_id is not None:
+            try:
+                supplied = await read_credential(
+                    session, credential_id=credential_id, user_id=submitted_by
+                )
+            except (CredentialNotFound, CredentialForbidden):
+                supplied = None
+            if (
+                supplied is not None
+                and credential_health(supplied) not in RUNNABLE_HEALTH
+            ):
+                code = BLOCKED_CREDENTIAL_EXPIRED
+        raise TrialAnalysisRefused(str(exc), code=code) from exc
+    credential = selected.get(CredentialRole.AGENT)
+    if credential is None:
+        raise TrialAnalysisRefused(
+            "analysis requires one exact runnable credential",
+            code=BLOCKED_NO_CREDENTIAL,
+        )
+    return credential.credential_id
 
 
 async def enqueue_trial_analysis(
@@ -62,14 +154,24 @@ async def enqueue_trial_analysis(
 ) -> TrialAnalysis:
     if trial.finished_at is None:
         raise TrialAnalysisRefused("only completed trials can be analyzed")
-    if trial.job_id is None:
-        raise TrialAnalysisRefused("source trial artifacts are not retained")
-    source_job = await session.get(JobSubmission, trial.job_id)
+    source_job = await _source_job(session, trial)
     if source_job is None or source_job.output_dir is None:
-        raise TrialAnalysisRefused("source trial artifacts are not retained")
+        raise TrialAnalysisRefused(
+            "source trial artifacts are not retained", code=BLOCKED_ARTIFACT_UNAVAILABLE
+        )
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"trial-analysis:{trial.trial_id}"},
+    )
+    # Resolved before the duplicate check: the implicit pick (source borrow or
+    # the launch path's own default) must be what is actually compared below.
+    resolved_credential_id = await _resolve_analysis_credential(
+        session,
+        agent=agent,
+        trial=trial,
+        source_job=source_job,
+        credential_id=credential_id,
+        submitted_by=submitted_by,
     )
     active = await session.scalar(
         sa.select(TrialAnalysis)
@@ -86,42 +188,25 @@ async def enqueue_trial_analysis(
             raise TrialAnalysisRefused(
                 f"active analysis {active.job_id} uses a different agent or model"
             )
+        active_job = await session.get(JobSubmission, active.job_id)
+        active_credential_id = (
+            active_job.credential_for(CredentialRole.AGENT)
+            if active_job is not None
+            else None
+        )
+        # `!=` alone: credentialless vs credentialed is a different target too,
+        # not a case to skip because one side happens to be None.
+        if resolved_credential_id != active_credential_id:
+            raise TrialAnalysisRefused(
+                f"active analysis {active.job_id} uses a different credential"
+            )
         return active
 
-    credentials = []
-    if agent != "nop":
-        if credential_id is None and agent == trial.agent_name:
-            credential_id = source_job.credential_for(CredentialRole.AGENT)
-        try:
-            selected = await select_credentials_for_job(
-                session,
-                user_id=submitted_by,
-                agents=[agent],
-                agent_credential_id=credential_id,
-                judge_credential_id=None,
-            )
-        except (
-            CredentialForbidden,
-            CredentialNotFound,
-            CredentialRolesConflict,
-            CredentialSelectionAmbiguous,
-            CredentialUnusable,
-        ) as exc:
-            raise TrialAnalysisRefused(str(exc)) from exc
-        credential = selected.get(CredentialRole.AGENT)
-        if credential is None:
-            raise TrialAnalysisRefused(
-                "analysis requires one exact runnable credential"
-            )
-        if credential.provider is CredentialProvider.OPENROUTER:
-            raise TrialAnalysisRefused(
-                "completed-trial Analyze does not yet support OpenRouter model routes"
-            )
-        credentials.append(
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=credential.credential_id
-            )
-        )
+    credentials = (
+        [JobCredential(role=CredentialRole.AGENT, credential_id=resolved_credential_id)]
+        if resolved_credential_id is not None
+        else []
+    )
     job_id = uuid4()
     wrapper = bundle_root / f"analysis-{job_id}"
     job = JobSubmission(
@@ -146,6 +231,163 @@ async def enqueue_trial_analysis(
     session.add(analysis)
     await session.flush()
     return analysis
+
+
+@dataclass(frozen=True)
+class AnalysisReadiness:
+    """Whether one principal can launch analysis of one trial, and with what.
+
+    Separate from `TrialRead.can_analyze`, which proves only artifact retention.
+    """
+
+    artifact_available: bool
+    agent: str
+    model: str
+    credential_required: bool
+    runnable: bool
+    blocked_code: BlockedCode | None
+    blocked_reason: str | None
+    credential_options: list[UserCredential] = field(default_factory=list)
+    preselected_credential_id: UUID | None = None
+
+
+async def trial_analysis_readiness(
+    session: AsyncSession, trial: Trial, *, user_id: str
+) -> AnalysisReadiness:
+    """Server-owned readiness (ticket 170); guidance, not authorization.
+
+    `enqueue_trial_analysis` re-checks everything fresh under its own lock.
+    """
+    agent = trial.agent_name
+    model = trial.model_name or ""
+    source_job = await _source_job(session, trial)
+    if not _artifact_available(trial, source_job):
+        return AnalysisReadiness(
+            artifact_available=False,
+            agent=agent,
+            model=model,
+            credential_required=agent not in SPENDLESS_AGENTS and agent != "nop",
+            runnable=False,
+            blocked_code=BLOCKED_ARTIFACT_UNAVAILABLE,
+            blocked_reason="the retained trial trajectory is unavailable",
+        )
+    if not model:
+        return AnalysisReadiness(
+            artifact_available=True,
+            agent=agent,
+            model=model,
+            credential_required=agent not in SPENDLESS_AGENTS and agent != "nop",
+            runnable=False,
+            blocked_code=BLOCKED_MODEL_UNKNOWN,
+            blocked_reason=(
+                "the retained trial has no recorded model; analysis cannot "
+                "name an exact model to launch"
+            ),
+        )
+    if agent == "nop":
+        return AnalysisReadiness(
+            artifact_available=True,
+            agent=agent,
+            model=model,
+            credential_required=False,
+            runnable=True,
+            blocked_code=None,
+            blocked_reason=None,
+        )
+    if source_job is not None and source_job.gateway_route is not None:
+        return AnalysisReadiness(
+            artifact_available=True,
+            agent=agent,
+            model=model,
+            credential_required=True,
+            runnable=False,
+            blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
+            blocked_reason=(
+                "the source trial ran through the platform gateway route; "
+                "completed-trial Analyze does not yet support re-analyzing "
+                "a gateway-routed trial"
+            ),
+        )
+    try:
+        requirement, candidates = await candidate_credentials_for_agent(
+            session, user_id=user_id, agent=agent, include_revoked=True
+        )
+    except CredentialUnusable as exc:
+        return AnalysisReadiness(
+            artifact_available=True,
+            agent=agent,
+            model=model,
+            credential_required=True,
+            runnable=False,
+            blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
+            blocked_reason=str(exc),
+        )
+    if requirement is None and agent not in SPENDLESS_AGENTS:
+        return AnalysisReadiness(
+            artifact_available=True,
+            agent=agent,
+            model=model,
+            credential_required=True,
+            runnable=False,
+            blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
+            blocked_reason=f"no credential can run agent {agent}",
+        )
+    runnable_candidates = [
+        c for c in candidates if credential_health(c) in RUNNABLE_HEALTH
+    ]
+    if not runnable_candidates:
+        if not candidates:
+            reason = (
+                "analysis requires one exact runnable credential; register"
+                + (
+                    f" a {requirement[0].value} credential"
+                    if requirement is not None
+                    else " a credential"
+                )
+                + " to continue"
+            )
+            code = BLOCKED_NO_CREDENTIAL
+        else:
+            newest = max(candidates, key=lambda c: c.created_at)
+            health = credential_health(newest)
+            reason = unusable_reason(newest, health)
+            code = (
+                BLOCKED_CREDENTIAL_EXPIRED
+                if health in (CredentialHealth.EXPIRED, CredentialHealth.REVOKED)
+                else BLOCKED_NO_CREDENTIAL
+            )
+        return AnalysisReadiness(
+            artifact_available=True,
+            agent=agent,
+            model=model,
+            credential_required=True,
+            runnable=False,
+            blocked_code=code,
+            blocked_reason=reason,
+        )
+    preselected: UUID | None = None
+    source_credential_id = (
+        source_job.credential_for(CredentialRole.AGENT)
+        if source_job is not None and agent == trial.agent_name
+        else None
+    )
+    if source_credential_id is not None and any(
+        c.credential_id == source_credential_id for c in runnable_candidates
+    ):
+        preselected = source_credential_id
+    elif len(runnable_candidates) == 1:
+        preselected = runnable_candidates[0].credential_id
+    return AnalysisReadiness(
+        artifact_available=True,
+        agent=agent,
+        model=model,
+        credential_required=True,
+        runnable=True,
+        blocked_code=None,
+        blocked_reason=None,
+        credential_options=runnable_candidates,
+        preselected_credential_id=preselected,
+    )
 
 
 def _resolved_source(trial: Trial, source_job: JobSubmission) -> ResolvedTrialArtifacts:

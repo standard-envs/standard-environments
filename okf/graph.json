@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T19:24:13.304252+00:00",
+    "extracted_at": "2026-09-05T19:25:23.393353+00:00",
     "root_path": ".",
     "node_count": 199,
     "edge_count": 591,
@@ -270,12 +270,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-05T16:34:37Z",
+      "timestamp": "2026-09-05T18:48:12Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ccb921d45a5c123930578644bf616705f17f7e56ccd89780658aeacdd17ac7e3",
+        "sha256": "340a816f3ffd7828d704de3ab650241a8ef61e8d39b71dd1d841866e18c5dbcf",
         "word_count": 626,
         "verified_count": 1
       }
@@ -1419,12 +1419,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-04T18:15:00Z",
+      "timestamp": "2026-09-05T18:48:12Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f6851d5f9f5d512a10f39bb8ce609e4b03a9b5e7db7b7eedab8b0bc11fc6bd9c",
+        "sha256": "7f0c2c13cb2fa7aa0338665aa668886647749ec668f12113d0df03352606cc82",
         "word_count": 344,
         "verified_count": 1
       }

@@ -107,8 +107,8 @@ function BenchmarkDetailForDataset({
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [selectionState, setSelectionState] = useState(() => ({
     userId: identity.userId,
-    allTasksSelected: false,
     selectedTaskIds: new Set<string>(),
+    wholeBenchmarkSelected: false,
   }));
   /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
      click shows THAT task's runs, not the whole Results tab). */
@@ -156,61 +156,107 @@ function BenchmarkDetailForDataset({
       ? selectionState
       : {
           userId: identity.userId,
-          allTasksSelected: false,
           selectedTaskIds: EMPTY_TASK_IDS,
+          wholeBenchmarkSelected: false,
         };
-  const { allTasksSelected, selectedTaskIds } = activeSelection;
-  const selectedTaskCount = allTasksSelected
-    ? Math.max(0, totalTaskCount - selectedTaskIds.size)
+  const { selectedTaskIds, wholeBenchmarkSelected } = activeSelection;
+  const selectedTaskCount = wholeBenchmarkSelected
+    ? totalTaskCount
     : selectedTaskIds.size;
-  const canExcludeFromAll = Boolean(
-    membership.data &&
-      !membership.data.truncated &&
-      membership.data.ids.size === totalTaskCount &&
-      totalTaskCount <= MAX_SUBSET_TASKS,
-  );
-  const taskSelection =
-    allTasksSelected && selectedTaskIds.size === 0
-      ? ({ mode: "all" } as const)
-      : ({
-          mode: "subset",
-          taskIds: allTasksSelected
-            ? [...(membership.data?.ids ?? [])].filter(
-                (id) => !selectedTaskIds.has(id),
-              )
-            : [...selectedTaskIds],
-        } as const);
+  /* The header checkbox can only ever emit a subset of rendered IDs (ticket
+     172); "Select entire benchmark" is the one control allowed to emit "all". */
+  const taskSelection = wholeBenchmarkSelected
+    ? ({ mode: "all" } as const)
+    : ({ mode: "subset", taskIds: [...selectedTaskIds] } as const);
+
+  const pageTaskIds = page?.items.map((task) => task.id) ?? [];
+  const pageUnselectedIds = pageTaskIds.filter((id) => !selectedTaskIds.has(id));
+  const pageSelectedCount = pageTaskIds.length - pageUnselectedIds.length;
+  const pageFullySelected =
+    pageTaskIds.length > 0 && pageUnselectedIds.length === 0;
+  const remainingCapacity = MAX_SUBSET_TASKS - selectedTaskIds.size;
+  /* Only an empty page blocks the header outright — removing an already
+     partially selected page never exceeds the cap (PR 232 review). */
+  const pageCannotFitSelection =
+    pageSelectedCount === 0 && pageUnselectedIds.length > remainingCapacity;
+  const pageAllSelected = wholeBenchmarkSelected || pageFullySelected;
+  const pageSomeSelected =
+    !wholeBenchmarkSelected && pageSelectedCount > 0 && !pageAllSelected;
+  const selectedOffPageCount = wholeBenchmarkSelected
+    ? 0
+    : selectedTaskCount - pageSelectedCount;
+  const headerDisabled =
+    wholeBenchmarkSelected || pageTaskIds.length === 0 || pageCannotFitSelection;
+  const headerTitle = pageCannotFitSelection
+    ? `Selecting this page would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
+    : undefined;
 
   function toggleTaskSelection(taskId: string) {
     setSelectionState((current) => {
-      const currentAllTasksSelected =
-        current.userId === identity.userId ? current.allTasksSelected : false;
+      if (current.userId === identity.userId && current.wholeBenchmarkSelected) {
+        return current;
+      }
       const currentTaskIds =
         current.userId === identity.userId
           ? current.selectedTaskIds
           : EMPTY_TASK_IDS;
       const next = new Set(currentTaskIds);
-      if (currentAllTasksSelected) {
-        if (!canExcludeFromAll) return current;
-        if (next.has(taskId)) next.delete(taskId);
-        else next.add(taskId);
-      } else if (next.has(taskId)) next.delete(taskId);
+      if (next.has(taskId)) next.delete(taskId);
       else if (next.size < MAX_SUBSET_TASKS) next.add(taskId);
       return {
         userId: identity.userId,
-        allTasksSelected: currentAllTasksSelected,
         selectedTaskIds: next,
+        wholeBenchmarkSelected: false,
       };
     });
   }
 
-  function toggleAllTasks() {
-    setSelectionState((current) => ({
+  /** Adds all unselected page IDs, or none; removes the page's selected
+   * IDs instead when the rest can't fit — removal never exceeds the cap. */
+  function toggleCurrentPageSelection() {
+    setSelectionState((current) => {
+      const currentWhole =
+        current.userId === identity.userId && current.wholeBenchmarkSelected;
+      if (currentWhole) return current;
+      const ids = page?.items.map((task) => task.id) ?? [];
+      if (ids.length === 0) return current;
+      const currentTaskIds =
+        current.userId === identity.userId
+          ? current.selectedTaskIds
+          : EMPTY_TASK_IDS;
+      const next = new Set(currentTaskIds);
+      const unselected = ids.filter((id) => !next.has(id));
+      const selected = ids.filter((id) => next.has(id));
+      if (unselected.length === 0 || unselected.length > MAX_SUBSET_TASKS - next.size) {
+        if (selected.length === 0) return current;
+        for (const id of selected) next.delete(id);
+      } else {
+        for (const id of unselected) next.add(id);
+      }
+      return {
+        userId: identity.userId,
+        selectedTaskIds: next,
+        wholeBenchmarkSelected: false,
+      };
+    });
+  }
+
+  /** The one control allowed to emit `{ mode: "all" }` — separate from, and
+   * never sharing semantics with, the page-scoped header checkbox. */
+  function selectWholeBenchmark() {
+    setSelectionState({
       userId: identity.userId,
-      allTasksSelected:
-        current.userId === identity.userId ? !current.allTasksSelected : true,
       selectedTaskIds: new Set(),
-    }));
+      wholeBenchmarkSelected: true,
+    });
+  }
+
+  function clearSelection() {
+    setSelectionState({
+      userId: identity.userId,
+      selectedTaskIds: new Set(),
+      wholeBenchmarkSelected: false,
+    });
   }
 
   return (
@@ -374,6 +420,29 @@ function BenchmarkDetailForDataset({
         </div>
       ) : null}
 
+      {datasetId !== DERIVED_CORPUS_ID ? (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-faint">
+          {wholeBenchmarkSelected ? (
+            <span>All {totalTaskCount} tasks selected.</span>
+          ) : selectedOffPageCount > 0 ? (
+            <span>
+              {selectedOffPageCount} selected task
+              {selectedOffPageCount === 1 ? "" : "s"} outside this page.
+            </span>
+          ) : null}
+          {selectedTaskCount > 0 ? (
+            <Button size="sm" variant="ghost" onClick={clearSelection}>
+              Clear selection
+            </Button>
+          ) : null}
+          {!wholeBenchmarkSelected && totalTaskCount > 0 ? (
+            <Button size="sm" variant="ghost" onClick={selectWholeBenchmark}>
+              Select entire benchmark ({totalTaskCount} tasks)
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {selectedTaskCount > 0 && datasetId !== DERIVED_CORPUS_ID ? (
         <BenchmarkRunLauncher
           datasetId={datasetId}
@@ -384,7 +453,7 @@ function BenchmarkDetailForDataset({
         />
       ) : null}
 
-      {!allTasksSelected &&
+      {!wholeBenchmarkSelected &&
       selectedTaskCount >= MAX_SUBSET_TASKS &&
       selectedTaskCount < totalTaskCount ? (
         <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
@@ -421,17 +490,16 @@ function BenchmarkDetailForDataset({
                           <input
                             ref={(input) => {
                               if (input) {
-                                input.indeterminate =
-                                  selectedTaskCount > 0 &&
-                                  selectedTaskCount < totalTaskCount;
+                                input.indeterminate = pageSomeSelected;
                               }
                             }}
                             type="checkbox"
-                            aria-label="Select all benchmark tasks"
-                            checked={
-                              allTasksSelected && selectedTaskIds.size === 0
-                            }
-                            onChange={toggleAllTasks}
+                            aria-label="Select all tasks on this page"
+                            checked={pageAllSelected}
+                            disabled={headerDisabled}
+                            aria-disabled={headerDisabled}
+                            title={headerTitle}
+                            onChange={toggleCurrentPageSelection}
                           />
                           {heading}
                         </label>
@@ -452,14 +520,11 @@ function BenchmarkDetailForDataset({
                         className="mt-0.5"
                         aria-label={`Select ${task.title}`}
                         checked={
-                          allTasksSelected
-                            ? !selectedTaskIds.has(task.id)
-                            : selectedTaskIds.has(task.id)
+                          wholeBenchmarkSelected || selectedTaskIds.has(task.id)
                         }
                         disabled={
-                          (allTasksSelected && !canExcludeFromAll) ||
-                          (!allTasksSelected &&
-                            !selectedTaskIds.has(task.id) &&
+                          wholeBenchmarkSelected ||
+                          (!selectedTaskIds.has(task.id) &&
                             selectedTaskIds.size >= MAX_SUBSET_TASKS)
                         }
                         onChange={() => toggleTaskSelection(task.id)}

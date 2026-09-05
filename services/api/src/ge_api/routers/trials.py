@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     TrialAnalysis,
     TrialCriterionResult,
     TrialReward,
+    UserCredential,
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.schemas import (
@@ -39,15 +40,19 @@ from ge_api.schemas import (
     GradingRetryRequest,
     Page,
     TrialAnalysisRead,
+    TrialAnalysisReadiness,
     TrialAnalyzeRequest,
     TrialCriterionResultRead,
     TrialDetail,
     TrialRead,
     TrialRewardRead,
+    UserCredentialRead,
 )
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    credential_health,
+    unusable_reason,
 )
 from ge_api.services.jobs import (
     GRADING_REPLACEMENT_REFUSAL,
@@ -67,6 +72,7 @@ from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
+    trial_analysis_readiness,
 )
 from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
@@ -91,6 +97,7 @@ from ge_api.services.trial_stream_auth_cache import (
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
+from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import grading_failure_is_retryable
@@ -627,6 +634,70 @@ async def retry_trial_grading(
     )
 
 
+def _credential_option(credential: UserCredential) -> UserCredentialRead:
+    """A candidate credential, described the same way `/settings/credentials`
+    does -- one converter, so the two views cannot disagree on health."""
+    health = credential_health(credential)
+    reason = None if health in RUNNABLE_HEALTH else unusable_reason(credential, health)
+    return UserCredentialRead(
+        credential_id=credential.credential_id,
+        provider=credential.provider,
+        kind=credential.kind,
+        label=credential.label,
+        fingerprint=credential.fingerprint,
+        hint=credential.hint,
+        credential_source=credential_source_for(credential.kind),
+        health=health,
+        usable=reason is None,
+        unusable_reason=reason,
+        is_default=credential.is_default,
+        created_at=credential.created_at,
+        last_used_at=credential.last_used_at,
+        expires_at=credential.expires_at,
+        revoked_at=credential.revoked_at,
+    )
+
+
+def _refusal_detail(exc: TrialAnalysisRefused) -> dict[str, str] | str:
+    """The full reason, always -- truncating it is a web-layer bug (170), not
+    something the API should make easy by shipping a short message."""
+    return {"code": exc.code, "message": str(exc)} if exc.code else str(exc)
+
+
+@router.get(
+    "/{trial_id}/analysis-readiness",
+    response_model=TrialAnalysisReadiness,
+    summary="Whether the caller can launch analysis, and with which credentials",
+)
+async def get_trial_analysis_readiness(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+) -> TrialAnalysisReadiness:
+    """Server-owned readiness (ticket 170). Guidance for the setup control,
+    never authorization -- `POST .../analyze` re-checks everything at launch."""
+    trial = await _get_visible_trial(session, principal, trial_id)
+    if not (principal.is_admin or trial.submitted_by == principal.user_id):
+        raise HTTPException(
+            status_code=403, detail="only the trial owner can analyze it"
+        )
+    readiness = await trial_analysis_readiness(
+        session, trial, user_id=principal.user_id
+    )
+    options = [_credential_option(c) for c in readiness.credential_options]
+    return TrialAnalysisReadiness(
+        artifact_available=readiness.artifact_available,
+        agent=readiness.agent,
+        model=readiness.model,
+        credential_required=readiness.credential_required,
+        runnable=readiness.runnable,
+        blocked_code=readiness.blocked_code,
+        blocked_reason=readiness.blocked_reason,
+        credential_options=options,
+        preselected_credential_id=readiness.preselected_credential_id,
+    )
+
+
 @router.post(
     "/{trial_id}/analyze",
     response_model=TrialAnalysisRead,
@@ -657,7 +728,7 @@ async def analyze_trial(
             environment=services.settings.runner.environment.value,
         )
     except TrialAnalysisRefused as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_refusal_detail(exc)) from exc
     return await _analysis_read(session, analysis)
 
 

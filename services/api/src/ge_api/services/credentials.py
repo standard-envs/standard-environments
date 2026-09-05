@@ -77,12 +77,14 @@ __all__ = [
     "lock_secret_registry",
     "SPENDLESS_AGENTS",
     "assert_usable_for_run",
+    "candidate_credentials_for_agent",
     "CredentialPreflight",
     "SWEEP_BATCH_LIMIT",
     "CredentialConflict",
     "CredentialRolesConflict",
     "CredentialSelectionAmbiguous",
     "resolve_job_credentials",
+    "runnable_credentials_for_agent",
     "select_credentials_for_job",
     "credential_health",
     "unusable_reason",
@@ -824,6 +826,39 @@ async def select_credentials_for_job(
         )
     selected[CredentialRole.AGENT] = preferred
     return selected
+
+
+async def candidate_credentials_for_agent(
+    session: AsyncSession, *, user_id: str, agent: str, include_revoked: bool = False
+) -> tuple[
+    tuple[CredentialProvider, frozenset[CredentialKind]] | None, list[UserCredential]
+]:
+    """This user's stored credentials that could authenticate one agent; reuses
+    `select_credentials_for_job`'s own requirement lookup (one registry)."""
+    if agent in SPENDLESS_AGENTS:
+        return None, await list_credentials(
+            session, user_id=user_id, include_revoked=include_revoked
+        )
+    requirement = _credential_requirements_for_agents([agent])[0]
+    if requirement is None:
+        return None, []
+    provider, kinds = requirement
+    all_candidates = await list_credentials(
+        session, user_id=user_id, include_revoked=include_revoked
+    )
+    return requirement, [
+        c for c in all_candidates if c.provider is provider and c.kind in kinds
+    ]
+
+
+async def runnable_credentials_for_agent(
+    session: AsyncSession, *, user_id: str, agent: str
+) -> list[UserCredential]:
+    """Every live credential of this user that could run one agent right now."""
+    _, candidates = await candidate_credentials_for_agent(
+        session, user_id=user_id, agent=agent
+    )
+    return [c for c in candidates if credential_health(c) in RUNNABLE_HEALTH]
 
 
 async def resolve_job_credentials(
