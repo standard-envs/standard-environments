@@ -324,11 +324,8 @@ class AdmissionReceipt(_ClosedModel):
     def license_evidence_paths_match_the_dataset_layout(
         self, info: ValidationInfo
     ) -> Self:
-        """Reject a path outside `<dataset_root>/` or `<tasks_path>/` (ticket 134).
-
-        Skipped when parsed without layout context (e.g. a standalone schema
-        check that has no `DatasetPipelineDefinition` to compare against).
-        """
+        """Reject a path outside `<dataset_root>/` or `<tasks_path>/` (ticket 134);
+        skipped when parsed without layout context (standalone schema checks)."""
         context = info.context or {}
         dataset_root = context.get("dataset_root")
         tasks_path = context.get("tasks_path")

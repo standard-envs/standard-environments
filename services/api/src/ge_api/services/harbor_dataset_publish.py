@@ -1334,9 +1334,8 @@ class PostgresDatasetPublisher:
                         "accepted", "duplicate", "refused", "unsupported"
                     ] = "duplicate"
                 elif final.metadata_updated and final.dataset_id is not None:
-                    # Precheck saw no publication; another transaction landed one
-                    # as UNKNOWN before this lock -- same backfill as the
-                    # dedicated path, not a fresh insert (ticket 134).
+                    # A concurrent UNKNOWN publication landed after precheck: apply
+                    # the same in-place backfill, never a second insert (ticket 134).
                     dataset_id = await self._update_license_locked(
                         session, validated, final.dataset_id
                     )
