@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-05T22:02:01.854055+00:00`
+**Extracted At:** `2026-09-05T23:49:48.798589+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 201 |
-| **Total Edges** | 595 |
-| **Graph Density** | 0.014801 |
+| **Total Nodes** | 227 |
+| **Total Edges** | 658 |
+| **Graph Density** | 0.012826 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 9 (`adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,16 +22,16 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 80 | 39.8% |
-| `legacy` | 42 | 20.9% |
-| `external` | 17 | 8.5% |
-| `architectures` | 15 | 7.5% |
-| `research` | 11 | 5.5% |
-| `runbooks` | 11 | 5.5% |
-| `adrs` | 8 | 4.0% |
-| `root` | 7 | 3.5% |
-| `schemas` | 6 | 3.0% |
-| `datasets` | 4 | 2.0% |
+| `codebase` | 88 | 38.8% |
+| `legacy` | 43 | 18.9% |
+| `external` | 30 | 13.2% |
+| `architectures` | 18 | 7.9% |
+| `runbooks` | 12 | 5.3% |
+| `research` | 11 | 4.8% |
+| `adrs` | 8 | 3.5% |
+| `root` | 7 | 3.1% |
+| `schemas` | 6 | 2.6% |
+| `datasets` | 4 | 1.8% |
 
 ---
 
@@ -39,13 +39,13 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 189 | 31.8% |
-| `related_to` | 155 | 26.1% |
-| `references` | 108 | 18.2% |
-| `implements_resource` | 52 | 8.7% |
-| `depends_on` | 36 | 6.1% |
-| `supersedes` | 33 | 5.5% |
-| `implements` | 22 | 3.7% |
+| `sources_from` | 212 | 32.2% |
+| `related_to` | 170 | 25.8% |
+| `references` | 132 | 20.1% |
+| `implements_resource` | 52 | 7.9% |
+| `depends_on` | 37 | 5.6% |
+| `supersedes` | 33 | 5.0% |
+| `implements` | 22 | 3.3% |
 
 ---
 
@@ -55,9 +55,9 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 16 | 14 | 30 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 16 | 11 | 27 |
-| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 14 | 10 | 24 |
-| 4 | `okf/architectures/conversion-import-boundary.md` | `architectures` | 13 | 12 | 25 |
-| 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 13 | 11 | 24 |
+| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 10 | 25 |
+| 4 | `okf/architectures/oidc-byok-vaulting.md` | `architectures` | 14 | 18 | 32 |
+| 5 | `okf/architectures/conversion-import-boundary.md` | `architectures` | 13 | 12 | 25 |
 
 ---
 

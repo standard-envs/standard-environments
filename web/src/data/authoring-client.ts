@@ -11,9 +11,7 @@ import type {
   TaskState,
 } from "@/contracts";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 const uuid = z.string().uuid();
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);

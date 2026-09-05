@@ -8,9 +8,7 @@ import type {
 import { credentialFromWire, credentialWireSchema } from "@/data/client";
 import { z } from "zod";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;

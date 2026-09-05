@@ -1,0 +1,33 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-url": "https://ge.test/tasks/123" })) }));
+vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
+import { withAuth } from "@workos-inc/authkit-nextjs";
+import { authenticatedIdentity } from "./auth-session";
+
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it("starts login in a route handler instead of mutating cookies during page render", async () => {
+  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
+  await expect(authenticatedIdentity()).rejects.toThrow("redirect:/auth/sign-in?returnTo=%2Ftasks%2F123");
+});
+
+it("loads GE permissions server-side and never passes tokens into the client identity", async () => {
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret-session-token" } as never);
+  const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    user_id: "ge-alice", role: "contributor", capabilities: ["can_review"], display_name: "Alice",
+  })));
+  vi.stubGlobal("fetch", fetcher);
+  const identity = await authenticatedIdentity();
+  expect(identity).toEqual({ userId: "ge-alice", role: "contributor", canReview: true, displayName: "Alice" });
+  expect(JSON.stringify(identity)).not.toContain("secret-session-token");
+  expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
+});
+
+it.each([401, 403, 503])("does not fall back to a development account when API returns %s", async (status) => {
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status })));
+  await expect(authenticatedIdentity()).rejects.toThrow("could not be verified");
+});

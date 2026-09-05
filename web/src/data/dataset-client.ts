@@ -35,9 +35,7 @@ import {
 import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
 import { listTrials as listCorpusTrials } from "./real";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 /**
  * The id of the row synthesised from the task index when `GET /datasets` is

@@ -173,10 +173,6 @@ def test_cloud_backends_fail_loudly(tmp_path: Path) -> None:
     """
     cases = [
         (
-            Settings(data_dir=tmp_path, identity={"backend": "oidc"}),
-            build_identity_provider,
-        ),
-        (
             Settings(data_dir=tmp_path, queue={"backend": "cloud_tasks"}),
             build_job_queue,
         ),
@@ -185,6 +181,12 @@ def test_cloud_backends_fail_loudly(tmp_path: Path) -> None:
     for settings, build in cases:
         with pytest.raises(NotImplementedError):
             build(settings)
+
+
+def test_oidc_requires_a_durable_repository(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path, identity={"backend": "oidc"})
+    with pytest.raises(ValueError, match="durable principal repository"):
+        build_identity_provider(settings)
 
 
 def test_runner_environment_switches_the_harbor_flag(tmp_path: Path) -> None:

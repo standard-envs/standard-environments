@@ -1,0 +1,247 @@
+"""Signed-token authentication rejects forged authority and untrusted key sources."""
+
+import asyncio
+import json
+import time
+from unittest.mock import AsyncMock
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from ge_core.adapters.oidc_identity import OidcIdentity
+from ge_core.config import IdentitySettings
+from ge_core.ports.identity import Principal, Role
+
+
+@pytest.fixture
+def signing_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def token(key, **claims):
+    return jwt.encode(
+        {
+            "iss": "https://api.workos.com/",
+            "sub": "user_alice",
+            "sid": "session_1",
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 300,
+            **claims,
+        },
+        key,
+        algorithm="RS256",
+        headers={"kid": "key_1"},
+    )
+
+
+def setup_identity(key, *, handler=None, audience=None, clock=time.monotonic):
+    repository = AsyncMock()
+    repository.resolve.return_value = Principal(
+        user_id="ge-alice", role=Role.CONTRIBUTOR
+    )
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk["kid"] = "key_1"
+    requests = []
+
+    def serve(request):
+        requests.append(request)
+        return (
+            handler(request) if handler else httpx.Response(200, json={"keys": [jwk]})
+        )
+
+    identity = OidcIdentity(
+        IdentitySettings(
+            workos_client_id="client_test",
+            oidc_issuer="https://api.workos.com/",
+            oidc_audience=audience,
+        ),
+        repository,
+        transport=httpx.MockTransport(serve),
+        clock=clock,
+    )
+    return identity, repository, requests
+
+
+async def test_valid_token_uses_client_scoped_keys_and_ge_permissions(signing_key):
+    identity, repository, requests = setup_identity(signing_key)
+    principal = await identity.authenticate(
+        {"Authorization": f"Bearer {token(signing_key, role='admin')}"}
+    )
+    assert principal.role is Role.CONTRIBUTOR
+    repository.resolve.assert_awaited_once_with(
+        "oidc:https://api.workos.com/:client_test", "user_alice"
+    )
+    assert str(requests[0].url) == "https://api.workos.com/sso/jwks/client_test"
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"iss": "https://attacker.test/"},
+        {"exp": 1},
+        {"iat": 9999999999},
+        {"sub": ""},
+        {"sub": 1},
+        {"sid": ""},
+        {"sid": None},
+        {"aud": "other-client"},
+    ],
+)
+async def test_invalid_claims_never_resolve_a_user(signing_key, claims):
+    identity, repository, _ = setup_identity(signing_key)
+    assert (
+        await identity.authenticate(
+            {"authorization": f"Bearer {token(signing_key, **claims)}"}
+        )
+        is None
+    )
+    repository.resolve.assert_not_awaited()
+
+
+@pytest.mark.parametrize("claim", ["iss", "sub", "sid", "iat", "exp"])
+async def test_missing_required_claims(signing_key, claim):
+    identity, repository, _ = setup_identity(signing_key)
+    claims = jwt.decode(token(signing_key), options={"verify_signature": False})
+    del claims[claim]
+    encoded = jwt.encode(
+        claims, signing_key, algorithm="RS256", headers={"kid": "key_1"}
+    )
+    assert await identity.authenticate({"authorization": f"Bearer {encoded}"}) is None
+    repository.resolve.assert_not_awaited()
+
+
+async def test_wrong_signature_and_algorithm_cannot_authenticate(signing_key):
+    identity, repository, _ = setup_identity(signing_key)
+    wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    forged = token(wrong_key)
+    symmetric = jwt.encode(
+        {"sub": "user_alice"}, "x" * 32, algorithm="HS256", headers={"kid": "key_1"}
+    )
+    for encoded in [forged, symmetric, "not-a-jwt"]:
+        assert (
+            await identity.authenticate({"authorization": f"Bearer {encoded}"}) is None
+        )
+    repository.resolve.assert_not_awaited()
+
+
+async def test_development_headers_and_missing_auth_never_fallback(signing_key):
+    identity, repository, requests = setup_identity(signing_key)
+    for headers in [
+        {},
+        {"X-Dev-User": "dev-admin"},
+        {"Authorization": "Bearer ge-sk-admin"},
+    ]:
+        assert await identity.authenticate(headers) is None
+    repository.resolve.assert_not_awaited()
+    assert requests == []
+
+
+async def test_configured_audience_is_required(signing_key):
+    identity, _, _ = setup_identity(signing_key, audience="ge-api")
+    assert (
+        await identity.authenticate({"authorization": f"Bearer {token(signing_key)}"})
+        is None
+    )
+    assert (
+        await identity.authenticate(
+            {"authorization": f"Bearer {token(signing_key, aud='ge-api')}"}
+        )
+        is not None
+    )
+
+
+async def test_key_cache_coalesces_requests_and_bounds_unknown_kids(signing_key):
+    identity, _, requests = setup_identity(signing_key)
+    headers = {"authorization": f"Bearer {token(signing_key)}"}
+    assert all(
+        await asyncio.gather(*(identity.authenticate(headers) for _ in range(10)))
+    )
+    for index in range(20):
+        encoded = jwt.encode(
+            {}, signing_key, algorithm="RS256", headers={"kid": f"unknown-{index}"}
+        )
+        assert (
+            await identity.authenticate({"authorization": f"Bearer {encoded}"}) is None
+        )
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(503),
+        httpx.Response(302, headers={"location": "https://attacker.test/"}),
+        httpx.Response(200, json={"keys": []}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, content=b"x" * 128001),
+    ],
+)
+async def test_key_discovery_outage_and_malformed_responses_fail_closed(
+    signing_key, response
+):
+    identity, repository, requests = setup_identity(
+        signing_key, handler=lambda _: response
+    )
+    for _ in range(2):
+        assert (
+            await identity.authenticate(
+                {"authorization": f"Bearer {token(signing_key)}"}
+            )
+            is None
+        )
+    repository.resolve.assert_not_awaited()
+    assert len(requests) == 1
+
+
+async def test_worker_lookup_uses_repository_without_session_token(signing_key):
+    identity, repository, requests = setup_identity(signing_key)
+    repository.principal_for.return_value = None
+    assert await identity.principal_for("suspended-user") is None
+    repository.principal_for.assert_awaited_once_with("suspended-user")
+    assert requests == []
+
+
+async def test_key_rotation_and_expired_cache_during_outage(signing_key):
+    now = [100.0]
+    rotated = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    old = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
+    old["kid"] = "key_1"
+    new = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(rotated.public_key()))
+    new["kid"] = "key_2"
+    response = [httpx.Response(200, json={"keys": [old]})]
+    identity, repository, requests = setup_identity(
+        signing_key, clock=lambda: now[0], handler=lambda _: response[0]
+    )
+    assert await identity.authenticate(
+        {"authorization": f"Bearer {token(signing_key)}"}
+    )
+    now[0] += 31
+    response[0] = httpx.Response(200, json={"keys": [new]})
+    claims = jwt.decode(token(signing_key), options={"verify_signature": False})
+    encoded = jwt.encode(claims, rotated, algorithm="RS256", headers={"kid": "key_2"})
+    assert await identity.authenticate({"authorization": f"Bearer {encoded}"})
+    now[0] += 301
+    response[0] = httpx.Response(503)
+    repository.resolve.reset_mock()
+    assert await identity.authenticate({"authorization": f"Bearer {encoded}"}) is None
+    repository.resolve.assert_not_awaited()
+    assert len(requests) == 3
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        IdentitySettings(),
+        IdentitySettings(
+            workos_client_id="client_test", oidc_issuer="http://api.workos.com/"
+        ),
+        IdentitySettings(
+            workos_client_id="../other", oidc_issuer="https://api.workos.com/"
+        ),
+    ],
+)
+def test_invalid_configuration_fails_at_wiring(settings):
+    with pytest.raises(ValueError):
+        OidcIdentity(settings, AsyncMock())

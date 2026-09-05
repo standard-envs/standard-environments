@@ -24,6 +24,7 @@ verified:
   status: pass
 stale_after: "2027-08-29"
 related:
+  - "okf/runbooks/workos-auth-foundation.md"
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/research/sandbox-providers-and-byok.md"
 depends_on:
@@ -55,6 +56,12 @@ covers:
 The API uses a provider-independent `Principal` and authorization checks. Identity
 backend selection and credential storage are separate concerns; the presence of
 OIDC contracts is not proof that a deployment authenticates public users.
+
+The WorkOS foundation now supplies an RS256 identity adapter, database-backed GE
+principal mapping and an authenticated current-account endpoint. The browser uses
+AuthKit sessions and a fixed-upstream server bridge when OIDC is selected. See the
+[foundation runbook](../runbooks/workos-auth-foundation.md) for configuration and the
+boundary between local test evidence and still-unverified real WorkOS onboarding.
 
 Credential rows hold owner, provider, kind, health, role/default metadata, and an
 opaque secret reference. The general `SecretStore` factory currently implements
@@ -98,5 +105,5 @@ behavior, with attribution policy retained in private Ticket 177.
 
 This reconciliation inspected factory, store, credential model, and service
 source. It did not register credentials, execute a refresh, or validate a deployed
-identity service. Hosted identity and a general KMS store remain separate work;
+identity service. Real WorkOS deployment and a general KMS store remain separate work;
 [control-plane architecture](gcp-control-plane.md) tracks hosting evidence.
