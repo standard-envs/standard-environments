@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
+import pytest
 import rfc8785
 import sqlalchemy as sa
 from harbor_dataset_test_support import (
@@ -27,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services.harbor_dataset_publish import PublicationPrecheck
 from ge_core.layer_manifest import digest_bytes
 
 
@@ -172,6 +174,43 @@ async def test_change_touching_dataset_fields_is_still_refused(
     row = await _published_row(session, first.dataset_identity)
     assert row.license_expression == "UNKNOWN"
     assert row.manifest_digest == canonical_import.manifest_digest
+
+
+async def test_late_classified_backfill_updates_in_place_not_a_second_row(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Precheck sees nothing, but the final lock finds an UNKNOWN publication
+    another transaction just landed -- still an in-place update (ticket 134)."""
+    storage = valid_storage()
+    publisher = publisher_factory(storage)
+
+    first = await publisher.publish(canonical_import)
+    assert first.status == "accepted"
+
+    async def fake_precheck(_validated: ValidatedDatasetImport) -> PublicationPrecheck:
+        return PublicationPrecheck(duplicate=False, components=())
+
+    monkeypatch.setattr(publisher, "precheck", fake_precheck)
+
+    mit = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": "MIT",
+            "license_source": "urn:ge:test:ticket134:license",
+        },
+    )
+    second = await publisher.publish(mit)
+
+    assert second.status == "accepted"
+    assert second.dataset_identity == first.dataset_identity
+    assert [item.code for item in second.diagnostics] == ["license_metadata_updated"]
+    assert await canonical_publication_count(session) == 1
+    row = await _published_row(session, first.dataset_identity)
+    assert row.license_expression == "MIT"
+    assert row.manifest_digest == mit.manifest_digest
 
 
 async def test_metadata_update_is_idempotent(

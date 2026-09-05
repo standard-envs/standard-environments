@@ -1327,15 +1327,36 @@ class PostgresDatasetPublisher:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
                 final = await _classify_locked(session, validated, self._storage)
+                diagnostic = None
                 if final.duplicate:
                     dataset_id = final.dataset_id
+                    status: Literal[
+                        "accepted", "duplicate", "refused", "unsupported"
+                    ] = "duplicate"
+                elif final.metadata_updated and final.dataset_id is not None:
+                    # Precheck saw no publication; another transaction landed one
+                    # as UNKNOWN before this lock -- same backfill as the
+                    # dedicated path, not a fresh insert (ticket 134).
+                    dataset_id = await self._update_license_locked(
+                        session, validated, final.dataset_id
+                    )
+                    status = "accepted"
+                    dataset = validated.manifest.dataset
+                    diagnostic = ImportDiagnostic(
+                        code="license_metadata_updated",
+                        record_kind="dataset",
+                        record_identity=f"{dataset.name}@{dataset.version}",
+                        detail="license_expression/license_source updated in place",
+                    )
                 else:
                     dataset_id = await self._publish_locked(
                         session, validated, uploaded, final
                     )
+                    status = "accepted"
                 report = self._report(
                     validated,
-                    "duplicate" if final.duplicate else "accepted",
+                    status,
+                    diagnostic,
                     private_app_total=final.private_app_total,
                 )
                 _record_attempt(session, report, dataset_id, self._principal.user_id)
