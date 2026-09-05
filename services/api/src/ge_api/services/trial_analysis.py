@@ -79,7 +79,10 @@ def _config(wrapper: Path, *, agent: str, model: str) -> dict:
 async def _source_job(session: AsyncSession, trial: Trial) -> JobSubmission | None:
     if trial.job_id is None:
         return None
-    return await session.get(JobSubmission, trial.job_id)
+    # A cached job may still have unloaded relationships; SELECT runs their loaders.
+    return await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.job_id == trial.job_id)
+    )
 
 
 def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:

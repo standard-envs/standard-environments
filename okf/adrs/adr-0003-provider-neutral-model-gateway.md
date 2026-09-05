@@ -69,3 +69,7 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
 
 ### Negative
 - New agent harnesses added to Harbor cannot be used immediately without defining an explicit provider gate and credential mapping in `ge-core`.
+
+## Implementation status — 2026-09-05
+
+The current model-gateway port exposes provider-neutral catalog and route contracts; metering also has its own port. The active [gateway architecture](../architectures/platform-gateway.md), [harness matrix](../architectures/harbor-harness-matrix.md), and [credential architecture](../architectures/oidc-byok-vaulting.md) qualify the original decision. New routes require source and retained runtime evidence; provider neutrality is not a promise that every harness works with every model.

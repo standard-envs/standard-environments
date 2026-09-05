@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T19:56:40.286906+00:00",
+    "extracted_at": "2026-09-05T20:33:04.213652+00:00",
     "root_path": ".",
-    "node_count": 193,
-    "edge_count": 553,
-    "density": 0.014923,
+    "node_count": 199,
+    "edge_count": 591,
+    "density": 0.014999,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -46,8 +46,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "09b40656470fefaaf142929b4a6cb77420338fd91ee238ecf6b3c04b79c04546",
-        "word_count": 667,
+        "sha256": "89ef9b204202f77612bdcb59c70022a247e5df1745098ff142850b608c83a352",
+        "word_count": 785,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -106,8 +106,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "507cbd84dc6e6e7534f2dee11abf49981f3caf25b243d6e934be43062cabc3f4",
-        "word_count": 302,
+        "sha256": "b627a29c9a98c977d74b803ae95c5b48b9286dde667f9fd7121c24ac2f4fa397",
+        "word_count": 346,
         "verified_count": 1
       }
     },
@@ -134,8 +134,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9f61efbf5c9c1b939b7de37e8fa6bb795546b553d68467686f6fcf2ce7a6c901",
-        "word_count": 287,
+        "sha256": "00aa4550086c1e889c65735686dfddf6af7456356a4c12e326ab5d979a53426a",
+        "word_count": 342,
         "verified_count": 1
       }
     },
@@ -188,8 +188,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3fc484967063d65f0cab27eaa6aedb7e66e3b24ac3424187a5c48a18b224b358",
-        "word_count": 271,
+        "sha256": "4a82acbdfec5f1eda135635ffce88306d65f05ef04381a40ee06c72c94a1f416",
+        "word_count": 315,
         "verified_count": 1
       }
     },
@@ -303,8 +303,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dfd828797d6136f7881a677982202e0ae350007179129f1a2738e99c6634bb7a",
-        "word_count": 463,
+        "sha256": "15d0f031a352b3554b131b82bf3d48306da940cd20fe00c6ce4ff94d6960cdae",
+        "word_count": 493,
         "verified_count": 1
       }
     },
@@ -360,8 +360,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "64c96066c49b4337927811bc73fa1eecae6ce7d6b2d908c4587ec7b7d8e55e7d",
-        "word_count": 2717,
+        "sha256": "3a77d3e88c0daa5d55643a0f2f823052aa84c63d19d809dbc9c5803dce34ede1",
+        "word_count": 2786,
         "verified_count": 1,
         "generated": {
           "by": "claude-fable/5.1",
@@ -414,21 +414,46 @@
         "model-routing",
         "openrouter"
       ],
-      "description": "Comprehensive architectural matrix and credential routing contract for the 40 native Harbor 0.21.0 agent harnesses.",
+      "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
       "timestamp": "2026-09-02T14:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b719005cac8b0f1a33e13642059906f92219d5b28fdc83fe3649fbad45cc6af4",
-        "word_count": 816,
+        "sha256": "b67912c9861690426533f98b8ab81594084b8435a8e8b4ffaf59187b83cf70a4",
+        "word_count": 503,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/architectures/knowledge-integrity.md",
+      "label": "OKF Integrity and Maintenance",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/knowledge-integrity.md",
+      "status": "stable",
+      "tags": [
+        "okf",
+        "documentation",
+        "integrity"
+      ],
+      "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
+      "resource": "packages/ge-okf/src/ge_okf/impact.py",
+      "timestamp": "2026-09-05T18:52:34Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "f16b1690758595739880e990bddb1a1b54ba718d79d28b76e797ef0ff31aab62",
+        "word_count": 596,
         "verified_count": 1
       }
     },
     {
       "id": "okf/architectures/oidc-byok-vaulting.md",
-      "label": "OIDC and BYOK Credential Vaulting Architecture",
+      "label": "Identity and BYOK Credential Vaulting",
       "concept_type": "architecture",
       "file_type": "okf_concept",
       "domain": "architectures",
@@ -444,13 +469,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-05T18:49:04Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d9a205fbb36e69418923aefe48c64e48daf44fcdee9572361f32c606b23dbd9f",
-        "word_count": 375,
+        "sha256": "4de45f76d407e8f0c153283e039eadeceb09bf841fb551a1e57a05f909e45fe2",
+        "word_count": 351,
         "verified_count": 1
       }
     },
@@ -478,8 +503,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c1c68b2e4e7666e1f5797908bfe5b8473ee82a8b318f91cbbae6c7332840fb35",
-        "word_count": 609,
+        "sha256": "aa3c1e9bea7950475dc5619336d3d39f64cb4bb717c7eb1a9865862629a28b93",
+        "word_count": 664,
         "verified_count": 1
       }
     },
@@ -505,8 +530,33 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "67278031cccdea413cca3f236714f608e861d7be7d02e5be917489aaee6fec91",
-        "word_count": 608,
+        "sha256": "5cd95bc3c483d8722aa1b72697de315424fe7c5e6e817c21b8701882b3bdea5d",
+        "word_count": 764,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/architectures/run-submission.md",
+      "label": "Run Submission and Durable Run Groups",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/run-submission.md",
+      "status": "stable",
+      "tags": [
+        "architecture",
+        "okf",
+        "integrity"
+      ],
+      "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
+      "resource": "services/api/src/ge_api/services/run_groups.py",
+      "timestamp": "2026-09-05T18:50:21Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "e77b72a9dba0cb164a53e0ea3609a3c60d5505ffd8a8d0fee700ce2c2c184360",
+        "word_count": 343,
         "verified_count": 1
       }
     },
@@ -568,14 +618,14 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "60b1ed3e7ee398cdcd3d2427d615876a2a76cc4f69a57b4be438c2abd73338cd",
-        "word_count": 2078,
+        "sha256": "0041903d6ae8f6a6a353df96fddcefc3011b6e50c765ef8dea87f114ec217c66",
+        "word_count": 2139,
         "verified_count": 1
       }
     },
     {
       "id": "okf/architectures/temporal-orchestration.md",
-      "label": "Temporal Workflow Orchestration Architecture",
+      "label": "Temporal and Worker Orchestration",
       "concept_type": "architecture",
       "file_type": "okf_concept",
       "domain": "architectures",
@@ -589,15 +639,15 @@
         "distributed-systems",
         "retry-policy"
       ],
-      "description": "Durable workflow orchestration for long-running dataset conversion, distributed batch runs, and multi-task evaluation campaigns.",
-      "resource": "services/orchestrator/src/ge_orchestrator/run_workflow.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
+      "resource": "services/orchestrator/src/ge_orchestrator/main.py",
+      "timestamp": "2026-09-05T18:49:04Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c32c14c91e4cf2889895c139075b0fb9f2e33de0d0a4f2a7499d7c70bf2828d0",
-        "word_count": 502,
+        "sha256": "61781000152af6eede76c77a5eee1a75f75469c23962c9396dec87d570c9f1ca",
+        "word_count": 257,
         "verified_count": 1
       }
     },
@@ -876,6 +926,31 @@
         "sha256": "9d11099e9225493a97f7c5bb8f9605b18c4d8d502c8a98284272664ec2ee4fd8",
         "word_count": 187,
         "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/research/okf-freshness-triage.md",
+      "label": "OKF Freshness Triage \u2014 2026-09-05",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "research",
+      "source_file": "okf/research/okf-freshness-triage.md",
+      "status": "draft",
+      "tags": [
+        "okf",
+        "freshness",
+        "evidence"
+      ],
+      "description": "Disposition, owner areas, and verification tasks for the 2026-09-05 freshness baseline.",
+      "resource": null,
+      "timestamp": "2026-09-05T18:52:34Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "733157e8ece7f3f12b9eafe0f6e6c34f5b33df1f986388f24cac165512e15f54",
+        "word_count": 586,
+        "verified_count": 0
       }
     },
     {
@@ -1302,7 +1377,7 @@
     },
     {
       "id": "okf/runbooks/worker-loop.md",
-      "label": "Runbook: Task Execution through the Internal Worker Queue",
+      "label": "Task Execution through the Internal Worker Queue",
       "concept_type": "runbook",
       "file_type": "okf_concept",
       "domain": "runbooks",
@@ -1317,13 +1392,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-05T18:49:04Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9c17bb88206e3f2438ec82a9bcf172eac9ab11d15047c9aca94e726fb7f1c1a",
-        "word_count": 339,
+        "sha256": "95397ab9fcb65480eb6dde1cc0455eaa838e60e727a4abd469752e7423cc87cd",
+        "word_count": 398,
         "verified_count": 1
       }
     },
@@ -2624,6 +2699,44 @@
       "metadata": {}
     },
     {
+      "id": "okf/research/gateway-smokes.json",
+      "label": "Gateway Smokes",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/gateway-smokes.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/gateway-smokes.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-okf/src/ge_okf/impact.py",
+      "label": "Impact",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-okf/src/ge_okf/impact.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-okf/src/ge_okf/impact.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/planning/138-agy-oauth-transport.md",
       "label": "138 Agy Oauth Transport",
       "concept_type": "LegacyDoc",
@@ -3186,6 +3299,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/retry_policy.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/orchestrator/src/ge_orchestrator/main.py",
+      "label": "Main",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/orchestrator/src/ge_orchestrator/main.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/orchestrator/src/ge_orchestrator/main.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -4416,6 +4548,48 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/architectures/knowledge-integrity.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "OKF integrity and maintenance",
+        "line_number": 62,
+        "raw_target": "architectures/knowledge-integrity.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 62,
+        "raw_target": "architectures/run-submission.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/research/okf-freshness-triage.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "freshness triage",
+        "line_number": 62,
+        "raw_target": "research/okf-freshness-triage.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/architectures",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -4424,7 +4598,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectures",
-        "line_number": 56,
+        "line_number": 70,
         "raw_target": "architectures/"
       }
     },
@@ -4438,7 +4612,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "General Environments Threat Model",
-        "line_number": 58,
+        "line_number": 72,
         "raw_target": "architectures/security-threat-model.md"
       }
     },
@@ -4452,7 +4626,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Conversion and Import Boundary Architecture",
-        "line_number": 59,
+        "line_number": 73,
         "raw_target": "architectures/conversion-import-boundary.md"
       }
     },
@@ -4466,7 +4640,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 60,
+        "line_number": 74,
         "raw_target": "architectures/two-vm-gcp-batch.md"
       }
     },
@@ -4480,7 +4654,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Run Outcome Classification",
-        "line_number": 61,
+        "line_number": 75,
         "raw_target": "architectures/run-outcome-classification.md"
       }
     },
@@ -4494,7 +4668,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 62,
+        "line_number": 76,
         "raw_target": "architectures/harbor-harness-matrix.md"
       }
     },
@@ -4508,7 +4682,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Self-Hosted Model Relay Architecture",
-        "line_number": 63,
+        "line_number": 77,
         "raw_target": "architectures/self-hosted-model-relay.md"
       }
     },
@@ -4522,7 +4696,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 64,
+        "line_number": 78,
         "raw_target": "architectures/content-addressed-storage.md"
       }
     },
@@ -4536,7 +4710,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 65,
+        "line_number": 79,
         "raw_target": "architectures/oidc-byok-vaulting.md"
       }
     },
@@ -4550,7 +4724,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 66,
+        "line_number": 80,
         "raw_target": "architectures/temporal-orchestration.md"
       }
     },
@@ -4564,7 +4738,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 67,
+        "line_number": 81,
         "raw_target": "architectures/ui-lab-consoles.md"
       }
     },
@@ -4578,7 +4752,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Loading Pipeline Architecture",
-        "line_number": 68,
+        "line_number": 82,
         "raw_target": "architectures/dataset-loading-pipeline.md"
       }
     },
@@ -4592,7 +4766,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Platform Gateway Architecture",
-        "line_number": 69,
+        "line_number": 83,
         "raw_target": "architectures/platform-gateway.md"
       }
     },
@@ -4606,7 +4780,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GCP Control Plane Architecture",
-        "line_number": 70,
+        "line_number": 84,
         "raw_target": "architectures/gcp-control-plane.md"
       }
     },
@@ -4620,7 +4794,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 72,
+        "line_number": 86,
         "raw_target": "adrs/"
       }
     },
@@ -4634,7 +4808,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 74,
+        "line_number": 88,
         "raw_target": "adrs/adr-0001-conversion-import-boundary.md"
       }
     },
@@ -4648,7 +4822,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 75,
+        "line_number": 89,
         "raw_target": "adrs/adr-0002-content-addressed-task-store.md"
       }
     },
@@ -4662,7 +4836,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 76,
+        "line_number": 90,
         "raw_target": "adrs/adr-0003-provider-neutral-model-gateway.md"
       }
     },
@@ -4676,7 +4850,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 77,
+        "line_number": 91,
         "raw_target": "adrs/adr-0004-two-vm-isolated-execution.md"
       }
     },
@@ -4690,7 +4864,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 78,
+        "line_number": 92,
         "raw_target": "adrs/adr-0005-temporal-workflow-orchestration.md"
       }
     },
@@ -4704,7 +4878,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 79,
+        "line_number": 93,
         "raw_target": "adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
       }
     },
@@ -4718,7 +4892,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
-        "line_number": 80,
+        "line_number": 94,
         "raw_target": "adrs/adr-0007-platform-gateway-on-cloud-run.md"
       }
     },
@@ -4732,7 +4906,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform",
-        "line_number": 81,
+        "line_number": 95,
         "raw_target": "adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -4746,7 +4920,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 83,
+        "line_number": 97,
         "raw_target": "runbooks/"
       }
     },
@@ -4760,7 +4934,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 85,
+        "line_number": 99,
         "raw_target": "runbooks/benchmark-onboarding.md"
       }
     },
@@ -4774,7 +4948,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 86,
+        "line_number": 100,
         "raw_target": "runbooks/beast-wheel-validation.md"
       }
     },
@@ -4788,7 +4962,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 87,
+        "line_number": 101,
         "raw_target": "runbooks/worker-loop.md"
       }
     },
@@ -4802,7 +4976,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 88,
+        "line_number": 102,
         "raw_target": "runbooks/agent-and-review.md"
       }
     },
@@ -4816,7 +4990,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 89,
+        "line_number": 103,
         "raw_target": "runbooks/archipelago-checksum-validation.md"
       }
     },
@@ -4830,7 +5004,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 90,
+        "line_number": 104,
         "raw_target": "runbooks/connect-self-hosted-server.md"
       }
     },
@@ -4844,7 +5018,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 91,
+        "line_number": 105,
         "raw_target": "runbooks/relay-operations.md"
       }
     },
@@ -4858,7 +5032,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
-        "line_number": 92,
+        "line_number": 106,
         "raw_target": "runbooks/isolated-worktree-dev-stack.md"
       }
     },
@@ -4872,7 +5046,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Platform Gateway on Cloud Run",
-        "line_number": 93,
+        "line_number": 107,
         "raw_target": "runbooks/platform-gateway-cloud-run.md"
       }
     },
@@ -4886,7 +5060,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: GE Development Database Cloud SQL Cutover",
-        "line_number": 94,
+        "line_number": 108,
         "raw_target": "runbooks/cloud-sql-database-cutover.md"
       }
     },
@@ -4900,7 +5074,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 96,
+        "line_number": 110,
         "raw_target": "datasets/"
       }
     },
@@ -4914,7 +5088,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 98,
+        "line_number": 112,
         "raw_target": "datasets/harbor-task-shape.md"
       }
     },
@@ -4928,7 +5102,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 99,
+        "line_number": 113,
         "raw_target": "datasets/dataset-taxonomy-publication.md"
       }
     },
@@ -4942,7 +5116,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 100,
+        "line_number": 114,
         "raw_target": "datasets/benchmark-suites.md"
       }
     },
@@ -4956,7 +5130,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 101,
+        "line_number": 115,
         "raw_target": "datasets/apex-adapter.md"
       }
     },
@@ -4970,7 +5144,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 103,
+        "line_number": 117,
         "raw_target": "research/"
       }
     },
@@ -4984,7 +5158,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 105,
+        "line_number": 119,
         "raw_target": "research/sandbox-providers-and-byok.md"
       }
     },
@@ -4998,7 +5172,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 106,
+        "line_number": 120,
         "raw_target": "research/ticket-133-task-artifact-gap-matrix.md"
       }
     },
@@ -5012,7 +5186,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 107,
+        "line_number": 121,
         "raw_target": "research/ticket-143-metadata-capture.md"
       }
     },
@@ -5026,7 +5200,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 108,
+        "line_number": 122,
         "raw_target": "research/ticket-144-local-endpoint-hf-probes.md"
       }
     },
@@ -5040,7 +5214,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 109,
+        "line_number": 123,
         "raw_target": "research/local-model-server-facts.md"
       }
     },
@@ -5054,7 +5228,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 110,
+        "line_number": 124,
         "raw_target": "research/relay-and-tunnel-options.md"
       }
     },
@@ -5068,7 +5242,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 111,
+        "line_number": 125,
         "raw_target": "research/acceptance-trials.md"
       }
     },
@@ -5082,7 +5256,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 112,
+        "line_number": 126,
         "raw_target": "research/milestone-ticket-history.md"
       }
     },
@@ -5096,7 +5270,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 114,
+        "line_number": 128,
         "raw_target": "schemas/"
       }
     },
@@ -5110,7 +5284,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 116,
+        "line_number": 130,
         "raw_target": "schemas/task-toml.md"
       }
     },
@@ -5124,7 +5298,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 117,
+        "line_number": 131,
         "raw_target": "schemas/harbor-dataset-manifest-v1.md"
       }
     },
@@ -5138,7 +5312,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 118,
+        "line_number": 132,
         "raw_target": "schemas/ctrf-test-results.md"
       }
     },
@@ -5152,7 +5326,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 119,
+        "line_number": 133,
         "raw_target": "schemas/agent-roster.md"
       }
     },
@@ -5166,7 +5340,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 121,
+        "line_number": 135,
         "raw_target": "schemas/graphify-knowledge-graph.md"
       }
     },
@@ -5303,6 +5477,34 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
+      "target": "okf/architectures/content-addressed-storage.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "storage architecture",
+        "line_number": 72,
+        "raw_target": "../architectures/content-addressed-storage.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0002-content-addressed-task-store.md",
+      "target": "okf/research/okf-freshness-triage.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "triage",
+        "line_number": 72,
+        "raw_target": "../research/okf-freshness-triage.md"
+      }
+    },
+    {
       "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
       "target": "docs/harbor-harness-provider-matrix.md",
       "relation": "supersedes",
@@ -5384,6 +5586,48 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/schemas/agent-roster.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "target": "okf/architectures/platform-gateway.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway architecture",
+        "line_number": 75,
+        "raw_target": "../architectures/platform-gateway.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "harness matrix",
+        "line_number": 75,
+        "raw_target": "../architectures/harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
+      "target": "okf/architectures/oidc-byok-vaulting.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "credential architecture",
+        "line_number": 75,
+        "raw_target": "../architectures/oidc-byok-vaulting.md"
       }
     },
     {
@@ -5540,6 +5784,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/worker-loop.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "orchestration architecture",
+        "line_number": 70,
+        "raw_target": "../architectures/temporal-orchestration.md"
       }
     },
     {
@@ -6080,6 +6338,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/schemas/harbor-dataset-manifest-v1.md"
+      }
+    },
+    {
+      "source": "okf/architectures/content-addressed-storage.md",
+      "target": "okf/research/okf-freshness-triage.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "freshness triage",
+        "line_number": 100,
+        "raw_target": "../research/okf-freshness-triage.md"
       }
     },
     {
@@ -6669,6 +6941,20 @@
       }
     },
     {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "okf/runbooks/dataset-image-readiness.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "image readiness runbook",
+        "line_number": 272,
+        "raw_target": "../runbooks/dataset-image-readiness.md"
+      }
+    },
+    {
       "source": "okf/architectures/gcp-control-plane.md",
       "target": "okf/architectures/content-addressed-storage.md",
       "relation": "depends_on",
@@ -6897,6 +7183,60 @@
       }
     },
     {
+      "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/research/harbor-gateway-route-matrix.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "retained route matrix",
+        "line_number": 73,
+        "raw_target": "../research/harbor-gateway-route-matrix.md"
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/research/gateway-smokes.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway proof ledger",
+        "line_number": 73,
+        "raw_target": "../research/gateway-smokes.json"
+      }
+    },
+    {
+      "source": "okf/architectures/knowledge-integrity.md",
+      "target": "packages/ge-okf/src/ge_okf/impact.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-okf/src/ge_okf/impact.py"
+      }
+    },
+    {
+      "source": "okf/architectures/knowledge-integrity.md",
+      "target": "okf/research/okf-freshness-triage.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "freshness triage",
+        "line_number": 94,
+        "raw_target": "../research/okf-freshness-triage.md"
+      }
+    },
+    {
       "source": "okf/architectures/oidc-byok-vaulting.md",
       "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
       "relation": "depends_on",
@@ -7014,6 +7354,90 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/research/sandbox-providers-and-byok.md"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "two-VM boundary",
+        "line_number": 77,
+        "raw_target": "two-vm-gcp-batch.md"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "okf/architectures/security-threat-model.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "threat model",
+        "line_number": 77,
+        "raw_target": "security-threat-model.md"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0008",
+        "line_number": 86,
+        "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "okf/architectures/platform-gateway.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "platform gateway",
+        "line_number": 92,
+        "raw_target": "platform-gateway.md"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "okf/architectures/run-outcome-classification.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "outcome classification",
+        "line_number": 92,
+        "raw_target": "run-outcome-classification.md"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "control-plane architecture",
+        "line_number": 99,
+        "raw_target": "gcp-control-plane.md"
       }
     },
     {
@@ -7197,6 +7621,34 @@
       }
     },
     {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "registry and retained proof",
+        "line_number": 145,
+        "raw_target": "harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "okf/architectures/run-outcome-classification.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "outcomes",
+        "line_number": 145,
+        "raw_target": "run-outcome-classification.md"
+      }
+    },
+    {
       "source": "okf/architectures/run-outcome-classification.md",
       "target": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
       "relation": "depends_on",
@@ -7314,6 +7766,74 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/isolated-worktree-dev-stack.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "services/api/src/ge_api/services/run_groups.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/run_groups.py"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "okf/architectures/run-outcome-classification.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Outcome classification",
+        "line_number": 78,
+        "raw_target": "run-outcome-classification.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Worker operations",
+        "line_number": 79,
+        "raw_target": "../runbooks/worker-loop.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "okf/architectures/oidc-byok-vaulting.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Credential vaulting",
+        "line_number": 80,
+        "raw_target": "oidc-byok-vaulting.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "okf/architectures/platform-gateway.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway routing",
+        "line_number": 80,
+        "raw_target": "platform-gateway.md"
       }
     },
     {
@@ -7939,6 +8459,34 @@
       }
     },
     {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "harness registry contract",
+        "line_number": 249,
+        "raw_target": "harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "okf/architectures/security-threat-model.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "threat model",
+        "line_number": 249,
+        "raw_target": "security-threat-model.md"
+      }
+    },
+    {
       "source": "okf/architectures/temporal-orchestration.md",
       "target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
       "relation": "depends_on",
@@ -8012,14 +8560,14 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": "services/orchestrator/src/ge_orchestrator/run_workflow.py",
+      "target": "services/orchestrator/src/ge_orchestrator/main.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
       "metadata": {
-        "raw_target": "services/orchestrator/src/ge_orchestrator/run_workflow.py"
+        "raw_target": "services/orchestrator/src/ge_orchestrator/main.py"
       }
     },
     {
@@ -8044,6 +8592,76 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/worker-loop.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 67,
+        "raw_target": "run-submission.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/architectures/run-outcome-classification.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "outcomes",
+        "line_number": 67,
+        "raw_target": "run-outcome-classification.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "worker runbook",
+        "line_number": 67,
+        "raw_target": "../runbooks/worker-loop.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/architectures/dataset-loading-pipeline.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Dataset loading",
+        "line_number": 72,
+        "raw_target": "dataset-loading-pipeline.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Control-plane hosting",
+        "line_number": 72,
+        "raw_target": "gcp-control-plane.md"
       }
     },
     {
@@ -9174,6 +9792,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/conversion-import-boundary.md"
+      }
+    },
+    {
+      "source": "okf/research/okf-freshness-triage.md",
+      "target": "okf/architectures/knowledge-integrity.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "maintenance",
+        "line_number": 54,
+        "raw_target": "../architectures/knowledge-integrity.md"
       }
     },
     {
@@ -10470,6 +11102,34 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/schemas/task-toml.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
+      "target": "okf/runbooks/isolated-worktree-dev-stack.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "isolated development stack runbook",
+        "line_number": 66,
+        "raw_target": "isolated-worktree-dev-stack.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
+      "target": "okf/architectures/run-outcome-classification.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Outcome classification",
+        "line_number": 95,
+        "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
     {

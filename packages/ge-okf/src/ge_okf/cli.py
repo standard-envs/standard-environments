@@ -15,6 +15,7 @@ from rich.table import Table
 
 from ge_okf.external_roots import normalise_external_roots
 from ge_okf.freshness import check_freshness
+from ge_okf.freshness_diff import compare_freshness
 from ge_okf.graph import (
     build_knowledge_graph,
     export_all,
@@ -55,6 +56,10 @@ def impact_cmd(
             help="Repository root containing the OKF directory and governed sources.",
         ),
     ] = Path("."),
+    policy: Annotated[
+        Path | None,
+        typer.Option(help="Repository policy requiring critical source coverage."),
+    ] = None,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Emit the impact report as JSON."),
@@ -62,7 +67,9 @@ def impact_cmd(
 ) -> None:
     """Require changed governed sources to update a covering OKF concept."""
     try:
-        report = check_impact(path, base=base, workspace_root=workspace_root)
+        report = check_impact(
+            path, base=base, workspace_root=workspace_root, policy=policy
+        )
     except ImpactConfigurationError as exc:
         err_console.print(f"[bold red]error:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
@@ -74,6 +81,15 @@ def impact_cmd(
         console.print(f"Base: [bold]{base}[/bold]")
         console.print(f"Changed paths: {len(report.changed_paths)}")
         console.print(f"Unmapped paths: {len(report.unmapped_paths)}")
+        for source in report.unmapped_paths:
+            disposition = (
+                "requires OKF coverage"
+                if source in report.required_unmapped_paths
+                else "excluded"
+                if source in report.excluded_paths
+                else "advisory"
+            )
+            console.print(f"{source}: {disposition}", markup=False)
         for item in report.missing_updates:
             concepts = ", ".join(item.concept_paths)
             console.print(f"[red]{item.source_path}[/red] requires: {concepts}")
@@ -417,6 +433,18 @@ def freshness_cmd(
             help="Deterministic ISO 8601 evaluation timestamp.",
         ),
     ] = None,
+    base: Annotated[
+        str | None,
+        typer.Option(
+            help="Fail on new merge-base findings; existing errors still fail."
+        ),
+    ] = None,
+    summary_file: Annotated[
+        Path | None,
+        typer.Option(
+            help="Append comparison Markdown to a CI summary file (requires --base)."
+        ),
+    ] = None,
     strict: Annotated[
         bool,
         typer.Option(
@@ -481,6 +509,35 @@ def freshness_cmd(
     except ValueError as exc:
         err_console.print(f"[bold red]error:[/bold red] invalid --external-root: {exc}")
         raise typer.Exit(code=2) from exc
+
+    if summary_file is not None and base is None:
+        err_console.print("--summary-file requires --base")
+        raise typer.Exit(code=2)
+    if base is not None:
+        try:
+            comparison = compare_freshness(
+                target,
+                base=base,
+                strict=strict,
+                as_of=eval_dt,
+                check_git=check_git,
+                warn_days=warn_days,
+                external_roots=validated_external_roots,
+            )
+            if summary_file is not None:
+                with summary_file.open("a", encoding="utf-8") as output:
+                    output.write(comparison.markdown())
+        except (ValueError, OSError) as exc:
+            err_console.print(f"error: {exc}", markup=False)
+            raise typer.Exit(code=2) from exc
+        typer.echo(
+            json.dumps(comparison.as_json_dict(), indent=2)
+            if as_json
+            else comparison.markdown()
+        )
+        if not comparison.is_current:
+            raise typer.Exit(code=1)
+        return
 
     report = check_freshness(
         target,
