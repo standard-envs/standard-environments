@@ -264,3 +264,13 @@ Reported by the orchestrator's investigation on the same day but not re-derivabl
 - "Loaded" is operator vocabulary, not a string in the schema; the durable state is a `dataset_pipeline_runs` row with `status = succeeded` and a canonical publication row.
 - Whether any platform process tails `completed.jsonl` directly. Nothing under `services/` or `packages/` references it; the only reader found is `build-admission-receipt`.
 - The uncommitted working-tree changes to `bin/harbor-catalog` (scoped `--dataset` inspection, `--update-catalog`, `admission` entries, catalog schema `1.1`) and `bin/build-admission-receipt` (task-index rows that lack admission fields are hydrated from `task.toml`) were read from the tree on 2026-09-02; they were not yet in a commit on the datasets branch `work/non-apex-conformance` at that time.
+
+## Source follow-up — 2026-09-05
+
+The registered publication workflow checks inventory/conversion/curation totals,
+publishes and verifies, optionally starts image publication, then replays and
+cleans up. Automatic image publication defaults off behind a versioned workflow
+gate. Publication success alone does not establish image readiness. The separate
+[image readiness runbook](../runbooks/dataset-image-readiness.md) owns that check.
+The 2026-09-02 inventory and listening-port observations above remain historical;
+this follow-up did not contact beast or recount the catalog.

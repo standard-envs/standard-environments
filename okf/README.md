@@ -51,6 +51,20 @@ This directory is the graph-validated foundation for structured `general-environ
 
 Every concept document is a UTF-8 Markdown file adhering to the [OKF v0.2 Frontmatter Specification](schemas/okf-frontmatter-v02.md), with automated link resolution and graph verification.
 
+## Internal authority and evidence
+
+This is an internal engineering knowledge base. `.notes` is the owner's private
+Obsidian notebook and remains an external companion; it is not public onboarding
+material. Use current source to resolve implementation claims, dated run/deployment
+records for operational claims, and ADRs for historical decisions. An automated
+schema-check badge does not certify the prose or a deployed service.
+
+Start with [OKF integrity and maintenance](architectures/knowledge-integrity.md),
+[run submission](architectures/run-submission.md), and the
+[freshness triage](research/okf-freshness-triage.md). Updated pages distinguish
+implemented, deployed, runtime-proven, and planned behavior. Other pages may still
+need the reconciliation explicitly recorded in the triage ledger.
+
 ## Knowledge Base Domains
 
 ### 1. [Architectures](architectures/)
@@ -136,7 +150,10 @@ uv run ge-okf graph okf/ -o okf/ --format all
 uv run ge-okf freshness okf/ --external-root .notes
 
 # Require governed source changes to update a covering concept
-uv run ge-okf impact okf/ --base origin/main
+uv run ge-okf impact okf/ --base origin/main --policy okf/coverage-policy.json
+
+# Reject newly introduced findings; retain existing warnings in the report
+uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
 ```
 
 The strict repository gate declares `.notes` as an external companion root because

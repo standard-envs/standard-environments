@@ -49,9 +49,9 @@ The `general-environments` storage architecture is structured into four distinct
 |     - Authority for code evolution and human reviews                        |
 |                                                                             |
 |  2. GOOGLE CLOUD STORAGE / CAS (Immutable Cryptographic Objects)           |
-|     - Blobs:     blobs/sha256/ab/abcdef1234...                              |
-|     - Manifests: manifests/sha256/12/12345678...                            |
-|     - Evidence:  evidence/sha256/89/89abcdef...                             |
+|     - Blobs:     sha256/ab/cd/abcdef1234...                              |
+|     - Manifests: sha256/12/34/12345678...                            |
+|     - Evidence:  sha256/89/ab/89abcdef...                             |
 |     - Authority for exact byte contents, task files, and trial proofs       |
 |                                                                             |
 |  3. POSTGRESQL DATABASE (Relational Indexing & Metadata)                    |
@@ -89,25 +89,18 @@ Represents an immutable container image:
 - `declared_tag`: `v1.2.0` (for human display)
 - `resolved_digest`: `sha256:d5c8...` (for execution immutability)
 
-## Physical CAS Directory Layout
+## Physical CAS keys (source checked 2026-09-05)
 
-In Google Cloud Storage (or local storage adapters), objects are stored under deterministic prefix-sharded paths to prevent object listing bottlenecks:
+The configured GCS storage adapter uses one key shape for digest-addressed objects:
+`sha256/<first two hex>/<next two hex>/<full hex digest>`. Blob, manifest, and
+evidence roles do not imply separate `blobs/`, `manifests/`, or `evidence/` prefixes
+inside that adapter. A deployment can have separate purpose-specific buckets;
+bucket selection and physical object keys are different concerns.
 
-```text
-gs://<bucket-name>/
-├── blobs/
-│   └── sha256/
-│       └── 9f/
-│           └── 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
-├── manifests/
-│   └── sha256/
-│       └── 5e/
-│           └── 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8
-└── evidence/
-    └── sha256/
-        └── a3/
-            └── a3b4c5d6e7f8...
-```
+This correction checks `_key_for` in `gcs_storage.py`. The broader storage
+invariants below still require the validation listed in the
+[freshness triage](../research/okf-freshness-triage.md); no cloud storage run was
+performed for this edit.
 
 ## Immutability and Copy-on-Write Invariants
 
