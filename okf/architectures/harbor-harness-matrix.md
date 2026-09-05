@@ -10,13 +10,13 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-05T20:59:50Z"
+timestamp: "2026-09-05T21:25:57Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-05T20:59:50Z"
+  at: "2026-09-05T21:25:57Z"
   method: "source review and retained live gateway canary"
   status: pass
 stale_after: "2027-08-29"
@@ -90,11 +90,18 @@ OpenRouter target with `openrouter-model-combobox.tsx`: a searchable combobox
 that merges the embedded roster snapshot with this live, paged search. A
 merged row's route badges (`direct`, `platform`) reflect what each source
 currently proves — a route drops from the badge set the moment a live check
-proves it specifically unavailable, even if the model remains reachable
-through the other route. The combobox's own search input and free-only
-filter stay enabled whenever live search is reachable, even if the embedded
-snapshot alone has nothing selectable; only the absence of both live search
-and a selectable embedded model disables picking entirely.
+reports it unavailable *or* stale, even if the model remains reachable
+through the other route; a stale live response never OR-rescues a row back
+to selectable. When both the embedded snapshot and a live result carry real
+metadata for the same id, the later live option's pricing and capability
+fields win, so a live re-check can still correct stale price or context-
+length data even when the embedded copy already had a display name. The
+combobox's own search input and free-only filter stay enabled whenever live
+search is reachable, even if the embedded snapshot alone has nothing
+selectable; only the absence of both live search and a selectable embedded
+model disables picking entirely. A failed "Show more" page keeps every
+already-loaded live item and offers a retry rather than falling back to the
+embedded page.
 
 ## Historical proof and self-hosted routing
 

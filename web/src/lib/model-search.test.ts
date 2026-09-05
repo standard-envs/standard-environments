@@ -108,6 +108,46 @@ describe("mergeModelOptions", () => {
 
     expect(mergeModelOptions(direct, platform)[0].available).toBe(true);
   });
+
+  it("prefers the later option's pricing and capabilities when both carry real metadata (PR 236, Codex P2, PRRT_kwDOT8sw5c6fmsfh)", () => {
+    const embedded = [
+      option("acme/shared", {
+        displayName: "Shared Model",
+        isFree: false,
+        price: null,
+        contextLength: 8_000,
+        sourceFreshness: "fresh",
+      }),
+    ];
+    const live = [
+      option("acme/shared", {
+        displayName: "Shared Model",
+        isFree: true,
+        price: null,
+        contextLength: 128_000,
+        sourceFreshness: "fresh",
+      }),
+    ];
+
+    const merged = mergeModelOptions(embedded, live);
+
+    expect(merged[0].isFree).toBe(true);
+    expect(merged[0].contextLength).toBe(128_000);
+  });
+
+  it("still keeps the embedded metadata when the later option is an id-only stub", () => {
+    const embedded = [
+      option("acme/shared", { displayName: "Shared Model", contextLength: 8_000 }),
+    ];
+    const platform = [
+      option("acme/shared", { displayName: "acme/shared", routes: ["platform"] }),
+    ];
+
+    const merged = mergeModelOptions(embedded, platform);
+
+    expect(merged[0].displayName).toBe("Shared Model");
+    expect(merged[0].contextLength).toBe(8_000);
+  });
 });
 
 function openRouterAgent(

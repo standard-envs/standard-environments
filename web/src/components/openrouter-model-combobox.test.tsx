@@ -783,6 +783,40 @@ describe("OpenRouterModelCombobox", () => {
     expect(row).not.toBeDisabled();
   });
 
+  it("does not let a stale live response OR-rescue a row back to selectable (PR 236, Codex P2, PRRT_kwDOT8sw5c6fmsfc)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/shared", { available: false })],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "stale",
+      reason: "cache_expired",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["acme/shared"],
+            freshness: "fresh",
+            models: [model("acme/shared")],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /acme\/shared/ })).toBeDisabled(),
+    );
+  });
+
   it('releases "Show more" after an interrupted request settles, once a new search starts (PR 236, Codex P2)', async () => {
     let resolveShowMore: (value: OpenRouterModelSearchResult) => void = () => {};
     const searchModels = vi.fn().mockImplementation(({ q, offset }) => {
@@ -822,6 +856,42 @@ describe("OpenRouterModelCombobox", () => {
       expect(screen.getByRole("button", { name: "Show more" })).not.toBeDisabled(),
     );
     resolveShowMore({ items: [], total: 1, limit: 2, offset: 2, providerTotal: 1 });
+  });
+
+  it("keeps loaded live items and offers a retry when Show more fails (PR 236, Codex P2, PRRT_kwDOT8sw5c6fmsff)", async () => {
+    const searchModels = vi.fn().mockImplementation(({ offset }) => {
+      if (offset && offset > 0) return Promise.reject(new Error("network down"));
+      return Promise.resolve({
+        items: [model("acme/a"), model("acme/b")],
+        total: 3,
+        limit: 2,
+        offset: 0,
+        providerTotal: 3,
+      });
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] } })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByRole("option", { name: /acme\/a/ })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+
+    // A failed page keeps loaded items and offers a retry, never falling
+    // back to the embedded (empty) catalog.
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/retry/));
+    expect(screen.getByRole("option", { name: /acme\/a/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /acme\/b/ })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Show more" });
+    expect(button).not.toBeDisabled();
   });
 
   it("marks aria-selected on the chosen model, not the keyboard-active row (PR 236, CodeRabbit minor)", async () => {

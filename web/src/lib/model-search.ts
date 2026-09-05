@@ -119,8 +119,14 @@ export function platformModelOptions(
   return options;
 }
 
-/** One row per model id: routes union, availability the OR of every source,
- *  richer (real) display names win over an id echoed back as a name. */
+/** Whether an option carries real metadata, not just its id echoed back as
+ *  a display name (`idOnlyOption`'s shape). */
+function hasMetadata(option: OpenRouterModelOption): boolean {
+  return option.displayName !== option.providerModelId;
+}
+
+/** One row per model id: routes union, the OR of every source's availability,
+ *  and a later real-metadata option overrides pricing/capabilities (Codex P2). */
 export function mergeModelOptions(
   ...groups: readonly (readonly OpenRouterModelOption[])[]
 ): OpenRouterModelOption[] {
@@ -132,10 +138,9 @@ export function mergeModelOptions(
         byId.set(option.providerModelId, option);
         continue;
       }
-      const richer =
-        existing.displayName !== existing.providerModelId ? existing : option;
+      const base = hasMetadata(option) ? option : existing;
       byId.set(option.providerModelId, {
-        ...richer,
+        ...base,
         available: existing.available || option.available,
         routes: [...new Set([...existing.routes, ...option.routes])],
         sourceFreshness: betterFreshness(existing.sourceFreshness, option.sourceFreshness),

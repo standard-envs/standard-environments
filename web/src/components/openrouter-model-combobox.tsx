@@ -108,6 +108,9 @@ export function OpenRouterModelCombobox({
     useState<OpenRouterModelSearchResult | null>(null);
   const [liveError, setLiveError] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  // A failed "Show more" page, distinct from `liveError` (PR 236, Codex P2,
+  // PRRT_kwDOT8sw5c6fmsff): never discards already-loaded live items.
+  const [loadMoreError, setLoadMoreError] = useState(false);
   // Searching starts true whenever a live transport exists: render-time
   // state, not a setState in the effect, says so from the very first run.
   const [isSearching, setIsSearching] = useState(() => Boolean(fetcher));
@@ -124,6 +127,7 @@ export function OpenRouterModelCombobox({
     // invalidates any Show-more page it interrupted (PR 236, Codex P2).
     setLastLiveKey(currentLiveKey);
     if (isLoadingMore) setIsLoadingMore(false);
+    if (loadMoreError) setLoadMoreError(false);
   }
 
   useEffect(() => {
@@ -164,6 +168,7 @@ export function OpenRouterModelCombobox({
     const requestGeneration = ++requestId.current;
     const requestKey = currentLiveKey;
     setIsLoadingMore(true);
+    setLoadMoreError(false);
     fetcher({
       q: query || undefined,
       freeOnly,
@@ -175,11 +180,12 @@ export function OpenRouterModelCombobox({
         setLiveResult(result);
         setLiveItems((previous) => [...previous, ...result.items]);
         setLiveItemsKey(requestKey);
-        setLiveError(false);
       })
       .catch(() => {
         if (requestGeneration !== requestId.current) return;
-        setLiveError(true);
+        // A page failure keeps every already-loaded item (Codex P2,
+        // PRRT_kwDOT8sw5c6fmsff) -- only `liveError` would discard them.
+        setLoadMoreError(true);
       })
       .finally(() => {
         // Cleared unconditionally (PR 236, Codex P2): an invalidated
@@ -193,9 +199,9 @@ export function OpenRouterModelCombobox({
   const directOptions = useMemo(() => {
     const embedded = directModelOptions(agent);
     if (!fetcher || liveError) return embedded;
-    // A live "unavailable" outranks an embedded snapshot that was fresh
-    // before it (PR 236, Codex P2): disable, never silently re-enable.
-    if (liveResult?.freshness === "unavailable") {
+    // A live "stale" or "unavailable" response outranks an embedded snapshot
+    // (PR 236, Codex P2): disable, never OR-rescue it back to selectable.
+    if (liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale") {
       return embedded.map((option) => ({
         ...option,
         available: false,
@@ -210,9 +216,11 @@ export function OpenRouterModelCombobox({
 
   const merged = useMemo(() => {
     const base = mergeModelOptions(directOptions, platformModelOptions(agent));
-    if (liveResult?.freshness !== "unavailable") return base;
-    // A live-reported-unavailable direct route never survives in a route
-    // badge or a launch target (PR 236, Codex P2) -- platform still can.
+    if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
+      return base;
+    }
+    // A live-reported stale or unavailable direct route never survives in a
+    // route badge or a launch target (PR 236, Codex P2) -- platform still can.
     return base.map((option) =>
       option.routes.includes("direct") && option.routes.includes("platform")
         ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
@@ -441,14 +449,21 @@ export function OpenRouterModelCombobox({
         )}
       </div>
       {hasMore ? (
-        <button
-          type="button"
-          onClick={loadMore}
-          disabled={isLoadingMore}
-          className="justify-self-start font-mono text-[10px] text-faint hover:text-accent disabled:opacity-50"
-        >
-          {isLoadingMore ? "loading…" : "Show more"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={isLoadingMore}
+            className="justify-self-start font-mono text-[10px] text-faint hover:text-accent disabled:opacity-50"
+          >
+            {isLoadingMore ? "loading…" : "Show more"}
+          </button>
+          {loadMoreError ? (
+            <span role="status" className="font-mono text-[10px] text-warn">
+              failed to load more — retry
+            </span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
