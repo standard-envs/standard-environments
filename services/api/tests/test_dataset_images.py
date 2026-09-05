@@ -627,13 +627,17 @@ async def test_image_liveness_reports_a_gone_image() -> None:
 
 
 async def test_image_liveness_fails_open_on_a_registry_error() -> None:
-    # A gone image plus an unreachable registry -> the whole batch fails open
-    # (empty), so a flaky registry never refuses a valid submission.
-    gone = f"{REGISTRY}/a@{DIGEST}"
-    unreachable = f"{REGISTRY}/b@sha256:{'e' * 64}"
-    registry = FakeShell(
-        (f"{REGISTRY}/a@", MISSING),
-        (f"{REGISTRY}/b@", ShellResult(1, "", "connection refused")),
-    )
-    check = di.image_liveness_via(publisher(FakeShell(), registry))
-    assert await check({gone, unreachable}) == set()
+    # First lookup records a gone image, the next raises -> the whole batch fails
+    # open, regardless of set iteration order (a flaky registry never refuses).
+    calls: list[int] = []
+
+    class _StubPublisher:
+        async def registry_digest(self, _reference: str) -> str | None:
+            calls.append(1)
+            if len(calls) == 1:
+                return None  # the first image is gone
+            raise ImagePublishError("registry_unreachable", "down")
+
+    check = di.image_liveness_via(_StubPublisher())  # type: ignore[arg-type]
+    assert await check({f"{REGISTRY}/a@sha256:1", f"{REGISTRY}/b@sha256:2"}) == set()
+    assert len(calls) == 2  # recorded the gone one, then stopped at the error
