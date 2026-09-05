@@ -17,6 +17,8 @@ sources:
   - "infra/litellm/gcp/main.tf"
   - "infra/litellm/gcp/README.md"
   - "infra/litellm/config.yaml"
+  - "infra/litellm/gcp/tests/security.tftest.hcl"
+  - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "human:principal"
@@ -159,5 +161,81 @@ handful of instances.
   against the new revision before you update stacks to the new master key.
   Until the new revision is live, mint/read/revoke on the new key fails and the
   revoked OpenRouter key can still be used.
-- Tear down: `terraform destroy` removes the database too; there are no backups
-  and `deletion_protection` is off by design for the POC estate.
+- Tear down: the proposed configuration enables Terraform and Cloud SQL API
+  deletion protection. An intentional teardown needs a reviewed change disabling
+  both protections first. Backups remain disabled; protection is not recovery.
+
+
+## 7. Auth/BYOK hardening and recovery gates
+
+**2026-09-05 local configuration evidence only:** this PR11 foundation proposes
+connector enforcement, encrypted-only transport and both deletion protections for
+LiteLLM's database. No infrastructure plan against live state, apply, IAM probe,
+secret inspection or restore was performed. The earlier live deployment evidence
+above describes the POC deployment, not these new controls. PR04 and the remaining
+PR11 acceptance criteria are still release dependencies.
+
+Cloud Run already mounts this database through `/cloudsql` and its service account
+has `roles/cloudsql.client`; enforcing connectors preserves that configured path.
+The public database IP remains enabled without authorized networks. This does not
+make the gateway HTTP service private. The provider documents the controls in
+[Cloud SQL instance settings](https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance).
+
+| Surface | Checked-in configuration | Evidence still required before production |
+| --- | --- | --- |
+| GE database | Separate instance; backups and PITR enabled; seven retained backups and seven days of transaction logs; dual deletion protection; connector enforcement; runtime and migrator IAM accounts | Live backup success, effective database grants, impersonation policy and isolated restore rehearsal |
+| LiteLLM database | Connector mount and client IAM; proposed enforced connector/encrypted transport and dual deletion protection; backups still disabled | Approved backup/PITR retention and cost, live connector verification, separate recovery exercise |
+| Gateway HTTP administration | Public Cloud Run origin; LiteLLM master/virtual-key authentication; the same origin serves runtime inference and management | Negative management tests with unauthenticated and tenant keys, restricted management path, direct-origin bypass denial |
+| Gateway database role | One password-based `litellm` database user; startup image owns migration behavior | Inspect pinned image's runtime/migration requirements, then split and verify actual SQL privileges without breaking startup |
+| Encryption and secret recovery | Master key, database URL, platform upstream key and config are in Secret Manager; secret versions also occur in Terraform state | Determine actual stored-record encryption and required key/salt versions, designate operator access, prove decryption after isolated restore |
+
+Do not rotate or introduce `LITELLM_SALT_KEY` as a configuration cleanup. First
+inventory the pinned LiteLLM version's encryption behavior and deployed key sources
+without recording secret values. A replacement key can make existing encrypted
+records unreadable. `bootstrap.py` only generates the Prisma client; it does not
+establish database privileges or prove recovery of encrypted records.
+
+### Safe verification before applying
+
+Run the local schema and mock-provider plan checks, which do not contact the cloud:
+
+```bash
+terraform -chdir=infra/litellm/gcp init -backend=false -input=false -lockfile=readonly
+terraform -chdir=infra/litellm/gcp fmt -check -recursive
+terraform -chdir=infra/litellm/gcp validate
+terraform -chdir=infra/litellm/gcp test
+```
+
+Local results (2026-09-05): pinned Google 7.33.0 and random 3.7.2 providers
+initialized without a backend; formatting and validation passed; one mock-provider
+security contract passed. The contract checks both deletion protections, required
+connectors, encrypted transport, absence of authorized networks and the existing
+Cloud Run socket mount/client permission. The changed runbook validates with no
+OKF errors or warnings.
+
+At deployment review, inspect a protected live plan for only the intended instance
+settings and no replacement. Confirm Cloud Run's connection path and any operator
+clients use supported Cloud SQL connectors, then schedule any connection disruption.
+After apply, verify the gateway can read/write a synthetic record through its
+connector and that direct unencrypted/non-connector access is denied. Keep outputs
+free of database URLs, keys and secret values. Local tests cannot prove these live
+properties.
+
+### Recovery rehearsal requirements
+
+1. Agree retention, recovery objectives, incident owner and backup costs separately
+   for GE and LiteLLM. GE's existing retention is a configuration fact, not an agreed
+   product RPO/RTO. LiteLLM has no configured recovery guarantee today.
+2. Inventory recoverable secret version identifiers and encryption dependencies
+   outside database backups. Restrict Terraform state and backup access; a database
+   backup alone does not restore keys, secret versions or authorization state.
+3. Restore each database into an isolated destination with no production routes,
+   workers or upstream access. Retain original databases and key versions. Verify
+   expected records and decryption using synthetic fixtures; measure actual recovery
+   time and data loss without printing recovered credentials.
+4. Reconcile revocations, disabled users, cancelled runs and expired grants against
+   current authority before any restored service accepts traffic (PR14/16). Prove an
+   older backup cannot reactivate a revoked credential or resume a cancelled job.
+5. Record the restore point, software version, secret version identifiers, negative
+   authorization results and operator sign-off. Until then, restored data remains
+   isolated and PR11's restore acceptance is unverified.
