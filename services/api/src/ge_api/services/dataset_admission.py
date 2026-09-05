@@ -286,7 +286,7 @@ class LicenseArtifact(_ClosedModel):
     """
 
     path: RelativePath
-    sha256: Digest
+    digest: Digest
 
     @model_validator(mode="after")
     def path_is_a_license_candidate(self) -> Self:
@@ -424,7 +424,7 @@ def build_admission_report(
         document["source_manifest_digest"] = source_manifest_digest
     if license_evidence:
         document["license_evidence"] = [
-            {"path": path, "sha256": sha256} for path, sha256 in license_evidence
+            {"path": path, "digest": digest} for path, digest in license_evidence
         ]
     report_bytes = (
         json.dumps(
@@ -787,9 +787,9 @@ def _source_member_summary(
 
 
 def _license_evidence(receipt: AdmissionReceipt) -> tuple[tuple[str, str], ...]:
-    """(path, sha256) for every artifact `_validate_license_evidence` proved correct."""
+    """(path, digest) for every artifact `_validate_license_evidence` proved correct."""
     return tuple(
-        (artifact.path.as_posix(), artifact.sha256)
+        (artifact.path.as_posix(), artifact.digest)
         for artifact in receipt.license_evidence
     )
 
@@ -838,7 +838,7 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
                     evidence_path=evidence_path,
                 )
             )
-        elif _digest_bytes(artifact_bytes) != artifact.sha256:
+        elif _digest_bytes(artifact_bytes) != artifact.digest:
             findings.append(
                 AdmissionFinding(
                     code="license_evidence:digest_mismatch",
