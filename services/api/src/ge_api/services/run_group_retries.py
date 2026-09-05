@@ -37,6 +37,7 @@ from ge_api.db.tables import (
 )
 from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
 from ge_api.services.credentials import (
+    CredentialForbidden,
     CredentialNotFound,
     CredentialUnusable,
     reresolve_for_retry,
@@ -922,7 +923,12 @@ async def _create_run_group_attempt_replacement(
             user_id=source.submitted_by or "",
             bindings=[(row.role, row.credential_id) for row in source.credentials],
         )
-    except (CredentialUnusable, CredentialNotFound) as exc:
+    except (CredentialNotFound, CredentialForbidden) as exc:
+        raise RunGroupRefused(
+            "the original credential is unavailable to the run owner; "
+            "explicitly select an owned credential for a new run"
+        ) from exc
+    except CredentialUnusable as exc:
         raise RunGroupRefused(str(exc)) from exc
     if reason := await dead_sandbox_image_reason(session, source, image_liveness):
         raise RunGroupRefused(reason)

@@ -1,0 +1,87 @@
+---
+type: adr
+title: "ADR-0009: Retries Preserve the Original Credential Identity"
+description: "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals."
+resource: "services/api/src/ge_api/services/credentials.py"
+tags:
+  - adr
+  - credentials
+  - security
+  - retry
+timestamp: "2026-09-05T23:55:34Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/credentials.py"
+  - "services/api/src/ge_api/services/run_group_retries.py"
+  - "services/api/tests/test_credentials.py"
+  - "services/api/tests/test_run_groups_api.py"
+verified:
+  by: "process:source-inspection"
+  at: "2026-09-05T23:55:34Z"
+  method: "source inspection; focused database tests recorded below"
+  status: pass
+related:
+  - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  - "okf/architectures/auth-byok-run-security-spec.md"
+depends_on:
+  - "okf/architectures/auth-byok-run-security-spec.md"
+---
+
+# ADR-0009: Retries Preserve the Original Credential Identity
+
+## Decision
+
+Accepted for the bounded PR06 compatibility change in the auth/BYOK rollout.
+This supersedes **only decision 4, Retries re-resolve**, in ADR-0008. Its historical
+text and the separate platform-owned refresh decision remain preserved.
+
+Each retry retains every original credential ID and role while that credential
+belongs to the run owner and its metadata health remains runnable. A revoked,
+expired, unsupported, missing or foreign-owner credential refuses admission.
+A newly saved key, a sole compatible candidate, a changed default and an admin
+retry action confer no authority to substitute another credential. OAuth cannot
+fall through to API-key funding.
+
+The response tells the owner to reconnect the original credential where supported,
+or explicitly select a credential for a new run. In-place credential replacement
+and its approval receipts remain deferred. A generic retry does not grant consent.
+
+## Enforcement and recovery
+
+`reresolve_for_retry` validates the original bindings without querying candidate
+credentials. Run-group retry admission runs this check before constructing a
+replacement job, cloning gateway intent or reserving retry lineage. Existing
+budget limits, idempotency and attempt lineage continue to apply.
+
+The automatic scheduler persists `replacement_refused` and its actionable error
+against the source execution. Subsequent ticks do not rescan that execution or
+create blocked replacement jobs. Restoring the same credential can permit an
+explicit manual retry under the existing budget policy; automatic scheduling is
+not silently rearmed by a Settings change.
+
+Rollback must retain this refusal boundary. Restoring automatic substitution would
+reintroduce unauthorized credential/account selection and requires a new decision.
+
+## Scope and validation
+
+This is metadata-based admission, not a complete credential lifecycle or dispatch
+authority implementation. It does not prove that stored material can be fetched,
+that a provider accepts a token, or that a token cannot be revoked after admission.
+PR04, durable versions, dispatch-time authority, vault migration and replacement
+consent are separate work. Existing same-identity OAuth refresh is unchanged.
+
+Focused tests cover sole/default candidates, both credential roles, owner and admin
+manual retries, OAuth/API funding isolation, invalid bindings, allocation refusal,
+and automatic scheduling without repeated attempts. Verification on the isolated
+`ge_test_auth_explicit_retry` database: the credential and run-group API suites
+passed **194 tests**; the final targeted retry subset passed **12 tests** after the
+foreign-owner scheduler case was added. The two modified service modules passed
+mypy and Ruff, and repository formatting required no further changes. These suites
+retain budget and lineage regression coverage; the controller owns the push gate.
+
+## Review
+
+The old default-selection tests intentionally change from successful substitution
+to refusal; the new requirement changes their expected behavior. Valid original
+bindings have separate successful manual and automatic cases. No claim is made
+that the full auth/BYOK rollout or its lifecycle review gates are complete.
