@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -427,10 +428,20 @@ async def test_cancelled_run_argv_kills_its_subprocess(tmp_path: Path) -> None:
     runner.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(runner, timeout=5)
-    with pytest.raises(ProcessLookupError):
-        os.killpg(group_id, 0)
-    with pytest.raises(ProcessLookupError):
-        os.kill(child_id, 0)
+    # The killed grandchild lingers as a zombie until the OS reaps it, and
+    # kill(pid, 0) still succeeds on a zombie; wait for it to disappear.
+    await _wait_until_gone(lambda: os.killpg(group_id, 0))
+    await _wait_until_gone(lambda: os.kill(child_id, 0))
+
+
+async def _wait_until_gone(probe: Callable[[], None]) -> None:
+    async with asyncio.timeout(5):
+        while True:
+            try:
+                probe()
+            except ProcessLookupError:
+                return
+            await asyncio.sleep(0.01)
 
 
 async def test_force_pushes_even_when_mapped_and_already_in_the_registry() -> None:
