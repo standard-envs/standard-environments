@@ -209,6 +209,8 @@ export function OpenRouterModelCombobox({
 
   const rawSelfHostedOptions = useMemo(() => {
     const models = agent.selfHostedModels?.models ?? [];
+    // A self-hosted alias always runs through the platform LiteLLM gateway
+    // (targetForSelectedOption), so it carries that real route, not none.
     return models.map((model) => ({
       providerModelId: model.providerModelId,
       displayName: model.displayName,
@@ -219,7 +221,7 @@ export function OpenRouterModelCombobox({
       ...(model.availabilityReason
         ? { availabilityReason: model.availabilityReason }
         : {}),
-      routes: [] as ModelRoute[],
+      routes: ["platform"] as ModelRoute[],
     }));
   }, [agent.selfHostedModels]);
   const selfHostedOptions = useMemo(

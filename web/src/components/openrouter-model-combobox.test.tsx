@@ -673,4 +673,28 @@ describe("OpenRouterModelCombobox", () => {
 
     expect(screen.queryByRole("option", { name: /acme\/paid/ })).toBeNull();
   });
+
+  it("shows a self-hosted row's real route badge, since it runs through the platform gateway (PR 236, Codex P2)", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: { state: "credential_derived", choices: [], freshness: "unavailable" },
+          selfHostedModels: {
+            state: "gateway_proven",
+            choices: ["workstation/local-model"],
+            freshness: "fresh",
+            models: [model("workstation/local-model")],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByRole("option", { name: /workstation\/local-model/ });
+    expect(row).toHaveTextContent("Platform LiteLLM");
+    expect(row).toHaveAccessibleName(/Platform LiteLLM/);
+  });
 });
