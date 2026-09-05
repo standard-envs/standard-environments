@@ -36,7 +36,38 @@ supersedes: []
 
 # Runbook: GE Development Database Cloud SQL Cutover
 
-## Safety boundary
+## Deployment status and agent handoff — 2026-09-05
+
+PR #228 is merged. Terraform created all 15 planned resources and the
+post-apply plan reported no changes. The dedicated instance
+`general-envs-poc-20260824:us-east1:ge-dev-pg` is RUNNABLE. Live preflight
+authenticated as the migrator through a private proxy socket, confirmed the
+`ge` database has zero public tables, and read its libc `en_US.UTF8` locale.
+Data transfer and application switching have **not** happened yet.
+
+The local source `ge` is approximately 181 MB at revision `164a1b2c3d4e`.
+Preflight found 14 other connections, including two from `100.98.129.17`;
+the final transfer must wait until their owners have paused source writers.
+
+Relay this to every agent using the shared application database:
+
+> Cloud SQL migration is being prepared. Pause dataset ingestion, API,
+> worker, orchestrator, and any scripts that write to the shared local `ge`
+> database; close their database connections and confirm they are paused.
+> Do not restart those writers or change their database URL until the
+> migration controller announces that copy verification and API checks pass.
+> Work using separate disposable test databases can continue. After cutover,
+> use the runtime IAM identity and the Cloud SQL connection instructions in
+> section 5 of this runbook. Never use the shared cloud database for tests
+> that drop schemas or tables.
+
+Each machine needs its own authenticated proxy and local socket path; do not
+copy another machine's socket URL. Dataset ingestion that requires DDL needs
+explicit coordination with the migration controller; runtime credentials
+receive DML privileges only. Keep the local source for rollback, and do not
+resume local ingestion after cloud writes begin.
+
+## Transfer boundary
 
 This procedure moves only GE control-plane PostgreSQL data. It never targets
 the LiteLLM database and never moves CAS/GCS artifacts. Provisioning and data
