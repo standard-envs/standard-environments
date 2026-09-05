@@ -113,6 +113,7 @@ def compare_freshness(
     workspace_root: str | Path | None = None,
     as_of: datetime | str | None = None,
     check_git: bool = True,
+    strict: bool = False,
     warn_days: int = 14,
     external_roots: Sequence[str | Path] | None = None,
 ) -> FreshnessComparison:
@@ -128,6 +129,7 @@ def compare_freshness(
         as_of=reference_time,
         workspace_root=workspace,
         check_git=check_git,
+        strict=strict,
         warn_days=warn_days,
         external_roots=external_roots,
     )
@@ -140,6 +142,7 @@ def compare_freshness(
             as_of=reference_time,
             workspace_root=snapshot,
             check_git=check_git,
+            strict=strict,
             warn_days=warn_days,
             external_roots=external_roots,
             history_root=workspace,

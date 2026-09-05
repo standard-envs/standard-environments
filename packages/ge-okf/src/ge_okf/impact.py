@@ -103,7 +103,9 @@ class CoveragePolicy:
         return cls(required, tuple(excluded))
 
 
-def _load_policy(path: Path, workspace: Path, revision: str) -> CoveragePolicy:
+def _load_policy(
+    path: Path, workspace: Path, revision: str
+) -> tuple[CoveragePolicy, ...]:
     try:
         relative = path.resolve().relative_to(workspace).as_posix()
         current = CoveragePolicy.parse(path.read_text(encoding="utf-8"), relative)
@@ -120,9 +122,7 @@ def _load_policy(path: Path, workspace: Path, revision: str) -> CoveragePolicy:
     )
     if previous.returncode == 0:
         original = CoveragePolicy.parse(previous.stdout, relative)
-        return CoveragePolicy(
-            tuple(sorted(set(current.required + original.required))), current.exclusions
-        )
+        return current, original
     # A new policy has no merge-base blob; other Git failures must not erase protection.
     exists = subprocess.run(
         ["git", "ls-tree", revision, "--", relative],
@@ -135,7 +135,7 @@ def _load_policy(path: Path, workspace: Path, revision: str) -> CoveragePolicy:
         raise ImpactConfigurationError(
             f"cannot read merge-base policy {relative}: {previous.stderr.strip()}"
         )
-    return current
+    return (current,)
 
 
 def _git_merge_base(workspace_root: Path, base: str) -> str:
@@ -375,10 +375,10 @@ def check_impact(
     except ValueError as exc:
         raise ImpactConfigurationError("OKF root must be inside the workspace") from exc
     merge_base = _git_merge_base(workspace, base)
-    coverage_policy = (
+    coverage_policies = (
         _load_policy(workspace / policy, workspace, merge_base)
         if policy is not None
-        else CoveragePolicy()
+        else ()
     )
     changed = _git_changed_paths(workspace, merge_base, base)
     current_coverage = _coverage_index(target, workspace)
@@ -430,16 +430,24 @@ def check_impact(
         elif changed_concepts.isdisjoint(covering):
             missing.append(MissingConceptUpdate(source_path, covering))
 
-    excluded = tuple(
-        path
-        for path in unmapped
-        if any(_matches(path, pattern) for pattern in coverage_policy.exclusions)
-    )
     required_unmapped = tuple(
         path
         for path in unmapped
-        if path not in excluded
-        and any(_matches(path, pattern) for pattern in coverage_policy.required)
+        if any(
+            any(_matches(path, pattern) for pattern in policy.required)
+            and not any(_matches(path, pattern) for pattern in policy.exclusions)
+            for policy in coverage_policies
+        )
+    )
+    excluded = tuple(
+        path
+        for path in unmapped
+        if path not in required_unmapped
+        and any(
+            _matches(path, pattern)
+            for policy in coverage_policies
+            for pattern in policy.exclusions
+        )
     )
 
     return ImpactReport(

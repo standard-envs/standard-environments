@@ -654,3 +654,66 @@ def test_missing_policy_fails_closed(repository: Path) -> None:
             workspace_root=repository,
             policy="absent.json",
         )
+
+
+@pytest.mark.parametrize("original_exclusions", [[], ["services/generated.py"]])
+def test_new_or_broader_exclusion_cannot_waive_base_requirement(
+    repository: Path, original_exclusions: list[str]
+) -> None:
+    _write_concept(repository)
+    policy = _policy(
+        repository,
+        ["services/**"],
+        [
+            {"pattern": pattern, "reason": "Generated"}
+            for pattern in original_exclusions
+        ],
+    )
+    base = _commit(repository, "baseline")
+    _policy(
+        repository, ["services/**"], [{"pattern": "services/**", "reason": "Broader"}]
+    )
+    (repository / "services").mkdir()
+    (repository / "services/new.py").write_text("new")
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+    assert report.required_unmapped_paths == ("services/new.py",)
+    assert report.excluded_paths == ()
+    assert not report.is_current
+
+
+def test_narrowing_exclusion_enforces_current_requirement(repository: Path) -> None:
+    _write_concept(repository)
+    policy = _policy(
+        repository,
+        ["services/**"],
+        [{"pattern": "services/**", "reason": "Old exemption"}],
+    )
+    base = _commit(repository, "baseline")
+    _policy(repository, ["services/**"])
+    (repository / "services").mkdir()
+    (repository / "services/new.py").write_text("new")
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+    assert report.required_unmapped_paths == ("services/new.py",)
+    assert report.excluded_paths == ()
+
+
+def test_new_scope_can_exempt_paths_not_required_by_base(repository: Path) -> None:
+    _write_concept(repository)
+    policy = _policy(repository, ["other/**"])
+    base = _commit(repository, "baseline")
+    _policy(
+        repository,
+        ["other/**", "services/**"],
+        [{"pattern": "services/generated.py", "reason": "Generated"}],
+    )
+    (repository / "services").mkdir()
+    (repository / "services/generated.py").write_text("generated")
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+    assert report.excluded_paths == ("services/generated.py",)
+    assert report.is_current

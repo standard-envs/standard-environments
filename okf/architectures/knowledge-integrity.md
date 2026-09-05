@@ -47,7 +47,9 @@ credentials, and harness/model routing, including their frontend consumers.
 `ge-okf impact okf/ --base origin/main --policy okf/coverage-policy.json` requires
 changed critical sources to have a mapping and governed changes to update a
 covering concept. Removing mappings or narrowing policy in the same diff cannot
-silently erase the merge-base requirement. Explicit exclusions apply only to
+silently erase the merge-base requirement. Each revision applies its own exclusions;
+a new or broader exclusion cannot waive a merge-base requirement in the same diff.
+Explicit exclusions apply only to
 unmapped paths; they cannot waive an existing document obligation. Tests and
 generated contracts are excluded from mandatory mapping, not from their own gates.
 
@@ -73,8 +75,9 @@ to elapsed-day counts or human-readable messages do not create new identities.
 An already-drifted concept's later source edits are still the impact gate's concern;
 the freshness comparison is not a second source-change detector.
 
-Without `--base`, freshness keeps its original strict/non-strict behavior. With
-`--base`, the comparison policy replaces all-warnings strictness. `--json` includes
+Strictness applies with or without `--base`: `--strict` (the CLI default) also
+fails on existing drift and impending expiration warnings. CI uses `--no-strict`
+to retain the warning baseline while rejecting new findings. `--json` includes
 both reports, introduced/resolved findings, and `is_current`. Optional
 `--summary-file` appends a readable CI summary and requires `--base`.
 

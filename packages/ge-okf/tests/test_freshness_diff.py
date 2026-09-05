@@ -219,3 +219,34 @@ def test_cli_rejects_invalid_comparison_base_and_summary_without_base(
     )
     assert result.exit_code == 2
     assert "--summary-file requires --base" in result.output
+
+
+def test_cli_comparison_honors_strictness_for_existing_warnings(tmp_path: Path) -> None:
+    repository(tmp_path)
+    base = commit(tmp_path, "2026-02-01T00:00:00Z")
+    for strict_flag, expected_exit in [("--strict", 1), ("--no-strict", 0)]:
+        result = CliRunner().invoke(
+            app,
+            [
+                "freshness",
+                str(tmp_path / "okf"),
+                "--base",
+                base,
+                "--as-of",
+                "2026-12-25T00:00:00Z",
+                strict_flag,
+                "--json",
+            ],
+        )
+        assert result.exit_code == expected_exit, result.output
+        data = json.loads(result.stdout)
+        assert data["introduced"] == []
+        assert data["is_current"] == (strict_flag == "--no-strict")
+        comparison = compare_freshness(
+            tmp_path / "okf",
+            base=base,
+            strict=(strict_flag == "--strict"),
+            as_of="2026-12-25T00:00:00Z",
+        )
+        assert comparison.current.strict == comparison.baseline.strict
+        assert comparison.current.strict == (strict_flag == "--strict")

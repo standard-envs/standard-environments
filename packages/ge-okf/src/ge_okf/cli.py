@@ -518,6 +518,7 @@ def freshness_cmd(
             comparison = compare_freshness(
                 target,
                 base=base,
+                strict=strict,
                 as_of=eval_dt,
                 check_git=check_git,
                 warn_days=warn_days,

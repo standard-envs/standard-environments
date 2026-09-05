@@ -44,13 +44,16 @@ ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main --js
 The policy is versioned JSON with `required` glob patterns and `exclusions`
 containing `pattern` and a nonempty `reason`. Exclusions waive mandatory mapping
 only; they never bypass an existing covering document. Invalid or escaping policy
-paths fail closed. Omitting `--policy` preserves the original impact contract.
+paths fail closed. Requirements from either revision remain enforced with that
+revision's own exclusions, so adding an exemption cannot waive a merge-base
+requirement in the same diff. Omitting `--policy` preserves the original impact contract.
 
 Freshness with `--base` compares merge-base files and the working tree at one
 reference time using the current checker. Its JSON contains `baseline`, `current`,
 `introduced`, `resolved`, and `is_current`. Existing warnings remain visible;
-new findings and all current errors fail. Without `--base`, the existing
-strict/non-strict behavior is unchanged. `--summary-file <path>` appends a readable
+new findings and all current errors fail. `--strict` (the CLI default) also fails
+on existing drift and impending expiration warnings; use `--no-strict` for the
+warning ratchet. Without `--base`, the existing strict/non-strict behavior is unchanged. `--summary-file <path>` appends a readable
 CI summary and requires `--base`.
 
 These checks prove structural coverage and detect drift signals, not semantic

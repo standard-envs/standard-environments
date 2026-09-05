@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T18:57:42.425178+00:00",
+    "extracted_at": "2026-09-05T19:11:44.352187+00:00",
     "root_path": ".",
     "node_count": 199,
     "edge_count": 591,
@@ -446,8 +446,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b477ba84af178859eadbb9b864436bb8969dcf42cf677b68ca30e77aca08a240",
-        "word_count": 561,
+        "sha256": "f16b1690758595739880e990bddb1a1b54ba718d79d28b76e797ef0ff31aab62",
+        "word_count": 596,
         "verified_count": 1
       }
     },
@@ -7232,7 +7232,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 91,
+        "line_number": 94,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },
