@@ -99,7 +99,7 @@ const runWireSchema = z.object({
   models: z.array(z.string()).default([]),
   status: runStatusSchema,
   stage: z
-    .enum(["placing", "scheduled", "running", "grading"])
+    .enum(["placing", "acquiring_capacity", "booting", "running", "grading"])
     .nullable()
     .optional()
     .default(null),
@@ -150,7 +150,13 @@ export interface Run {
   readonly model: string | null;
   readonly status: RunStatus;
   /** What a running job is doing right now; null unless it is running. */
-  readonly stage?: "placing" | "scheduled" | "running" | "grading" | null;
+  readonly stage?:
+    | "placing"
+    | "acquiring_capacity"
+    | "booting"
+    | "running"
+    | "grading"
+    | null;
   readonly cancelRequestedAt: string | null;
   /** Null is an ungraded run. It is drawn as a dash, never as a failing 0.00. */
   readonly reward: number | null;

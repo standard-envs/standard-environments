@@ -41,7 +41,7 @@ const childWireSchema = z.object({
   status: runStatusSchema,
   error: z.string().nullable().default(null),
   stage: z
-    .enum(["placing", "scheduled", "running", "grading"])
+    .enum(["placing", "acquiring_capacity", "booting", "running", "grading"])
     .nullable()
     .optional()
     .default(null),
@@ -55,7 +55,8 @@ const progressWireSchema = z.object({
   failed_count: z.number().int().nonnegative(),
   cancelled_count: z.number().int().nonnegative(),
   placing_count: z.number().int().nonnegative().default(0),
-  scheduled_count: z.number().int().nonnegative().default(0),
+  acquiring_capacity_count: z.number().int().nonnegative().default(0),
+  booting_count: z.number().int().nonnegative().default(0),
   grading_count: z.number().int().nonnegative().default(0),
 });
 
@@ -194,7 +195,12 @@ const operatorRetryStateWireSchema = z.object({
   unavailable_count: z.number().int().nonnegative(),
 });
 
-export type SandboxStage = "placing" | "scheduled" | "running" | "grading";
+export type SandboxStage =
+  | "placing"
+  | "acquiring_capacity"
+  | "booting"
+  | "running"
+  | "grading";
 
 export interface RunGroupChild {
   readonly taskId: string;
@@ -212,7 +218,8 @@ export interface RunGroupProgress {
   readonly runningCount: number;
   /** Partition of runningCount by sandbox stage; the rest are running agents. */
   readonly placingCount: number;
-  readonly scheduledCount: number;
+  readonly acquiringCapacityCount: number;
+  readonly bootingCount: number;
   readonly gradingCount: number;
   readonly terminalCount: number;
   readonly succeededCount: number;
@@ -408,7 +415,8 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       queuedCount: wire.progress.queued_count,
       runningCount: wire.progress.running_count,
       placingCount: wire.progress.placing_count,
-      scheduledCount: wire.progress.scheduled_count,
+      acquiringCapacityCount: wire.progress.acquiring_capacity_count,
+      bootingCount: wire.progress.booting_count,
       gradingCount: wire.progress.grading_count,
       terminalCount: wire.progress.terminal_count,
       succeededCount: wire.progress.succeeded_count,

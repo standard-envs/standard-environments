@@ -8340,6 +8340,18 @@
       },
       "RunGroupProgressRead": {
         "properties": {
+          "acquiring_capacity_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Acquiring Capacity Count",
+            "type": "integer"
+          },
+          "booting_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Booting Count",
+            "type": "integer"
+          },
           "cancelled_count": {
             "minimum": 0.0,
             "title": "Cancelled Count",
@@ -8370,12 +8382,6 @@
           "running_count": {
             "minimum": 0.0,
             "title": "Running Count",
-            "type": "integer"
-          },
-          "scheduled_count": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Scheduled Count",
             "type": "integer"
           },
           "succeeded_count": {
@@ -9239,7 +9245,8 @@
       "SandboxStage": {
         "enum": [
           "placing",
-          "scheduled",
+          "acquiring_capacity",
+          "booting",
           "running",
           "grading"
         ],

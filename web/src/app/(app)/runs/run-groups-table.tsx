@@ -679,8 +679,13 @@ function GroupRow({
           {group.progress.placingCount > 0 ? (
             <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
           ) : null}
-          {group.progress.scheduledCount > 0 ? (
-            <Chip tone={STAGE_TONE.scheduled}>{group.progress.scheduledCount} scheduled</Chip>
+          {group.progress.acquiringCapacityCount > 0 ? (
+            <Chip tone={STAGE_TONE.acquiring_capacity}>
+              {group.progress.acquiringCapacityCount} acquiring capacity
+            </Chip>
+          ) : null}
+          {group.progress.bootingCount > 0 ? (
+            <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
           ) : null}
           <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
           {group.progress.gradingCount > 0 ? (
@@ -724,10 +729,15 @@ function formatElapsed(seconds: number): string {
   return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
-/** Running children whose agent is actually executing (not placing, scheduled, or grading). */
+/** Running children whose agent is actually executing (not placing, acquiring
+ * capacity, booting, or grading). */
 function activeAgentCount(group: RunGroup): number {
-  const { runningCount, placingCount, scheduledCount, gradingCount } = group.progress;
-  return Math.max(0, runningCount - placingCount - scheduledCount - gradingCount);
+  const { runningCount, placingCount, acquiringCapacityCount, bootingCount, gradingCount } =
+    group.progress;
+  return Math.max(
+    0,
+    runningCount - placingCount - acquiringCapacityCount - bootingCount - gradingCount,
+  );
 }
 
 const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
@@ -745,8 +755,9 @@ function groupSummary(group: RunGroup): {
   if (group.progress.runningCount > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
     if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };
-    if (group.progress.scheduledCount > 0)
-      return { label: "scheduled", tone: STAGE_TONE.scheduled };
+    if (group.progress.bootingCount > 0) return { label: "booting", tone: STAGE_TONE.booting };
+    if (group.progress.acquiringCapacityCount > 0)
+      return { label: "acquiring capacity", tone: STAGE_TONE.acquiring_capacity };
     return { label: "placing", tone: STAGE_TONE.placing };
   }
   if (group.progress.queuedCount > 0) return { label: "queued", tone: "neutral" };
