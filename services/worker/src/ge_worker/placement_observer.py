@@ -41,7 +41,7 @@ class PlacementDecisionObserver:
         job_id: UUID,
         placements: Sequence[PlacementCandidate],
         group_eligible_from: (
-            Callable[[int, int], Awaitable[EligibleCandidate | None]] | None
+            Callable[[int, int, int | None], Awaitable[EligibleCandidate | None]] | None
         ) = None,
     ) -> None:
         self._sessionmaker = sessionmaker
@@ -153,7 +153,10 @@ class PlacementDecisionObserver:
             if self._group_eligible_from is not None:
                 # The runner sized its target for one VM; the group needs room for all.
                 vm_count = await store.run_group_vm_count(session, self._group_id)
-                fitted = await self._group_eligible_from(target, vm_count)
+                # A routine re-check (no stall) keeps the current candidate if it
+                # still has any room; only a real stall goes hunting elsewhere (183).
+                prefer_index = target if left_after is None else None
+                fitted = await self._group_eligible_from(target, vm_count, prefer_index)
                 if fitted is None:
                     await self._persist_waiting(session, self._group_id, vm_count)
                     await session.commit()

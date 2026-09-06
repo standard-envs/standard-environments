@@ -794,15 +794,19 @@ class JobService:
 
     def _group_eligible_from(
         self, job: JobSubmission, runner: JobRunner
-    ) -> Callable[[int, int], Awaitable[EligibleCandidate | None]]:
-        """First candidate at or after `start` with headroom for `vm_count` VMs,
-        carrying the machine type that headroom was sized on (Macroscope r2)."""
+    ) -> Callable[[int, int, int | None], Awaitable[EligibleCandidate | None]]:
+        """Ranked by capacity (183) among candidates at or after `start`; but
+        when `prefer_index` is still viable at all, a routine re-check keeps
+        it rather than chasing a better-ranked region out from under a group
+        already placed there (only a genuine stall should move it)."""
         settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
         requested = _requested_machine_type(kwargs)
         provisioning = _provisioning_model(kwargs, settings)
 
-        async def pick(start: int, vm_count: int) -> EligibleCandidate | None:
+        async def pick(
+            start: int, vm_count: int, prefer_index: int | None = None
+        ) -> EligibleCandidate | None:
             capacity_client = getattr(runner, "capacity_client", None)
             capacity = await capacity_client() if capacity_client is not None else None
             if capacity is None:
@@ -819,6 +823,10 @@ class JobService:
                 vm_count=vm_count,
                 provisioning_model=provisioning,
             )
+            if prefer_index is not None:
+                current = next((e for e in eligible if e.index == prefer_index), None)
+                if current is not None:
+                    return current
             return next((e for e in eligible if e.index >= start), None)
 
         return pick
