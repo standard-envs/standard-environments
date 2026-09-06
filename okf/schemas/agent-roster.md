@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-05T19:36:31Z"
+timestamp: "2026-09-06T00:24:46Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -18,9 +18,9 @@ sources:
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
 verified:
-  by: "claude/ticket-169-openrouter-catalog"
-  at: "2026-09-05T19:36:31Z"
-  method: "automated-schema-check; re-attested for PR 236 review item 1 (roster embeds a bounded per-row catalog page, ge_api/services/agents.py)"
+  by: "claude/ticket-181-goose-transcript-projector"
+  at: "2026-09-06T00:24:46Z"
+  method: "automated-schema-check; re-attested for ticket 181 (openapi.json gained an unrelated /trials/{id}/artifacts/projected-transcript route; the agent-roster contract itself is unchanged)"
   status: pass
 stale_after: "2027-08-31"
 related:

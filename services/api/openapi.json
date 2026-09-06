@@ -7237,6 +7237,76 @@
         "title": "PrincipalRead",
         "type": "object"
       },
+      "ProjectedTranscriptAgent": {
+        "properties": {
+          "extra": {
+            "additionalProperties": true,
+            "title": "Extra",
+            "type": "object"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "model_name",
+          "extra"
+        ],
+        "title": "ProjectedTranscriptAgent",
+        "type": "object"
+      },
+      "ProjectedTranscriptRead": {
+        "description": "An ATIF-shaped document re-folded from the raw transcript (181):\nthe retained-trial counterpart of the live projector's output.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/ProjectedTranscriptAgent"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "agent",
+          "steps"
+        ],
+        "title": "ProjectedTranscriptRead",
+        "type": "object"
+      },
       "QualityCheckCriterionRead": {
         "description": "One bounded criterion from Harbor's retained analyze report.",
         "properties": {
@@ -20372,6 +20442,66 @@
           }
         },
         "summary": "Traces and retained outputs this trial produced",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/artifacts/projected-transcript": {
+      "get": {
+        "description": "A retained trial's raw transcript, re-folded for an unreadably large\nsealed trajectory (181). Declared before the greedy `{name:path}` route.",
+        "operationId": "getTrialProjectedTranscript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectedTranscriptRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Re-fold an oversize single-step transcript (181)",
         "tags": [
           "trials"
         ]

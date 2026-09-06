@@ -75,18 +75,22 @@ from ge_api.services.trial_analysis import (
     trial_analysis_readiness,
 )
 from ge_api.services.trial_artifacts import (
+    ProjectedTranscriptRead,
     TrialArtifactContent,
     TrialArtifactRead,
     TrialOutputMemberContent,
+    bound_trajectory,
     list_artifacts,
     open_artifact_download,
     open_output_member_download,
+    project_oversized_transcript,
     read_artifact,
     read_output_member,
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
+    ResolvedTrialStream,
     current_attempt_failure,
     may_continue_trial_stream,
     resolve_trial_stream,
@@ -120,6 +124,43 @@ async def _analysis_read(
         model=analysis.model,
         report=analysis.report,
         error=analysis.error or job.last_error,
+    )
+
+
+#: Whole-transcript re-folds are CPU and memory heavy; two run at once per
+#: process, the rest queue (PR 243, Codex security finding).
+_PROJECTION_SLOTS = asyncio.Semaphore(2)
+
+
+async def _authoritative_or_projected_trajectory(
+    resolved: ResolvedTrialStream,
+) -> dict[str, Any] | None:
+    """The sealed trajectory (text bounded) or its structured re-fold (181):
+    the SSE terminal event never ships an unbounded document."""
+    trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
+    if trajectory is None:
+        return None
+    async with _PROJECTION_SLOTS:
+        projected = await asyncio.to_thread(
+            project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
+        )
+    if projected is None:
+        return bound_trajectory(trajectory)
+    folded = projected.model_dump(mode="json")
+    # Top-level metadata stays authoritative; empty sealed agent fields defer to fold
+    agent = trajectory.get("agent")
+    sealed_agent = {
+        key: value
+        for key, value in (agent if isinstance(agent, dict) else {}).items()
+        if value not in (None, {}, "")
+    }
+    return bound_trajectory(
+        {
+            **trajectory,
+            "schema_version": folded["schema_version"],
+            "agent": {**folded["agent"], **sealed_agent},
+            "steps": folded["steps"],
+        }
     )
 
 
@@ -236,8 +277,8 @@ async def stream_trial(
                     else:
                         degraded_announced = False
                     if meta.state is LiveStreamState.COMPLETE:
-                        trajectory = await asyncio.to_thread(
-                            resolved.authoritative_trajectory
+                        trajectory = await _authoritative_or_projected_trajectory(
+                            resolved
                         )
                         if trajectory is None:
                             yield _sse(
@@ -292,8 +333,8 @@ async def stream_trial(
                         LiveStreamState.CANCELLED,
                     }:
                         payload = _public_meta(meta)
-                        trajectory = await asyncio.to_thread(
-                            resolved.authoritative_trajectory
+                        trajectory = await _authoritative_or_projected_trajectory(
+                            resolved
                         )
                         if trajectory is not None:
                             payload["trajectory"] = trajectory
@@ -805,6 +846,33 @@ async def list_trial_artifacts(
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
     return await asyncio.to_thread(list_artifacts, resolved)
+
+
+@router.get(
+    "/{trial_id}/artifacts/projected-transcript",
+    response_model=ProjectedTranscriptRead,
+    summary="Re-fold an oversize single-step transcript (181)",
+)
+async def get_trial_projected_transcript(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> ProjectedTranscriptRead:
+    """A retained trial's raw transcript, re-folded for an unreadably large
+    sealed trajectory (181). Declared before the greedy `{name:path}` route."""
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    async with _PROJECTION_SLOTS:
+        projected = await asyncio.to_thread(
+            project_oversized_transcript, resolved.trial_dir, resolved.agent_name
+        )
+    if projected is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no projectable transcript for trial {trial_id}",
+        )
+    return projected
 
 
 @router.get(

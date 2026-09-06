@@ -4,6 +4,7 @@ import {
   fetchTrialAnalysis,
   TrialStreamError,
   fetchRecordedTrajectory,
+  PROJECTED_TRANSCRIPT_MAX_BYTES,
   WHOLE_TRAJECTORY_MAX_BYTES,
   fetchTrialOutput,
   fetchTrialOutputDownload,
@@ -366,6 +367,42 @@ describe("streamTrial", () => {
     ]);
     expect(cancelled).toBe(true);
   });
+
+  it("consumes one oversize single-line frame in near-linear time (181)", async () => {
+    /* The real cause of the 40c4c91b tab freeze: a goose trial's sealed
+       trajectory arrives as one ~25 MB `data:` line with no interior
+       newline. Rebuilding one growing string and re-scanning it from the
+       start on every network chunk is O(n^2); at realistic 1 KB chunk
+       sizes that measured 20-30s for this exact payload size before the
+       fix (packages/ge-core scratch benchmark), which would blow past
+       vitest's 5s default timeout. This asserts it stays well inside it. */
+    const padding = "x".repeat(20 * 1024 * 1024);
+    const trajectory = {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "goose" },
+      steps: [{ step_id: 1, source: "agent", message: padding }],
+    };
+    const frame =
+      "event: complete\n" +
+      `data: ${JSON.stringify({ state: "complete", trial_id: null, trajectory })}\n\n`;
+    const chunkSize = 1024;
+    const chunks: string[] = [];
+    for (let offset = 0; offset < frame.length; offset += chunkSize) {
+      chunks.push(frame.slice(offset, offset + chunkSize));
+    }
+    const fetch = vi.fn().mockResolvedValue(streamedResponse(chunks));
+    vi.stubGlobal("fetch", fetch);
+    const events: TrialStreamEvent[] = [];
+
+    const start = performance.now();
+    await streamTrial("trial-ref", "dev-contributor", (event) => {
+      events.push(event);
+    });
+    const elapsed = performance.now() - start;
+
+    expect(events.map((event) => event.type)).toEqual(["complete"]);
+    expect(elapsed).toBeLessThan(2_000);
+  });
 });
 
 describe("trial traces", () => {
@@ -571,6 +608,162 @@ describe("trial traces", () => {
     expect(
       source?.kind === "trajectory" && source.trajectory.steps[0]?.message,
     ).toBe("embedded");
+  });
+
+  it("prefers the re-folded projection over downloading an oversize trajectory", async () => {
+    /* Harbor's goose ATIF is a single oversize agent step (181); the server
+       re-derives folded steps from the raw transcript, and that must win
+       over downloading and parsing the giant sealed document. */
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const payloads: Record<string, unknown> = {
+        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 5_200_000,
+          modified_at: "2026-09-05T00:00:00Z",
+          truncated: true,
+          text: '…,{"step_id":1,"source":"agent","message":"the whole raw log"}]}',
+        },
+        [`/trials/${TRIAL}/artifacts/projected-transcript`]: {
+          schema_version: "ATIF-v1.7-preview",
+          agent: { name: "goose", version: "unknown", model_name: null, extra: {} },
+          steps: [{ step_id: 1, source: "agent", message: "folded turn" }],
+        },
+      };
+      if (!(path in payloads)) return new Response("null", { status: 404 });
+      return new Response(JSON.stringify(payloads[path]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(source?.kind).toBe("trajectory");
+    expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
+      "folded turn",
+    );
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
+    );
+  });
+
+  it("refuses an oversize projected transcript before parsing it (PR 243)", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === `/trials/${TRIAL}`) {
+        return new Response(JSON.stringify({ harbor_payload: null }), { status: 200 });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return new Response(
+          JSON.stringify({
+            name: "agent/trajectory.json",
+            kind: "agent-trajectory",
+            media_type: "application/json",
+            size_bytes: 5_200_000,
+            modified_at: "2026-09-05T00:00:00Z",
+            truncated: true,
+            text: "…tail…",
+          }),
+          { status: 200 },
+        );
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        return new Response('{"schema_version":"ATIF-v1.7-preview","agent":{"name":"goose"},"steps":[]}', {
+          status: 200,
+          headers: { "content-length": String(PROJECTED_TRANSCRIPT_MAX_BYTES + 1) },
+        });
+      }
+      return new Response("null", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
+    );
+  });
+
+  it("falls back to the download route when a streamed projection exceeds the byte limit", async () => {
+    // No Content-Length; three-byte characters make the UTF-16 length a poor proxy.
+    const chunk = "€".repeat(1_024);
+    const chunkCount = Math.ceil(PROJECTED_TRANSCRIPT_MAX_BYTES / (3 * 1_024)) + 16;
+    let sent = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return Response.json({
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 5_200_000,
+          modified_at: "2026-09-05T00:00:00Z",
+          truncated: true,
+          text: "…tail…",
+        });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent >= chunkCount) return controller.close();
+            sent += 1;
+            controller.enqueue(encoder.encode(chunk));
+          },
+        });
+        return new Response(body, { status: 200 });
+      }
+      return new Response("null", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    // The reader stopped at the limit instead of draining the whole body.
+    expect(sent).toBeLessThan(chunkCount);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
+    );
+  });
+
+  it("falls through to the download route when the projection request fails", async () => {
+    const trajectory = {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "goose" },
+      steps: [{ step_id: 1, source: "agent", message: "downloaded" }],
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return Response.json({
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 5_200_000,
+          modified_at: "2026-09-05T00:00:00Z",
+          truncated: true,
+          text: "…tail…",
+        });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        throw new TypeError("network read failed");
+      }
+      if (path.endsWith("/download")) {
+        return new Response(JSON.stringify(trajectory), { status: 200 });
+      }
+      return new Response("null", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(result).toEqual({ kind: "trajectory", trajectory });
   });
 
   it("loads a truncated trajectory envelope through the whole-file route", async () => {
