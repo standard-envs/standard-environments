@@ -756,7 +756,7 @@ class GcpBatchRunner:
         """Mark the live attempt quota-held while Batch reports our quota check,
         or while the group's own wave data says the pacer is global (180)."""
         held = (stall is not None and stall[1] == "QUOTA_CHECK") or (
-            await self._globally_paced(observer)
+            await self._globally_paced_now(typed, observer)
         )
         return self._apply_quota_hold(typed, held)
 
@@ -1857,12 +1857,10 @@ class GcpBatchRunner:
     async def _globally_paced_now(
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> bool:
-        """frL_O: the observer only refreshes agent-phase decisions, so a grader
-        stall re-reads the live global metric before trusting the stored marker."""
+        """The stored marker is a snapshot (frL_O, frRZd): confirm it against the
+        live global metric before it suppresses a move or extends the hold."""
         if not await self._globally_paced(observer):
             return False
-        if typed.phase is BatchPhase.AGENT:
-            return True
         clients = await self._c()
         if clients.capacity is None:
             return True

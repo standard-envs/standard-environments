@@ -2987,6 +2987,7 @@ async def test_a_globally_paced_quota_stall_waits_instead_of_moving(
     )
     spec = h.spec()
     handle = await h.launch(spec, obs)
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # live: exhausted
     first = _typed(handle).agent
     assert first.job_name is not None
     quota = (
@@ -3164,6 +3165,7 @@ async def test_a_globally_paced_trial_survives_the_base_placement_timeout(
     )
     spec = h.spec()
     handle = await h.launch(spec, obs)
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # live: exhausted
     first = _typed(handle).agent
     assert first.job_name is not None
     h.batch.set_state(
@@ -3177,6 +3179,38 @@ async def test_a_globally_paced_trial_survives_the_base_placement_timeout(
     assert handle.status is RunStatus.RUNNING
     assert _typed(handle).budget_expired is False
     assert _typed(handle).terminal_status is None
+
+
+async def test_a_stale_global_marker_does_not_extend_the_placement_budget(
+    tmp_path: Path,
+) -> None:
+    """frRZd: the stored decision still says globally paced, but the live read
+    shows quota recovered; the ordinary placement budget applies."""
+    h = _quota_bound(tmp_path)
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 0.0)  # live: recovered
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom": 0.0,
+            "limit": 32.0,
+            "wave_size": 8,
+            "group_size": 50,
+        },
+    )
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)  # queued, no quota text
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).agent.quota_held_at is None
+
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).budget_expired is True
 
 
 async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
@@ -3197,6 +3231,7 @@ async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
     grader = typed.grader
     assert grader.job_name is not None
 
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # live: exhausted
     obs.current_answer = SettledPlacement(
         grader.candidate_index or 0,
         "e2-standard-4",
@@ -3292,7 +3327,8 @@ async def test_a_pending_advance_still_gets_the_quota_hold_before_it_completes(
     handle = await h.runner.status(handle, observer=obs)
     assert _typed(handle).advance_pending is not None
 
-    # The group's shared decision is now globally paced.
+    # The group's shared decision is now globally paced, and the live read agrees.
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # live: exhausted
     obs.current_answer = SettledPlacement(
         0,
         "e2-standard-4",
@@ -3308,8 +3344,9 @@ async def test_a_pending_advance_still_gets_the_quota_hold_before_it_completes(
     h.batch.set_state(first.job_name, CANCELLED)
     handle = await h.runner.status(handle, observer=obs)
 
+    # Held, not expired on the short ceiling (the wave decides when it recreates).
     assert handle.status is RunStatus.RUNNING
-    assert len(h.batch.requests) == 2  # the recreate at the next candidate
+    assert _typed(handle).budget_expired is False
 
 
 async def test_cancel_on_a_pending_advance_or_deciding_handle_never_creates(
