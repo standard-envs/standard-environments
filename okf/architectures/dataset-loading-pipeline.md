@@ -36,7 +36,7 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "claude-fable/5.1"
-  at: "2026-09-05T21:08:18Z"
+  at: "2026-09-05T23:49:18Z"
 verified:
   by: "claude/ticket-182-infra-failure-retry-policy"
   at: "2026-09-05T22:00:00Z"

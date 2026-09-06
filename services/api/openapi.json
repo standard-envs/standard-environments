@@ -8340,6 +8340,18 @@
       },
       "RunGroupProgressRead": {
         "properties": {
+          "acquiring_capacity_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Acquiring Capacity Count",
+            "type": "integer"
+          },
+          "booting_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Booting Count",
+            "type": "integer"
+          },
           "cancelled_count": {
             "minimum": 0.0,
             "title": "Cancelled Count",
@@ -8372,12 +8384,6 @@
             "title": "Running Count",
             "type": "integer"
           },
-          "scheduled_count": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Scheduled Count",
-            "type": "integer"
-          },
           "succeeded_count": {
             "minimum": 0.0,
             "title": "Succeeded Count",
@@ -8398,6 +8404,60 @@
           "cancelled_count"
         ],
         "title": "RunGroupProgressRead",
+        "type": "object"
+      },
+      "RunGroupQuotaPacedRead": {
+        "description": "The placement decision cannot yet take every sibling at once (180);\n`headroom`/`limit` are in `metric`'s unit (fobSq).",
+        "properties": {
+          "group_size": {
+            "minimum": 1.0,
+            "title": "Group Size",
+            "type": "integer"
+          },
+          "headroom": {
+            "title": "Headroom",
+            "type": "number"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "number"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "quota_console_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Console Url"
+          },
+          "wave_size": {
+            "minimum": 0.0,
+            "title": "Wave Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric",
+          "headroom",
+          "limit",
+          "wave_size",
+          "group_size"
+        ],
+        "title": "RunGroupQuotaPacedRead",
         "type": "object"
       },
       "RunGroupRead": {
@@ -8487,6 +8547,16 @@
           },
           "progress": {
             "$ref": "#/components/schemas/RunGroupProgressRead"
+          },
+          "quota_paced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupQuotaPacedRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_error": {
             "anyOf": [
@@ -9175,7 +9245,8 @@
       "SandboxStage": {
         "enum": [
           "placing",
-          "scheduled",
+          "acquiring_capacity",
+          "booting",
           "running",
           "grading"
         ],

@@ -70,13 +70,19 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
+    GLOBAL_CPUS_METRIC,
+    UNKNOWN_METRIC,
     CapacityClient,
     EligibleCandidate,
     PlacementCandidate,
     PlacementConfigError,
     as_eligible,
+    binding_metric,
     eligible_candidates,
+    global_pacing_holds,
+    is_zero_wave,
     machine_vcpus,
+    offered_anywhere,
     quota_metric_for,
     try_list,
 )
@@ -105,6 +111,12 @@ PHASE_LABEL = "ge-phase"
 SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 #: The retryable terminal reason for a spent placement budget (R21, KTD11).
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
+#: A capacity expiry while the group's own decision was globally paced (180):
+#: the worker's KTD11 blanket non-retryable rule carves out this one reason.
+CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
+#: No candidate has room for even one VM right now (183): reported promptly,
+#: retryably, instead of creating an unbound job that waits SCHEDULED.
+PLACEMENT_NO_CAPACITY = "placement_no_capacity"
 _T = TypeVar("_T")
 _JITTER = random.SystemRandom()
 
@@ -592,7 +604,10 @@ class GcpBatchRunner:
             status=status,
             external_ref=typed.model_dump_json(),
             output_dir=self._output_dir(typed.job_id),
-            started_at=typed.agent.created_at,
+            # 183: `started_at` means container boot (Batch RUNNING), not job
+            # creation; `capacity_acquired_at` is the earlier, distinct stage.
+            started_at=typed.agent.running_at,
+            capacity_acquired_at=typed.agent.capacity_acquired_at,
             finished_at=self._clock() if finished else None,
             error=error,
             # 182: the retained digest plus the job id whose CAS layout it
@@ -733,12 +748,23 @@ class GcpBatchRunner:
         limit = self._settings.placement_total_seconds
         return (self._clock() - started).total_seconds() >= limit
 
-    def _track_quota_hold(
-        self, typed: GcpBatchHandle, stall: tuple[str, str] | None
+    async def _track_quota_hold(
+        self,
+        typed: GcpBatchHandle,
+        stall: tuple[str, str] | None,
+        observer: PlacementObserver | None,
     ) -> GcpBatchHandle:
-        """Mark the live attempt quota-held while Batch reports our quota check."""
+        """Mark the live attempt quota-held while Batch reports our quota check,
+        or while the group's own wave data says the pacer is global (180)."""
+        held = (stall is not None and stall[1] == "QUOTA_CHECK") or (
+            await self._globally_paced_now(typed, observer)
+        )
+        return self._apply_quota_hold(typed, held)
+
+    def _apply_quota_hold(self, typed: GcpBatchHandle, held: bool) -> GcpBatchHandle:
+        """The quota-held transition itself, so a caller that already knows
+        `held` (fobS0's no-Batch-job wait) need not fake a stall/observer."""
         record = typed.live()
-        held = stall is not None and stall[1] == "QUOTA_CHECK"
         if held and record.quota_held_at is None:
             logger.warning(
                 "batch %s %s held by project quota; placement budget paused",
@@ -793,9 +819,15 @@ class GcpBatchRunner:
         return out
 
     async def _positions(
-        self, clients: GcpBatchClients, typed: GcpBatchHandle, *, reserving: bool
+        self,
+        clients: GcpBatchClients,
+        typed: GcpBatchHandle,
+        *,
+        reserving: bool,
+        also: frozenset[str] = frozenset(),
     ) -> list[_Position]:
-        """Every place the live phase may try, in declared order (R2, KTD10)."""
+        """Every place the live phase may try, in declared order (R2, KTD10); the
+        group's capacity ranking (183) arrives via `target`/`follow`."""
         s = self._settings
         requested = self._machine_type_of(typed)
         eligible = await self._eligible(
@@ -805,9 +837,13 @@ class GcpBatchRunner:
         )
         out: list[_Position] = []
         for index, candidate in enumerate(s.placements):
-            for machine_type in self._try_list(
+            # frvNr/frzvn: only an observer-directed shape (`also`) may extend an
+            # explicit request's try-list; ordinary placement never does.
+            shapes = self._try_list(
                 candidate, requested, override=typed.machine_type_requested
-            ):
+            )
+            extra = [t for t in candidate.machine_types if t in also]
+            for machine_type in dict.fromkeys([*shapes, *extra]):
                 match = eligible[machine_type].get(index)
                 if match is None:
                     continue
@@ -889,6 +925,8 @@ class GcpBatchRunner:
         requested = self._machine_type_of(typed)
         #: Where the group's shared decision already sits when it is ahead of us.
         follow: SettledPlacement | None = None
+        zero_wave = False
+        released: set[str] = set()
 
         if target is not None:
             adopted = await self._adopt_intended(
@@ -915,20 +953,37 @@ class GcpBatchRunner:
             if gated is not None:
                 return gated
             settled = await _notify_started(observer, position, attempt, phase=phase)
-            if settled is None or settled.candidate_index <= position.candidate_index:
+            if settled is not None and is_zero_wave(settled.quota_paced):
+                zero_wave = True  # fpFEQ/Devin: never create on a confirmed zero wave
+            elif settled is None or (
+                settled.candidate_index <= position.candidate_index
+                and not _reshaped(settled, position)
+            ):
                 return await self._create(
                     typed, position, attempt, hold=kept, skip_quota_check=True
                 )
-            follow = self._follow_group(typed, phase, position, settled)
-            if kept is not None:  # a hold behind the group is only a bill
+            else:
+                follow = self._follow_group(typed, phase, position, settled)
+            if (
+                kept is not None
+            ):  # a hold behind the group, or on a zero wave, is a bill
                 await self._release_reservation(kept.name, zone=kept.zone)
+                released.add(kept.name)
+                typed = _with_record(
+                    typed,
+                    record.model_copy(
+                        update={"reservation": None, "reservation_state": "released"}
+                    ),
+                )
 
         name = _reservation_name(typed.job_id, typed.phase, attempt)
         if reserving:
             assert clients.reservations is not None
             left_behind = await self._find_reservation(name)
+            if left_behind is not None and left_behind.name in released:
+                left_behind = None  # frlNC: already released above, never twice
             if left_behind is not None:  # a crash between reserve and create
-                if follow is None:
+                if follow is None and not zero_wave:
                     position = self._position_of_hold(left_behind)
                     gated = await self._gate_before_create(typed, observer, left_behind)
                     if gated is not None:
@@ -936,21 +991,33 @@ class GcpBatchRunner:
                     settled = await _notify_started(
                         observer, position, attempt, phase=phase
                     )
-                    if (
-                        settled is None
-                        or settled.candidate_index <= position.candidate_index
+                    if settled is not None and is_zero_wave(settled.quota_paced):
+                        zero_wave = True
+                    elif settled is None or (
+                        settled.candidate_index <= position.candidate_index
+                        and not _reshaped(settled, position)
                     ):
                         return await self._create(
                             typed, position, attempt, hold=left_behind
                         )
-                    follow = self._follow_group(typed, phase, position, settled)
+                    else:
+                        follow = self._follow_group(typed, phase, position, settled)
                 await self._release_reservation(left_behind.name, zone=left_behind.zone)
 
         try:
-            positions = await self._positions(clients, typed, reserving=reserving)
+            positions = await self._positions(
+                clients,
+                typed,
+                reserving=reserving,
+                also=frozenset(
+                    {follow.machine_type} if follow and follow.machine_type else ()
+                ),
+            )
         except PlacementConfigError as exc:
             return await self._refuse_placement(typed, exc)
-        if follow is not None:
+        if zero_wave:
+            todo = []  # straight to the wait-vs-refuse decision below
+        elif follow is not None:
             todo = _from_settled(positions, follow)
         elif target is not None:
             todo = _from(
@@ -974,13 +1041,29 @@ class GcpBatchRunner:
             if self._budget_expired(typed):
                 return await self._expire_budget(typed, observer)
             settled = await _notify_started(observer, position, attempt, phase=phase)
-            if (
-                settled is not None
-                and settled.candidate_index > position.candidate_index
+            if settled is not None and (
+                settled.candidate_index > position.candidate_index
+                or (
+                    _reshaped(settled, position)
+                    and not is_zero_wave(settled.quota_paced)
+                )
             ):
                 follow = self._follow_group(typed, phase, position, settled)
+                if follow.machine_type and not any(
+                    p.machine_type == follow.machine_type for p in positions
+                ):
+                    positions = await self._positions(
+                        clients,
+                        typed,
+                        reserving=reserving,
+                        also=frozenset({follow.machine_type}),
+                    )
                 queue = _from_settled(positions, follow)
                 continue
+            if settled is not None and is_zero_wave(settled.quota_paced):
+                # fpFEQ: the sweep just confirmed nothing fits anywhere; never
+                # create from this stale position on that answer.
+                break
             if position.zone is None:
                 return await self._create(typed, position, attempt, hold=None)
             hold, outcome, reason = await self._probe(clients, name, position)
@@ -1008,9 +1091,13 @@ class GcpBatchRunner:
                 return gated
             # The probe awaited; the group may have moved on meanwhile (Macroscope r7).
             settled = await _current_placement(observer)
-            if (
-                settled is not None
-                and settled.candidate_index > position.candidate_index
+            if settled is not None and is_zero_wave(settled.quota_paced):
+                await self._release_reservation(hold.name, zone=hold.zone)
+                zero_wave = True  # frJNU: exhaustion confirmed during the probe
+                break
+            if settled is not None and (
+                settled.candidate_index > position.candidate_index
+                or _reshaped(settled, position)
             ):
                 await self._release_reservation(hold.name, zone=hold.zone)
                 await _notify_ended(
@@ -1022,6 +1109,15 @@ class GcpBatchRunner:
                     phase=phase,
                 )
                 follow = self._follow_group(typed, phase, position, settled)
+                if follow.machine_type and not any(
+                    p.machine_type == follow.machine_type for p in positions
+                ):  # fsSK0: the group may have reshaped during the probe
+                    positions = await self._positions(
+                        clients,
+                        typed,
+                        reserving=reserving,
+                        also=frozenset({follow.machine_type}),
+                    )
                 queue = _from_settled(positions, follow)
                 continue
             return await self._create(typed, position, attempt, hold=hold)
@@ -1030,9 +1126,8 @@ class GcpBatchRunner:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if self._budget_expired(typed):
             return await self._expire_budget(typed, observer)
-        # Unbound queueing stays at the candidate this job was placed for, so a
-        # temporary eligibility failure never drags the group's decision to the
-        # last region (Macroscope r5).
+        # No eligible position: report at the seeded candidate, then decide wait vs
+        # refuse (183); an unbound position never gets a Batch job.
         seeded = (
             follow.candidate_index
             if follow is not None
@@ -1045,22 +1140,92 @@ class GcpBatchRunner:
         # The group may move again while we report the start; follow it, bounded
         # by the declared order (Macroscope r6, Greptile r7).
         for _ in range(len(s.placements)):
-            position = self._unbound_position(index, machine_type)
+            position = self._reported_position(index, machine_type)
             settled = await _notify_started(observer, position, attempt, phase=phase)
             if settled is None or settled.candidate_index <= index:
                 break
             follow = self._follow_group(typed, phase, position, settled)
             index = min(follow.candidate_index, len(s.placements) - 1)
             machine_type = follow.machine_type or machine_type
+        # fo2lt: each candidate is sized on its own try-list type, not this
+        # one reported type — pass the job's override only when it named one.
+        binding = (
+            await binding_metric(
+                s,
+                clients.capacity,
+                requested_machine_type=requested
+                if typed.machine_type_requested
+                else None,
+                provisioning_model=self._provisioning_of(typed),
+            )
+            if clients.capacity is not None
+            else None
+        )
+        metric = binding.metric if binding is not None else None
+        if binding is not None and binding.eligible_now and not positions:
+            metric = (
+                UNKNOWN_METRIC  # frL_R: capacity returned since the sweep; poll again
+            )
+        if (
+            metric == GLOBAL_CPUS_METRIC
+            and typed.machine_type_requested
+            and clients.capacity is not None
+            and not await offered_anywhere(s, clients.capacity, requested)
+        ):
+            # frGTt: a shape no zone offers must not sit in the quota hold.
+            return await self._refuse_placement(
+                typed,
+                PlacementConfigError(
+                    f"machine type {requested!r} is not offered in any configured zone"
+                ),
+            )
+        if metric == GLOBAL_CPUS_METRIC:
+            key = (typed.job_id, typed.phase.value, attempt)
+            if key not in self._waiting_logged:
+                self._waiting_logged.add(key)
+                logger.warning(
+                    "batch %s %s: no capacity anywhere while %s is exhausted; "
+                    "waiting for the wave",
+                    typed.job_id,
+                    typed.phase.value,
+                    GLOBAL_CPUS_METRIC,
+                )
+            # fobS0: no Batch job here, so `_status` never tracks the hold; take
+            # it now or the next poll expires on the short ceiling.
+            typed = self._apply_quota_hold(typed, True)
+            self._write_handle(typed)
+            return self._run_handle(typed, RunStatus.RUNNING)
+        if metric == UNKNOWN_METRIC:
+            # fobcR/fodP9: a transient read, not confirmed exhaustion — wait
+            # for the next poll's re-check instead of refusing on an outage.
+            key = (typed.job_id, typed.phase.value, attempt)
+            if key not in self._waiting_logged:
+                self._waiting_logged.add(key)
+                logger.warning(
+                    "batch %s %s: capacity reads failed everywhere this pass; "
+                    "waiting for the next poll instead of refusing",
+                    typed.job_id,
+                    typed.phase.value,
+                )
+            self._write_handle(typed)  # frs_8: a released hold must not rehydrate
+            return self._run_handle(typed, RunStatus.RUNNING)
+        hint = f" ({metric})" if metric else ""
         logger.warning(
-            "no eligible capacity for %s %s; queueing unbound in %s",
+            "no eligible capacity for %s %s%s; refusing promptly",
             typed.job_id,
             typed.phase.value,
-            position.region,
+            hint,
         )
-        return await self._create(typed, position, attempt, hold=None)
+        return await self._terminal(
+            typed,
+            RunStatus.FAILED,
+            f"placement: no_capacity{hint}",
+            failure=(typed.phase.value, PLACEMENT_NO_CAPACITY, True),
+        )
 
-    def _unbound_position(self, index: int, machine_type: str) -> _Position:
+    def _reported_position(self, index: int, machine_type: str) -> _Position:
+        """A candidate to report to the observer with no zone chosen — bookkeeping
+        only; never passed to `_create` (183 removes the unbound-job fallback)."""
         candidate = self._settings.placements[index]
         return _Position(
             candidate_index=index,
@@ -1152,6 +1317,20 @@ class GcpBatchRunner:
         )
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
+        record = typed.live()
+        # fobSz: a hold this record already tracks keeps its true time. fpFEU:
+        # one `find()` just recovered carries Compute's own creation time too.
+        acquired_at = (
+            record.capacity_acquired_at
+            if hold is not None
+            and record.reservation == hold.name
+            and record.capacity_acquired_at is not None
+            else (
+                hold.created_at
+                if hold is not None and hold.created_at is not None
+                else (self._clock() if hold is not None else None)
+            )
+        )
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
         intent = AdvanceTarget(
@@ -1160,6 +1339,7 @@ class GcpBatchRunner:
             zone=hold.zone if hold else position.zone,
             machine_type=request.machine_type,
             skip_quota_check=skip_quota_check,
+            capacity_acquired_at=acquired_at,
         )
         typed = typed.model_copy(update={"advance_pending": intent})
         self._write_handle(typed)
@@ -1180,6 +1360,10 @@ class GcpBatchRunner:
         intent: AdvanceTarget,
     ) -> RunHandle:
         """Bind the live phase to an existing Batch job (just created or found)."""
+        # fo2lr: clear a carried hold through _apply_quota_hold, or its paused
+        # interval is never credited back to placement_started_at.
+        if typed.live().quota_held_at is not None:
+            typed = self._apply_quota_hold(typed, False)
         record = PhaseRecord(
             job_name=view.name,
             uid=view.uid,
@@ -1188,6 +1372,9 @@ class GcpBatchRunner:
             reservation=hold.name if hold else None,
             zone=hold.zone if hold else None,
             reservation_state="held" if hold else None,
+            # The hold is the acquisition moment (183); the intent carries it
+            # through a crash-recovery adopt instead of this call's clock (fobSz).
+            capacity_acquired_at=intent.capacity_acquired_at,
             region=position.region,
             candidate_index=position.candidate_index,
             attempt=attempt,
@@ -1704,6 +1891,40 @@ class GcpBatchRunner:
         )
         return typed
 
+    async def _globally_paced(self, observer: PlacementObserver | None) -> bool:
+        """True when the group's shared decision is paced by the global CPU cap
+        (180): a zone or region move cannot help, so the caller should wait."""
+        settled = await _current_placement(observer)
+        return (
+            settled is not None
+            and settled.quota_paced is not None
+            and settled.quota_paced.get("metric") == GLOBAL_CPUS_METRIC
+        )
+
+    async def _globally_paced_now(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> bool:
+        """The stored marker is a snapshot (frL_O, frRZd): confirm it against the
+        live global metric before it suppresses a move or extends the hold."""
+        settled = await _current_placement(observer)
+        if (
+            settled is None
+            or settled.quota_paced is None
+            or settled.quota_paced.get("metric") != GLOBAL_CPUS_METRIC
+        ):
+            return False
+        clients = await self._c()
+        if clients.capacity is None:
+            return True
+        # frXXq: partial recovery (room for some VMs, not the paced group) holds.
+        group_size = settled.quota_paced.get("group_size")
+        return await global_pacing_holds(
+            self._settings,
+            clients.capacity,
+            self._machine_type_of(typed) if typed.machine_type_requested else None,
+            int(group_size) if isinstance(group_size, int) else 1,
+        )
+
     async def _request_advance(
         self,
         typed: GcpBatchHandle,
@@ -1713,6 +1934,32 @@ class GcpBatchRunner:
     ) -> GcpBatchHandle:
         """Step 1: durable target first, then ask Batch to cancel the stalled job."""
         record = typed.live()
+        if reason == "QUOTA_CHECK":
+            # fpFEK: the persisted decision is a pre-creation snapshot; a
+            # routine re-check refreshes it before trusting it to suppress this.
+            await _notify_started(
+                observer,
+                self._reported_position(
+                    record.candidate_index or 0,
+                    record.machine_type or self._machine_type_of(typed),
+                ),
+                record.attempt,
+                phase=typed.phase.value,
+            )
+        if reason == "QUOTA_CHECK" and await self._globally_paced_now(typed, observer):
+            # Moving zones or regions cannot help a global cap; wait for the
+            # next wave instead of burning a cancel/re-create cycle (180).
+            key = (typed.job_id, typed.phase.value, record.attempt)
+            if key not in self._waiting_logged:
+                self._waiting_logged.add(key)
+                logger.warning(
+                    "batch %s %s stalled (QUOTA_CHECK); %s is the pacer, not "
+                    "this candidate — waiting for the next wave instead of moving",
+                    typed.job_id,
+                    typed.phase.value,
+                    GLOBAL_CPUS_METRIC,
+                )
+            return typed
         if outcome == "quota_recreate":
             target = AdvanceTarget(
                 candidate_index=record.candidate_index or 0,
@@ -1813,12 +2060,18 @@ class GcpBatchRunner:
             CAPACITY_UNAVAILABLE,
             phase=typed.phase.value,
         )
+        # Globally paced this long is a retry hint, not a hard failure (180
+        # addendum 2; the registry carries this reason).
+        paced = await self._globally_paced(observer)
+        reason = CAPACITY_UNAVAILABLE_QUOTA_PACED if paced else CAPACITY_UNAVAILABLE
+        hint = " — retry after the quota raise" if paced else ""
         return await self._terminal(
             typed,
             RunStatus.FAILED,
             f"no capacity for the {typed.phase.value} phase within "
-            f"{self._settings.placement_total_seconds}s across the declared candidates",
-            failure=(typed.phase.value, CAPACITY_UNAVAILABLE, True),
+            f"{self._settings.placement_total_seconds}s across the declared "
+            f"candidates{hint}",
+            failure=(typed.phase.value, reason, True),
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
@@ -1937,12 +2190,17 @@ class GcpBatchRunner:
         record = _merge_view(record, view)
         typed = _with_record(typed, record)
 
+        # Tracked before the expiry latch (fo2lp): a job paced on this very
+        # poll must get the hold before this poll can also decide it's spent.
+        stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
+        if record.running_at is None:  # frvNy: a running VM needs no quota sweep
+            typed = await self._track_quota_hold(typed, stall, observer)
+        else:
+            typed = self._apply_quota_hold(typed, False)  # capacity is in hand
         if typed.budget_expired:
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
-            stall = self._stall_reason(typed, view)
-            typed = self._track_quota_hold(typed, stall)
             if typed.advance_pending is not None:
                 # Intent is durable; a cancel that never reached Batch is retried,
                 # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
@@ -2223,6 +2481,15 @@ def _from(
     return [p for p in positions if p.candidate_index >= index]
 
 
+def _reshaped(settled: SettledPlacement | None, position: _Position) -> bool:
+    """A same-candidate decision whose shape moved off this position's (frJNI)."""
+    return (
+        settled is not None
+        and settled.candidate_index == position.candidate_index
+        and settled.machine_type not in (None, position.machine_type)
+    )
+
+
 def _from_settled(
     positions: list[_Position], settled: SettledPlacement
 ) -> list[_Position]:
@@ -2423,6 +2690,10 @@ def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
             update.setdefault("scheduled_at", event.time)
         elif "to RUNNING" in text and record.running_at is None:
             update.setdefault("running_at", event.time)
+            # A reservation hold already marked capacity acquired earlier;
+            # RUNNING is the only signal on-demand placement ever gets (183).
+            if record.capacity_acquired_at is None:
+                update.setdefault("capacity_acquired_at", event.time)
         elif record.ended_at is None and any(
             f"to {s}" in text for s in TERMINAL_STATES
         ):
@@ -2446,6 +2717,8 @@ def _with_record(typed: GcpBatchHandle, record: PhaseRecord) -> GcpBatchHandle:
 
 __all__ = [
     "CAPACITY_UNAVAILABLE",
+    "CAPACITY_UNAVAILABLE_QUOTA_PACED",
+    "PLACEMENT_NO_CAPACITY",
     "JOB_LABEL",
     "MANAGED_LABEL",
     "PHASE_LABEL",

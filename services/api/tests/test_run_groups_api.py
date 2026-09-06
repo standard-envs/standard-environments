@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
+    RunGroupPlacementDecision,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
@@ -4026,7 +4027,8 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         "queued_count": 0,
         "running_count": 0,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
@@ -4299,7 +4301,8 @@ async def test_run_group_reports_exact_child_and_job_progress(
         "queued_count": 1,
         "running_count": 1,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
@@ -4308,7 +4311,7 @@ async def test_run_group_reports_exact_child_and_job_progress(
     }
 
 
-async def test_a_provisioning_gcpbatch_child_reports_scheduled_not_running(
+async def test_a_provisioning_gcpbatch_child_reports_acquiring_capacity_not_running(
     client, session, users
 ) -> None:
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -4342,10 +4345,11 @@ async def test_a_provisioning_gcpbatch_child_reports_scheduled_not_running(
     assert response.status_code == 200, response.text
     assert [
         (child["status"], child["stage"]) for child in response.json()["children"]
-    ] == [("running", "scheduled"), ("running", "running")]
+    ] == [("running", "acquiring_capacity"), ("running", "running")]
     progress = response.json()["progress"]
     assert progress["running_count"] == 2
-    assert progress["scheduled_count"] == 1
+    assert progress["acquiring_capacity_count"] == 1
+    assert progress["booting_count"] == 0
     assert progress["placing_count"] == 0
     assert progress["grading_count"] == 0
 
@@ -4379,6 +4383,112 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
     assert detail["root_error"] == failed.last_error
     assert detail["children"][0]["error"] == failed.last_error
     assert detail["children"][1]["error"] is None
+
+
+async def test_run_group_serializes_quota_paced_from_its_placement_decision(
+    client, session, users
+) -> None:
+    """180: a group whose placement decision is wave-paced serializes it with a
+    console link; a group with no decision, or a full-fit one, serializes null."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="quota-paced-serialize"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+
+    unpaced = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert unpaced.status_code == 200, unpaced.text
+    assert unpaced.json()["quota_paced"] is None
+
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    group.sandbox_project_id = "ge-prod-123"
+    session.add(
+        RunGroupPlacementDecision(
+            group_id=group_id,
+            candidate_index=0,
+            region="us-east1",
+            zone="us-east1-b",
+            machine_type="n2-standard-4",
+            quota_paced_metric="CPUS_ALL_REGIONS",
+            quota_paced_headroom=32.0,
+            quota_paced_limit=32.0,
+            quota_paced_wave_size=8,
+            quota_paced_group_size=50,
+        )
+    )
+    await session.commit()
+
+    paced = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert paced.status_code == 200, paced.text
+    quota_paced = paced.json()["quota_paced"]
+    assert quota_paced is not None
+    assert quota_paced["metric"] == "CPUS_ALL_REGIONS"
+    assert quota_paced["headroom"] == 32.0
+    assert quota_paced["limit"] == 32.0
+    assert quota_paced["wave_size"] == 8
+    assert quota_paced["group_size"] == 50
+    assert quota_paced["quota_console_url"] == (
+        "https://console.cloud.google.com/iam-admin/quotas"
+        "?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS"
+    )
+
+    # A full fit (no metric) never needs a console link.
+    decision = await session.get(RunGroupPlacementDecision, group_id)
+    assert decision is not None
+    decision.quota_paced_metric = None
+    decision.quota_paced_headroom = 0.0
+    decision.quota_paced_limit = 0.0
+    decision.quota_paced_wave_size = 0
+    decision.quota_paced_group_size = 50
+    await session.commit()
+    waiting = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert waiting.status_code == 200, waiting.text
+    assert waiting.json()["quota_paced"]["quota_console_url"] is None
+
+
+async def test_an_unknown_metric_never_links_to_the_console(
+    client, session, users
+) -> None:
+    """fobcR: `UNKNOWN` names an inconclusive sweep, not a real GCP quota —
+    linking it to the console quota page would 404."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="quota-paced-unknown-metric"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    group.sandbox_project_id = "ge-prod-123"
+    session.add(
+        RunGroupPlacementDecision(
+            group_id=group_id,
+            candidate_index=0,
+            region="us-east1",
+            zone="us-east1-b",
+            machine_type="n2-standard-4",
+            quota_paced_metric="UNKNOWN",
+            quota_paced_headroom=0.0,
+            quota_paced_limit=0.0,
+            quota_paced_wave_size=0,
+            quota_paced_group_size=50,
+        )
+    )
+    await session.commit()
+
+    response = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert response.status_code == 200, response.text
+    quota_paced = response.json()["quota_paced"]
+    assert quota_paced is not None
+    assert quota_paced["metric"] == "UNKNOWN"
+    assert quota_paced["quota_console_url"] is None
 
 
 async def test_lane_fail_fast_cancels_only_queued_current_group_siblings(
@@ -4568,7 +4678,8 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         "queued_count": 1,
         "running_count": 1,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 0,
@@ -4659,7 +4770,8 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
         "queued_count": 0,
         "running_count": 2,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 0,
         "succeeded_count": 0,

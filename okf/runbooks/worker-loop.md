@@ -86,6 +86,53 @@ The local ingestion CLI exposes `ge-ingest job-submit`; consult its `--help`
 for current submission arguments. The web run detail links an exact job using
 `/tasks/<task-id>?job=<job-id>` and exposes retained evidence and failure stage.
 
+## Run-group placement waves (ticket 180)
+
+A run group's shared placement decision advances in waves rather than
+requiring one candidate region to fit every sibling. `group_eligible_candidates`
+(`ge_core.gcp_batch.placement`) reports, per candidate, how many VMs fit now
+under the tighter of the project-wide `CPUS_ALL_REGIONS` cap and the
+candidate's own regional headroom; `PlacementDecisionObserver._advance`
+(`ge_worker.placement_observer`) persists that as `quota_paced` on the
+decision and logs once per state change, not once per ~25s poll. A wave
+smaller than the group is normal, not a stall; a wave of zero waits quietly
+until headroom frees up.
+
+Candidates are ranked by that live `available_vm_count`, descending, with
+declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
+is a filter, never a ranking"): a region offering a full fit always outranks one
+offering a smaller wave. A routine re-check of an already-placed group prefers
+its current candidate as long as it still has any room at all — only a genuine
+stall (`PlacementObserver.attempt_ended`) searches forward for a better-ranked
+region, so a group in flight is never fragmented by a passing shift in relative
+headroom.
+
+The GCP Batch stall-mover (`GcpBatchRunner._request_advance`) consults the
+same signal on a `QUOTA_CHECK` stall: when the group's decision names the
+global `CPUS_ALL_REGIONS` metric, a zone or region move cannot help, so it
+waits for the next wave instead of cancelling and recreating the job. The
+1800s placement timeout treats a globally-paced trial as quota-held
+(`GcpBatchRunner._track_quota_hold`), the same as a Batch-reported quota
+stall, so a healthy queue behind the pacer never fails `capacity_unavailable`
+short of the much longer 4-hour hold ceiling. A capacity expiry that does
+happen while still globally paced is recorded as
+`capacity_unavailable_quota_paced` and stays retryable, the one exception to
+`_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
+
+When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
+creates an unbound Batch job to wait SCHEDULED (ticket 183, removing
+`_unbound_position`): a global-quota bind waits for the next wave exactly
+like the stall-mover above, and a genuine regional exhaustion refuses
+promptly with `placement_no_capacity`, retryable, naming the binding metric
+(`ge_core.gcp_batch.placement.binding_metric`).
+
+`GcpBatchHandle`'s `capacity_acquired_at` (183) marks when a VM was secured —
+at the reservation hold for reserve-then-run, or at Batch's own `RUNNING`
+event for on-demand, which has no earlier signal — distinct from `running_at`
+(container boot). `ge_api.services.sandbox_stage` reports this as two run
+stages, `acquiring_capacity` and `booting`, replacing the old single
+`scheduled` stage.
+
 ## Recovery and diagnosis
 
 - A default lease lasts 300 seconds (`WorkerSettings.lease_seconds`); expired

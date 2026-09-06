@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T03:12:12.676531+00:00",
+    "extracted_at": "2026-09-06T10:53:54.642934+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -355,17 +355,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-05T21:08:18Z",
+      "timestamp": "2026-09-05T23:49:18Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2a6990d8ee3dc5af8fe9bd99ca1bab114598b20403702c6abee7aa58ed3cc0f8",
+        "sha256": "696fd287b5ea901af5c8b5d92ad4ff047ae857371a095e335f3d7a0994702aff",
         "word_count": 2907,
         "verified_count": 1,
         "generated": {
           "by": "claude-fable/5.1",
-          "at": "2026-09-05T21:08:18Z",
+          "at": "2026-09-05T23:49:18Z",
           "tool": null,
           "metadata": {}
         }
@@ -525,12 +525,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-06T00:24:46Z",
+      "timestamp": "2026-09-06T03:20:25Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "48dc900779e346b1a84e9632330f403719ac66aad3419fe7dd9a729f1b5a787e",
+        "sha256": "f48063d988822c56869b7a6c4d4c1d7d1d2acd6007a0491ca25d030133229301",
         "word_count": 854,
         "verified_count": 1
       }
@@ -550,12 +550,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-05T22:00:00Z",
+      "timestamp": "2026-09-06T03:35:10Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "15eba394037f1911a0fccc724b0fe2ed3f9d5fbfbcca8d9af53980ba3bdb3a50",
+        "sha256": "0ae5bee2248ebf0aa78253fa92611f712d289f7b94088c972ea10fd852690f7b",
         "word_count": 728,
         "verified_count": 1
       }
@@ -641,12 +641,12 @@
       ],
       "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
       "resource": "services/orchestrator/src/ge_orchestrator/main.py",
-      "timestamp": "2026-09-05T22:00:00Z",
+      "timestamp": "2026-09-06T03:35:10Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "45f4bad6a21fbd3c0e08bfb8baace038835338f0e2695b70886a71e4782a5a8b",
+        "sha256": "caccc8b7b536e71495681c729074776635b66f68358db0959ce42184d0e4a6b9",
         "word_count": 257,
         "verified_count": 1
       }
@@ -1397,8 +1397,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c80be8d7879b84a363dbad2590b2bf275cbbea125ef55abc040e9536d5c3e83a",
-        "word_count": 593,
+        "sha256": "af9b11b4ee6adaa5bd1cb851a36b576cab1df8619448fc3e0dcebb80ef4c4d52",
+        "word_count": 981,
         "verified_count": 1
       }
     },
@@ -1419,12 +1419,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-06T03:12:10Z",
+      "timestamp": "2026-09-06T03:35:10Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "21549809da484753a672b7d1393bbc38d6292df14318481c2b0c0f802dedd59c",
+        "sha256": "377bc7f5c4d918b6883615ce3611f0661a23ce9065154b3815074113f75bad62",
         "word_count": 749,
         "verified_count": 1
       }
@@ -11260,7 +11260,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 118,
+        "line_number": 165,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

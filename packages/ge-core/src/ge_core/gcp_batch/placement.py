@@ -1,6 +1,8 @@
 """Typed placement candidates and computed eligibility (ticket 164 U2).
 
-Operators declare the order (KD1); eligibility is a filter, never a ranking.
+Ranked by live capacity, not declared order (ticket 183, reversing 164's
+KD1): a full fit always beats a partial one; declared order is the
+tie-break only.
 """
 
 from __future__ import annotations
@@ -8,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -23,6 +25,7 @@ __all__ = [
     "PREEMPTIBLE_METRIC",
     "SHARED_CORE_VCPUS",
     "as_eligible",
+    "binding_metric",
     "DEFAULT_US_PLACEMENTS",
     "GLOBAL_CPUS_METRIC",
     "group_eligible_candidates",
@@ -38,8 +41,13 @@ __all__ = [
     "GoogleCapacityClient",
     "PlacementCandidate",
     "PlacementConfigError",
+    "QuotaPacing",
+    "UNKNOWN_METRIC",
+    "BindingMetric",
     "default_us_placements",
+    "quota_paced_payload",
     "eligible_candidates",
+    "is_zero_wave",
     "machine_family",
     "machine_vcpus",
     "quota_metric_for",
@@ -73,6 +81,9 @@ BOOT_DISK_METRIC = "SSD_TOTAL_GB"
 GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
 #: Spot capacity is one regional pool regardless of family.
 PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
+#: `binding_metric`'s answer when a transient read left the sweep unconfirmed
+#: (fobcR, fodP9): callers wait on it rather than refuse.
+UNKNOWN_METRIC = "UNKNOWN"
 #: Shared-core shapes expose no numeric suffix; vCPU count per GCP's machine docs.
 SHARED_CORE_VCPUS: dict[str, int] = {
     "e2-micro": 2,
@@ -113,6 +124,15 @@ class PlacementCandidate(BaseModel):
         return self
 
 
+class QuotaPacing(BaseModel):
+    """The quota metric binding a candidate below the full ask (180); `headroom`
+    and `limit` are in `metric`'s own unit (vCPUs, VMs, or GB)."""
+
+    metric: str
+    headroom: float
+    limit: float
+
+
 class EligibleCandidate(BaseModel):
     """A declared candidate after filtering: `index` is its declared position."""
 
@@ -121,10 +141,18 @@ class EligibleCandidate(BaseModel):
     zones: list[str]
     subnetwork: str | None
     machine_type: str
+    #: VMs this candidate can take right now, capped at the caller's `vm_count`
+    #: (180). Defaults to 1 so single-VM literals in older tests still hold.
+    available_vm_count: int = Field(default=1, ge=0)
+    #: Set when `available_vm_count` is below the full ask; None on a full fit.
+    pacing: QuotaPacing | None = None
 
 
 def as_eligible(
-    index: int, candidate: PlacementCandidate, machine_type: str
+    index: int,
+    candidate: PlacementCandidate,
+    machine_type: str,
+    available_vm_count: int = 1,
 ) -> EligibleCandidate:
     """A declared candidate as-is, for callers with no capacity data."""
     return EligibleCandidate(
@@ -133,6 +161,7 @@ def as_eligible(
         zones=list(candidate.zones),
         subnetwork=candidate.subnetwork,
         machine_type=machine_type,
+        available_vm_count=available_vm_count,
     )
 
 
@@ -283,37 +312,59 @@ class GoogleCapacityClient:
         return True
 
 
-async def _global_headroom_covers(capacity: CapacityClient, vcpus: float) -> bool:
-    """`CPUS_ALL_REGIONS` caps every region at once; a denied read is a config
-    fault, any other provider error skips the check for this pass."""
+class _MetricFit(NamedTuple):
+    """One quota row converted into a VM count (180): how many `per_vm`-sized
+    shares its headroom admits right now."""
+
+    metric: str
+    headroom: float
+    limit: float
+    fit: int
+
+
+def _fit_count(headroom: float, per_vm: float) -> int:
+    """VMs `headroom` admits at `per_vm` cost each, never negative."""
+    if per_vm <= 0:
+        return 0
+    return max(0, int(headroom // per_vm))
+
+
+class _CapacityReadFailed(Exception):
+    """A metric-fit read was skipped this pass (transient, not confirmed)."""
+
+
+async def _global_metric_fit(
+    capacity: CapacityClient, vcpus: float
+) -> _MetricFit | None:
+    """`CPUS_ALL_REGIONS` caps every region at once (180); None means unbounded.
+    Transient read → `_CapacityReadFailed`; a denied read is a config fault."""
     try:
         project = await capacity.project_quotas()
     except Exception as exc:  # noqa: BLE001 -- provider errors are skippable here
         _refuse_if_denied("the project", exc)
-        logger.warning("project quota read failed: %s", exc)
-        return True
+        logger.debug("project quota read failed: %s", exc)
+        raise _CapacityReadFailed from exc
     row = project.get(GLOBAL_CPUS_METRIC)
     if row is None:
-        return True
+        return None
     limit, usage = row
-    if limit - usage < vcpus:
-        logger.warning(
-            "%s has %.0f vCPUs of headroom; %.0f needed: no region is eligible",
-            GLOBAL_CPUS_METRIC,
-            limit - usage,
-            vcpus,
-        )
-        return False
-    return True
+    headroom = limit - usage
+    return _MetricFit(GLOBAL_CPUS_METRIC, headroom, limit, _fit_count(headroom, vcpus))
+
+
+def _quota_row(
+    quotas: dict[str, tuple[float, float]], region: str, metric: str
+) -> tuple[float, float]:
+    row = quotas.get(metric)
+    if row is None:
+        raise PlacementConfigError(f"region {region!r} reports no {metric!r} quota row")
+    return row
 
 
 def _headroom(
     quotas: dict[str, tuple[float, float]], region: str, metric: str
 ) -> float:
-    row = quotas.get(metric)
-    if row is None:
-        raise PlacementConfigError(f"region {region!r} reports no {metric!r} quota row")
-    limit, usage = row
+    limit, usage = _quota_row(quotas, region, metric)
     return limit - usage
 
 
@@ -365,6 +416,28 @@ def try_list(candidate: PlacementCandidate, requested: str | None) -> list[str]:
     return list(dict.fromkeys([requested, *candidate.machine_types[1:]]))
 
 
+def quota_paced_payload(
+    candidate: EligibleCandidate, group_size: int
+) -> dict[str, Any] | None:
+    """The `quota_paced` JSON a placement decision persists for `candidate`
+    against a group of `group_size` VMs; None on a full fit (180)."""
+    if candidate.pacing is None:
+        return None
+    return {
+        "metric": candidate.pacing.metric,
+        "headroom": candidate.pacing.headroom,
+        "limit": candidate.pacing.limit,
+        "wave_size": candidate.available_vm_count,
+        "group_size": group_size,
+    }
+
+
+def is_zero_wave(quota_paced: dict[str, Any] | None) -> bool:
+    """True when a decision's pacing marker confirms no candidate fits even
+    one VM (fpFEQ): the shared shape a runner must never create a job on."""
+    return quota_paced is not None and quota_paced.get("wave_size") == 0
+
+
 async def group_eligible_candidates(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
@@ -373,8 +446,8 @@ async def group_eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
-    """Declared order, each candidate carrying the first machine type of the
-    try list the runner will attempt there that has headroom for `vm_count`."""
+    """Ranked by available_vm_count descending (183); each candidate carries the
+    try-list machine type that fits most there, ties in try-list order."""
     lists = [try_list(c, requested_machine_type) for c in settings.placements]
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
@@ -388,11 +461,10 @@ async def group_eligible_candidates(
         by_type[machine_type] = {e.index: e for e in found}
     out: list[EligibleCandidate] = []
     for index, machine_types in enumerate(lists):
-        match = next(
-            (by_type[m][index] for m in machine_types if index in by_type[m]), None
-        )
-        if match is not None:
-            out.append(match)
+        candidates = [by_type[m][index] for m in machine_types if index in by_type[m]]
+        if candidates:
+            out.append(max(candidates, key=lambda e: e.available_vm_count))
+    out.sort(key=lambda e: (-e.available_vm_count, e.index))
     return out
 
 
@@ -404,11 +476,26 @@ async def eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
-    """Declared order, filtered to zones offering `machine_type` and regions with
-    headroom for `vm_count` VMs (R3). Config faults raise `PlacementConfigError`."""
+    """Ranked by capacity (183), filtered to zones offering `machine_type` with room
+    for one VM or more (180: partial fits are eligible)."""
     metric = quota_metric_for(machine_type, provisioning_model)
     vcpus = machine_vcpus(machine_type)
-    if not await _global_headroom_covers(capacity, vm_count * vcpus):
+    try:
+        global_fit = await _global_metric_fit(capacity, vcpus)
+    except _CapacityReadFailed:
+        logger.debug("global quota read failed; deferring eligibility (frlM_)")
+        return []  # unknown project cap: poll again rather than launch unbound
+    if global_fit is not None and global_fit.fit <= 0:
+        logger.warning(
+            "%s has %.0f vCPUs of headroom (limit %.0f); %s needed for even one "
+            "%s: raise %s before this group can place any",
+            GLOBAL_CPUS_METRIC,
+            global_fit.headroom,
+            global_fit.limit,
+            vcpus,
+            machine_type,
+            GLOBAL_CPUS_METRIC,
+        )
         return []
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
 
@@ -425,13 +512,48 @@ async def eligible_candidates(
         if regional not in quotas and provisioning_model.upper() == "SPOT":
             # No preemptible row: the family's own pool bounds Spot too (Macroscope r2).
             regional = quota_metric_for(machine_type)
-        if _headroom(quotas, candidate.region, regional) < vm_count * vcpus:
+        cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
+        instances_limit, instances_usage = _quota_row(
+            quotas, candidate.region, INSTANCES_METRIC
+        )
+        disk_limit, disk_usage = _quota_row(quotas, candidate.region, BOOT_DISK_METRIC)
+        fits = [
+            _MetricFit(
+                regional,
+                cpu_limit - cpu_usage,
+                cpu_limit,
+                _fit_count(cpu_limit - cpu_usage, vcpus),
+            ),
+            _MetricFit(
+                INSTANCES_METRIC,
+                instances_limit - instances_usage,
+                instances_limit,
+                _fit_count(instances_limit - instances_usage, 1),
+            ),
+            _MetricFit(
+                BOOT_DISK_METRIC,
+                disk_limit - disk_usage,
+                disk_limit,
+                _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+            ),
+        ]
+        if global_fit is not None:
+            fits.append(global_fit)
+        # A tie prefers the global metric (fobSy): it binds every other region
+        # too, so it is the one worth raising, not whichever row sorts first.
+        binding = min(fits, key=lambda f: (f.fit, f.metric != GLOBAL_CPUS_METRIC))
+        available = min(binding.fit, vm_count)
+        if available <= 0:
             return None
-        if _headroom(quotas, candidate.region, INSTANCES_METRIC) < vm_count:
-            return None
-        disk_gb = vm_count * settings.boot_disk_gb
-        if _headroom(quotas, candidate.region, BOOT_DISK_METRIC) < disk_gb:
-            return None
+        pacing = (
+            QuotaPacing(
+                metric=binding.metric,
+                headroom=binding.headroom,
+                limit=binding.limit,
+            )
+            if available < vm_count
+            else None
+        )
         offered = await asyncio.gather(
             *(offered_in(z) for z in candidate.zones), return_exceptions=True
         )
@@ -448,6 +570,8 @@ async def eligible_candidates(
             zones=zones,
             subnetwork=candidate.subnetwork,
             machine_type=machine_type,
+            available_vm_count=available,
+            pacing=pacing,
         )
 
     # Regions are independent; declared order comes from the enumerate, not completion.
@@ -463,4 +587,201 @@ async def eligible_candidates(
         elif result is not None:
             assert isinstance(result, EligibleCandidate)
             out.append(result)
+    # Ranked by capacity descending (183): a full fit always beats a partial
+    # one; declared order (the enumerate index) is the tie-break only.
+    out.sort(key=lambda e: (-e.available_vm_count, e.index))
     return out
+
+
+async def _offered_shapes(
+    settings: GcpBatchSettings, capacity: CapacityClient, requested: str | None
+) -> tuple[set[str], bool]:
+    """Shapes some zone conclusively offers, plus whether any probe failed."""
+    reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
+
+    async def probe(zone: str, machine_type: str) -> tuple[str, object]:
+        async with reads:
+            try:
+                return machine_type, await capacity.machine_type_offered(
+                    zone, machine_type
+                )
+            except Exception as exc:  # noqa: BLE001 -- a failed probe is unknown
+                _refuse_if_denied(f"zone {zone}", exc)  # frvNv: a 403 is a config fault
+                return machine_type, exc
+
+    pairs = [
+        (zone, shape)
+        for candidate in settings.placements
+        for shape in try_list(candidate, requested)
+        for zone in candidate.zones
+    ]
+    results = await asyncio.gather(*(probe(z, t) for z, t in pairs))
+    offered = {shape for shape, ok in results if ok is True}
+    # frrj2: a region-level (zoneless) candidate places without an offering probe.
+    offered |= {
+        shape
+        for candidate in settings.placements
+        if not candidate.zones
+        for shape in try_list(candidate, requested)
+    }
+    failed = any(isinstance(ok, BaseException) for _, ok in results)
+    return offered, failed
+
+
+async def offered_anywhere(
+    settings: GcpBatchSettings, capacity: CapacityClient, requested: str | None
+) -> bool:
+    """False only when every shape the try-lists may place is conclusively
+    unoffered everywhere (frGTt, frlNG); a failed probe never refuses."""
+    if not any(c.zones for c in settings.placements):
+        return True
+    offered, failed = await _offered_shapes(settings, capacity, requested)
+    return bool(offered) or failed
+
+
+async def global_pacing_holds(
+    settings: GcpBatchSettings,
+    capacity: CapacityClient,
+    requested_machine_type: str | None,
+    group_size: int,
+) -> bool:
+    """True while `CPUS_ALL_REGIONS` admits the whole paced group under no shape
+    the runner may place (frXXq, frd5b); a failed read stays conservative."""
+    shapes = {
+        t for c in settings.placements for t in try_list(c, requested_machine_type)
+    }
+    if any(c.zones for c in settings.placements):
+        offered, _ = await _offered_shapes(settings, capacity, requested_machine_type)
+        shapes &= offered  # frips: an unoffered fallback cannot release the hold
+    if not shapes:
+        return True
+    try:
+        fit = await _global_metric_fit(capacity, min(machine_vcpus(t) for t in shapes))
+    except _CapacityReadFailed:
+        return True  # conservative on a transient read
+    return fit is not None and fit.fit < max(group_size, 1)
+
+
+class BindingMetric(NamedTuple):
+    """`binding_metric()`'s verdict, plus the binding row's own headroom and
+    limit (fpFES) so a zero-wave marker can persist the real numbers."""
+
+    metric: str | None
+    headroom: float = 0.0
+    limit: float = 0.0
+    #: Quota fits and a zone offers the type: an empty eligibility sweep is stale.
+    eligible_now: bool = False
+
+
+async def binding_metric(
+    settings: GcpBatchSettings,
+    capacity: CapacityClient,
+    *,
+    requested_machine_type: str | None,
+    provisioning_model: str = "STANDARD",
+) -> BindingMetric:
+    """The metric holding every candidate at zero (183, fpFEO): a real metric means
+    raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""
+    blocking: str | None = None
+    blocking_row = _MetricFit("", 0.0, 0.0, 0)
+    inconclusive = False
+    headroom_confirmed = False
+    eligible_now = False
+    reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
+
+    async def offered_in(zone: str, machine_type: str) -> bool:
+        async with reads:
+            return await capacity.machine_type_offered(zone, machine_type)
+
+    for candidate in settings.placements:
+        for machine_type in try_list(candidate, requested_machine_type):
+            vcpus = machine_vcpus(machine_type)
+            metric = quota_metric_for(machine_type, provisioning_model)
+            try:
+                global_fit = await _global_metric_fit(capacity, vcpus)
+            except _CapacityReadFailed:
+                inconclusive = True
+                continue
+            if global_fit is not None and global_fit.fit <= 0:
+                if blocking is None:
+                    blocking, blocking_row = GLOBAL_CPUS_METRIC, global_fit
+                elif blocking != GLOBAL_CPUS_METRIC:
+                    blocking = ""
+                continue
+            try:
+                quotas = await capacity.region_quotas(candidate.region)
+            except Exception as exc:  # noqa: BLE001 -- an unread region is inconclusive
+                logger.debug(
+                    "binding-metric read for %s failed: %s", candidate.region, exc
+                )
+                inconclusive = True
+                continue
+            regional = metric
+            if regional not in quotas and provisioning_model.upper() == "SPOT":
+                regional = quota_metric_for(machine_type)
+            try:
+                cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
+                inst_limit, inst_usage = _quota_row(
+                    quotas, candidate.region, INSTANCES_METRIC
+                )
+                disk_limit, disk_usage = _quota_row(
+                    quotas, candidate.region, BOOT_DISK_METRIC
+                )
+            except PlacementConfigError:
+                inconclusive = True
+                continue
+            fits = [
+                _MetricFit(
+                    regional,
+                    cpu_limit - cpu_usage,
+                    cpu_limit,
+                    _fit_count(cpu_limit - cpu_usage, vcpus),
+                ),
+                _MetricFit(
+                    INSTANCES_METRIC,
+                    inst_limit - inst_usage,
+                    inst_limit,
+                    _fit_count(inst_limit - inst_usage, 1),
+                ),
+                _MetricFit(
+                    BOOT_DISK_METRIC,
+                    disk_limit - disk_usage,
+                    disk_limit,
+                    _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+                ),
+            ]
+            binding = min(fits, key=lambda f: f.fit)
+            if binding.fit <= 0:
+                if blocking is None:
+                    blocking, blocking_row = binding.metric, binding
+                elif blocking != binding.metric:
+                    blocking = ""  # differing metrics block different candidates
+                continue
+            # Quota clears here; only a confirmed stockout in every zone keeps this
+            # type at zero, and a failed probe is unconfirmed (fpFEN, fpFEO).
+            if not candidate.zones:
+                headroom_confirmed = True
+                eligible_now = True  # frvNt: region-level placement needs no probe
+                continue
+            offered = await asyncio.gather(
+                *(offered_in(z, machine_type) for z in candidate.zones),
+                return_exceptions=True,
+            )
+            for zone, ok in zip(candidate.zones, offered, strict=True):
+                if isinstance(ok, BaseException):
+                    _refuse_if_denied(f"zone {zone}", ok)  # frvNv
+            if any(isinstance(ok, BaseException) for ok in offered):
+                inconclusive = True
+                continue
+            if any(ok is True for ok in offered):
+                eligible_now = True  # quota and an offered zone: eligible (frL_R)
+            # Confirmed headroom here means stockout elsewhere, decided only after
+            # every candidate is checked (fo2VG, fo2ls).
+            headroom_confirmed = True
+    if inconclusive:
+        return BindingMetric(UNKNOWN_METRIC)
+    if headroom_confirmed:
+        return BindingMetric(None, eligible_now=eligible_now)
+    if not blocking:
+        return BindingMetric(None)
+    return BindingMetric(blocking, blocking_row.headroom, blocking_row.limit)
