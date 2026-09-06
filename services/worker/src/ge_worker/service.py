@@ -93,7 +93,9 @@ from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     as_eligible,
+    binding_metric,
     group_eligible_candidates,
+    quota_paced_payload,
     try_list,
 )
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
@@ -373,7 +375,13 @@ def apply_provider_metadata(job: JobSubmission, metadata: dict[str, Any]) -> Non
         row.external_uid = record.get("uid")
         row.state = record.get("state")
         row.machine_type = metadata.get("machine_type")
-        for name in ("created_at", "scheduled_at", "running_at", "ended_at"):
+        for name in (
+            "created_at",
+            "scheduled_at",
+            "running_at",
+            "capacity_acquired_at",
+            "ended_at",
+        ):
             raw = record.get(name)
             setattr(row, name, datetime.fromisoformat(raw) if raw else None)
         row.harbor_status = record.get("harbor_status")
@@ -793,22 +801,34 @@ class JobService:
 
     def _group_eligible_from(
         self, job: JobSubmission, runner: JobRunner
-    ) -> Callable[[int, int], Awaitable[EligibleCandidate | None]]:
-        """First candidate at or after `start` with headroom for `vm_count` VMs,
-        carrying the machine type that headroom was sized on (Macroscope r2)."""
+    ) -> Callable[
+        [int, int, int | None],
+        Awaitable[tuple[EligibleCandidate | None, str | None, float, float]],
+    ]:
+        """Capacity-ranked pick at or after `start`, keeping a still-viable
+        `prefer_index` on routine re-checks; on a miss, `binding_metric`'s verdict."""
         settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
         requested = _requested_machine_type(kwargs)
         provisioning = _provisioning_model(kwargs, settings)
 
-        async def pick(start: int, vm_count: int) -> EligibleCandidate | None:
+        async def pick(
+            start: int, vm_count: int, prefer_index: int | None = None
+        ) -> tuple[EligibleCandidate | None, str | None, float, float]:
             capacity_client = getattr(runner, "capacity_client", None)
             capacity = await capacity_client() if capacity_client is not None else None
             if capacity is None:
                 if not 0 <= start < len(settings.placements):
-                    return None
+                    return None, None, 0.0, 0.0
                 candidate = settings.placements[start]
-                return as_eligible(start, candidate, try_list(candidate, requested)[0])
+                return (
+                    as_eligible(
+                        start, candidate, try_list(candidate, requested)[0], vm_count
+                    ),
+                    None,
+                    0.0,
+                    0.0,
+                )
             eligible = await group_eligible_candidates(
                 settings,
                 capacity,
@@ -816,7 +836,20 @@ class JobService:
                 vm_count=vm_count,
                 provisioning_model=provisioning,
             )
-            return next((e for e in eligible if e.index >= start), None)
+            if prefer_index is not None:
+                current = next((e for e in eligible if e.index == prefer_index), None)
+                if current is not None:
+                    return current, None, 0.0, 0.0
+            found = next((e for e in eligible if e.index >= start), None)
+            if found is not None:
+                return found, None, 0.0, 0.0
+            binding = await binding_metric(
+                settings,
+                capacity,
+                requested_machine_type=requested,
+                provisioning_model=provisioning,
+            )
+            return None, binding.metric, binding.headroom, binding.limit
 
         return pick
 
@@ -881,6 +914,7 @@ class JobService:
                     region=first.region,
                     zone=first.zones[0] if first.zones else None,
                     machine_type=first.machine_type,
+                    quota_paced=quota_paced_payload(first, vm_count),
                 )
                 # A concurrent first sibling may have won the seed: its row rules.
                 decided, decided_machine_type = (
@@ -953,7 +987,9 @@ class JobService:
         if eligible:
             return eligible[0]
         first = settings.placements[0]
-        return as_eligible(0, first, try_list(first, requested_machine_type)[0])
+        return as_eligible(
+            0, first, try_list(first, requested_machine_type)[0], vm_count
+        )
 
     def _runner_for(self, job: JobSubmission) -> JobRunner:
         """The runner registered for this job's environment.
@@ -2943,6 +2979,11 @@ class JobService:
                 cap_remote = 0
                 if remote:
                     running_remote = await store.running_count(
+                        session, kinds=self._settings.kinds, environments=remote
+                    )
+                    # fr39K: a no-job quota wait holds no lane slot, so one
+                    # contributor's paced group cannot starve the shared cap.
+                    running_remote -= await store.quota_waiting_count(
                         session, kinds=self._settings.kinds, environments=remote
                     )
                     cap_remote = max(

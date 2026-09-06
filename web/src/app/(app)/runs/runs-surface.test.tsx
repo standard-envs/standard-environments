@@ -139,7 +139,7 @@ describe("RunsSurface in-progress aggregation", () => {
   it("shows a live run's sandbox stage instead of a blanket running", async () => {
     vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
       pageOf([
-        run({ jobId: "a", status: "running", stage: "scheduled", trialIds: [] }),
+        run({ jobId: "a", status: "running", stage: "acquiring_capacity", trialIds: [] }),
         run({
           jobId: "b",
           status: "running",
@@ -152,7 +152,7 @@ describe("RunsSurface in-progress aggregation", () => {
 
     renderRuns();
 
-    expect(await screen.findByText("scheduled")).toBeInTheDocument();
+    expect(await screen.findByText("acquiring_capacity")).toBeInTheDocument();
     expect(screen.getByText("grading")).toBeInTheDocument();
     // The status filter still lists "running" as an option; no chip says it.
     const chips = screen

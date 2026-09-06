@@ -1,7 +1,6 @@
-"""Placement candidates are declared in order; eligibility is computed (KD1, KD4).
-
-Ticket 164 U2: the candidate set is typed, zone-then-region ordered, and filtered
-by offered-in-zone plus quota headroom. Nothing here ranks candidates.
+"""Placement candidates are typed and filtered (164 U2, KD4), then ranked by
+live capacity (183, reversing 164's KD1): a full fit always beats a partial
+one, with declared order only as the tie-break.
 """
 
 from __future__ import annotations
@@ -15,14 +14,20 @@ from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
     DEFAULT_US_PLACEMENTS,
     DEFAULT_US_REGIONS,
+    GLOBAL_CPUS_METRIC,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
+    UNKNOWN_METRIC,
     EligibleCandidate,
     PlacementCandidate,
     PlacementConfigError,
+    QuotaPacing,
+    binding_metric,
     eligible_candidates,
+    global_pacing_holds,
     machine_vcpus,
+    offered_anywhere,
     quota_metric_for,
 )
 
@@ -249,7 +254,9 @@ def test_a_custom_shape_counts_the_segment_after_custom_not_its_memory():
 # --- eligibility -------------------------------------------------------------
 
 
-async def test_headroom_below_n_times_vcpus_excludes_for_n_but_includes_for_one():
+async def test_headroom_below_n_times_vcpus_partially_fits_the_group():
+    """180: a region short of the full ask is eligible for the wave it can take,
+    not dropped — the availability search reports the CPU metric that binds it."""
     s = _settings(zones=["us-east1-b"])
     cap = FakeCapacity(
         quotas={
@@ -258,16 +265,20 @@ async def test_headroom_below_n_times_vcpus_excludes_for_n_but_includes_for_one(
         },
         offered={"us-east1-b": {"e2-standard-4"}},
     )
-    # headroom 16 vCPUs: one 4-vCPU VM fits, five do not.
+    # headroom 16 vCPUs: one 4-vCPU VM fits fully; five VMs get a wave of four.
     one = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
     five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
     assert [c.region for c in one] == ["us-east1"]
-    assert five == []
+    assert one[0].available_vm_count == 1 and one[0].pacing is None
+    assert [c.region for c in five] == ["us-east1"]
+    assert five[0].available_vm_count == 4
+    assert five[0].pacing == QuotaPacing(metric="CPUS", headroom=16.0, limit=24.0)
 
 
 async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
     """Live 2026-09-03: SSD_TOTAL_GB 500 with 100 GB boot disks fits five VMs,
-    not six, while every CPU row still had headroom."""
+    not six, while every CPU row still had headroom. 180: the sixth VM's ask
+    is a wave of five, not a dropped candidate."""
     s = _settings(zones=["us-east1-b"])
     assert s.boot_disk_gb == 100
     cap = FakeCapacity(
@@ -277,10 +288,17 @@ async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
     five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
     six = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=6)
     assert [c.region for c in five] == ["us-east1"]
-    assert six == []
+    assert five[0].available_vm_count == 5 and five[0].pacing is None
+    assert [c.region for c in six] == ["us-east1"]
+    assert six[0].available_vm_count == 5
+    assert six[0].pacing == QuotaPacing(
+        metric=BOOT_DISK_METRIC, headroom=500.0, limit=500.0
+    )
 
 
-async def test_instances_headroom_below_vm_count_excludes():
+async def test_instances_headroom_below_vm_count_partially_fits():
+    """180: two VMs fit fully; a third VM's ask gets a wave of two, sized on
+    INSTANCES headroom, instead of the candidate being dropped."""
     s = _settings(zones=["us-east1-b"])
     cap = FakeCapacity(
         quotas={
@@ -289,10 +307,12 @@ async def test_instances_headroom_below_vm_count_excludes():
         },
         offered={"us-east1-b": {"e2-standard-4"}},
     )
-    assert await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=2)
-    assert (
-        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=3)
-        == []
+    two = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=2)
+    assert two[0].available_vm_count == 2 and two[0].pacing is None
+    three = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=3)
+    assert three[0].available_vm_count == 2
+    assert three[0].pacing == QuotaPacing(
+        metric=INSTANCES_METRIC, headroom=2.0, limit=10.0
     )
 
 
@@ -632,9 +652,14 @@ async def test_group_eligibility_sizes_each_candidate_on_its_own_machine_type():
     group = await group_eligible_candidates(
         settings, cap, requested_machine_type=None, vm_count=6
     )
-    assert [(e.region, e.machine_type) for e in group] == [
-        ("us-east4", "n2-standard-4")
+    # 180: us-east1 is eligible on its own wave of two; 183: us-east4's full fit
+    # of six ranks first although declared second.
+    assert [(e.region, e.machine_type, e.available_vm_count) for e in group] == [
+        ("us-east4", "n2-standard-4", 6),
+        ("us-east1", "c2d-standard-4", 2),
     ]
+    assert group[0].pacing is None
+    assert group[1].pacing == QuotaPacing(metric="C2D_CPUS", headroom=8.0, limit=8.0)
     override = await group_eligible_candidates(
         settings, cap, requested_machine_type="e2-standard-4", vm_count=6
     )
@@ -719,8 +744,6 @@ async def test_spot_without_a_preemptible_row_is_sized_on_the_family_pool():
 
 async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
     """Macroscope r1: CPUS_ALL_REGIONS is short even when each region has room."""
-    from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
-
     s = _settings()
     cap = FakeCapacity(
         quotas=_quotas("us-east1"), offered={"us-east1-b": {"e2-standard-4"}}
@@ -735,14 +758,307 @@ async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
         len(await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1))
         == 1
     )
-    cap.project_raises = RuntimeError("503 backend")  # transient: the check is skipped
+    # frlM_: an unknown project cap defers eligibility instead of launching unbound.
+    cap.project_raises = RuntimeError("503 backend")
     assert (
-        len(await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1))
-        == 1
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+        == []
     )
     cap.project_raises = _Denied("403 Required 'compute.projects.get' permission")
     with pytest.raises(PlacementConfigError, match="compute.projects.get"):
         await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+
+
+async def test_binding_metric_names_the_global_cap_when_it_is_short():
+    """183: the global cap binds every candidate alike, so the caller waits."""
+    s = _settings(placements=DEFAULT_US_PLACEMENTS, subnetwork=None)
+    cap = FakeCapacity(quotas=_quotas(*DEFAULT_US_REGIONS), offered={})
+    cap.project[GLOBAL_CPUS_METRIC] = (64.0, 62.0)  # two vCPUs left, four needed
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == GLOBAL_CPUS_METRIC
+
+
+async def test_binding_metric_names_the_regional_cpu_row_when_global_has_room():
+    """183: a genuine regional exhaustion names its own metric, not the global
+    one, so a prompt refusal can tell the caller what to raise."""
+    s = _settings(region="us-east1")
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (4.0, 4.0),  # zero headroom
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == "CPUS"
+
+
+async def test_binding_metric_reports_the_binding_rows_real_headroom_and_limit():
+    """fpFES: two free vCPUs under a limit of 64 is real evidence — never the
+    fabricated zeros a zero-wave marker used to persist for a known metric."""
+    s = _settings(region="us-east1")
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (64.0, 62.0),  # 2 vCPUs free, 4 needed
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    result = await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    assert result.metric == "CPUS"
+    assert result.headroom == 2.0 and result.limit == 64.0
+
+
+async def test_binding_metric_is_none_on_a_physical_zone_stockout():
+    """183: ample quota everywhere means the exhaustion is a reservation
+    stockout, not a metric to name."""
+    s = _settings(region="us-east1")
+    cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric is None
+
+
+async def test_binding_metric_ignores_a_region_with_real_headroom() -> None:
+    """fobS1: one candidate confirmed exhausted on CPUS while another is
+    confirmed to have headroom means the pass-wide zero is a stockout
+    somewhere, not a CPUS shortage every candidate needs raised."""
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (4.0, 4.0),  # zero headroom
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east4", "CPUS"): (200.0, 0.0),  # ample headroom
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric is None
+
+
+async def test_binding_metric_returns_none_when_metrics_differ_across_regions():
+    """fobS1: two candidates confirmed exhausted, but on different metrics,
+    means no single quota raise fixes both — report nothing to raise."""
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (4.0, 4.0),  # CPUS exhausted
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (2.0, 2.0),  # INSTANCES exhausted
+        },
+        offered={},
+    )
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric is None
+
+
+async def test_binding_metric_stays_unknown_despite_a_later_regions_headroom():
+    """fo2VG/fo2ls: an early inconclusive read must not be overridden by a
+    later candidate's confirmed headroom — the sweep as a whole is still
+    unconfirmed, so the caller should wait, not treat it as a stockout."""
+
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),  # ample headroom, confirmed
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.raises["us-east1"] = RuntimeError("compute regions.get: 503")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == UNKNOWN_METRIC
+
+
+async def test_binding_metric_stays_unknown_when_headroom_is_confirmed_first():
+    """fo7i-: the same bug, ordered so the confirmed-headroom candidate is
+    checked before the inconclusive one — an early return here would skip
+    the later region's failed read entirely, not just discard its flag."""
+
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (200.0, 0.0),  # ample headroom, confirmed first
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.raises["us-east4"] = RuntimeError("compute regions.get: 503")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == UNKNOWN_METRIC
+
+
+async def test_binding_metric_sizes_each_candidate_on_its_own_declared_type():
+    """fo2lt: with no job override, each candidate is checked on its own
+    try-list type — not a caller-supplied type foreign to every candidate,
+    which would read the wrong quota family and miss the real blocker."""
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["n2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["n2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "N2_CPUS"): (8.0, 8.0),  # exhausted: the real blocker
+            ("us-east1", "CPUS"): (200.0, 0.0),  # ample, but not this shape's pool
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east4", "N2_CPUS"): (8.0, 8.0),
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    assert (
+        await binding_metric(s, cap, requested_machine_type=None)
+    ).metric == "N2_CPUS"
+
+
+async def test_binding_metric_is_unknown_on_a_transient_regional_read_failure():
+    """fobcR/fodP9: a transient regional read must not read as confirmed
+    no-capacity — the caller should wait and re-check, not refuse."""
+
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (4.0, 4.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.raises["us-east1"] = RuntimeError("compute regions.get: 503")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == UNKNOWN_METRIC
+
+
+async def test_binding_metric_is_unknown_on_a_transient_global_read_failure():
+    """fobcR/fodP9: same for the project-wide read the global check needs."""
+
+    s = _settings(region="us-east1")
+    cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
+    cap.project_raises = RuntimeError("503 backend")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == UNKNOWN_METRIC
+
+
+async def test_binding_metric_is_unknown_when_every_offering_probe_fails():
+    """fpFEN: quota reads succeed everywhere but the offering probe itself
+    fails transiently — an unconfirmed read, not a confirmed stockout."""
+
+    s = _settings(region="us-east1", zones=["us-east1-b"])
+    cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
+    cap.offer_raises["us-east1-b"] = RuntimeError("compute machineTypes.get: 503")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    ).metric == UNKNOWN_METRIC
+
+
+async def test_binding_metric_checks_the_fallback_type_stock_not_just_the_primary():
+    """fpFEO: the primary type is globally exhausted but a fallback fits the
+    global cap; only the fallback's own physical stockout should be
+    reported, never the global metric a viable fallback never needed."""
+    placements = [
+        PlacementCandidate(
+            region="us-east1",
+            zones=["us-east1-b"],
+            machine_types=["e2-standard-8", "e2-standard-2"],
+        )
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
+    # Four global vCPUs free: too few for the 8-vCPU primary, enough for the
+    # 2-vCPU fallback — but the fallback is not physically offered anywhere.
+    cap.project[GLOBAL_CPUS_METRIC] = (64.0, 60.0)
+    assert (await binding_metric(s, cap, requested_machine_type=None)).metric is None
+
+
+async def test_eligibility_prefers_the_global_metric_on_a_fit_count_tie():
+    """fobSy: when the global cap and a regional row tie on VM count, the
+    global metric is the one worth raising — it binds every other region."""
+    s = _settings(zones=["us-east1-b"])
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (24.0, 8.0),  # 16 vCPUs -> four 4-vCPU VMs
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    cap.project[GLOBAL_CPUS_METRIC] = (100.0, 84.0)  # also 16 vCPUs -> tie
+    five = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=5)
+    assert five[0].pacing == QuotaPacing(
+        metric=GLOBAL_CPUS_METRIC, headroom=16.0, limit=100.0
+    )
 
 
 class CountingCapacity(FakeCapacity):
@@ -809,3 +1125,159 @@ async def test_eligibility_reads_never_exceed_the_sdk_http_pool() -> None:
     assert sum(len(c.zones) for c in found) == 28
     assert capacity.peak <= CAPACITY_READ_CONCURRENCY
     assert CAPACITY_READ_CONCURRENCY < 10
+
+
+async def test_binding_metric_is_unknown_when_a_candidate_became_eligible() -> None:
+    """frL_R: quota headroom plus an offered zone means the eligibility sweep's
+    empty answer is stale, so the verdict is inconclusive, not stockout."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={"us-east4-a": {"e2-standard-4"}},
+    )
+    verdict = await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    assert verdict.metric is None and verdict.eligible_now is True
+
+
+async def test_offered_anywhere_refuses_only_on_conclusive_answers() -> None:
+    """frGTt: every zone saying no refuses the shape; a failed probe does not."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a", "us-east4-b"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    nowhere = FakeCapacity(quotas={}, offered={})
+    assert await offered_anywhere(s, nowhere, "e2-standard-999999") is False
+    somewhere = FakeCapacity(quotas={}, offered={"us-east4-b": {"e2-standard-4"}})
+    assert await offered_anywhere(s, somewhere, "e2-standard-4") is True
+
+
+async def test_global_pacing_releases_when_any_fallback_shape_fits_the_group() -> None:
+    """frd5b: 120 free vCPUs admit 30 four-vCPU VMs but 60 two-vCPU ones, so a
+    group of fifty is no longer paced once the fallback shape is considered."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4", "e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={}, offered={"us-east4-a": {"e2-standard-4", "e2-standard-2"}}
+    )
+    cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
+    assert await global_pacing_holds(s, cap, None, 50) is False
+    # A job that pinned the four-vCPU shape still waits: only its own fallbacks count.
+    pinned_only = _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a"],
+                machine_types=["e2-standard-4"],
+                subnetwork="ge-batch-subnet-us-east4",
+            )
+        ]
+    )
+    assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is True
+    cap.project = {GLOBAL_CPUS_METRIC: (400.0, 0.0)}
+    assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is False
+
+
+async def test_an_offered_fallback_keeps_an_unoffered_request_placeable() -> None:
+    """frlNG: the request itself is unoffered but the candidate's fallback is
+    offered, so the job is not refused as a config fault."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4", "e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas={}, offered={"us-east4-a": {"e2-standard-2"}})
+    assert await offered_anywhere(s, cap, "e2-standard-999999") is True
+
+
+async def test_an_unoffered_fallback_cannot_release_the_global_hold() -> None:
+    """frips: the two-vCPU fallback would fit the group, but no zone offers it."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4", "e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas={}, offered={"us-east4-a": {"e2-standard-4"}})
+    cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
+    assert await global_pacing_holds(s, cap, None, 50) is True
+
+
+async def test_zoneless_candidates_count_as_offered_and_eligible() -> None:
+    """frrj2/frvNt: a region-level candidate places without an offering probe,
+    so its shapes can release the hold and its headroom marks eligibility."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=[],
+            machine_types=["e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
+    assert await offered_anywhere(s, cap, "e2-standard-999999") is True
+    assert await global_pacing_holds(s, cap, None, 50) is False
+    verdict = await binding_metric(s, cap, requested_machine_type="e2-standard-2")
+    assert verdict.metric is None and verdict.eligible_now is True
+
+
+async def test_a_denied_offering_probe_is_a_configuration_fault() -> None:
+    """frvNv: a 403 on the machine-type read is the worker's IAM, not an outage."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.offer_raises["us-east4-a"] = _Denied("403 compute.machineTypes.get denied")
+    with pytest.raises(PlacementConfigError, match="machineTypes"):
+        await offered_anywhere(s, cap, "e2-standard-4")
+    with pytest.raises(PlacementConfigError, match="machineTypes"):
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")

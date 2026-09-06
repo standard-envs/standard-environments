@@ -39,7 +39,7 @@ const childWireSchema = z.object({
   status: runStatusSchema,
   error: z.string().nullable().default(null),
   stage: z
-    .enum(["placing", "scheduled", "running", "grading"])
+    .enum(["placing", "acquiring_capacity", "booting", "running", "grading"])
     .nullable()
     .optional()
     .default(null),
@@ -53,7 +53,8 @@ const progressWireSchema = z.object({
   failed_count: z.number().int().nonnegative(),
   cancelled_count: z.number().int().nonnegative(),
   placing_count: z.number().int().nonnegative().default(0),
-  scheduled_count: z.number().int().nonnegative().default(0),
+  acquiring_capacity_count: z.number().int().nonnegative().default(0),
+  booting_count: z.number().int().nonnegative().default(0),
   grading_count: z.number().int().nonnegative().default(0),
 });
 
@@ -99,6 +100,18 @@ const groupWireSchema = z.object({
       pass_at_k: z.record(z.string(), z.number()),
     }),
   ),
+  quota_paced: z
+    .object({
+      metric: z.string().nullable(),
+      headroom: z.number(),
+      limit: z.number(),
+      wave_size: z.number().int().nonnegative(),
+      group_size: z.number().int().positive(),
+      quota_console_url: z.string().nullable(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
 });
 
 const pageWireSchema = z.object({
@@ -180,7 +193,12 @@ const operatorRetryStateWireSchema = z.object({
   unavailable_count: z.number().int().nonnegative(),
 });
 
-export type SandboxStage = "placing" | "scheduled" | "running" | "grading";
+export type SandboxStage =
+  | "placing"
+  | "acquiring_capacity"
+  | "booting"
+  | "running"
+  | "grading";
 
 export interface RunGroupChild {
   readonly taskId: string;
@@ -198,7 +216,8 @@ export interface RunGroupProgress {
   readonly runningCount: number;
   /** Partition of runningCount by sandbox stage; the rest are running agents. */
   readonly placingCount: number;
-  readonly scheduledCount: number;
+  readonly acquiringCapacityCount: number;
+  readonly bootingCount: number;
   readonly gradingCount: number;
   readonly terminalCount: number;
   readonly succeededCount: number;
@@ -250,6 +269,15 @@ export interface RunGroup {
     readonly metrics: readonly Readonly<Record<string, number>>[];
     readonly passAtK: Readonly<Record<string, number>>;
   }[];
+  /** Null when the group's placement decision has a full fit, or none yet (180). */
+  readonly quotaPaced: {
+    readonly metric: string | null;
+    readonly headroom: number;
+    readonly limit: number;
+    readonly waveSize: number;
+    readonly groupSize: number;
+    readonly quotaConsoleUrl: string | null;
+  } | null;
 }
 
 export interface RunGroupPage {
@@ -385,7 +413,8 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       queuedCount: wire.progress.queued_count,
       runningCount: wire.progress.running_count,
       placingCount: wire.progress.placing_count,
-      scheduledCount: wire.progress.scheduled_count,
+      acquiringCapacityCount: wire.progress.acquiring_capacity_count,
+      bootingCount: wire.progress.booting_count,
       gradingCount: wire.progress.grading_count,
       terminalCount: wire.progress.terminal_count,
       succeededCount: wire.progress.succeeded_count,
@@ -410,6 +439,16 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       metrics: aggregate.metrics,
       passAtK: aggregate.pass_at_k,
     })),
+    quotaPaced: wire.quota_paced
+      ? {
+          metric: wire.quota_paced.metric,
+          headroom: wire.quota_paced.headroom,
+          limit: wire.quota_paced.limit,
+          waveSize: wire.quota_paced.wave_size,
+          groupSize: wire.quota_paced.group_size,
+          quotaConsoleUrl: wire.quota_paced.quota_console_url,
+        }
+      : null,
   };
 }
 

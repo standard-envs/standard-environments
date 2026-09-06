@@ -752,7 +752,8 @@ class RunGroupChildRead(BaseModel):
     #: The one current execution behind `status`; None when several are current.
     current_job_id: UUID | None = None
     status: RunStatus
-    #: What a running child is doing right now (placing, scheduled, running, grading).
+    #: What a running child is doing right now (placing, acquiring capacity,
+    #: booting, running, or grading).
     stage: SandboxStage | None = None
     error: str | None = None
 
@@ -762,7 +763,10 @@ class RunGroupProgressRead(BaseModel):
     running_count: int = Field(ge=0)
     #: Partition of `running_count` by sandbox stage; docker jobs count as running.
     placing_count: int = Field(default=0, ge=0)
-    scheduled_count: int = Field(default=0, ge=0)
+    #: Waiting on quota or a reservation; no VM secured yet (183).
+    acquiring_capacity_count: int = Field(default=0, ge=0)
+    #: A VM is secured and booting; the container has not started (183).
+    booting_count: int = Field(default=0, ge=0)
     grading_count: int = Field(default=0, ge=0)
     terminal_count: int = Field(ge=0)
     succeeded_count: int = Field(ge=0)
@@ -819,6 +823,19 @@ class RunGroupCohortRead(BaseModel):
     members: list[RunGroupCohortMemberRead]
 
 
+class RunGroupQuotaPacedRead(BaseModel):
+    """The placement decision cannot yet take every sibling at once (180);
+    `headroom`/`limit` are in `metric`'s unit (fobSq)."""
+
+    metric: str | None
+    headroom: float
+    limit: float
+    wave_size: int = Field(ge=0)
+    group_size: int = Field(ge=1)
+    #: GCP console quotas page filtered to `metric`, when a project is known.
+    quota_console_url: str | None = None
+
+
 class RunGroupRead(BaseModel):
     group_id: UUID
     dataset_id: UUID
@@ -842,6 +859,8 @@ class RunGroupRead(BaseModel):
     elapsed_seconds: float | None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
+    #: Null when the group's placement decision has a full fit, or none yet (180).
+    quota_paced: RunGroupQuotaPacedRead | None = None
 
 
 class OperatorRetryReason(StrEnum):
