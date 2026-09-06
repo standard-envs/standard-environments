@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T01:06:55.147957+00:00",
+    "extracted_at": "2026-09-06T03:12:12.676531+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -525,12 +525,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-05T22:00:00Z",
+      "timestamp": "2026-09-06T00:24:46Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "48cd328b666f6b18780b23e543e1e4f59022f3a3bc9b245de96ca22720aeedd2",
+        "sha256": "48dc900779e346b1a84e9632330f403719ac66aad3419fe7dd9a729f1b5a787e",
         "word_count": 854,
         "verified_count": 1
       }
@@ -674,8 +674,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a00abc7488e96f7dd0361d4b3ec7e170045a873ade18fa7dd9aeb028a8ae7ed0",
-        "word_count": 1055,
+        "sha256": "a3db6db96adf9e26dc9ff480fe3761327959425f85cd242768da5b98b0cd5142",
+        "word_count": 1205,
         "verified_count": 1
       }
     },
@@ -1392,13 +1392,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-05T22:00:00Z",
+      "timestamp": "2026-09-06T00:24:46Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "76eff540db27996a234ea90c1ed4a714381e4a868edf997f90598a51e26b3205",
-        "word_count": 463,
+        "sha256": "c80be8d7879b84a363dbad2590b2bf275cbbea125ef55abc040e9536d5c3e83a",
+        "word_count": 593,
         "verified_count": 1
       }
     },
@@ -1419,12 +1419,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-05T22:00:00Z",
+      "timestamp": "2026-09-06T03:12:10Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51c77c619e407bec2f283920310819458b9a756f625b86e65ef413451abae02c",
+        "sha256": "21549809da484753a672b7d1393bbc38d6292df14318481c2b0c0f802dedd59c",
         "word_count": 749,
         "verified_count": 1
       }
@@ -11246,7 +11246,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 67,
+        "line_number": 75,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -11260,7 +11260,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 105,
+        "line_number": 118,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

@@ -5721,6 +5721,57 @@ async def test_automatic_retry_regrades_a_grader_stage_capacity_failure(
     ]
 
 
+async def test_two_consecutive_grader_stage_capacity_failures_both_regrade(
+    client, session, users
+) -> None:
+    """The grading replacement omits `agents`/`n_attempts`; a second grader
+    failure must still classify as a regrade with a spend denominator (PR 244)."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="capacity-unavailable-grader-twice")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 3, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    retained = "cas:sha256:" + "a" * 64 + f":{source_id}"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "grader"
+    source.failure_reason = "capacity_unavailable"
+    source.failure_retryable = True
+    source.retained_output_ref = retained
+    first = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert (first.evaluated, first.created) == (1, 1)
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    assert replacement.retained_output_ref == retained
+    replacement.status = RunStatus.FAILED
+    replacement.failure_stage = "grader"
+    replacement.failure_reason = "capacity_unavailable"
+    replacement.failure_retryable = True
+
+    second = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (second.evaluated, second.created, second.exhausted) == (1, 1, 0)
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None and current.job_id != replacement.job_id
+    third = await session.get(JobSubmission, current.job_id)
+    assert third is not None
+    assert "agents" not in third.harbor_job_config
+    assert third.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "cas", "path": retained}
+    ]
+
+
 async def test_automatic_retry_falls_back_to_full_rerun_for_a_multi_slot_source(
     client, session, users
 ) -> None:

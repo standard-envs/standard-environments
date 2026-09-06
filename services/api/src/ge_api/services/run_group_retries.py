@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -542,6 +542,8 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     reprocesses every trial the retained tree contains (Macroscope PR 244)."""
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
+    if _is_grading_replacement(source.harbor_job_config):
+        return True  # a regrade is single-slot by construction
     targets = source.harbor_job_config.get("agents")
     attempts = source.harbor_job_config.get("n_attempts")
     return (
@@ -552,6 +554,21 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     )
 
 
+def _is_grading_replacement(config: dict[str, Any]) -> bool:
+    """A config `_build_frozen_grading_replacement` produced: no agents, one
+    retained-output regrade source (PR 244 review, consecutive grader failures)."""
+    if config.get("agents"):
+        return False
+    sources = config.get("source_jobs")
+    return (
+        isinstance(sources, list)
+        and len(sources) == 1
+        and isinstance(sources[0], dict)
+        and sources[0].get("action") == "regrade"
+        and sources[0].get("type") == "cas"
+    )
+
+
 def _estimated_slot_spend(source: JobSubmission) -> Decimal:
     if source.estimated_usd is not None:
         total_estimate = Decimal(str(source.estimated_usd))
@@ -559,6 +576,8 @@ def _estimated_slot_spend(source: JobSubmission) -> Decimal:
         total_estimate = source.model_route.total_estimated_usd
     else:
         return Decimal(0)
+    if _is_grading_replacement(source.harbor_job_config):
+        return total_estimate  # one slot: the estimate is already per slot
     targets = source.harbor_job_config.get("agents")
     attempts = source.harbor_job_config.get("n_attempts")
     if (
@@ -778,6 +797,8 @@ def _build_frozen_grading_replacement(
         sandbox_machine_type=source.sandbox_machine_type,
         sandbox_provisioning_model=source.sandbox_provisioning_model,
         harbor_job_config=config,
+        # Carried so a second grader-stage failure still regrades (PR 244).
+        retained_output_ref=source.retained_output_ref,
         # The agent never runs; the source's own estimate is a safe (if
         # conservative) ceiling until grading-only cost is split out.
         estimated_usd=source.estimated_usd,

@@ -124,12 +124,16 @@ def _foreign_regrade_reference(config: dict[str, Any]) -> _RegradeReference | No
     agent phase, and never carries a job id component."""
     if config.get("agents"):
         return None
-    for source in config.get("source_jobs") or []:
-        path = source.get("path")
+    sources = config.get("source_jobs")
+    if not isinstance(sources, list):
+        return None  # malformed configs reach Harbor's own validation
+    for source in sources:
+        path = source.get("path") if isinstance(source, dict) else None
         if not isinstance(path, str) or not path.startswith(TASK_PATH_SCHEME):
             continue
-        digest, _, job_id = path[len(TASK_PATH_SCHEME) :].partition(":")
-        if not job_id:
+        # The digest may itself carry an algorithm prefix (`sha256:<hex>`).
+        digest, _, job_id = path[len(TASK_PATH_SCHEME) :].rpartition(":")
+        if not digest or not job_id:
             continue
         try:
             return _RegradeReference(digest, UUID(job_id))

@@ -1319,7 +1319,9 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
     try:
         await asyncio.wait_for(runner.started.wait(), timeout=1)
         await asyncio.sleep(1.2)
-        await asyncio.wait_for(second.tick(), timeout=0.5)
+        # Generous bound: the first tick holds the runner until `release`, so
+        # any completion here proves the lock was released (CI flaked at 0.5s).
+        await asyncio.wait_for(second.tick(), timeout=10)
         assert len(runner.submissions) == 0
     finally:
         runner.release.set()

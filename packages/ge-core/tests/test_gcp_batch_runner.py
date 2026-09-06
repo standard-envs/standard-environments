@@ -4085,3 +4085,31 @@ async def test_a_bare_valueerror_from_the_sidecar_lookup_refuses_the_submit(
     with pytest.raises(GcpBatchRefused, match="egress sidecar image"):
         await h.launch(h.spec())
     assert h.batch.requests == []
+
+
+def test_regrade_reference_parses_an_algorithm_prefixed_digest() -> None:
+    """Production references are `cas:sha256:<hex>:<job_id>`; splitting at the
+    first colon misread them and sent every regrade down the agent path (PR 244)."""
+    from ge_core.adapters.gcp_batch_runner import _foreign_regrade_reference
+
+    job_id = uuid4()
+    reference = _foreign_regrade_reference(
+        {"source_jobs": [{"type": "cas", "path": f"cas:sha256:{'c' * 64}:{job_id}"}]}
+    )
+    assert reference is not None
+    assert reference.source_output_digest == f"sha256:{'c' * 64}"
+    assert reference.source_job_id == job_id
+
+
+def test_regrade_reference_ignores_malformed_source_jobs() -> None:
+    """A string, mapping, or non-mapping entry must reach Harbor's validation,
+    not raise AttributeError at submit (PR 244)."""
+    from ge_core.adapters.gcp_batch_runner import _foreign_regrade_reference
+
+    assert _foreign_regrade_reference({"source_jobs": "cas:abc:def"}) is None
+    assert _foreign_regrade_reference({"source_jobs": {"path": "cas:a:b"}}) is None
+    assert _foreign_regrade_reference({"source_jobs": ["cas:a:b", 7, None]}) is None
+    assert (
+        _foreign_regrade_reference({"source_jobs": [{"path": "cas:onlydigest"}]})
+        is None
+    )
