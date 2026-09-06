@@ -128,7 +128,9 @@ class PlacementDecisionObserver:
             )
         if current is None:
             return None
-        return SettledPlacement(current.candidate_index, current.machine_type)
+        return SettledPlacement(
+            current.candidate_index, current.machine_type, current.quota_paced
+        )
 
     async def _resolve_group(self, session: AsyncSession) -> None:
         if self._group_resolved:
@@ -188,7 +190,11 @@ class PlacementDecisionObserver:
                     if pacing_changed and current is not None:
                         self._log_pacing(target, region, quota_paced)
                     return (
-                        SettledPlacement(current.candidate_index, current.machine_type)
+                        SettledPlacement(
+                            current.candidate_index,
+                            current.machine_type,
+                            current.quota_paced,
+                        )
                         if current is not None
                         else None
                     )
@@ -205,9 +211,11 @@ class PlacementDecisionObserver:
             current = await store.placement_decision(session, self._group_id)
             await session.commit()
         settled = (
-            SettledPlacement(current.candidate_index, current.machine_type)
+            SettledPlacement(
+                current.candidate_index, current.machine_type, current.quota_paced
+            )
             if current is not None
-            else SettledPlacement(target, machine_type)
+            else SettledPlacement(target, machine_type, quota_paced)
         )
         if moved:
             logger.info(
