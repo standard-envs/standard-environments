@@ -7281,7 +7281,7 @@
         "type": "object"
       },
       "ProjectedTranscriptRead": {
-        "description": "An ATIF-shaped document re-folded from the raw transcript (181).\n\nOnly ever built for a retained trial whose sealed `trajectory.json`\ncollapsed into a single oversize agent step -- the same shape the live\nprojector produces, so the web transcript view can render it identically.",
+        "description": "An ATIF-shaped document re-folded from the raw transcript (181):\nthe retained-trial counterpart of the live projector's output.",
         "properties": {
           "agent": {
             "$ref": "#/components/schemas/ProjectedTranscriptAgent"
@@ -20449,7 +20449,7 @@
     },
     "/trials/{trial_id}/artifacts/projected-transcript": {
       "get": {
-        "description": "A retained trial's raw transcript, re-folded the way the live preview\nwould have shown it, when the sealed trajectory is unreadably large.\n\nDeclared before `/{trial_id}/artifacts/{name:path}` below: that route is\ngreedy and would otherwise swallow this literal path as an artifact name.\n404 covers \"not this trial's\" and \"not eligible for projection\" alike --\nthe client's remedy (keep the existing tail-and-download view) is the same.",
+        "description": "A retained trial's raw transcript, re-folded for an unreadably large\nsealed trajectory (181). Declared before the greedy `{name:path}` route.",
         "operationId": "getTrialProjectedTranscript",
         "parameters": [
           {
