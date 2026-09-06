@@ -2695,6 +2695,38 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     assert typed.agent.attempt == 2 and not typed.agent.skip_quota_check
 
 
+async def test_a_recovered_global_wait_credits_the_hold_to_the_placement_clock(
+    tmp_path: Path,
+) -> None:
+    """fo2lr: `_adopt()` must clear a carried hold through `_apply_quota_hold`,
+    or the pause it covered stays charged against the budget and the job
+    created once capacity returns is cancelled on its very first status()."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    assert h.capacity is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # no headroom project-wide
+    spec = h.spec()
+    handle = await h.launch(spec)
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.quota_held_at == h.now
+
+    # The wave stays paced for far longer than the base placement ceiling.
+    h.now += timedelta(seconds=5000)
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 0.0)  # headroom returns
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert typed.agent.job_name is not None  # a job was finally created
+    assert typed.agent.quota_held_at is None
+    assert typed.placement_started_at == h.now  # the 5000s pause credited back
+
+    # The brand-new job's very first status() must not see a spent budget.
+    h.batch.set_state(typed.agent.job_name, SCHEDULED, at=h.now)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+
+
 async def test_a_globally_paced_quota_stall_waits_instead_of_moving(
     tmp_path: Path,
 ) -> None:
@@ -3001,6 +3033,46 @@ async def test_cancel_intent_during_an_advance_creates_nothing_and_releases(
     typed = _typed(done)
     assert typed.advance_pending is None and typed.agent.reservation_state == "released"
     assert await h.runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+
+
+async def test_a_pending_advance_still_gets_the_quota_hold_before_it_completes(
+    tmp_path: Path,
+) -> None:
+    """fo2lp: the group becomes globally paced while a stalled job's cancel
+    is completing; the resumed advance must see the hold before the CANCELLED
+    branch's own budget check, or it expires on the short ceiling instead."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    h.now += timedelta(seconds=700)  # past placement_timeout_seconds (600)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).advance_pending is not None
+
+    # The group's shared decision is now globally paced.
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom": 32.0,
+            "limit": 32.0,
+            "wave_size": 8,
+            "group_size": 50,
+        },
+    )
+    h.now += timedelta(seconds=1200)  # total 1900s: past the short ceiling (1800)
+    h.batch.set_state(first.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+
+    assert handle.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 2  # the recreate at the next candidate
 
 
 async def test_cancel_on_a_pending_advance_or_deciding_handle_never_creates(

@@ -596,28 +596,31 @@ async def binding_metric(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
     *,
-    machine_type: str,
+    requested_machine_type: str | None,
     provisioning_model: str = "STANDARD",
 ) -> str | None:
-    """The metric holding every declared candidate at zero (183): called only
-    when `eligible_candidates` found nothing, so a prompt refusal can name
-    what to raise. `GLOBAL_CPUS_METRIC` means every candidate is blocked the
-    same way; a regional metric means that one row blocks every candidate;
-    `UNKNOWN_METRIC` means the sweep could not confirm exhaustion (a
-    transient read failed) and the caller should wait, not refuse; None
-    means a confirmed physical zone stockout, with quota to spare (fobS1,
-    fobcR)."""
-    vcpus = machine_vcpus(machine_type)
-    metric = quota_metric_for(machine_type, provisioning_model)
-    try:
-        global_fit = await _global_metric_fit(capacity, vcpus)
-    except _CapacityReadFailed:
-        return UNKNOWN_METRIC
-    if global_fit is not None and global_fit.fit <= 0:
-        return GLOBAL_CPUS_METRIC
+    """The metric holding every declared candidate at zero (183), each sized
+    on its own try-list type like `group_eligible_candidates` (fo2lt): a
+    real metric or `GLOBAL_CPUS_METRIC` means raise it; `UNKNOWN_METRIC`
+    means an unconfirmed read, wait; None means a stockout, quota to spare."""
     blocking: str | None = None
     inconclusive = False
+    headroom_confirmed = False
     for candidate in settings.placements:
+        machine_type = try_list(candidate, requested_machine_type)[0]
+        vcpus = machine_vcpus(machine_type)
+        metric = quota_metric_for(machine_type, provisioning_model)
+        try:
+            global_fit = await _global_metric_fit(capacity, vcpus)
+        except _CapacityReadFailed:
+            inconclusive = True
+            continue
+        if global_fit is not None and global_fit.fit <= 0:
+            if blocking is None:
+                blocking = GLOBAL_CPUS_METRIC
+            elif blocking != GLOBAL_CPUS_METRIC:
+                blocking = ""
+            continue
         try:
             quotas = await capacity.region_quotas(candidate.region)
         except Exception as exc:  # noqa: BLE001 -- an unread region is inconclusive
@@ -661,12 +664,17 @@ async def binding_metric(
         binding = min(fits, key=lambda f: f.fit)
         if binding.fit > 0:
             # Confirmed headroom here: the pass-wide zero is a stockout
-            # elsewhere, not a quota row every candidate needs raised.
-            return None
+            # elsewhere, not a quota row every candidate needs raised — but
+            # only once every candidate is checked (fo2VG, fo2ls): an
+            # earlier return here skipped a later region's own read failure.
+            headroom_confirmed = True
+            continue
         if blocking is None:
             blocking = binding.metric
         elif blocking != binding.metric:
             blocking = ""  # differing metrics block different candidates
     if inconclusive:
         return UNKNOWN_METRIC
+    if headroom_confirmed:
+        return None
     return blocking or None

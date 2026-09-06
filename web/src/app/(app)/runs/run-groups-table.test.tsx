@@ -335,6 +335,33 @@ it("renders an unlinked checking-capacity badge for an inconclusive sweep", asyn
   expect(badge.closest("a")).toBeNull();
 });
 
+it("labels a confirmed zero-wave with no metric as a physical stockout", async () => {
+  // fo2lq: a confirmed-null metric with no wave at all means no candidate
+  // has quota to spare — a stockout, not "0 of N" quota pressure.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: null,
+            headroom: 0,
+            limit: 0,
+            wave_size: 0,
+            group_size: 50,
+            quota_console_url: null,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText("capacity unavailable (physical zone stockout)");
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toBeNull();
+});
+
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);

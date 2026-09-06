@@ -772,7 +772,8 @@ async def test_binding_metric_names_the_global_cap_when_it_is_short():
     cap = FakeCapacity(quotas=_quotas(*DEFAULT_US_REGIONS), offered={})
     cap.project[GLOBAL_CPUS_METRIC] = (64.0, 62.0)  # two vCPUs left, four needed
     assert (
-        await binding_metric(s, cap, machine_type="e2-standard-4") == GLOBAL_CPUS_METRIC
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+        == GLOBAL_CPUS_METRIC
     )
 
 
@@ -787,7 +788,9 @@ async def test_binding_metric_names_the_regional_cpu_row_when_global_has_room():
         },
         offered={},
     )
-    assert await binding_metric(s, cap, machine_type="e2-standard-4") == "CPUS"
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4") == "CPUS"
+    )
 
 
 async def test_binding_metric_is_none_on_a_physical_zone_stockout():
@@ -795,7 +798,7 @@ async def test_binding_metric_is_none_on_a_physical_zone_stockout():
     stockout, not a metric to name."""
     s = _settings(region="us-east1")
     cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
-    assert await binding_metric(s, cap, machine_type="e2-standard-4") is None
+    assert await binding_metric(s, cap, requested_machine_type="e2-standard-4") is None
 
 
 async def test_binding_metric_ignores_a_region_with_real_headroom() -> None:
@@ -823,7 +826,7 @@ async def test_binding_metric_ignores_a_region_with_real_headroom() -> None:
         },
         offered={},
     )
-    assert await binding_metric(s, cap, machine_type="e2-standard-4") is None
+    assert await binding_metric(s, cap, requested_machine_type="e2-standard-4") is None
 
 
 async def test_binding_metric_returns_none_when_metrics_differ_across_regions():
@@ -850,7 +853,69 @@ async def test_binding_metric_returns_none_when_metrics_differ_across_regions():
         },
         offered={},
     )
-    assert await binding_metric(s, cap, machine_type="e2-standard-4") is None
+    assert await binding_metric(s, cap, requested_machine_type="e2-standard-4") is None
+
+
+async def test_binding_metric_stays_unknown_despite_a_later_regions_headroom():
+    """fo2VG/fo2ls: an early inconclusive read must not be overridden by a
+    later candidate's confirmed headroom — the sweep as a whole is still
+    unconfirmed, so the caller should wait, not treat it as a stockout."""
+    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
+
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),  # ample headroom, confirmed
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.raises["us-east1"] = RuntimeError("compute regions.get: 503")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+        == UNKNOWN_METRIC
+    )
+
+
+async def test_binding_metric_sizes_each_candidate_on_its_own_declared_type():
+    """fo2lt: with no job override, each candidate is checked on its own
+    try-list type — not a caller-supplied type foreign to every candidate,
+    which would read the wrong quota family and miss the real blocker."""
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["n2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["n2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "N2_CPUS"): (8.0, 8.0),  # exhausted: the real blocker
+            ("us-east1", "CPUS"): (200.0, 0.0),  # ample, but not this shape's pool
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+            ("us-east4", "N2_CPUS"): (8.0, 8.0),
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    assert await binding_metric(s, cap, requested_machine_type=None) == "N2_CPUS"
 
 
 async def test_binding_metric_is_unknown_on_a_transient_regional_read_failure():
@@ -878,7 +943,10 @@ async def test_binding_metric_is_unknown_on_a_transient_regional_read_failure():
         offered={},
     )
     cap.raises["us-east1"] = RuntimeError("compute regions.get: 503")
-    assert await binding_metric(s, cap, machine_type="e2-standard-4") == UNKNOWN_METRIC
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+        == UNKNOWN_METRIC
+    )
 
 
 async def test_binding_metric_is_unknown_on_a_transient_global_read_failure():
@@ -888,7 +956,10 @@ async def test_binding_metric_is_unknown_on_a_transient_global_read_failure():
     s = _settings(region="us-east1")
     cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
     cap.project_raises = RuntimeError("503 backend")
-    assert await binding_metric(s, cap, machine_type="e2-standard-4") == UNKNOWN_METRIC
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+        == UNKNOWN_METRIC
+    )
 
 
 async def test_eligibility_prefers_the_global_metric_on_a_fit_count_tie():

@@ -1080,11 +1080,15 @@ class GcpBatchRunner:
             follow = self._follow_group(typed, phase, position, settled)
             index = min(follow.candidate_index, len(s.placements) - 1)
             machine_type = follow.machine_type or machine_type
+        # fo2lt: each candidate is sized on its own try-list type, not this
+        # one reported type — pass the job's override only when it named one.
         metric = (
             await binding_metric(
                 s,
                 clients.capacity,
-                machine_type=machine_type,
+                requested_machine_type=requested
+                if typed.machine_type_requested
+                else None,
                 provisioning_model=self._provisioning_of(typed),
             )
             if clients.capacity is not None
@@ -1268,6 +1272,10 @@ class GcpBatchRunner:
         intent: AdvanceTarget,
     ) -> RunHandle:
         """Bind the live phase to an existing Batch job (just created or found)."""
+        # fo2lr: clear a carried hold through _apply_quota_hold, or its paused
+        # interval is never credited back to placement_started_at.
+        if typed.live().quota_held_at is not None:
+            typed = self._apply_quota_hold(typed, False)
         record = PhaseRecord(
             job_name=view.name,
             uid=view.uid,
@@ -2061,12 +2069,14 @@ class GcpBatchRunner:
         record = _merge_view(record, view)
         typed = _with_record(typed, record)
 
+        # Tracked before the expiry latch (fo2lp): a job paced on this very
+        # poll must get the hold before this poll can also decide it's spent.
+        stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
+        typed = await self._track_quota_hold(typed, stall, observer)
         if typed.budget_expired:
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
-            stall = self._stall_reason(typed, view)
-            typed = await self._track_quota_hold(typed, stall, observer)
             if typed.advance_pending is not None:
                 # Intent is durable; a cancel that never reached Batch is retried,
                 # even after the stalled job reached RUNNING meanwhile (Macroscope r2).

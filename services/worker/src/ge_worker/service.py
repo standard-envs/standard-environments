@@ -845,18 +845,11 @@ class JobService:
             found = next((e for e in eligible if e.index >= start), None)
             if found is not None:
                 return found, None
-            probe = requested or (
-                settings.placements[0].machine_types[0] if settings.placements else None
-            )
-            metric = (
-                await binding_metric(
-                    settings,
-                    capacity,
-                    machine_type=probe,
-                    provisioning_model=provisioning,
-                )
-                if probe is not None
-                else None
+            metric = await binding_metric(
+                settings,
+                capacity,
+                requested_machine_type=requested,
+                provisioning_model=provisioning,
             )
             return None, metric
 
