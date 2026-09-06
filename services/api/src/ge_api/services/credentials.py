@@ -633,7 +633,7 @@ async def reresolve_for_retry(
         health = credential_health(credential)
         if health not in RUNNABLE_HEALTH:
             raise CredentialUnusable(
-                f"{role.value} credential {credential.label!r} is {health.value}; "
+                f"{role.value} credential is {health.value}; "
                 "retry requires the original credential. Reconnect it in Settings "
                 "if supported, or explicitly select a credential for a new run. "
                 "Saved credentials and defaults do not authorize replacement."

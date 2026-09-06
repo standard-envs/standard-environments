@@ -61,7 +61,10 @@ budget limits, idempotency and attempt lineage continue to apply.
 The automatic scheduler persists `replacement_refused` and its actionable error
 against the source execution. Credential failures use the stable machine prefix
 `credential_unavailable: ` in the existing error column, independent of the human
-message. Subsequent ticks do not rescan that execution or create blocked jobs.
+message. Retry diagnostics include the role, health and recovery guidance but omit
+credential labels, because administrators can retry another owner's group and
+read persisted refusal details. Subsequent ticks do not rescan that execution or
+create blocked jobs.
 The manual retry endpoint and eligibility reads recognize only this credential
 subtype in addition to ordinary budget/count exhaustion; unrelated automatic
 refusals remain excluded. Every manual attempt revalidates the original binding.

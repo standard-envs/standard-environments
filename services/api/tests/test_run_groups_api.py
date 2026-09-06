@@ -5760,8 +5760,16 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
 @pytest.mark.parametrize("automatic_budget", [0, 1])
 @pytest.mark.parametrize("grader_regrade", [False, True])
 @pytest.mark.parametrize("infer_reasons", [False, True])
+@pytest.mark.parametrize("retrying_user", [USER, "dev-admin"])
 async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
-    client, api_app, session, users, automatic_budget, grader_regrade, infer_reasons
+    client,
+    api_app,
+    session,
+    users,
+    automatic_budget,
+    grader_regrade,
+    infer_reasons,
+    retrying_user,
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="credential-recovery")
@@ -5775,7 +5783,8 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     group_id = UUID(created.json()["group_id"])
     source_id = UUID(created.json()["children"][0]["job_id"])
     source = await session.get(JobSubmission, source_id)
-    original = _oauth_credential(label="Original")
+    private_label = "Private customer billing account: ACME-9147"
+    original = _oauth_credential(label=private_label)
     original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     alternative = _oauth_credential(label="Different default", default=True)
     session.add_all([original, alternative])
@@ -5805,6 +5814,10 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     )
     assert automatic.created == 0
     assert automatic.refused == automatic_budget
+    if automatic_budget:
+        execution = await session.scalar(sa.select(RunGroupAttemptExecution))
+        assert "judge credential is expired" in execution.automatic_retry_error
+        assert private_label not in execution.automatic_retry_error
     assert await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
     ) == AutomaticRetryBatchResult(0, 0, 0, 0)
@@ -5815,7 +5828,7 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
 
     api_app.dependency_overrides[get_session] = transactional_request_session
     state = await client.get(
-        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+        f"/run-groups/{group_id}/retry-state", headers=as_user(retrying_user)
     )
     assert state.status_code == 200, state.text
     assert state.json()["retryable_count"] == 1
@@ -5830,9 +5843,13 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     if infer_reasons:
         retry_request.pop("reason_codes")
     refused = await client.post(
-        f"/run-groups/{group_id}/retry", json=retry_request, headers=as_user(USER)
+        f"/run-groups/{group_id}/retry",
+        json=retry_request,
+        headers=as_user(retrying_user),
     )
     assert refused.status_code == 409, refused.text
+    assert "judge credential is expired" in refused.json()["detail"]
+    assert private_label not in refused.text
     assert refused.json()["detail"].startswith("credential_unavailable: ")
     assert "explicitly select a credential for a new run" in refused.json()["detail"]
     assert (
@@ -5850,7 +5867,9 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
         .values(expires_at=None)
     )
     recovered = await client.post(
-        f"/run-groups/{group_id}/retry", json=retry_request, headers=as_user(USER)
+        f"/run-groups/{group_id}/retry",
+        json=retry_request,
+        headers=as_user(retrying_user),
     )
     assert recovered.status_code == 202, recovered.text
     assert recovered.json()["created_count"] == 1
@@ -5870,7 +5889,9 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     else:
         assert replacement.harbor_job_config["agents"]
     replay = await client.post(
-        f"/run-groups/{group_id}/retry", json=retry_request, headers=as_user(USER)
+        f"/run-groups/{group_id}/retry",
+        json=retry_request,
+        headers=as_user(retrying_user),
     )
     assert replay.status_code == 202, replay.text
     assert replay.json()["replayed"] is True
@@ -5887,7 +5908,8 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
     assert created.status_code == 202, created.text
     group_id = UUID(created.json()["group_id"])
     source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
-    credential = _oauth_credential(label="Expired original")
+    private_label = "Private customer billing account: ACME-9150"
+    credential = _oauth_credential(label=private_label)
     credential.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     session.add(credential)
     await session.flush()
@@ -5927,6 +5949,7 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
     )
     assert execution.automatic_retry_decision == "replacement_refused"
     assert execution.automatic_retry_error.startswith("credential_unavailable: ")
+    assert private_label not in execution.automatic_retry_error
     assert (
         "explicitly select a credential for a new run"
         in execution.automatic_retry_error
