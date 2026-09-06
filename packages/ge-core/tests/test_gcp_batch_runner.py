@@ -2789,6 +2789,50 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     assert typed.agent.attempt == 2 and not typed.agent.skip_quota_check
 
 
+async def test_a_same_index_zero_wave_vetoes_a_skip_quota_check_recreate(
+    tmp_path: Path,
+) -> None:
+    """Devin (PR 245): the zero-wave veto must also cover the skip-quota-check
+    advance branch, or an exhausted region keeps cancel-and-recreate cycling."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    target = _typed(handle).advance_pending
+    assert target is not None and target.skip_quota_check is True
+
+    obs.zero_wave_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": "CPUS",
+            "headroom": 2.0,
+            "limit": 64.0,
+            "wave_size": 0,
+            "group_size": 3,
+        },
+    )
+    h.batch.set_state(first.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+
+    assert len(h.batch.requests) == 1  # no replacement created on a zero wave
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+    assert handle.status in (RunStatus.RUNNING, RunStatus.FAILED)
+    if handle.status is RunStatus.FAILED:
+        assert handle.failure_reason == "placement_no_capacity"
+
+
 async def test_a_recovered_global_wait_credits_the_hold_to_the_placement_clock(
     tmp_path: Path,
 ) -> None:

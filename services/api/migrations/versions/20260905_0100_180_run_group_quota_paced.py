@@ -1,12 +1,5 @@
-"""Add wave-pacing metadata to the run-group placement decision (ticket 180).
-
-Five typed columns, not JSONB: `test_category_b_tables_have_no_jsonb` reserves
-JSONB for a document stored whole and never queried into, and every field
-here is read individually by the API and UI.
-
-Also adds `job_provider_phases.capacity_acquired_at` (ticket 183): kept on
-this revision rather than a second one, per the integrator's instruction.
-"""
+"""Wave-pacing metadata on the placement decision (180, typed columns not JSONB)
+and `job_provider_phases.capacity_acquired_at` (183)."""
 
 from __future__ import annotations
 

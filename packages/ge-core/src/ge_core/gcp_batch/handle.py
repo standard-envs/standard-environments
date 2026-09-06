@@ -35,9 +35,8 @@ class AdvanceTarget(BaseModel):
     machine_type: str
     #: Same candidate again with `goog-batch-skip-quota-check`, hold kept (KTD10).
     skip_quota_check: bool = False
-    #: When a hold backs this target, the moment it was acquired — persisted
-    #: before the external create so a crash-recovery adopt reuses it instead
-    #: of recomputing "now" at adoption time (fobSz).
+    #: Hold acquisition time, persisted before the external create so a
+    #: crash-recovery adopt reuses it (fobSz).
     capacity_acquired_at: datetime | None = None
 
 

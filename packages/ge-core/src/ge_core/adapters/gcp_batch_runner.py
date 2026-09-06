@@ -819,11 +819,8 @@ class GcpBatchRunner:
     async def _positions(
         self, clients: GcpBatchClients, typed: GcpBatchHandle, *, reserving: bool
     ) -> list[_Position]:
-        """Every place the live phase may try, in declared order (R2, KTD10). One
-        Batch job asks for exactly one VM, so 183's ranking can't separate two
-        eligible candidates here (both cap at 1); the group's real ranking is
-        computed once by `group_eligible_candidates` and threaded down via
-        `target`/`follow` below."""
+        """Every place the live phase may try, in declared order (R2, KTD10); the
+        group's capacity ranking (183) arrives via `target`/`follow`."""
         s = self._settings
         requested = self._machine_type_of(typed)
         eligible = await self._eligible(
@@ -917,6 +914,7 @@ class GcpBatchRunner:
         requested = self._machine_type_of(typed)
         #: Where the group's shared decision already sits when it is ahead of us.
         follow: SettledPlacement | None = None
+        zero_wave = False
 
         if target is not None:
             adopted = await self._adopt_intended(
@@ -943,12 +941,16 @@ class GcpBatchRunner:
             if gated is not None:
                 return gated
             settled = await _notify_started(observer, position, attempt, phase=phase)
-            if settled is None or settled.candidate_index <= position.candidate_index:
+            if settled is not None and is_zero_wave(settled.quota_paced):
+                zero_wave = True  # fpFEQ/Devin: never create on a confirmed zero wave
+            elif settled is None or settled.candidate_index <= position.candidate_index:
                 return await self._create(
                     typed, position, attempt, hold=kept, skip_quota_check=True
                 )
-            follow = self._follow_group(typed, phase, position, settled)
-            if kept is not None:  # a hold behind the group is only a bill
+            else:
+                follow = self._follow_group(typed, phase, position, settled)
+            # On a zero wave the hold is released once, by the left-behind sweep.
+            if kept is not None and not zero_wave:  # a hold behind the group is a bill
                 await self._release_reservation(kept.name, zone=kept.zone)
 
         name = _reservation_name(typed.job_id, typed.phase, attempt)
@@ -956,7 +958,7 @@ class GcpBatchRunner:
             assert clients.reservations is not None
             left_behind = await self._find_reservation(name)
             if left_behind is not None:  # a crash between reserve and create
-                if follow is None:
+                if follow is None and not zero_wave:
                     position = self._position_of_hold(left_behind)
                     gated = await self._gate_before_create(typed, observer, left_behind)
                     if gated is not None:
@@ -964,21 +966,26 @@ class GcpBatchRunner:
                     settled = await _notify_started(
                         observer, position, attempt, phase=phase
                     )
-                    if (
+                    if settled is not None and is_zero_wave(settled.quota_paced):
+                        zero_wave = True
+                    elif (
                         settled is None
                         or settled.candidate_index <= position.candidate_index
                     ):
                         return await self._create(
                             typed, position, attempt, hold=left_behind
                         )
-                    follow = self._follow_group(typed, phase, position, settled)
+                    else:
+                        follow = self._follow_group(typed, phase, position, settled)
                 await self._release_reservation(left_behind.name, zone=left_behind.zone)
 
         try:
             positions = await self._positions(clients, typed, reserving=reserving)
         except PlacementConfigError as exc:
             return await self._refuse_placement(typed, exc)
-        if follow is not None:
+        if zero_wave:
+            todo = []  # straight to the wait-vs-refuse decision below
+        elif follow is not None:
             todo = _from_settled(positions, follow)
         elif target is not None:
             todo = _from(
@@ -1062,10 +1069,8 @@ class GcpBatchRunner:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if self._budget_expired(typed):
             return await self._expire_budget(typed, observer)
-        # No eligible position anywhere: report it at the candidate this job was
-        # seeded for, so a temporary eligibility failure never drags the group's
-        # decision to the last region (Macroscope r5), then decide wait vs refuse
-        # (183) — no Batch job is created for an unbound position.
+        # No eligible position: report at the seeded candidate, then decide wait vs
+        # refuse (183); an unbound position never gets a Batch job.
         seeded = (
             follow.candidate_index
             if follow is not None
@@ -1111,9 +1116,8 @@ class GcpBatchRunner:
                     typed.phase.value,
                     GLOBAL_CPUS_METRIC,
                 )
-            # fobS0: this path never creates a Batch job, so `_track_quota_hold`
-            # is never reached from `_status`; hold it here or the next poll's
-            # `_budget_expired` uses the short ceiling and expires it early.
+            # fobS0: no Batch job here, so `_status` never tracks the hold; take
+            # it now or the next poll expires on the short ceiling.
             typed = self._apply_quota_hold(typed, True)
             self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
@@ -1293,10 +1297,8 @@ class GcpBatchRunner:
             reservation=hold.name if hold else None,
             zone=hold.zone if hold else None,
             reservation_state="held" if hold else None,
-            # Reserve-then-run secures the VM at the hold, ahead of Batch's own
-            # RUNNING event; on-demand has no earlier signal (183). The intent
-            # carries the true acquisition time through a crash-recovery
-            # adopt, rather than this call's own clock (fobSz).
+            # The hold is the acquisition moment (183); the intent carries it
+            # through a crash-recovery adopt instead of this call's clock (fobSz).
             capacity_acquired_at=intent.capacity_acquired_at,
             region=position.region,
             candidate_index=position.candidate_index,
@@ -1959,9 +1961,8 @@ class GcpBatchRunner:
             CAPACITY_UNAVAILABLE,
             phase=typed.phase.value,
         )
-        # A hold this long while still globally paced deserves a retry hint,
-        # not a hard failure (180 addendum 2): the KTD11 blanket rule below
-        # carves out exactly this reason.
+        # Globally paced this long is a retry hint, not a hard failure (180
+        # addendum 2; the registry carries this reason).
         paced = await self._globally_paced(observer)
         reason = CAPACITY_UNAVAILABLE_QUOTA_PACED if paced else CAPACITY_UNAVAILABLE
         hint = " — retry after the quota raise" if paced else ""

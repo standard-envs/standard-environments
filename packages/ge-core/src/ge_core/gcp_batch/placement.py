@@ -82,8 +82,7 @@ GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
 #: Spot capacity is one regional pool regardless of family.
 PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
 #: `binding_metric`'s answer when a transient read left the sweep unconfirmed
-#: (fobcR, fodP9): never a real GCP metric, so a caller can wait instead of
-#: refusing on an outage it mistook for exhaustion.
+#: (fobcR, fodP9): callers wait on it rather than refuse.
 UNKNOWN_METRIC = "UNKNOWN"
 #: Shared-core shapes expose no numeric suffix; vCPU count per GCP's machine docs.
 SHARED_CORE_VCPUS: dict[str, int] = {
@@ -126,12 +125,8 @@ class PlacementCandidate(BaseModel):
 
 
 class QuotaPacing(BaseModel):
-    """The quota metric currently binding a candidate below the full ask (180).
-
-    Units follow `metric`: vCPUs for a CPU metric, VM count for `INSTANCES`,
-    GB for the boot-disk metric — `headroom`/`limit` stay unit-neutral names
-    since the value's unit depends on which metric bound it (Macroscope r8).
-    """
+    """The quota metric binding a candidate below the full ask (180); `headroom`
+    and `limit` are in `metric`'s own unit (vCPUs, VMs, or GB)."""
 
     metric: str
     headroom: float
@@ -341,9 +336,8 @@ class _CapacityReadFailed(Exception):
 async def _global_metric_fit(
     capacity: CapacityClient, vcpus: float
 ) -> _MetricFit | None:
-    """`CPUS_ALL_REGIONS` caps every region at once (180); None means no row
-    (unbounded). Raises `_CapacityReadFailed` on a transient read; a denied
-    read is a config fault instead."""
+    """`CPUS_ALL_REGIONS` caps every region at once (180); None means unbounded.
+    Transient read → `_CapacityReadFailed`; a denied read is a config fault."""
     try:
         project = await capacity.project_quotas()
     except Exception as exc:  # noqa: BLE001 -- provider errors are skippable here
@@ -452,9 +446,8 @@ async def group_eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
-    """Ranked by available_vm_count descending (183); each candidate carries
-    whichever try-list machine type fits most there, ties kept in try-list
-    order."""
+    """Ranked by available_vm_count descending (183); each candidate carries the
+    try-list machine type that fits most there, ties in try-list order."""
     lists = [try_list(c, requested_machine_type) for c in settings.placements]
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
@@ -483,9 +476,8 @@ async def eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
-    """Ranked by capacity (183), filtered to zones offering `machine_type` and
-    regions with room for at least one VM (180: a partial fit is eligible,
-    sized on `available_vm_count`). Config faults raise `PlacementConfigError`."""
+    """Ranked by capacity (183), filtered to zones offering `machine_type` with room
+    for one VM or more (180: partial fits are eligible)."""
     metric = quota_metric_for(machine_type, provisioning_model)
     vcpus = machine_vcpus(machine_type)
     try:
@@ -616,10 +608,8 @@ async def binding_metric(
     requested_machine_type: str | None,
     provisioning_model: str = "STANDARD",
 ) -> BindingMetric:
-    """The metric holding every declared candidate at zero (183), every
-    try-list type tried per candidate (fpFEO): a real metric or
-    `GLOBAL_CPUS_METRIC` means raise it; `UNKNOWN_METRIC` means an
-    unconfirmed read, wait; None means a stockout, quota to spare."""
+    """The metric holding every candidate at zero (183, fpFEO): a real metric means
+    raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""
     blocking: str | None = None
     blocking_row = _MetricFit("", 0.0, 0.0, 0)
     inconclusive = False
@@ -694,9 +684,8 @@ async def binding_metric(
                 elif blocking != binding.metric:
                     blocking = ""  # differing metrics block different candidates
                 continue
-            # Quota clears here; only a confirmed physical stockout in every
-            # zone still leaves this type at zero (fpFEN, fpFEO) — a failed
-            # offering probe is unconfirmed, not a stockout.
+            # Quota clears here; only a confirmed stockout in every zone keeps this
+            # type at zero, and a failed probe is unconfirmed (fpFEN, fpFEO).
             if not candidate.zones:
                 headroom_confirmed = True
                 continue
@@ -707,10 +696,8 @@ async def binding_metric(
             if any(isinstance(ok, BaseException) for ok in offered):
                 inconclusive = True
                 continue
-            # Confirmed headroom here: the pass-wide zero is a stockout
-            # elsewhere, not a quota row every candidate needs raised — but
-            # only once every candidate is checked (fo2VG, fo2ls): an
-            # earlier return here skipped a later region's own read failure.
+            # Confirmed headroom here means stockout elsewhere, decided only after
+            # every candidate is checked (fo2VG, fo2ls).
             headroom_confirmed = True
     if inconclusive:
         return BindingMetric(UNKNOWN_METRIC)

@@ -718,9 +718,8 @@ class PlacementDecision(NamedTuple):
     region: str
     #: The shape the group's headroom was sized on; every sibling submits it.
     machine_type: str | None
-    #: `{metric, headroom, limit, wave_size, group_size}` when the candidate
-    #: can't yet take every sibling; null on a full fit (180). Unit-neutral
-    #: names since the unit follows `metric` (fobSq): vCPUs, VM count, or GB.
+    #: `{metric, headroom, limit, wave_size, group_size}` on a partial fit, null on
+    #: a full fit (180); `headroom`/`limit` use `metric`'s unit (fobSq).
     quota_paced: dict[str, Any] | None
 
 
@@ -869,12 +868,8 @@ async def update_placement_pacing(
     quota_paced: dict[str, Any] | None,
     machine_type: str | None = None,
 ) -> bool:
-    """Refresh wave-pacing metadata without moving the decision (180): headroom
-    at the current candidate can change without a region move. `machine_type`
-    also updates the decided shape atomically when a multi-fallback
-    candidate's best fit changes type without changing index (fo7jA); omitted,
-    it leaves the shape untouched. Guarded on the candidate the caller last
-    saw, so a concurrent move is never clobbered."""
+    """Refresh pacing (and, when given, the shape: fo7jA) at the current
+    candidate without moving the decision (180); guarded on the index last seen."""
     values: dict[str, Any] = dict(_quota_paced_columns(quota_paced))
     if machine_type is not None:
         values["machine_type"] = machine_type

@@ -805,13 +805,8 @@ class JobService:
         [int, int, int | None],
         Awaitable[tuple[EligibleCandidate | None, str | None, float, float]],
     ]:
-        """Ranked by capacity (183) among candidates at or after `start`; but
-        when `prefer_index` is still viable at all, a routine re-check keeps
-        it rather than chasing a better-ranked region out from under a group
-        already placed there (only a genuine stall should move it). On a miss,
-        the remaining values are what `binding_metric` found blocking every
-        candidate — a metric name (`None`, a real one, or `UNKNOWN_METRIC`;
-        fobSx, fobSv, fodP3) plus its own headroom and limit (fpFES)."""
+        """Capacity-ranked pick at or after `start`, keeping a still-viable
+        `prefer_index` on routine re-checks; on a miss, `binding_metric`'s verdict."""
         settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
         requested = _requested_machine_type(kwargs)

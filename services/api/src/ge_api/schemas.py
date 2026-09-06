@@ -824,11 +824,8 @@ class RunGroupCohortRead(BaseModel):
 
 
 class RunGroupQuotaPacedRead(BaseModel):
-    """The group's placement decision can't yet take every sibling at once (180).
-
-    `headroom`/`limit` are unit-neutral (fobSq): the unit follows `metric` —
-    vCPUs for a CPU metric, VM count for `INSTANCES`, GB for the disk metric.
-    """
+    """The placement decision cannot yet take every sibling at once (180);
+    `headroom`/`limit` are in `metric`'s unit (fobSq)."""
 
     metric: str | None
     headroom: float

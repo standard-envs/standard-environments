@@ -130,11 +130,8 @@ class RunGroupPlacementDecision(Base):
     zone: Mapped[str | None] = mapped_column(sa.Text)
     #: The machine type the group's headroom was sized on (Macroscope r2).
     machine_type: Mapped[str | None] = mapped_column(sa.Text)
-    #: Wave-pacing fields (180), typed rather than JSONB: each is read
-    #: individually by the API and UI, so this is category B, not a document.
-    #: `metric` is null both on a full fit and on the zero-wave "waiting"
-    #: marker; the other four travel together, null exactly when unset.
-    #: `headroom`/`limit` are unit-neutral (fobSq): the unit follows `metric`.
+    #: Wave-pacing fields (180), typed not JSONB (category B). `metric` may be
+    #: null on a full fit or a zero wave; `headroom`/`limit` use `metric`'s unit.
     quota_paced_metric: Mapped[str | None] = mapped_column(sa.Text)
     quota_paced_headroom: Mapped[float | None] = mapped_column(sa.Float)
     quota_paced_limit: Mapped[float | None] = mapped_column(sa.Float)

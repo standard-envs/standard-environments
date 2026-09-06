@@ -189,11 +189,8 @@ class PlacementDecisionObserver:
                     target = fitted.index
                     region = fitted.region
                     zone = fitted.zones[0] if fitted.zones else None
-                # A wave whose region hasn't changed still needs its shape and
-                # pacing refreshed atomically (fo7jA); `advance_placement_decision`
-                # below never touches a same-or-lower index, so this has its own call.
-                # Locked (fobSs): an unlocked read here raced a sibling's own
-                # advance and returned a decision this transaction then stomped.
+                # Same index: refresh shape and pacing atomically (fo7jA) under a
+                # locked read (fobSs); `advance_placement_decision` cannot.
                 current = await store.placement_decision(
                     session, self._group_id, for_update=True
                 )
@@ -264,12 +261,8 @@ class PlacementDecisionObserver:
         headroom: float = 0.0,
         limit: float = 0.0,
     ) -> None:
-        """No candidate fits even one VM: record it once so the log and the UI
-        badge don't spin every ~25s while the group waits (180). `metric` is
-        whatever `binding_metric` confirmed (or `UNKNOWN_METRIC` for an
-        inconclusive sweep) — never a bare None standing in for either
-        (fobSx, fobSv, fodP3). `headroom`/`limit` are that same binding row's
-        real numbers, not a fabricated zero (fpFES)."""
+        """Record a confirmed zero wave once (180) with `binding_metric`'s real
+        metric, headroom and limit (fobSx, fobSv, fodP3, fpFES)."""
         current = await store.placement_decision(session, group_id, for_update=False)
         if current is None:
             return

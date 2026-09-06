@@ -649,9 +649,8 @@ async def test_group_eligibility_sizes_each_candidate_on_its_own_machine_type():
     group = await group_eligible_candidates(
         settings, cap, requested_machine_type=None, vm_count=6
     )
-    # 180: us-east1 is now eligible too, sized on its own wave of two rather
-    # than dropped for missing headroom for all six. 183: ranked by capacity,
-    # so us-east4's full fit of six leads even though it's declared second.
+    # 180: us-east1 is eligible on its own wave of two; 183: us-east4's full fit
+    # of six ranks first although declared second.
     assert [(e.region, e.machine_type, e.available_vm_count) for e in group] == [
         ("us-east4", "n2-standard-4", 6),
         ("us-east1", "c2d-standard-4", 2),
