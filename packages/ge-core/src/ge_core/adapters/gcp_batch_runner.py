@@ -1873,8 +1873,9 @@ class GcpBatchRunner:
         # frXXq: partial recovery (room for some VMs, not the paced group) holds.
         group_size = settled.quota_paced.get("group_size")
         return await global_pacing_holds(
+            self._settings,
             clients.capacity,
-            settled.machine_type or self._machine_type_of(typed),
+            self._machine_type_of(typed) if typed.machine_type_requested else None,
             int(group_size) if isinstance(group_size, int) else 1,
         )
 

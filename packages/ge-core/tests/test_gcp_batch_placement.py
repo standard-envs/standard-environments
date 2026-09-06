@@ -25,6 +25,7 @@ from ge_core.gcp_batch.placement import (
     QuotaPacing,
     binding_metric,
     eligible_candidates,
+    global_pacing_holds,
     machine_vcpus,
     offered_anywhere,
     quota_metric_for,
@@ -1163,3 +1164,34 @@ async def test_offered_anywhere_refuses_only_on_conclusive_answers() -> None:
     assert await offered_anywhere(s, nowhere, "e2-standard-999999") is False
     somewhere = FakeCapacity(quotas={}, offered={"us-east4-b": {"e2-standard-4"}})
     assert await offered_anywhere(s, somewhere, "e2-standard-4") is True
+
+
+async def test_global_pacing_releases_when_any_fallback_shape_fits_the_group() -> None:
+    """frd5b: 120 free vCPUs admit 30 four-vCPU VMs but 60 two-vCPU ones, so a
+    group of fifty is no longer paced once the fallback shape is considered."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4", "e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas={}, offered={})
+    cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
+    assert await global_pacing_holds(s, cap, None, 50) is False
+    # A job that pinned the four-vCPU shape still waits: only its own fallbacks count.
+    pinned_only = _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a"],
+                machine_types=["e2-standard-4"],
+                subnetwork="ge-batch-subnet-us-east4",
+            )
+        ]
+    )
+    assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is True
+    cap.project = {GLOBAL_CPUS_METRIC: (400.0, 0.0)}
+    assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is False

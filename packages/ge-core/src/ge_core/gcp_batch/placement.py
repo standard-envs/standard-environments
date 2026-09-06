@@ -611,12 +611,20 @@ async def offered_anywhere(
 
 
 async def global_pacing_holds(
-    capacity: CapacityClient, machine_type: str, group_size: int
+    settings: GcpBatchSettings,
+    capacity: CapacityClient,
+    requested_machine_type: str | None,
+    group_size: int,
 ) -> bool:
-    """True while `CPUS_ALL_REGIONS` cannot admit the whole paced group (frXXq):
-    partial recovery keeps the hold; an unbounded row or a full fit releases it."""
+    """True while `CPUS_ALL_REGIONS` admits the whole paced group under no shape
+    the runner may place (frXXq, frd5b); a failed read stays conservative."""
+    shapes = {
+        t for c in settings.placements for t in try_list(c, requested_machine_type)
+    }
+    if not shapes:
+        return True
     try:
-        fit = await _global_metric_fit(capacity, machine_vcpus(machine_type))
+        fit = await _global_metric_fit(capacity, min(machine_vcpus(t) for t in shapes))
     except _CapacityReadFailed:
         return True  # conservative on a transient read
     return fit is not None and fit.fit < max(group_size, 1)
