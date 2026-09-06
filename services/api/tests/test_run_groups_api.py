@@ -3327,11 +3327,12 @@ async def test_replacement_uses_retained_failure_evidence_and_full_frozen_identi
     ] == [("env:latest", "env@sha256:abc")]
 
 
-async def test_a_model_route_retry_carries_the_substituted_agent_credential(
-    client, session, users
+@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize("retrying_user", [USER, "dev-admin"])
+async def test_a_model_route_retry_keeps_the_original_agent_credential(
+    client, session, users, revoked, retrying_user
 ) -> None:
-    """A frozen model-route run whose AGENT credential is revoked must clone
-    a route bound to the replacement credential, not the stale source one."""
+    """Owner and admin retries preserve bindings or refuse before allocation."""
     dataset_id, tasks = await _benchmark(session, count=1)
     response = await client.post(
         "/run-groups",
@@ -3370,7 +3371,7 @@ async def test_a_model_route_retry_carries_the_substituted_agent_credential(
         secret_ref=f"test:{uuid4().hex}",
         fingerprint=uuid4().hex,
         hint="sk-or-old",
-        revoked_at=datetime.now(UTC),
+        revoked_at=datetime.now(UTC) if revoked else None,
     )
     fresh = UserCredential(
         user_id=USER,
@@ -3391,21 +3392,52 @@ async def test_a_model_route_retry_carries_the_substituted_agent_credential(
     )
     source.model_route = _model_route(stale.credential_id, model="model-a")
     now = datetime.now(UTC)
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+    principal = Principal(
+        user_id=retrying_user,
+        role=Role.ADMIN if retrying_user == "dev-admin" else Role.CONTRIBUTOR,
+    )
+    if revoked:
+        with pytest.raises(
+            RunGroupRefused, match="retry requires the original credential"
+        ):
+            await create_run_group_attempt_replacement(
+                session,
+                slot.slot_id,
+                principal,
+                idempotency_key="retry-preserves-route-credential",
+                policy=_retry_policy(1, "2.00"),
+                now=now,
+            )
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+            == jobs_before
+        )
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(RunGroupAttemptRetryRequest)
+            )
+            == 0
+        )
+        assert source.model_route.credential_id == stale.credential_id
+        return
     result = await create_run_group_attempt_replacement(
         session,
         slot.slot_id,
-        Principal(user_id=USER, role=Role.CONTRIBUTOR),
-        idempotency_key="retry-substitutes-route-credential",
+        principal,
+        idempotency_key="retry-preserves-route-credential",
         policy=_retry_policy(1, "2.00"),
         now=now,
     )
     replacement = await session.get(JobSubmission, result.execution.job_id)
     assert replacement is not None
     assert [(row.role, row.credential_id) for row in replacement.credentials] == [
-        (CredentialRole.AGENT, fresh.credential_id)
+        (CredentialRole.AGENT, stale.credential_id)
     ]
     assert replacement.model_route is not None
-    assert replacement.model_route.credential_id == fresh.credential_id
+    assert replacement.model_route.credential_id == stale.credential_id
 
 
 async def test_replacing_a_replacement_preserves_the_same_nonzero_target_slot(
@@ -5474,8 +5506,9 @@ def _oauth_credential(*, label: str, revoked: bool = False, default: bool = Fals
     )
 
 
-async def test_a_retry_takes_the_current_credential_when_the_source_one_was_revoked(
-    client, session, users
+@pytest.mark.parametrize("invalid", [None, "revoked", "other-owner"])
+async def test_automatic_retry_preserves_the_original_credential_or_refuses_once(
+    client, session, users, invalid
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="retry-reresolves-credential")
@@ -5488,7 +5521,9 @@ async def test_a_retry_takes_the_current_credential_when_the_source_one_was_revo
     source_id = UUID(response.json()["children"][0]["job_id"])
     source = await session.get(JobSubmission, source_id)
     assert source is not None
-    stale = _oauth_credential(label="Main Sub (old)", revoked=True)
+    stale = _oauth_credential(label="Main Sub (old)", revoked=invalid == "revoked")
+    if invalid == "other-owner":
+        stale.user_id = "dev-admin"
     fresh = _oauth_credential(label="Main Sub", default=True)
     session.add_all([stale, fresh])
     await session.flush()
@@ -5505,14 +5540,89 @@ async def test_a_retry_takes_the_current_credential_when_the_source_one_was_revo
         session, now=datetime.now(UTC), limit=10
     )
 
-    assert scheduled.created == 1
     current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
-    assert current is not None and current.job_id != source_id
+    assert current is not None
+    if invalid:
+        assert scheduled == AutomaticRetryBatchResult(1, 0, 0, 1)
+        assert current.job_id == source_id
+        execution = await session.scalar(sa.select(RunGroupAttemptExecution))
+        assert execution.automatic_retry_decision == "replacement_refused"
+        assert "original credential" in execution.automatic_retry_error
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+            == 1
+        )
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(RunGroupAttemptRetryRequest)
+            )
+            == 0
+        )
+        assert await schedule_automatic_run_group_retries(
+            session, now=datetime.now(UTC), limit=10
+        ) == AutomaticRetryBatchResult(0, 0, 0, 0)
+        return
+    assert scheduled.created == 1
+    assert current.job_id != source_id
     replacement = await session.get(JobSubmission, current.job_id)
     assert replacement is not None
     assert [(row.role, row.credential_id) for row in replacement.credentials] == [
-        (CredentialRole.JUDGE, fresh.credential_id)
+        (CredentialRole.JUDGE, stale.credential_id)
     ]
+
+
+@pytest.mark.parametrize(
+    "invalid", ["revoked", "expired", "unsupported", "other-owner"]
+)
+async def test_retry_binding_refuses_invalid_identity_without_oauth_funding_fallback(
+    session, users, invalid
+) -> None:
+    from ge_api.services.credentials import (
+        CredentialForbidden,
+        CredentialUnusable,
+        reresolve_for_retry,
+    )
+
+    original = _oauth_credential(label="Original OAuth")
+    if invalid == "revoked":
+        original.revoked_at = datetime.now(UTC)
+    elif invalid == "expired":
+        original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    elif invalid == "unsupported":
+        original.provider = CredentialProvider.OPENROUTER
+    else:
+        original.user_id = "dev-admin"
+    alternative = _oauth_credential(label="Saved API key", default=True)
+    alternative.kind = CredentialKind.API_KEY
+    session.add_all([original, alternative])
+    await session.flush()
+    with pytest.raises(
+        CredentialForbidden if invalid == "other-owner" else CredentialUnusable
+    ):
+        await reresolve_for_retry(
+            session,
+            user_id=USER,
+            bindings=[(CredentialRole.JUDGE, original.credential_id)],
+        )
+
+
+async def test_retry_binding_retains_all_roles_despite_a_new_default(
+    session, users
+) -> None:
+    from ge_api.services.credentials import reresolve_for_retry
+
+    agent = _oauth_credential(label="Agent")
+    judge = _oauth_credential(label="Judge")
+    new_default = _oauth_credential(label="New default", default=True)
+    session.add_all([agent, judge, new_default])
+    await session.flush()
+    bindings = [
+        (CredentialRole.AGENT, agent.credential_id),
+        (CredentialRole.JUDGE, judge.credential_id),
+    ]
+    assert (
+        await reresolve_for_retry(session, user_id=USER, bindings=bindings) == bindings
+    )
 
 
 async def test_a_retry_with_no_usable_replacement_credential_is_refused(
@@ -5524,7 +5634,9 @@ async def test_a_retry_with_no_usable_replacement_credential_is_refused(
     session.add(stale)
     await session.flush()
 
-    with pytest.raises(CredentialUnusable, match="no usable openai/oauth_subscription"):
+    with pytest.raises(
+        CredentialUnusable, match="retry requires the original credential"
+    ):
         await reresolve_for_retry(
             session,
             user_id=USER,
@@ -5643,6 +5755,210 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
     assert body["progress"]["succeeded_count"] == 1
     assert body["progress"]["failed_count"] == 2
     assert body["progress"]["terminal_count"] == 3
+
+
+@pytest.mark.parametrize("automatic_budget", [0, 1])
+@pytest.mark.parametrize("grader_regrade", [False, True])
+@pytest.mark.parametrize("infer_reasons", [False, True])
+@pytest.mark.parametrize("retrying_user", [USER, "dev-admin"])
+async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
+    client,
+    api_app,
+    session,
+    users,
+    automatic_budget,
+    grader_regrade,
+    infer_reasons,
+    retrying_user,
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="credential-recovery")
+    request["run"]["n_attempts"] = 1
+    request["run"]["automatic_retry"] = {
+        "max_retries": automatic_budget,
+        "spend_ceiling_usd": "0",
+    }
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    private_label = "Private customer billing account: ACME-9147"
+    original = _oauth_credential(label=private_label)
+    original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    alternative = _oauth_credential(label="Different default", default=True)
+    session.add_all([original, alternative])
+    await session.flush()
+    original_id = original.credential_id
+    source.credentials.append(
+        JobCredential(role=CredentialRole.JUDGE, credential_id=original_id)
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "grader" if grader_regrade else "agent"
+    source.failure_reason = (
+        "capacity_unavailable" if grader_regrade else "runner_transport"
+    )
+    if grader_regrade:
+        source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source_id}"
+        unused_agent = _oauth_credential(label="Unused revoked agent", revoked=True)
+        session.add(unused_agent)
+        await session.flush()
+        source.credentials.append(
+            JobCredential(
+                role=CredentialRole.AGENT, credential_id=unused_agent.credential_id
+            )
+        )
+    source.failure_retryable = True
+    automatic = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert automatic.created == 0
+    assert automatic.refused == automatic_budget
+    if automatic_budget:
+        execution = await session.scalar(sa.select(RunGroupAttemptExecution))
+        assert "judge credential is expired" in execution.automatic_retry_error
+        assert private_label not in execution.automatic_retry_error
+    assert await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    ) == AutomaticRetryBatchResult(0, 0, 0, 0)
+
+    async def transactional_request_session():
+        async with session.begin_nested():
+            yield session
+
+    api_app.dependency_overrides[get_session] = transactional_request_session
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(retrying_user)
+    )
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 1
+    retry_request = {
+        "idempotency_key": "same-credential-recovery",
+        "reason_codes": [
+            "capacity_unavailable" if grader_regrade else "sandbox_startup_loss"
+        ],
+        "max_replacements": 1,
+        "spend_ceiling_usd": "0",
+    }
+    if infer_reasons:
+        retry_request.pop("reason_codes")
+    refused = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json=retry_request,
+        headers=as_user(retrying_user),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "judge credential is expired" in refused.json()["detail"]
+    assert private_label not in refused.text
+    assert refused.json()["detail"].startswith("credential_unavailable: ")
+    assert "explicitly select a credential for a new run" in refused.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupOperatorRetryRequest)
+        )
+        == 0
+    )
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == original_id)
+        .values(expires_at=None)
+    )
+    recovered = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json=retry_request,
+        headers=as_user(retrying_user),
+    )
+    assert recovered.status_code == 202, recovered.text
+    assert recovered.json()["created_count"] == 1
+    replacement_id = UUID(recovered.json()["replacement_job_ids"][0])
+    bindings = (
+        await session.execute(
+            sa.select(JobCredential.role, JobCredential.credential_id).where(
+                JobCredential.job_id == replacement_id
+            )
+        )
+    ).all()
+    assert bindings == [(CredentialRole.JUDGE, original_id)]
+    replacement = await session.get(JobSubmission, replacement_id)
+    if grader_regrade:
+        assert "agents" not in replacement.harbor_job_config
+        assert replacement.harbor_job_config["source_jobs"][0]["action"] == "regrade"
+    else:
+        assert replacement.harbor_job_config["agents"]
+    replay = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json=retry_request,
+        headers=as_user(retrying_user),
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["replayed"] is True
+    assert replay.json()["replacement_job_ids"] == [str(replacement_id)]
+
+
+async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_source(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="partial-credential-recovery")
+    request["run"]["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    private_label = "Private customer billing account: ACME-9150"
+    credential = _oauth_credential(label=private_label)
+    credential.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.add(credential)
+    await session.flush()
+    for index, source_id in enumerate(source_ids):
+        source = await session.get(JobSubmission, source_id)
+        source.status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+        if index == 0:
+            source.credentials.append(
+                JobCredential(
+                    role=CredentialRole.JUDGE, credential_id=credential.credential_id
+                )
+            )
+    automatic = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert automatic.exhausted == 2
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "partial-retry",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 2,
+            "spend_ceiling_usd": "0",
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1
+    assert response.json()["skipped_count"] == 1
+    execution = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == source_ids[0]
+        )
+    )
+    assert execution.automatic_retry_decision == "replacement_refused"
+    assert execution.automatic_retry_error.startswith("credential_unavailable: ")
+    assert private_label not in execution.automatic_retry_error
+    assert (
+        "explicitly select a credential for a new run"
+        in execution.automatic_retry_error
+    )
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 1
 
 
 async def test_automatic_retry_replaces_a_capacity_unavailable_agent_slot(

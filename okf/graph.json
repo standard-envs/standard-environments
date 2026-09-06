@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T03:35:10.852979+00:00",
+    "extracted_at": "2026-09-06T03:43:20.100089+00:00",
     "root_path": ".",
-    "node_count": 232,
-    "edge_count": 673,
-    "density": 0.012558,
+    "node_count": 235,
+    "edge_count": 682,
+    "density": 0.012402,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -275,8 +275,34 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3989153d9cebb0182d43f14036a101923746da81f1fadc0d42a9a0c46124c802",
-        "word_count": 667,
+        "sha256": "fe73e5c48c1b8ed6e8deb490c516299d8c9930cbbe112a563aab5b9e4b2940f4",
+        "word_count": 690,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "label": "ADR-0009: Retries Preserve the Original Credential Identity",
+      "concept_type": "adr",
+      "file_type": "okf_concept",
+      "domain": "adrs",
+      "source_file": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "status": "stable",
+      "tags": [
+        "adr",
+        "credentials",
+        "security",
+        "retry"
+      ],
+      "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
+      "resource": "services/api/src/ge_api/services/credentials.py",
+      "timestamp": "2026-09-05T23:55:34Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "b545755ffa884e1f2a7111d5fc45c9de80df4052fa8f36ce1a30a2a67f7f4196",
+        "word_count": 658,
         "verified_count": 1
       }
     },
@@ -2341,6 +2367,44 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/src/ge_api/services/run_group_retries.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/tests/test_credentials.py",
+      "label": "Test Credentials",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/tests/test_credentials.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/tests/test_credentials.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/tests/test_run_groups_api.py",
+      "label": "Test Run Groups Api",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/tests/test_run_groups_api.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/tests/test_run_groups_api.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -6980,6 +7044,116 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
+      "target": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0009",
+        "line_number": 40,
+        "raw_target": "adr-0009-explicit-credential-retry.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "okf/architectures/auth-byok-run-security-spec.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/architectures/auth-byok-run-security-spec.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/src/ge_api/services/credentials.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/credentials.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/src/ge_api/services/run_group_retries.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/run_group_retries.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/tests/test_credentials.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/tests/test_credentials.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/tests/test_run_groups_api.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/tests/test_run_groups_api.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "services/api/src/ge_api/services/credentials.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/credentials.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "okf/architectures/auth-byok-run-security-spec.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/auth-byok-run-security-spec.md"
       }
     },
     {
