@@ -813,6 +813,21 @@ export type RecordedTrajectory =
  * froze the tab (2026-09-03). Above this the retained tail is shown instead. */
 export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
 
+/** The re-folded transcript for a retained trial's oversize single-step
+ *  document (181), or `null` when this trial is not eligible for it. */
+async function fetchProjectedTranscript(
+  trialId: string,
+  devUserId: string,
+): Promise<AtifTrajectory | null> {
+  const payload = await traceJson(
+    `/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
+    devUserId,
+  );
+  if (payload === null) return null;
+  const parsed = trajectorySchema.safeParse(payload);
+  return parsed.success ? parsed.data : null;
+}
+
 export async function fetchRecordedTrajectory(
   trialId: string,
   devUserId: string,
@@ -829,6 +844,13 @@ export async function fetchRecordedTrajectory(
     devUserId,
   );
   if (artifact === null) return null;
+  if (artifact.truncated) {
+    // Harbor's goose ATIF folds a whole run into one oversize agent step
+    // (181); re-derive the folded steps from the raw transcript before
+    // falling back to downloading or tailing the unreadable document.
+    const projected = await fetchProjectedTranscript(trialId, devUserId);
+    if (projected) return { kind: "trajectory", trajectory: projected };
+  }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
       const full = await fetchTrialTraceDownload(

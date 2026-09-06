@@ -573,6 +573,46 @@ describe("trial traces", () => {
     ).toBe("embedded");
   });
 
+  it("prefers the re-folded projection over downloading an oversize trajectory", async () => {
+    /* Harbor's goose ATIF is a single oversize agent step (181); the server
+       re-derives folded steps from the raw transcript, and that must win
+       over downloading and parsing the giant sealed document. */
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const payloads: Record<string, unknown> = {
+        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 5_200_000,
+          modified_at: "2026-09-05T00:00:00Z",
+          truncated: true,
+          text: '…,{"step_id":1,"source":"agent","message":"the whole raw log"}]}',
+        },
+        [`/trials/${TRIAL}/artifacts/projected-transcript`]: {
+          schema_version: "ATIF-v1.7-preview",
+          agent: { name: "goose", version: "unknown", model_name: null, extra: {} },
+          steps: [{ step_id: 1, source: "agent", message: "folded turn" }],
+        },
+      };
+      if (!(path in payloads)) return new Response("null", { status: 404 });
+      return new Response(JSON.stringify(payloads[path]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(source?.kind).toBe("trajectory");
+    expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
+      "folded turn",
+    );
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
+    );
+  });
+
   it("loads a truncated trajectory envelope through the whole-file route", async () => {
     const trajectory = {
       schema_version: "ATIF-v1.7",
