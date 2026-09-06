@@ -1090,11 +1090,28 @@ async def _run_group_reads(
     quota_paced_rows = await session.execute(
         sa.select(
             RunGroupPlacementDecision.group_id,
-            RunGroupPlacementDecision.quota_paced,
+            RunGroupPlacementDecision.quota_paced_metric,
+            RunGroupPlacementDecision.quota_paced_headroom_vcpus,
+            RunGroupPlacementDecision.quota_paced_limit_vcpus,
+            RunGroupPlacementDecision.quota_paced_wave_size,
+            RunGroupPlacementDecision.quota_paced_group_size,
         ).where(RunGroupPlacementDecision.group_id.in_(group_ids))
     )
     quota_paced_by_group: dict[UUID, dict[str, Any] | None] = {
-        group_id: quota_paced for group_id, quota_paced in quota_paced_rows
+        group_id: (
+            None
+            if group_size is None
+            else {
+                "metric": metric,
+                "headroom_vcpus": headroom_vcpus,
+                "limit_vcpus": limit_vcpus,
+                "wave_size": wave_size,
+                "group_size": group_size,
+            }
+        )
+        for group_id, metric, headroom_vcpus, limit_vcpus, wave_size, group_size in (
+            quota_paced_rows
+        )
     }
     children = await session.execute(
         sa.select(

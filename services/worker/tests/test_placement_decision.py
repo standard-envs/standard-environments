@@ -318,6 +318,19 @@ async def _decision(session, group_id: UUID) -> RunGroupPlacementDecision | None
     )
 
 
+def _quota_paced(decision: RunGroupPlacementDecision) -> dict[str, Any] | None:
+    """The five typed columns (180) as the dict shape assertions read."""
+    if decision.quota_paced_group_size is None:
+        return None
+    return {
+        "metric": decision.quota_paced_metric,
+        "headroom_vcpus": decision.quota_paced_headroom_vcpus,
+        "limit_vcpus": decision.quota_paced_limit_vcpus,
+        "wave_size": decision.quota_paced_wave_size,
+        "group_size": decision.quota_paced_group_size,
+    }
+
+
 async def _launch(service, session, job: JobSubmission) -> None:
     """Lease exactly this sibling the way `store.claim` does, then launch it."""
     now = datetime.now(UTC)
@@ -557,7 +570,7 @@ async def test_group_eligibility_needs_headroom_for_every_sibling(
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 0
     assert decision.region == "us-east1"
-    assert decision.quota_paced == {
+    assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
         "headroom_vcpus": 20.0,
         "limit_vcpus": 20.0,
@@ -920,7 +933,7 @@ async def test_a_group_advance_takes_a_partial_wave_at_the_next_candidate(
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 1
     assert decision.region == "us-east4"
-    assert decision.quota_paced == {
+    assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
         "headroom_vcpus": 8.0,
         "limit_vcpus": 8.0,
@@ -942,7 +955,7 @@ async def test_pacing_refreshes_in_place_when_headroom_shrinks_without_a_move(
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 0
-    assert decision.quota_paced is None  # full fit at seed time
+    assert _quota_paced(decision) is None  # full fit at seed time
 
     observer = runner.observers[0]
     assert observer is not None
@@ -953,7 +966,7 @@ async def test_pacing_refreshes_in_place_when_headroom_shrinks_without_a_move(
     assert settled is None  # same candidate: nothing "ahead" to report (R4)
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 0
-    assert decision.quota_paced == {
+    assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
         "headroom_vcpus": 8.0,
         "limit_vcpus": 8.0,
@@ -975,7 +988,9 @@ async def test_pacing_clears_when_headroom_recovers_without_moving(
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 0
-    assert decision.quota_paced is not None and decision.quota_paced["wave_size"] == 2
+    assert (
+        _quota_paced(decision) is not None and _quota_paced(decision)["wave_size"] == 2
+    )
 
     observer = runner.observers[0]
     assert observer is not None
@@ -986,7 +1001,27 @@ async def test_pacing_clears_when_headroom_recovers_without_moving(
     assert settled is None
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 0
-    assert decision.quota_paced is None
+    assert _quota_paced(decision) is None
+
+
+async def test_the_per_trial_launch_path_ignores_wave_size(session, users) -> None:
+    """180 condition 2: wave data is signal, not a throttle. Every sibling still
+    submits independently of `_advance`; more launches than the wave proceed."""
+    capacity = FakeCapacity({"us-east1": {"C2D_CPUS": 8.0}})  # a wave of two
+    group_id, jobs = await _seed_group(session, count=6, machine_type="c2d-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    for job in jobs:
+        await _launch(service, session, job)
+    decision = await _decision(session, group_id)
+    assert decision is not None and _quota_paced(decision)["wave_size"] == 2
+    assert len(runner.submissions) == 6
+    assert all(
+        s.environment_kwargs["placement_candidate_index"] == 0
+        and s.environment_kwargs["machine_type"] == "c2d-standard-4"
+        for s in runner.submissions
+    )
 
 
 async def test_zero_headroom_everywhere_waits_and_logs_once(
@@ -1014,7 +1049,7 @@ async def test_zero_headroom_everywhere_waits_and_logs_once(
     service = _service(session, runner, gcp=gcp)
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
-    assert decision is not None and decision.quota_paced is None
+    assert decision is not None and _quota_paced(decision) is None
 
     observer = runner.observers[0]
     assert observer is not None
@@ -1027,7 +1062,7 @@ async def test_zero_headroom_everywhere_waits_and_logs_once(
         assert settled is None
     decision = await _decision(session, group_id)
     assert decision is not None
-    assert decision.quota_paced == {
+    assert _quota_paced(decision) == {
         "metric": None,
         "headroom_vcpus": 0.0,
         "limit_vcpus": 0.0,
@@ -1124,7 +1159,7 @@ async def test_group_seeding_sizes_each_candidate_on_the_machine_it_will_try(
     assert decision is not None and decision.candidate_index == 0
     assert decision.region == "us-east1"
     assert decision.machine_type == "c2d-standard-4"
-    assert decision.quota_paced == {
+    assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
         "headroom_vcpus": 8.0,
         "limit_vcpus": 8.0,
@@ -1154,9 +1189,9 @@ async def test_a_lowercase_spot_setting_sizes_the_group_against_preemptible_quot
     # being skipped for us-east4's full fit of six.
     assert decision is not None and decision.candidate_index == 0
     assert decision.region == "us-east1"
-    assert decision.quota_paced is not None
-    assert decision.quota_paced["metric"] == PREEMPTIBLE_METRIC
-    assert decision.quota_paced["wave_size"] == 2
+    assert _quota_paced(decision) is not None
+    assert _quota_paced(decision)["metric"] == PREEMPTIBLE_METRIC
+    assert _quota_paced(decision)["wave_size"] == 2
 
 
 def _reordered(*regions: str) -> GcpBatchSettings:
@@ -1311,7 +1346,7 @@ async def test_every_sibling_submits_the_machine_type_the_group_was_sized_on(
     await _launch(service, session, jobs[1])
     decision = await _decision(session, group_id)
     assert decision is not None and decision.machine_type == "c2d-standard-4"
-    assert decision.quota_paced == {
+    assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
         "headroom_vcpus": 8.0,
         "limit_vcpus": 8.0,

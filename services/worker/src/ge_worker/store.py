@@ -723,6 +723,45 @@ class PlacementDecision(NamedTuple):
     quota_paced: dict[str, Any] | None
 
 
+def _quota_paced_columns(quota_paced: dict[str, Any] | None) -> dict[str, Any]:
+    """The dict shape as the five typed columns it's stored in (180): category
+    B has no JSONB, and every field here is read individually."""
+    if quota_paced is None:
+        return {
+            "quota_paced_metric": None,
+            "quota_paced_headroom_vcpus": None,
+            "quota_paced_limit_vcpus": None,
+            "quota_paced_wave_size": None,
+            "quota_paced_group_size": None,
+        }
+    return {
+        "quota_paced_metric": quota_paced["metric"],
+        "quota_paced_headroom_vcpus": quota_paced["headroom_vcpus"],
+        "quota_paced_limit_vcpus": quota_paced["limit_vcpus"],
+        "quota_paced_wave_size": quota_paced["wave_size"],
+        "quota_paced_group_size": quota_paced["group_size"],
+    }
+
+
+def _quota_paced_from_columns(
+    metric: str | None,
+    headroom_vcpus: float | None,
+    limit_vcpus: float | None,
+    wave_size: int | None,
+    group_size: int | None,
+) -> dict[str, Any] | None:
+    """The five typed columns reassembled into the dict shape callers use."""
+    if group_size is None:
+        return None
+    return {
+        "metric": metric,
+        "headroom_vcpus": headroom_vcpus,
+        "limit_vcpus": limit_vcpus,
+        "wave_size": wave_size,
+        "group_size": group_size,
+    }
+
+
 async def placement_decision(
     session: AsyncSession, group_id: UUID, *, for_update: bool = True
 ) -> PlacementDecision | None:
@@ -731,14 +770,20 @@ async def placement_decision(
         RunGroupPlacementDecision.candidate_index,
         RunGroupPlacementDecision.region,
         RunGroupPlacementDecision.machine_type,
-        RunGroupPlacementDecision.quota_paced,
+        RunGroupPlacementDecision.quota_paced_metric,
+        RunGroupPlacementDecision.quota_paced_headroom_vcpus,
+        RunGroupPlacementDecision.quota_paced_limit_vcpus,
+        RunGroupPlacementDecision.quota_paced_wave_size,
+        RunGroupPlacementDecision.quota_paced_group_size,
     ).where(RunGroupPlacementDecision.group_id == group_id)
     if for_update:
         query = query.with_for_update()
     row = (await session.execute(query)).first()
     if row is None:
         return None
-    return PlacementDecision(int(row[0]), str(row[1]), row[2], row[3])
+    return PlacementDecision(
+        int(row[0]), str(row[1]), row[2], _quota_paced_from_columns(*row[3:])
+    )
 
 
 async def realign_placement_decision(
@@ -774,7 +819,7 @@ async def seed_placement_decision(
             region=region,
             zone=zone,
             machine_type=machine_type,
-            quota_paced=quota_paced,
+            **_quota_paced_columns(quota_paced),
         )
         .on_conflict_do_nothing(index_elements=["group_id"])
     )
@@ -807,8 +852,8 @@ async def advance_placement_decision(
             zone=zone,
             decided_by_job_id=decided_by_job_id,
             machine_type=machine_type,
-            quota_paced=quota_paced,
             decided_at=sa.func.now(),
+            **_quota_paced_columns(quota_paced),
         )
         .returning(RunGroupPlacementDecision.group_id)
     )
@@ -831,7 +876,7 @@ async def update_placement_pacing(
             RunGroupPlacementDecision.group_id == group_id,
             RunGroupPlacementDecision.candidate_index == candidate_index,
         )
-        .values(quota_paced=quota_paced)
+        .values(**_quota_paced_columns(quota_paced))
         .returning(RunGroupPlacementDecision.group_id)
     )
     return updated is not None

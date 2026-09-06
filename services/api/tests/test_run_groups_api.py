@@ -4410,13 +4410,11 @@ async def test_run_group_serializes_quota_paced_from_its_placement_decision(
             region="us-east1",
             zone="us-east1-b",
             machine_type="n2-standard-4",
-            quota_paced={
-                "metric": "CPUS_ALL_REGIONS",
-                "headroom_vcpus": 32.0,
-                "limit_vcpus": 32.0,
-                "wave_size": 8,
-                "group_size": 50,
-            },
+            quota_paced_metric="CPUS_ALL_REGIONS",
+            quota_paced_headroom_vcpus=32.0,
+            quota_paced_limit_vcpus=32.0,
+            quota_paced_wave_size=8,
+            quota_paced_group_size=50,
         )
     )
     await session.commit()
@@ -4438,13 +4436,11 @@ async def test_run_group_serializes_quota_paced_from_its_placement_decision(
     # A full fit (no metric) never needs a console link.
     decision = await session.get(RunGroupPlacementDecision, group_id)
     assert decision is not None
-    decision.quota_paced = {
-        "metric": None,
-        "headroom_vcpus": 0.0,
-        "limit_vcpus": 0.0,
-        "wave_size": 0,
-        "group_size": 50,
-    }
+    decision.quota_paced_metric = None
+    decision.quota_paced_headroom_vcpus = 0.0
+    decision.quota_paced_limit_vcpus = 0.0
+    decision.quota_paced_wave_size = 0
+    decision.quota_paced_group_size = 50
     await session.commit()
     waiting = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
     assert waiting.status_code == 200, waiting.text

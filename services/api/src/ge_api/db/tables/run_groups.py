@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check, pg_enum
@@ -105,6 +103,21 @@ class RunGroupPlacementDecision(Base):
     __tablename__ = "run_group_placement_decisions"
     __table_args__ = (
         sa.CheckConstraint("candidate_index >= 0", name="candidate_nonnegative"),
+        sa.CheckConstraint(
+            "(quota_paced_group_size IS NULL) = (quota_paced_wave_size IS NULL) "
+            "AND (quota_paced_group_size IS NULL) "
+            "= (quota_paced_headroom_vcpus IS NULL) "
+            "AND (quota_paced_group_size IS NULL) = (quota_paced_limit_vcpus IS NULL)",
+            name="quota_paced_complete",
+        ),
+        sa.CheckConstraint(
+            "quota_paced_wave_size IS NULL OR quota_paced_wave_size >= 0",
+            name="quota_paced_wave_nonneg",
+        ),
+        sa.CheckConstraint(
+            "quota_paced_group_size IS NULL OR quota_paced_group_size >= 1",
+            name="quota_paced_group_positive",
+        ),
     )
 
     group_id: Mapped[UUID] = mapped_column(
@@ -117,9 +130,15 @@ class RunGroupPlacementDecision(Base):
     zone: Mapped[str | None] = mapped_column(sa.Text)
     #: The machine type the group's headroom was sized on (Macroscope r2).
     machine_type: Mapped[str | None] = mapped_column(sa.Text)
-    #: `{metric, headroom_vcpus, limit_vcpus, wave_size, group_size}` when the
-    #: current candidate can't yet take every sibling; null on a full fit (180).
-    quota_paced: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: Wave-pacing fields (180), typed rather than JSONB: each is read
+    #: individually by the API and UI, so this is category B, not a document.
+    #: `metric` is null both on a full fit and on the zero-wave "waiting"
+    #: marker; the other four travel together, null exactly when unset.
+    quota_paced_metric: Mapped[str | None] = mapped_column(sa.Text)
+    quota_paced_headroom_vcpus: Mapped[float | None] = mapped_column(sa.Float)
+    quota_paced_limit_vcpus: Mapped[float | None] = mapped_column(sa.Float)
+    quota_paced_wave_size: Mapped[int | None] = mapped_column(sa.Integer)
+    quota_paced_group_size: Mapped[int | None] = mapped_column(sa.Integer)
     decided_by_job_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("job_submissions.job_id", ondelete="SET NULL")
     )
