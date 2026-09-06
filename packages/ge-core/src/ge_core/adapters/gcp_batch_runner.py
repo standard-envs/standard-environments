@@ -79,6 +79,7 @@ from ge_core.gcp_batch.placement import (
     as_eligible,
     binding_metric,
     eligible_candidates,
+    global_pacing_holds,
     is_zero_wave,
     machine_vcpus,
     offered_anywhere,
@@ -1859,20 +1860,23 @@ class GcpBatchRunner:
     ) -> bool:
         """The stored marker is a snapshot (frL_O, frRZd): confirm it against the
         live global metric before it suppresses a move or extends the hold."""
-        if not await self._globally_paced(observer):
+        settled = await _current_placement(observer)
+        if (
+            settled is None
+            or settled.quota_paced is None
+            or settled.quota_paced.get("metric") != GLOBAL_CPUS_METRIC
+        ):
             return False
         clients = await self._c()
         if clients.capacity is None:
             return True
-        binding = await binding_metric(
-            self._settings,
+        # frXXq: partial recovery (room for some VMs, not the paced group) holds.
+        group_size = settled.quota_paced.get("group_size")
+        return await global_pacing_holds(
             clients.capacity,
-            requested_machine_type=self._machine_type_of(typed)
-            if typed.machine_type_requested
-            else None,
-            provisioning_model=self._provisioning_of(typed),
+            settled.machine_type or self._machine_type_of(typed),
+            int(group_size) if isinstance(group_size, int) else 1,
         )
-        return binding.metric in (GLOBAL_CPUS_METRIC, UNKNOWN_METRIC)
 
     async def _request_advance(
         self,

@@ -3187,7 +3187,7 @@ async def test_a_stale_global_marker_does_not_extend_the_placement_budget(
     """frRZd: the stored decision still says globally paced, but the live read
     shows quota recovered; the ordinary placement budget applies."""
     h = _quota_bound(tmp_path)
-    h.capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 0.0)  # live: recovered
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (400.0, 0.0)  # live: room for the group
     obs = RecordingObserver()
     obs.current_answer = SettledPlacement(
         0,
@@ -3211,6 +3211,37 @@ async def test_a_stale_global_marker_does_not_extend_the_placement_budget(
     h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
     handle = await h.runner.status(handle, observer=obs)
     assert _typed(handle).budget_expired is True
+
+
+async def test_partial_global_recovery_keeps_the_quota_hold(tmp_path: Path) -> None:
+    """frXXq: room for one VM is not recovery for a group of fifty; every queued
+    sibling keeps its hold instead of restarting the placement clock."""
+    h = _quota_bound(tmp_path)
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (36.0, 32.0)  # live: one VM of headroom
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom": 4.0,
+            "limit": 36.0,
+            "wave_size": 1,
+            "group_size": 50,
+        },
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).agent.quota_held_at == h.now
+
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).budget_expired is False
 
 
 async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(

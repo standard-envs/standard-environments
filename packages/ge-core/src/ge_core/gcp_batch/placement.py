@@ -610,6 +610,18 @@ async def offered_anywhere(
     return any(r is True or isinstance(r, BaseException) for r in results)
 
 
+async def global_pacing_holds(
+    capacity: CapacityClient, machine_type: str, group_size: int
+) -> bool:
+    """True while `CPUS_ALL_REGIONS` cannot admit the whole paced group (frXXq):
+    partial recovery keeps the hold; an unbounded row or a full fit releases it."""
+    try:
+        fit = await _global_metric_fit(capacity, machine_vcpus(machine_type))
+    except _CapacityReadFailed:
+        return True  # conservative on a transient read
+    return fit is not None and fit.fit < max(group_size, 1)
+
+
 class BindingMetric(NamedTuple):
     """`binding_metric()`'s verdict, plus the binding row's own headroom and
     limit (fpFES) so a zero-wave marker can persist the real numbers."""
