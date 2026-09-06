@@ -9,15 +9,15 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-05T18:49:04Z"
+timestamp: "2026-09-06T00:24:46Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
 verified:
-  by: "process:okf-source-reconciliation"
-  at: "2026-09-05T18:49:04Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/ticket-181-goose-transcript-projector"
+  at: "2026-09-06T00:24:46Z"
+  method: "source-inspection; re-attested for ticket 181 (native_tail.py's live-preview projector selection is now a registry keyed by agent name, extended with a goose row; the leasing/ingestion loop this runbook describes is unchanged)"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -60,6 +60,14 @@ so status and collection survive a worker restart. The GCP Batch VM runner
 materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
+
+While a trial runs, `ge_worker.native_tail` publishes a live ATIF preview by
+tailing the agent's transcript. Which incremental projector folds that
+transcript into steps is a registry keyed by agent name
+(`ge_core.native_projection_registry`) rather than a growing if-chain; Codex
+reads a separate rollout JSONL tree, while goose folds its own
+`agent/goose.txt` in place, since Harbor's goose ATIF otherwise collapses a
+whole run into one oversize step (ticket 181).
 
 ## Start and inspect
 
