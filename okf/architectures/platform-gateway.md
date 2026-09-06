@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-05T20:59:50Z"
+timestamp: "2026-09-05T22:00:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -22,9 +22,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T20:59:50Z"
-  method: "automated-schema-check"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this page's gateway-reachability subject matter"
   status: pass
 stale_after: "2027-09-03"
 related:

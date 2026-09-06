@@ -14,6 +14,7 @@ status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
+  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
 verified:
   by: "claude/ticket-181-goose-transcript-projector"
   at: "2026-09-06T00:24:46Z"
@@ -97,6 +98,15 @@ for current submission arguments. The web run detail links an exact job using
   queue status as proof that a model was reached.
 - Ordinary job retries are diagnosed through the worker and persisted lineage.
   Temporal Web is for the workflows actually registered with Temporal.
+- 182: a runner's `failure_retryable` is narrowed, never trusted verbatim.
+  `_record_terminal_failure` consults `ge_core.retry_policy.RETRY_POLICY_REGISTRY`
+  (also consumed by `run_group_retries.py`) keyed by `(failure_reason,
+  failure_stage)`; `capacity_unavailable` is registered for both the agent
+  and grader phases. A grader-stage `capacity_unavailable` retry regrades the
+  job's retained agent output (`RunHandle.retained_output_ref`, persisted as
+  `job_submissions.retained_output_ref`) instead of re-running the agent --
+  the GCP Batch adapter's `submit()` starts such a replacement already in
+  the grader phase.
 
 ## Evidence limits
 

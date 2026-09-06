@@ -10,19 +10,20 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-04T23:27:59Z"
+timestamp: "2026-09-05T22:00:00Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/planning/cloud-provider.md"
   - ".notes/tickets/functional/138-run-flow-architecture.md"
+  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T23:27:59Z"
-  method: "automated-schema-check"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "source-inspection; runtime not re-executed"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -118,6 +119,32 @@ This compatibility behavior is necessary while the database and authoritative in
 Set `GE_GCPBATCH__REQUIRE_TASK_RUNTIME_METADATA=true` to restore fail-closed enforcement. In strict mode, missing fields produce `task runtime metadata is not indexed`; any backfill must run from an artifact-capable ingestion environment.
 
 Strict mode should become the default only after all active catalog tasks are indexed during ingestion, deployment can verify complete coverage, and missing-index counts are observable. Until those conditions hold, the derived index is an optional optimization rather than an admission boundary.
+
+## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
+
+A run-group retry for a `capacity_unavailable` failure in the grader phase
+must not re-run the agent phase: its output is already retained. `submit()`
+detects a request whose `harbor_job_config` has no `agents` and whose
+`source_jobs[].path` names a `cas:<digest>` scheme (rather than the
+in-job `SOURCE_PATH_PLACEHOLDER`) and routes to `_submit_grading_only`,
+which:
+
+1. Writes only the grader-phase manifest, with `source_output_digest` set
+   directly to the given digest and `source_jobs` rewritten to the normal
+   `SOURCE_PATH_PLACEHOLDER` the VM already knows how to resolve (the VM-side
+   `resolve_job_config` needs no change: `source_output_digest` was always a
+   plain content digest, materialized by `batch_cas.materialise_dir`
+   independent of which job produced it).
+2. Constructs the `GcpBatchHandle` already in the grader phase, with a
+   synthetic `agent` `PhaseRecord` carrying only the retained `output_digest`
+   -- the same state a normal job reaches once its own agent phase
+   completes, so placement (KTD5/KTD10/KTD13) needs no changes to place it.
+
+The agent phase is never placed for such a job. `RunHandle.retained_output_ref`
+(`cas:<digest>`) is populated from `typed.agent.output_digest` by the shared
+`_run_handle()` helper whenever an agent phase has completed, so a later
+grader-stage failure always has a durable reference to regrade, not just a
+locally materialized directory that a different worker instance cannot reach.
 
 ## Security Invariants and Scrubber Guarantees
 

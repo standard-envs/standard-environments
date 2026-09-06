@@ -13,6 +13,7 @@ timestamp: "2026-09-06T00:24:46Z"
 status: stable
 sources:
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
   - resource: "services/api/src/ge_api/services/results.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
@@ -87,6 +88,15 @@ Rules that keep it honest:
 - **The job follows its trials.** A Harbor-succeeded job whose every trial
   failed its attempt is demoted to `failed` at that attempt's stage, using
   the first trial by start time.
+- **Outcome and retryability are decided separately.** `_record_terminal_failure`
+  sets `failure_stage`/`failure_reason` as above, then narrows
+  `failure_retryable` through 182's retry-policy registry
+  (`ge_core.retry_policy.RETRY_POLICY_REGISTRY`): a runner-reported reason
+  (e.g. `capacity_unavailable`) is retryable only where the registry names
+  it for that stage, and a runner may narrow that decision (report `False`)
+  but never widen it. A job demoted by its own attempts keeps Harbor's
+  attempt-level `retryable` bit verbatim -- a different vocabulary and trust
+  boundary than a runner's infrastructure-failure reason.
 
 ## Two axes, never summed
 
