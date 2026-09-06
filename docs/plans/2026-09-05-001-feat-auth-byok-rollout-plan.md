@@ -23,7 +23,7 @@ implementation on 2026-09-05. Work is staged in the separate managed worktree
 | PR01 | Local backend adapter, durable principal repository, API/worker composition and current-account endpoint implemented; signed-token/database tests pass. Not deployed. |
 | PR02–03 | Local AuthKit session, account display, sign-in/callback/logout and authenticated API bridge implemented. Unit/build checks and five built-app auth regressions pass. Real WorkOS login awaits test-application configuration. |
 | PR04 | Partial preparation in GitHub PR #241: deletion reconciliation, subject tombstones and explicit owner mapping. Session revocation, recovery assurance and deployed cutover remain open. |
-| PR06 | Prepared in `auth-explicit-credential-retry`: preserve original owned bindings and refuse implicit substitution. Publication and review pending; dispatch-time authority remains separate. |
+| PR06 | Prepared in GitHub PR #242: preserve original owned bindings and refuse implicit substitution. Local gate passed; review pending; dispatch-time authority remains separate. |
 | PR11 | Partial preparation in GitHub PR #240: LiteLLM Cloud SQL connector/TLS enforcement and deletion protection, with mock-plan tests. CI and Codex review passed; no apply or restore drill performed. |
 | PR05, PR07–10, PR12–16 | Not implemented. Do not infer production readiness from these preparation branches. |
 
