@@ -917,6 +917,7 @@ class GcpBatchRunner:
         #: Where the group's shared decision already sits when it is ahead of us.
         follow: SettledPlacement | None = None
         zero_wave = False
+        released: set[str] = set()
 
         if target is not None:
             adopted = await self._adopt_intended(
@@ -954,14 +955,24 @@ class GcpBatchRunner:
                 )
             else:
                 follow = self._follow_group(typed, phase, position, settled)
-            # On a zero wave the hold is released once, by the left-behind sweep.
-            if kept is not None and not zero_wave:  # a hold behind the group is a bill
+            if (
+                kept is not None
+            ):  # a hold behind the group, or on a zero wave, is a bill
                 await self._release_reservation(kept.name, zone=kept.zone)
+                released.add(kept.name)
+                typed = _with_record(
+                    typed,
+                    record.model_copy(
+                        update={"reservation": None, "reservation_state": "released"}
+                    ),
+                )
 
         name = _reservation_name(typed.job_id, typed.phase, attempt)
         if reserving:
             assert clients.reservations is not None
             left_behind = await self._find_reservation(name)
+            if left_behind is not None and left_behind.name in released:
+                left_behind = None  # frlNC: already released above, never twice
             if left_behind is not None:  # a crash between reserve and create
                 if follow is None and not zero_wave:
                     position = self._position_of_hold(left_behind)

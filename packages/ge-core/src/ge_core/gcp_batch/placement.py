@@ -483,7 +483,8 @@ async def eligible_candidates(
     try:
         global_fit = await _global_metric_fit(capacity, vcpus)
     except _CapacityReadFailed:
-        global_fit = None  # a transient global read never blocks eligibility here
+        logger.debug("global quota read failed; deferring eligibility (frlM_)")
+        return []  # unknown project cap: poll again rather than launch unbound
     if global_fit is not None and global_fit.fit <= 0:
         logger.warning(
             "%s has %.0f vCPUs of headroom (limit %.0f); %s needed for even one "
@@ -592,22 +593,42 @@ async def eligible_candidates(
     return out
 
 
-async def offered_anywhere(
-    settings: GcpBatchSettings, capacity: CapacityClient, machine_type: str
-) -> bool:
-    """False only when every configured zone conclusively reports the type
-    unoffered (frGTt); a failed probe never refuses a shape."""
-    zones = [z for c in settings.placements for z in c.zones]
-    if not zones:
-        return True
+async def _offered_shapes(
+    settings: GcpBatchSettings, capacity: CapacityClient, requested: str | None
+) -> tuple[set[str], bool]:
+    """Shapes some zone conclusively offers, plus whether any probe failed."""
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
 
-    async def probe(zone: str) -> bool:
+    async def probe(zone: str, machine_type: str) -> tuple[str, object]:
         async with reads:
-            return await capacity.machine_type_offered(zone, machine_type)
+            try:
+                return machine_type, await capacity.machine_type_offered(
+                    zone, machine_type
+                )
+            except Exception as exc:  # noqa: BLE001 -- a failed probe is unknown
+                return machine_type, exc
 
-    results = await asyncio.gather(*(probe(z) for z in zones), return_exceptions=True)
-    return any(r is True or isinstance(r, BaseException) for r in results)
+    pairs = [
+        (zone, shape)
+        for candidate in settings.placements
+        for shape in try_list(candidate, requested)
+        for zone in candidate.zones
+    ]
+    results = await asyncio.gather(*(probe(z, t) for z, t in pairs))
+    offered = {shape for shape, ok in results if ok is True}
+    failed = any(isinstance(ok, BaseException) for _, ok in results)
+    return offered, failed
+
+
+async def offered_anywhere(
+    settings: GcpBatchSettings, capacity: CapacityClient, requested: str | None
+) -> bool:
+    """False only when every shape the try-lists may place is conclusively
+    unoffered everywhere (frGTt, frlNG); a failed probe never refuses."""
+    if not any(c.zones for c in settings.placements):
+        return True
+    offered, failed = await _offered_shapes(settings, capacity, requested)
+    return bool(offered) or failed
 
 
 async def global_pacing_holds(
@@ -621,6 +642,9 @@ async def global_pacing_holds(
     shapes = {
         t for c in settings.placements for t in try_list(c, requested_machine_type)
     }
+    if any(c.zones for c in settings.placements):
+        offered, _ = await _offered_shapes(settings, capacity, requested_machine_type)
+        shapes &= offered  # frips: an unoffered fallback cannot release the hold
     if not shapes:
         return True
     try:

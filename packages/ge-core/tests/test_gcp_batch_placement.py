@@ -758,10 +758,11 @@ async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
         len(await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1))
         == 1
     )
-    cap.project_raises = RuntimeError("503 backend")  # transient: the check is skipped
+    # frlM_: an unknown project cap defers eligibility instead of launching unbound.
+    cap.project_raises = RuntimeError("503 backend")
     assert (
-        len(await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1))
-        == 1
+        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+        == []
     )
     cap.project_raises = _Denied("403 Required 'compute.projects.get' permission")
     with pytest.raises(PlacementConfigError, match="compute.projects.get"):
@@ -1178,7 +1179,9 @@ async def test_global_pacing_releases_when_any_fallback_shape_fits_the_group() -
         ),
     ]
     s = _settings(placements=placements)
-    cap = FakeCapacity(quotas={}, offered={})
+    cap = FakeCapacity(
+        quotas={}, offered={"us-east4-a": {"e2-standard-4", "e2-standard-2"}}
+    )
     cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
     assert await global_pacing_holds(s, cap, None, 50) is False
     # A job that pinned the four-vCPU shape still waits: only its own fallbacks count.
@@ -1195,3 +1198,35 @@ async def test_global_pacing_releases_when_any_fallback_shape_fits_the_group() -
     assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is True
     cap.project = {GLOBAL_CPUS_METRIC: (400.0, 0.0)}
     assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is False
+
+
+async def test_an_offered_fallback_keeps_an_unoffered_request_placeable() -> None:
+    """frlNG: the request itself is unoffered but the candidate's fallback is
+    offered, so the job is not refused as a config fault."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4", "e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas={}, offered={"us-east4-a": {"e2-standard-2"}})
+    assert await offered_anywhere(s, cap, "e2-standard-999999") is True
+
+
+async def test_an_unoffered_fallback_cannot_release_the_global_hold() -> None:
+    """frips: the two-vCPU fallback would fit the group, but no zone offers it."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4", "e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas={}, offered={"us-east4-a": {"e2-standard-4"}})
+    cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
+    assert await global_pacing_holds(s, cap, None, 50) is True

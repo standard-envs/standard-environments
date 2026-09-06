@@ -2884,6 +2884,7 @@ async def test_an_unoffered_requested_shape_is_refused_not_held(tmp_path: Path) 
     offers it; refuse as a config fault instead of a four-hour quota hold."""
     h = _quota_bound(tmp_path)
     h.capacity.not_offered.add(("us-east1-b", "e2-standard-999999"))
+    h.capacity.not_offered.add(("us-east1-b", "e2-standard-4"))  # the fallback too
     h.capacity.project = {GLOBAL_CPUS_METRIC: (32.0, 32.0)}
     handle = await h.launch(
         h.spec(machine_type="e2-standard-999999"), RecordingObserver()
