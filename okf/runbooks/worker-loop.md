@@ -119,6 +119,20 @@ happen while still globally paced is recorded as
 `capacity_unavailable_quota_paced` and stays retryable, the one exception to
 `_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
 
+When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
+creates an unbound Batch job to wait SCHEDULED (ticket 183, removing
+`_unbound_position`): a global-quota bind waits for the next wave exactly
+like the stall-mover above, and a genuine regional exhaustion refuses
+promptly with `placement_no_capacity`, retryable, naming the binding metric
+(`ge_core.gcp_batch.placement.binding_metric`).
+
+`GcpBatchHandle`'s `capacity_acquired_at` (183) marks when a VM was secured —
+at the reservation hold for reserve-then-run, or at Batch's own `RUNNING`
+event for on-demand, which has no earlier signal — distinct from `running_at`
+(container boot). `ge_api.services.sandbox_stage` reports this as two run
+stages, `acquiring_capacity` and `booting`, replacing the old single
+`scheduled` stage.
+
 ## Recovery and diagnosis
 
 - A default lease lasts 300 seconds (`WorkerSettings.lease_seconds`); expired

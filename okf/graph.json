@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T00:59:37.607495+00:00",
+    "extracted_at": "2026-09-06T01:40:03.648934+00:00",
     "root_path": ".",
     "node_count": 201,
     "edge_count": 595,
@@ -1392,13 +1392,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-06T00:59:25Z",
+      "timestamp": "2026-09-06T01:39:47Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "09b001e2eebe0a70a5bb3779ac913a188e77c2fcb4d6deb23c7a716bf645a017",
-        "word_count": 683,
+        "sha256": "4408fac74da8c392d562a64261b2ccb721bf7c9f71b1705a51b35ce5bad9e6d8",
+        "word_count": 786,
         "verified_count": 1
       }
     },
@@ -11178,7 +11178,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 128,
+        "line_number": 142,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
