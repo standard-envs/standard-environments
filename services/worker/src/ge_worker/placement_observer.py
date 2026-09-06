@@ -90,6 +90,11 @@ class PlacementDecisionObserver:
             return None
         if is_zero_wave(settled.quota_paced):
             return settled
+        if settled.candidate_index == candidate_index and settled.machine_type not in (
+            None,
+            machine_type,
+        ):
+            return settled  # same candidate, refreshed shape: the runner follows it
         if settled.candidate_index <= candidate_index:
             return None
         return settled

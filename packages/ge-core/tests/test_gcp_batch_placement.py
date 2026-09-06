@@ -18,6 +18,7 @@ from ge_core.gcp_batch.placement import (
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
+    UNKNOWN_METRIC,
     EligibleCandidate,
     PlacementCandidate,
     PlacementConfigError,
@@ -25,6 +26,7 @@ from ge_core.gcp_batch.placement import (
     binding_metric,
     eligible_candidates,
     machine_vcpus,
+    offered_anywhere,
     quota_metric_for,
 )
 
@@ -880,7 +882,6 @@ async def test_binding_metric_stays_unknown_despite_a_later_regions_headroom():
     """fo2VG/fo2ls: an early inconclusive read must not be overridden by a
     later candidate's confirmed headroom — the sweep as a whole is still
     unconfirmed, so the caller should wait, not treat it as a stockout."""
-    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 
     placements = [
         PlacementCandidate(
@@ -911,7 +912,6 @@ async def test_binding_metric_stays_unknown_when_headroom_is_confirmed_first():
     """fo7i-: the same bug, ordered so the confirmed-headroom candidate is
     checked before the inconclusive one — an early return here would skip
     the later region's failed read entirely, not just discard its flag."""
-    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 
     placements = [
         PlacementCandidate(
@@ -973,7 +973,6 @@ async def test_binding_metric_sizes_each_candidate_on_its_own_declared_type():
 async def test_binding_metric_is_unknown_on_a_transient_regional_read_failure():
     """fobcR/fodP9: a transient regional read must not read as confirmed
     no-capacity — the caller should wait and re-check, not refuse."""
-    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 
     placements = [
         PlacementCandidate(
@@ -1002,7 +1001,6 @@ async def test_binding_metric_is_unknown_on_a_transient_regional_read_failure():
 
 async def test_binding_metric_is_unknown_on_a_transient_global_read_failure():
     """fobcR/fodP9: same for the project-wide read the global check needs."""
-    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 
     s = _settings(region="us-east1")
     cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
@@ -1015,7 +1013,6 @@ async def test_binding_metric_is_unknown_on_a_transient_global_read_failure():
 async def test_binding_metric_is_unknown_when_every_offering_probe_fails():
     """fpFEN: quota reads succeed everywhere but the offering probe itself
     fails transiently — an unconfirmed read, not a confirmed stockout."""
-    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 
     s = _settings(region="us-east1", zones=["us-east1-b"])
     cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
@@ -1126,3 +1123,43 @@ async def test_eligibility_reads_never_exceed_the_sdk_http_pool() -> None:
     assert sum(len(c.zones) for c in found) == 28
     assert capacity.peak <= CAPACITY_READ_CONCURRENCY
     assert CAPACITY_READ_CONCURRENCY < 10
+
+
+async def test_binding_metric_is_unknown_when_a_candidate_became_eligible() -> None:
+    """frL_R: quota headroom plus an offered zone means the eligibility sweep's
+    empty answer is stale, so the verdict is inconclusive, not stockout."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={"us-east4-a": {"e2-standard-4"}},
+    )
+    verdict = await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+    assert verdict.metric is None and verdict.eligible_now is True
+
+
+async def test_offered_anywhere_refuses_only_on_conclusive_answers() -> None:
+    """frGTt: every zone saying no refuses the shape; a failed probe does not."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a", "us-east4-b"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    nowhere = FakeCapacity(quotas={}, offered={})
+    assert await offered_anywhere(s, nowhere, "e2-standard-999999") is False
+    somewhere = FakeCapacity(quotas={}, offered={"us-east4-b": {"e2-standard-4"}})
+    assert await offered_anywhere(s, somewhere, "e2-standard-4") is True

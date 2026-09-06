@@ -81,6 +81,7 @@ from ge_core.gcp_batch.placement import (
     eligible_candidates,
     is_zero_wave,
     machine_vcpus,
+    offered_anywhere,
     quota_metric_for,
     try_list,
 )
@@ -943,7 +944,10 @@ class GcpBatchRunner:
             settled = await _notify_started(observer, position, attempt, phase=phase)
             if settled is not None and is_zero_wave(settled.quota_paced):
                 zero_wave = True  # fpFEQ/Devin: never create on a confirmed zero wave
-            elif settled is None or settled.candidate_index <= position.candidate_index:
+            elif settled is None or (
+                settled.candidate_index <= position.candidate_index
+                and not _reshaped(settled, position)
+            ):
                 return await self._create(
                     typed, position, attempt, hold=kept, skip_quota_check=True
                 )
@@ -968,9 +972,9 @@ class GcpBatchRunner:
                     )
                     if settled is not None and is_zero_wave(settled.quota_paced):
                         zero_wave = True
-                    elif (
-                        settled is None
-                        or settled.candidate_index <= position.candidate_index
+                    elif settled is None or (
+                        settled.candidate_index <= position.candidate_index
+                        and not _reshaped(settled, position)
                     ):
                         return await self._create(
                             typed, position, attempt, hold=left_behind
@@ -1009,9 +1013,12 @@ class GcpBatchRunner:
             if self._budget_expired(typed):
                 return await self._expire_budget(typed, observer)
             settled = await _notify_started(observer, position, attempt, phase=phase)
-            if (
-                settled is not None
-                and settled.candidate_index > position.candidate_index
+            if settled is not None and (
+                settled.candidate_index > position.candidate_index
+                or (
+                    _reshaped(settled, position)
+                    and not is_zero_wave(settled.quota_paced)
+                )
             ):
                 follow = self._follow_group(typed, phase, position, settled)
                 queue = _from_settled(positions, follow)
@@ -1047,9 +1054,13 @@ class GcpBatchRunner:
                 return gated
             # The probe awaited; the group may have moved on meanwhile (Macroscope r7).
             settled = await _current_placement(observer)
-            if (
-                settled is not None
-                and settled.candidate_index > position.candidate_index
+            if settled is not None and is_zero_wave(settled.quota_paced):
+                await self._release_reservation(hold.name, zone=hold.zone)
+                zero_wave = True  # frJNU: exhaustion confirmed during the probe
+                break
+            if settled is not None and (
+                settled.candidate_index > position.candidate_index
+                or _reshaped(settled, position)
             ):
                 await self._release_reservation(hold.name, zone=hold.zone)
                 await _notify_ended(
@@ -1105,6 +1116,23 @@ class GcpBatchRunner:
             else None
         )
         metric = binding.metric if binding is not None else None
+        if binding is not None and binding.eligible_now and not positions:
+            metric = (
+                UNKNOWN_METRIC  # frL_R: capacity returned since the sweep; poll again
+            )
+        if (
+            metric == GLOBAL_CPUS_METRIC
+            and typed.machine_type_requested
+            and clients.capacity is not None
+            and not await offered_anywhere(s, clients.capacity, requested)
+        ):
+            # frGTt: a shape no zone offers must not sit in the quota hold.
+            return await self._refuse_placement(
+                typed,
+                PlacementConfigError(
+                    f"machine type {requested!r} is not offered in any configured zone"
+                ),
+            )
         if metric == GLOBAL_CPUS_METRIC:
             key = (typed.job_id, typed.phase.value, attempt)
             if key not in self._waiting_logged:
@@ -1826,6 +1854,28 @@ class GcpBatchRunner:
             and settled.quota_paced.get("metric") == GLOBAL_CPUS_METRIC
         )
 
+    async def _globally_paced_now(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> bool:
+        """frL_O: the observer only refreshes agent-phase decisions, so a grader
+        stall re-reads the live global metric before trusting the stored marker."""
+        if not await self._globally_paced(observer):
+            return False
+        if typed.phase is BatchPhase.AGENT:
+            return True
+        clients = await self._c()
+        if clients.capacity is None:
+            return True
+        binding = await binding_metric(
+            self._settings,
+            clients.capacity,
+            requested_machine_type=self._machine_type_of(typed)
+            if typed.machine_type_requested
+            else None,
+            provisioning_model=self._provisioning_of(typed),
+        )
+        return binding.metric in (GLOBAL_CPUS_METRIC, UNKNOWN_METRIC)
+
     async def _request_advance(
         self,
         typed: GcpBatchHandle,
@@ -1847,7 +1897,7 @@ class GcpBatchRunner:
                 record.attempt,
                 phase=typed.phase.value,
             )
-        if reason == "QUOTA_CHECK" and await self._globally_paced(observer):
+        if reason == "QUOTA_CHECK" and await self._globally_paced_now(typed, observer):
             # Moving zones or regions cannot help a global cap; wait for the
             # next wave instead of burning a cancel/re-create cycle (180).
             key = (typed.job_id, typed.phase.value, record.attempt)
@@ -2377,6 +2427,15 @@ def _from(
         ):
             return positions[i:]
     return [p for p in positions if p.candidate_index >= index]
+
+
+def _reshaped(settled: SettledPlacement | None, position: _Position) -> bool:
+    """A same-candidate decision whose shape moved off this position's (frJNI)."""
+    return (
+        settled is not None
+        and settled.candidate_index == position.candidate_index
+        and settled.machine_type not in (None, position.machine_type)
+    )
 
 
 def _from_settled(

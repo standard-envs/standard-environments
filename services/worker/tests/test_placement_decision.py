@@ -1107,7 +1107,10 @@ async def test_a_routine_recheck_refreshes_shape_and_pacing_together(
     settled = await observer.attempt_started(
         0, "us-east1", "us-east1-b", "e2-standard-4", 1, phase="agent"
     )
-    assert settled is None  # same candidate: nothing "ahead" to report (R4)
+    # frJNI/frL_P: a same-candidate shape change is returned so the runner
+    # follows the refreshed type instead of splitting the group.
+    assert settled is not None and settled.candidate_index == 0
+    assert settled.machine_type == "n2-standard-4"
     decision = await _decision(session, group_id)
     assert decision is not None and decision.candidate_index == 0
     assert decision.machine_type == "n2-standard-4"

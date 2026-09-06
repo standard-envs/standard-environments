@@ -445,7 +445,12 @@ class RecordingObserver:
         if self.started_answer is None:
             return None
         settled = _as_settled(self.started_answer)
-        return settled if settled.candidate_index > candidate_index else None
+        reshaped = settled.candidate_index == candidate_index and (
+            settled.machine_type not in (None, machine_type)
+        )
+        return (
+            settled if settled.candidate_index > candidate_index or reshaped else None
+        )
 
     async def attempt_ended(
         self,
@@ -2706,15 +2711,16 @@ async def test_a_quota_check_stall_revalidates_before_trusting_the_global_pace(
     )
     h.batch.async_cancel = True
     obs = RecordingObserver()
+    # A paced-but-running wave (a zero wave would veto the create itself: fpFEQ).
     obs.current_answer = SettledPlacement(
         0,
         "e2-standard-4",
         {
             "metric": GLOBAL_CPUS_METRIC,
-            "headroom": 0.0,
+            "headroom": 32.0,
             "limit": 64.0,
-            "wave_size": 0,
-            "group_size": 3,
+            "wave_size": 8,
+            "group_size": 50,
         },
     )
     spec = h.spec()
@@ -2831,6 +2837,99 @@ async def test_a_same_index_zero_wave_vetoes_a_skip_quota_check_recreate(
     assert handle.status in (RunStatus.RUNNING, RunStatus.FAILED)
     if handle.status is RunStatus.FAILED:
         assert handle.failure_reason == "placement_no_capacity"
+
+
+async def test_a_same_index_shape_refresh_is_followed_before_creating(
+    tmp_path: Path,
+) -> None:
+    """frJNI/frL_P: the group's decision kept the candidate but moved to the
+    fallback shape; this sibling must launch on that shape, not split the group."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-b", "c2d-standard-4")}
+    )
+    obs = RecordingObserver()
+    obs.started_answer = SettledPlacement(0, "c2d-standard-4", None)
+    handle = await h.launch(h.spec(), obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.machine_type == "c2d-standard-4"
+    assert [r.machine_type for r in h.batch.requests] == ["c2d-standard-4"]
+
+
+async def test_a_zero_wave_arriving_during_the_probe_vetoes_the_create(
+    tmp_path: Path,
+) -> None:
+    """frJNU: the post-probe re-read must honour a same-index zero wave too:
+    release the fresh hold and never create."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": "CPUS",
+            "headroom": 0.0,
+            "limit": 64.0,
+            "wave_size": 0,
+            "group_size": 3,
+        },
+    )
+    handle = await h.launch(h.spec(), obs)
+    assert h.batch.requests == []
+    assert len(h.reservations.released) == len(h.reservations.attempts)  # type: ignore[attr-defined]
+    assert handle.status in (RunStatus.RUNNING, RunStatus.FAILED)
+
+
+async def test_an_unoffered_requested_shape_is_refused_not_held(tmp_path: Path) -> None:
+    """frGTt: `e2-standard-999999` exhausts the global metric on paper but no zone
+    offers it; refuse as a config fault instead of a four-hour quota hold."""
+    h = _quota_bound(tmp_path)
+    h.capacity.not_offered.add(("us-east1-b", "e2-standard-999999"))
+    h.capacity.project = {GLOBAL_CPUS_METRIC: (32.0, 32.0)}
+    handle = await h.launch(
+        h.spec(machine_type="e2-standard-999999"), RecordingObserver()
+    )
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.FAILED
+    assert handle.error is not None and "not offered" in handle.error
+
+
+async def test_a_grader_quota_check_stall_revalidates_the_global_pace_live(
+    tmp_path: Path,
+) -> None:
+    """frL_O: the observer ignores grader starts, so a grader stall must re-read
+    the live metric; a stale global marker must not suppress its move."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    agent = _typed(handle).agent
+    assert agent.job_name is not None
+    h.batch.set_state(agent.job_name, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle, observer=obs)
+    grader = _typed(handle).grader
+    assert grader is not None and grader.job_name is not None
+
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom": 0.0,
+            "limit": 32.0,
+            "wave_size": 0,
+            "group_size": 3,
+        },
+    )
+    h.capacity.quota[("us-east1", "CPUS")] = (4.0, 4.0)  # regional, not global
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(grader.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).advance_pending is not None  # moved, not held
 
 
 async def test_a_recovered_global_wait_credits_the_hold_to_the_placement_clock(

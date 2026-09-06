@@ -592,6 +592,24 @@ async def eligible_candidates(
     return out
 
 
+async def offered_anywhere(
+    settings: GcpBatchSettings, capacity: CapacityClient, machine_type: str
+) -> bool:
+    """False only when every configured zone conclusively reports the type
+    unoffered (frGTt); a failed probe never refuses a shape."""
+    zones = [z for c in settings.placements for z in c.zones]
+    if not zones:
+        return True
+    reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
+
+    async def probe(zone: str) -> bool:
+        async with reads:
+            return await capacity.machine_type_offered(zone, machine_type)
+
+    results = await asyncio.gather(*(probe(z) for z in zones), return_exceptions=True)
+    return any(r is True or isinstance(r, BaseException) for r in results)
+
+
 class BindingMetric(NamedTuple):
     """`binding_metric()`'s verdict, plus the binding row's own headroom and
     limit (fpFES) so a zero-wave marker can persist the real numbers."""
@@ -599,6 +617,8 @@ class BindingMetric(NamedTuple):
     metric: str | None
     headroom: float = 0.0
     limit: float = 0.0
+    #: Quota fits and a zone offers the type: an empty eligibility sweep is stale.
+    eligible_now: bool = False
 
 
 async def binding_metric(
@@ -614,6 +634,7 @@ async def binding_metric(
     blocking_row = _MetricFit("", 0.0, 0.0, 0)
     inconclusive = False
     headroom_confirmed = False
+    eligible_now = False
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
 
     async def offered_in(zone: str, machine_type: str) -> bool:
@@ -696,13 +717,15 @@ async def binding_metric(
             if any(isinstance(ok, BaseException) for ok in offered):
                 inconclusive = True
                 continue
+            if any(ok is True for ok in offered):
+                eligible_now = True  # quota and an offered zone: eligible (frL_R)
             # Confirmed headroom here means stockout elsewhere, decided only after
             # every candidate is checked (fo2VG, fo2ls).
             headroom_confirmed = True
     if inconclusive:
         return BindingMetric(UNKNOWN_METRIC)
     if headroom_confirmed:
-        return BindingMetric(None)
+        return BindingMetric(None, eligible_now=eligible_now)
     if not blocking:
         return BindingMetric(None)
     return BindingMetric(blocking, blocking_row.headroom, blocking_row.limit)
