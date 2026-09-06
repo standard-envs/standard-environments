@@ -294,6 +294,17 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         frozenset({"agent", "grader"}),
         automatic=True,
     ),
+    # 180/183: a globally quota-paced expiry and a prompt no-capacity refusal.
+    "capacity_unavailable_quota_paced": RetryPolicyRow(
+        SystemErrorKind.CAPACITY_UNAVAILABLE,
+        frozenset({"agent", "grader"}),
+        automatic=True,
+    ),
+    "placement_no_capacity": RetryPolicyRow(
+        SystemErrorKind.CAPACITY_UNAVAILABLE,
+        frozenset({"agent", "grader"}),
+        automatic=True,
+    ),
 }
 
 
