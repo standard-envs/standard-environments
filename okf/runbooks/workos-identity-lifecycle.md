@@ -6,6 +6,7 @@ status: draft
 timestamp: "2026-09-05T00:00:00Z"
 tags: [workos, identity, security, migrations]
 sources:
+  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "services/api/src/ge_api/services/identity_lifecycle.py"
   - resource: "services/api/src/ge_api/services/identity.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"
