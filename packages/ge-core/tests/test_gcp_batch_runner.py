@@ -698,6 +698,7 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
     directly -- no agent phase is ever placed."""
     h = Harness(tmp_path)
     foreign_digest = "b" * 64
+    source_job_id = uuid4()
     spec = h.spec()
     spec = spec.model_copy(
         update={
@@ -708,7 +709,7 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
                     {
                         "action": "regrade",
                         "type": "cas",
-                        "path": f"{TASK_PATH_SCHEME}{foreign_digest}",
+                        "path": f"{TASK_PATH_SCHEME}{foreign_digest}:{source_job_id}",
                     }
                 ],
             }
@@ -721,15 +722,20 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
     typed = _typed(handle)
     assert typed.phase is BatchPhase.GRADER
     assert typed.agent.output_digest == foreign_digest
+    # 182: the retained tree's own directory layout is keyed by the job
+    # that first archived it, not this regrade-only job's fresh id.
+    assert typed.regrade_source_job_id == source_job_id
     assert typed.grader is not None
     assert typed.grader.candidate_index == 0
     # No agent placement is ever attempted for a regrade-only submission.
     assert h.batch.requests == []
+    assert handle.retained_output_ref == f"cas:{foreign_digest}:{source_job_id}"
 
     grader = PhaseManifest.model_validate_json(
         await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
     )
     assert grader.source_output_digest == foreign_digest
+    assert grader.source_job_id == source_job_id
     assert grader.harbor_job_config["source_jobs"] == [
         {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
     ]
@@ -740,6 +746,38 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
     assert grader.model_route is None
     with pytest.raises(FileNotFoundError):
         await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+
+
+async def test_grading_only_regrade_refuses_a_platform_image_collision(
+    tmp_path: Path,
+) -> None:
+    """182 finding #2: a grading-only regrade may not silently replace the
+    egress sidecar or a platform image (Macroscope PR 244 review)."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    h = Harness(tmp_path)
+    foreign_digest = "c" * 64
+    source_job_id = uuid4()
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): evil})
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{foreign_digest}:{source_job_id}",
+                    }
+                ],
+            }
+        }
+    )
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.runner.submit(spec)
 
 
 async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:

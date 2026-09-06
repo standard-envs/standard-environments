@@ -123,28 +123,44 @@ Strict mode should become the default only after all active catalog tasks are in
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 
 A run-group retry for a `capacity_unavailable` failure in the grader phase
-must not re-run the agent phase: its output is already retained. `submit()`
-detects a request whose `harbor_job_config` has no `agents` and whose
-`source_jobs[].path` names a `cas:<digest>` scheme (rather than the
-in-job `SOURCE_PATH_PLACEHOLDER`) and routes to `_submit_grading_only`,
-which:
+must not re-run the agent phase: its output is already retained -- but only
+when the source structurally backs exactly one slot (one target, one
+sample), since Harbor's regrade action reprocesses every trial the source
+tree contains and there is no verified per-trial selector to narrow it
+further; a multi-slot source takes the ordinary agent-replacement path
+instead (`_is_grader_regrade`). `submit()` detects a request whose
+`harbor_job_config` has no `agents` and whose `source_jobs[].path` names a
+`cas:<digest>:<job_id>` scheme (rather than the in-job
+`SOURCE_PATH_PLACEHOLDER`) and routes to `_submit_grading_only`, which:
 
-1. Writes only the grader-phase manifest, with `source_output_digest` set
-   directly to the given digest and `source_jobs` rewritten to the normal
-   `SOURCE_PATH_PLACEHOLDER` the VM already knows how to resolve (the VM-side
-   `resolve_job_config` needs no change: `source_output_digest` was always a
-   plain content digest, materialized by `batch_cas.materialise_dir`
-   independent of which job produced it).
-2. Constructs the `GcpBatchHandle` already in the grader phase, with a
+1. Writes only the grader-phase manifest, with `source_output_digest` and
+   `source_job_id` set from the parsed reference, and `source_jobs`
+   rewritten to the normal `SOURCE_PATH_PLACEHOLDER` the VM already knows
+   how to resolve. The `job_id` component is load-bearing, not incidental:
+   the retained tree's own directory layout is `jobs/<job that first
+   archived it>`, and a replacement's `job_id` is a fresh UUID that never
+   matches it, so `resolve_job_config` and `run_phase` (VM-side) resolve
+   the source path against `manifest.source_job_id or manifest.job_id`
+   rather than always `manifest.job_id` (Macroscope PR 244 review --
+   omitting this made every regrade fail setup with "agent output has no
+   job result").
+2. Merges sandbox images through the same reserved-name collision check
+   (`sidecar_local_name`, platform images) a normal submit applies, so a
+   regrade cannot silently replace the egress sidecar or a platform image.
+3. Constructs the `GcpBatchHandle` already in the grader phase, with a
    synthetic `agent` `PhaseRecord` carrying only the retained `output_digest`
+   plus `regrade_source_job_id` (the id that digest's layout actually uses)
    -- the same state a normal job reaches once its own agent phase
    completes, so placement (KTD5/KTD10/KTD13) needs no changes to place it.
 
 The agent phase is never placed for such a job. `RunHandle.retained_output_ref`
-(`cas:<digest>`) is populated from `typed.agent.output_digest` by the shared
-`_run_handle()` helper whenever an agent phase has completed, so a later
-grader-stage failure always has a durable reference to regrade, not just a
-locally materialized directory that a different worker instance cannot reach.
+(`cas:<digest>:<job_id>`) is populated from `typed.agent.output_digest` and
+`typed.regrade_source_job_id or typed.job_id` by the shared `_run_handle()`
+helper whenever an agent phase has completed, so a later grader-stage
+failure always has a durable, correctly-attributed reference to regrade --
+not just a locally materialized directory a different worker instance
+cannot reach, and not a job id that silently drifts across a chain of
+regrades.
 
 ## Security Invariants and Scrubber Guarantees
 

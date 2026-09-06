@@ -109,15 +109,32 @@ _T = TypeVar("_T")
 _JITTER = random.SystemRandom()
 
 
-def _foreign_regrade_digest(config: dict[str, Any]) -> str | None:
-    """182: a `cas:` `source_jobs` path asks to regrade a retained output;
-    `SOURCE_PATH_PLACEHOLDER` is only for a job's own agent phase."""
+@dataclass(frozen=True, slots=True)
+class _RegradeReference:
+    """182: which retained output to regrade, and whose job archived it --
+    the CAS tree keeps the source job's own id in its directory layout."""
+
+    source_output_digest: str
+    source_job_id: UUID
+
+
+def _foreign_regrade_reference(config: dict[str, Any]) -> _RegradeReference | None:
+    """182: a `cas:<digest>:<job_id>` `source_jobs` path asks to regrade a
+    retained output; `SOURCE_PATH_PLACEHOLDER` is only for a job's own
+    agent phase, and never carries a job id component."""
     if config.get("agents"):
         return None
     for source in config.get("source_jobs") or []:
         path = source.get("path")
-        if isinstance(path, str) and path.startswith(TASK_PATH_SCHEME):
-            return path[len(TASK_PATH_SCHEME) :]
+        if not isinstance(path, str) or not path.startswith(TASK_PATH_SCHEME):
+            continue
+        digest, _, job_id = path[len(TASK_PATH_SCHEME) :].partition(":")
+        if not job_id:
+            continue
+        try:
+            return _RegradeReference(digest, UUID(job_id))
+        except ValueError:
+            continue
     return None
 
 
@@ -574,10 +591,11 @@ class GcpBatchRunner:
             started_at=typed.agent.created_at,
             finished_at=self._clock() if finished else None,
             error=error,
-            # 182: the agent phase's retained CAS digest, if any, so a grader-
-            # stage failure can be regraded later without re-running the agent.
+            # 182: the retained digest plus the job id whose CAS layout it
+            # uses -- its own id, or regrade_source_job_id for a regrade.
             retained_output_ref=(
-                f"cas:{typed.agent.output_digest}"
+                f"cas:{typed.agent.output_digest}:"
+                f"{typed.regrade_source_job_id or typed.job_id}"
                 if typed.agent.output_digest
                 else None
             ),
@@ -1296,10 +1314,10 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
-        regrade_digest = _foreign_regrade_digest(spec.harbor_job_config)
-        if regrade_digest is not None:
+        regrade = _foreign_regrade_reference(spec.harbor_job_config)
+        if regrade is not None:
             return await self._submit_grading_only(
-                spec, regrade_digest, kwargs=kwargs, candidate_index=candidate_index
+                spec, regrade, kwargs=kwargs, candidate_index=candidate_index
             )
 
         digests = self._task_digests(spec.harbor_job_config)
@@ -1395,7 +1413,7 @@ class GcpBatchRunner:
     async def _submit_grading_only(
         self,
         spec: JobSpec,
-        source_output_digest: str,
+        regrade: _RegradeReference,
         *,
         kwargs: dict[str, Any],
         candidate_index: int,
@@ -1424,14 +1442,28 @@ class GcpBatchRunner:
             isinstance(k, str) and isinstance(v, str) for k, v in images.items()
         ):
             raise GcpBatchRefused("sandbox kwargs images must map str -> str")
-        images = {**(await self._platform_images()), **images}
+        # 182: a regrade may not replace the egress sidecar or a platform
+        # image, same as a normal submit (Macroscope PR 244 review).
+        platform_images = await self._platform_images()
+        reserved = {sidecar_local_name(), *platform_images}
+        canonical_reserved = {canonical_image_name(r) for r in reserved}
+        collisions = sorted(
+            k for k in images if canonical_image_name(k) in canonical_reserved
+        )
+        if collisions:
+            raise GcpBatchRefused(
+                "sandbox kwargs images may not override platform image(s): "
+                + ", ".join(collisions)
+            )
+        images = {**platform_images, **images}
         manifest = PhaseManifest(
             job_id=spec.job_id,
             phase=BatchPhase.GRADER,
             harbor_job_config=config,
             task_archive_digests=digests,
             task_cas=self._task_cas,
-            source_output_digest=source_output_digest,
+            source_output_digest=regrade.source_output_digest,
+            source_job_id=regrade.source_job_id,
             extra_env=dict(spec.extra_env),
             images=images,
             model_route=None,
@@ -1475,7 +1507,10 @@ class GcpBatchRunner:
             secret_id=secret_id,
             # A synthetic completed agent record: this job never runs one,
             # but its retained output is the very digest being regraded.
-            agent=PhaseRecord(output_digest=source_output_digest),
+            agent=PhaseRecord(output_digest=regrade.source_output_digest),
+            # 182: the digest's own directory layout is keyed by the
+            # original archiving job, not this regrade-only job's id.
+            regrade_source_job_id=regrade.source_job_id,
             grader=PhaseRecord(
                 machine_type=machine_type, candidate_index=candidate_index
             ),

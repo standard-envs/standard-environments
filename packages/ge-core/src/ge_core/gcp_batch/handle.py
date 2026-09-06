@@ -119,6 +119,9 @@ class GcpBatchHandle(BaseModel):
     terminal_status: str | None = None
     #: Additive in v2: how it settled, so a re-poll rebuilds the same `RunHandle`.
     terminal_failure: TerminalFailure | None = None
+    #: 182: for a grading-only regrade, the id whose CAS directory layout
+    #: `agent.output_digest` actually uses -- never this job's own id.
+    regrade_source_job_id: UUID | None = None
 
     @model_validator(mode="after")
     def upgrade_version_1(self) -> GcpBatchHandle:

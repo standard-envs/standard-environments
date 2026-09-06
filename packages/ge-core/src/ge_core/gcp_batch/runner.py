@@ -75,7 +75,10 @@ def resolve_job_config(
         if source.get("path") == SOURCE_PATH_PLACEHOLDER:
             if manifest.phase is not BatchPhase.GRADER:
                 raise PhaseSetupError("only the grader phase regrades a source job")
-            source["path"] = str(source_root / LOCAL_JOBS_SUBDIR / str(manifest.job_id))
+            # 182: a regrade of a foreign job's output resolves under that
+            # job's own id -- the CAS tree's directory layout never changes.
+            source_job_id = manifest.source_job_id or manifest.job_id
+            source["path"] = str(source_root / LOCAL_JOBS_SUBDIR / str(source_job_id))
     return config
 
 
@@ -180,7 +183,9 @@ async def run_phase(
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
         await batch_cas.materialise_dir(manifest.source_output_digest, source_root)
-        source_job = source_root / LOCAL_JOBS_SUBDIR / str(job_id)
+        source_job = (
+            source_root / LOCAL_JOBS_SUBDIR / str(manifest.source_job_id or job_id)
+        )
         if not (source_job / "result.json").is_file():
             raise PhaseSetupError(f"agent output has no job result at {source_job}")
 
