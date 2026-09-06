@@ -11,6 +11,7 @@ sources:
   - resource: "services/api/src/ge_api/services/identity.py"
   - resource: "services/api/src/ge_api/routers/identity.py"
   - resource: "web/src/lib/auth-session.ts"
+  - resource: "web/src/lib/auth-config.ts"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "services/worker/src/ge_worker/main.py"
@@ -96,8 +97,8 @@ Keep configuration in an ignored local environment file or deployment secret sto
 | Variable | Purpose |
 |---|---|
 | `GE_IDENTITY__BACKEND=oidc` | Server auth selection; also set at build time |
-| `GE_WEB_ORIGIN` | Exact public web origin; HTTPS except loopback development |
-| `GE_API_INTERNAL_URL` | Fixed reachable API origin; HTTPS except loopback development |
+| `GE_WEB_ORIGIN` | Required outside `local`; exact public web origin; HTTPS except loopback development |
+| `GE_API_INTERNAL_URL` | Required outside `local`; fixed reachable API origin; HTTPS except loopback development |
 | `WORKOS_CLIENT_ID` | Same application as the backend's client ID |
 | `WORKOS_API_KEY` | Server-only test application key |
 | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret of at least 32 characters |

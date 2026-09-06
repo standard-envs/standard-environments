@@ -10,6 +10,13 @@ export function workosEnabled(): boolean {
 }
 
 export function authConfiguration() {
+  if ((process.env.GE_ENVIRONMENT_NAME ?? "local") !== "local") {
+    for (const name of ["GE_WEB_ORIGIN", "GE_API_INTERNAL_URL"] as const) {
+      if (!process.env[name]?.trim()) {
+        throw new Error(`${name} is required outside the local environment`);
+      }
+    }
+  }
   const origin = new URL(process.env.GE_WEB_ORIGIN ?? "http://localhost:3000");
   const upstream = new URL(process.env.GE_API_INTERNAL_URL ?? "http://localhost:8000");
   for (const url of [origin, upstream]) {
