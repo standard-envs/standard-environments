@@ -24,6 +24,11 @@ from ge_core.live_trajectory import (
     read_latest_step_batch,
     read_tail_cursor,
 )
+from ge_core.native_projection_registry import (
+    SAME_FILE_PROJECTED_AGENTS,
+    IncrementalProjector,
+    incremental_projector_for,
+)
 
 MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
 MAX_LINE_BYTES, MAX_SOURCE_EVENTS, MAX_EVENTS_PER_POLL = 256 * 1024, 100_000, 10_000
@@ -71,6 +76,10 @@ class _RawTailState:
     committed_event_count: int
     committed_checkpoint: str
     next_step_id: int
+    #: Set only when a structured projector is registered for this agent
+    #: (181); ``None`` keeps today's one-step-per-poll raw floor.
+    event_count: int = 0
+    projector: IncrementalProjector | None = None
 
 
 class CodexNativeTailer:
@@ -266,6 +275,8 @@ class RawTextNativeTailer:
     def tail(
         self, trial: Path, *, last_step_id: int, agent_name: str
     ) -> NativeTailResult:
+        """Tail `agent/<agent_name>.txt`, structured when a projector is
+        registered for *agent_name* (181), raw text otherwise."""
         return self._tail_source(
             trial,
             last_step_id=last_step_id,
@@ -274,6 +285,7 @@ class RawTextNativeTailer:
             step_source="agent",
             step_extra=None,
             announce_phase=False,
+            structured=agent_name in SAME_FILE_PROJECTED_AGENTS,
         )
 
     def tail_verifier(
@@ -292,6 +304,7 @@ class RawTextNativeTailer:
                 "channel": "stdout",
             },
             announce_phase=True,
+            structured=False,
         )
 
     def _tail_source(
@@ -304,6 +317,7 @@ class RawTextNativeTailer:
         step_source: str,
         step_extra: dict[str, str] | None,
         announce_phase: bool,
+        structured: bool,
     ) -> NativeTailResult:
         if last_step_id < 0:
             raise ValueError("last_step_id cannot be negative")
@@ -326,6 +340,7 @@ class RawTextNativeTailer:
                 step_source=step_source,
                 step_extra=step_extra,
                 announce_phase=announce_phase,
+                structured=structured,
             )
         except TailLimitError:
             self.evict(trial)
@@ -351,6 +366,7 @@ class RawTextNativeTailer:
         step_source: str,
         step_extra: dict[str, str] | None,
         announce_phase: bool,
+        structured: bool,
     ) -> NativeTailResult:
         if file_stat.st_size > MAX_SOURCE_BYTES:
             raise TailLimitError("native source size limit exceeded")
@@ -368,6 +384,8 @@ class RawTextNativeTailer:
                 descriptor,
                 identity,
                 last_step_id=last_step_id,
+                agent_name=agent_name,
+                structured=structured,
             )
             if state is None and last_step_id:
                 raise TailLimitError("durable native cursor is unavailable")
@@ -382,6 +400,15 @@ class RawTextNativeTailer:
         if continued and not _checkpoint_matches(descriptor, state):
             raise TailLimitError("native log committed history changed")
         if not continued:
+            projector = (
+                incremental_projector_for(
+                    agent_name,
+                    next_step_id=last_step_id + 1,
+                    native_line_limit=MAX_LINE_BYTES,
+                )
+                if structured
+                else None
+            )
             state = _RawTailState(
                 source=source,
                 identity=identity,
@@ -392,18 +419,126 @@ class RawTextNativeTailer:
                 committed_event_count=0,
                 committed_checkpoint=_read_checkpoint(descriptor, 0),
                 next_step_id=last_step_id + 1,
+                projector=projector,
             )
             self._tails[trial] = state
         assert state is not None
 
+        buffer_start = state.offset - len(state.partial)
         read_size = min(file_stat.st_size - state.offset, MAX_RAW_BYTES_PER_POLL)
         chunk = os.pread(descriptor, read_size, state.offset) if read_size > 0 else b""
         state.offset += len(chunk)
         if chunk and not _read_suffix_matches(descriptor, chunk, state.offset):
             raise TailLimitError("native log changed while being read")
         state.checkpoint = _read_checkpoint(descriptor, state.offset)
-        message, state.partial = _decode_to_boundary(state.partial + chunk)
 
+        if state.projector is not None:
+            steps = self._feed_structured(state, descriptor, buffer_start, chunk)
+            consumed_offset = state.offset - len(state.partial)
+        else:
+            steps = self._feed_raw(
+                trial,
+                source,
+                state,
+                descriptor,
+                chunk,
+                last_step_id=last_step_id,
+                step_source=step_source,
+                step_extra=step_extra,
+                announce_phase=announce_phase,
+            )
+            consumed_offset = state.committed_offset
+        verified = _verify_native_file(
+            descriptor,
+            identity,
+            offset=state.offset,
+            checkpoint=state.checkpoint,
+        )
+        projection = (
+            state.projector.snapshot(steps)
+            if state.projector is not None
+            else _raw_projection(agent_name, steps)
+        )
+        return NativeTailResult(
+            projection=projection,
+            cursor=_cursor_for(trial, state),
+            source_exhausted=consumed_offset == verified.st_size,
+        )
+
+    @staticmethod
+    def _feed_structured(
+        state: _RawTailState, descriptor: int, buffer_start: int, chunk: bytes
+    ) -> list[dict]:
+        """Fold complete lines through the registered incremental projector
+        (181): a flush commits *before* its line, since that line may also
+        have opened the still-pending next turn (see commit message)."""
+        assert state.projector is not None
+        complete = state.partial + chunk
+        lines = complete.split(b"\n")
+        state.partial = lines.pop()
+        if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
+            raise TailLimitError("native line length limit exceeded")
+        nonempty = [line for line in lines if line]
+        if any(len(line) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES for line in nonempty):
+            raise TailLimitError("native line length limit exceeded")
+        if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
+            raise TailLimitError("native source event limit exceeded")
+        steps: list[dict] = []
+        line_start = buffer_start
+        committed = False
+        for line in lines:
+            line_end = line_start + len(line) + 1
+            produced = False
+            if line:
+                state.event_count += 1
+                try:
+                    decoded = line.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise TailLimitError("native log is not valid UTF-8") from exc
+                before = len(steps)
+                try:
+                    steps.extend(state.projector.feed_line(decoded, strict=True))
+                except TailLimitError as exc:
+                    if len(line) > MAX_LINE_BYTES:
+                        raise TailLimitError(
+                            "native line length limit exceeded"
+                        ) from exc
+                    raise
+                produced = len(steps) > before
+            if state.projector.has_pending:
+                if produced:
+                    # This line also opened the still-pending next turn;
+                    # commit before it so a restart re-derives that turn.
+                    state.committed_offset = line_start
+                    state.committed_event_count = state.event_count - 1
+                    committed = True
+            else:
+                # Closed cleanly -- safe to commit past this line.
+                state.committed_offset = line_end
+                state.committed_event_count = state.event_count
+                committed = True
+            line_start = line_end
+        if committed:
+            state.committed_checkpoint = _read_checkpoint(
+                descriptor, state.committed_offset
+            )
+        state.next_step_id = state.projector.next_step_id
+        return steps
+
+    @staticmethod
+    def _feed_raw(
+        trial: Path,
+        source: Path,
+        state: _RawTailState,
+        descriptor: int,
+        chunk: bytes,
+        *,
+        last_step_id: int,
+        step_source: str,
+        step_extra: dict[str, str] | None,
+        announce_phase: bool,
+    ) -> list[dict]:
+        message, state.partial = _decode_to_boundary(state.partial + chunk)
         published = read_latest_step_batch(trial)
         current_source = str(source.relative_to(trial))
         should_announce = announce_phase and (
@@ -445,17 +580,8 @@ class RawTextNativeTailer:
         state.committed_checkpoint = _read_checkpoint(
             descriptor, state.committed_offset
         )
-        verified = _verify_native_file(
-            descriptor,
-            identity,
-            offset=state.offset,
-            checkpoint=state.checkpoint,
-        )
-        return NativeTailResult(
-            projection=_raw_projection(agent_name, steps),
-            cursor=_cursor_for(trial, state),
-            source_exhausted=state.committed_offset == verified.st_size,
-        )
+        return steps
+        return steps
 
 
 def verifier_stdout_matches_cursor(trial: Path, cursor: LiveTailCursor) -> bool:
@@ -869,6 +995,8 @@ def _restore_raw_state(
     identity: tuple[int, int],
     *,
     last_step_id: int,
+    agent_name: str,
+    structured: bool,
 ) -> _RawTailState | None:
     published = _resume_batch(trial)
     if published is None:
@@ -881,6 +1009,17 @@ def _restore_raw_state(
         published=published,
         last_step_id=last_step_id,
     )
+    projector = (
+        incremental_projector_for(
+            agent_name, next_step_id=last_step_id + 1, native_line_limit=MAX_LINE_BYTES
+        )
+        if structured
+        else None
+    )
+    if projector is not None:
+        projector.model_name = published.model_name
+        projector.agent_version = published.agent_version or "unknown"
+        projector.agent_extra = dict(published.agent_extra)
     state = _RawTailState(
         source=source,
         identity=identity,
@@ -891,6 +1030,8 @@ def _restore_raw_state(
         committed_event_count=cursor.event_count,
         committed_checkpoint=cursor.checkpoint_sha256,
         next_step_id=last_step_id + 1,
+        event_count=cursor.event_count,
+        projector=projector,
     )
     if not _checkpoint_matches(descriptor, state):
         raise TailLimitError("durable native cursor fence changed")

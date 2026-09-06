@@ -870,6 +870,49 @@ def test_raw_restart_without_a_durable_cursor_never_replays(tmp_path: Path) -> N
         RawTextNativeTailer().tail(trial, last_step_id=1, agent_name=RAW_AGENT)
 
 
+def _goose_message(msg_id: str, role: str, content: list[dict]) -> str:
+    return json.dumps(
+        {
+            "type": "message",
+            "message": {"id": msg_id, "role": role, "content": content},
+        },
+        separators=(",", ":"),
+    )
+
+
+def test_goose_agent_gets_the_registered_projector_not_the_raw_floor(
+    tmp_path: Path,
+) -> None:
+    """`agent/goose.txt` is read structured (181), unlike an unregistered agent."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    transcript.write_text(
+        _goose_message("id-1", "assistant", [{"type": "text", "text": "hi"}]) + "\n"
+    )
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="goose")
+
+    assert result.projection.agent["name"] == "goose"
+    # Nothing flushes yet -- the projector is folding, not raw-echoing lines.
+    assert result.projection.steps == []
+
+
+def test_goose_source_exhausted_even_with_a_still_open_final_turn(
+    tmp_path: Path,
+) -> None:
+    """A pending final turn must not block the verifier-stdout handoff (181):
+    `source_exhausted` tracks bytes read, not steps committed."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    transcript.write_text(
+        _goose_message("id-1", "assistant", [{"type": "text", "text": "still going"}])
+        + "\n"
+    )
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="goose")
+
+    assert result.projection.steps == []
+    assert result.source_exhausted
+
+
 def test_raw_partial_utf8_sequence_waits_for_its_remaining_bytes(
     tmp_path: Path,
 ) -> None:
