@@ -233,3 +233,78 @@ def test_next_step_id_resumes_from_a_restored_cursor() -> None:
     projector.feed_line(_message("id-1", "assistant", [{"type": "text", "text": "hi"}]))
     steps = projector.feed([], finalize=True).steps
     assert steps[0]["step_id"] == 42
+
+
+def _tool_response(msg_id: str, call_id: str, text: str) -> str:
+    return _message(
+        msg_id,
+        "user",
+        [
+            {
+                "type": "toolResponse",
+                "id": call_id,
+                "toolResult": {
+                    "status": "success",
+                    "value": {
+                        "content": [{"type": "text", "text": text}],
+                        "isError": False,
+                    },
+                },
+            }
+        ],
+    )
+
+
+def test_cumulative_tool_results_in_one_turn_are_bounded(monkeypatch) -> None:
+    """Many under-limit tool results must not add up past the pending budget
+    (PR 243, Codex P1): the overflow is replaced by the omission note."""
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 1_000)
+    projector = IncrementalGooseProjector(native_line_limit=10_000)
+    requests = [
+        {
+            "type": "toolRequest",
+            "id": f"call-{i}",
+            "toolCall": {
+                "status": "success",
+                "value": {"name": "read", "arguments": {}},
+            },
+        }
+        for i in range(3)
+    ]
+    projector.feed_line(_message("id-1", "assistant", requests))
+    for i in range(3):
+        projector.feed_line(_tool_response(f"resp-{i}", f"call-{i}", "y" * 400))
+    step = projector.feed([], finalize=True).steps[0]
+    contents = [r["content"] for r in step["observation"]["results"]]
+    assert contents[0] == "y" * 400
+    assert contents[1] == "y" * 400
+    assert contents[2].startswith("[Tool result omitted from live preview: 400 bytes")
+
+
+def test_oversize_tool_arguments_are_replaced_not_retained(monkeypatch) -> None:
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 200)
+    projector = IncrementalGooseProjector(native_line_limit=10_000)
+    projector.feed_line(
+        _message(
+            "id-1",
+            "assistant",
+            [
+                {
+                    "type": "toolRequest",
+                    "id": "call-1",
+                    "toolCall": {
+                        "status": "success",
+                        "value": {"name": "write", "arguments": {"body": "z" * 500}},
+                    },
+                }
+            ],
+        )
+    )
+    step = projector.feed([], finalize=True).steps[0]
+    arguments = step["tool_calls"][0]["arguments"]
+    assert "body" not in arguments
+    assert arguments["omitted"].startswith("[Tool arguments omitted from live preview:")

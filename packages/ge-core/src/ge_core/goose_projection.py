@@ -21,6 +21,13 @@ from ge_core.codex_projection import (
 logger = logging.getLogger(__name__)
 
 
+def _omitted_note(what: str, size: int) -> str:
+    return (
+        f"[{what} omitted from live preview: {size} bytes; "
+        "download raw agent output for full retained evidence.]"
+    )
+
+
 class GooseProjector:
     """Project the ATIF preview subset from a goose stream-json transcript."""
 
@@ -59,6 +66,7 @@ class IncrementalGooseProjector:
         self.pending_thinking: list[str] = []
         self.pending_text: list[str] = []
         self.pending_bytes = 0
+        self.pending_tool_bytes = 0
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_tool_results: dict[str, str] = {}
         self.pending_timestamp: str | None = None
@@ -160,12 +168,14 @@ class IncrementalGooseProjector:
         if not isinstance(name, str):
             return
         arguments = value.get("arguments") if isinstance(value, dict) else None
-        self.pending_tool_calls.append(
-            {
-                "tool_call_id": call_id,
-                "function_name": name,
-                "arguments": arguments if isinstance(arguments, dict) else {},
+        if not isinstance(arguments, dict):
+            arguments = {}
+        elif not self._charge_tool_bytes(len(json.dumps(arguments).encode())):
+            arguments = {
+                "omitted": _omitted_note("Tool arguments", len(json.dumps(arguments)))
             }
+        self.pending_tool_calls.append(
+            {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
         )
         self.saw_content = True
 
@@ -175,8 +185,18 @@ class IncrementalGooseProjector:
         if not isinstance(call_id, str) or not isinstance(result, dict):
             return
         text = _tool_result_text(result)
-        if text is not None:
-            self.pending_tool_results[call_id] = text
+        if text is None:
+            return
+        if not self._charge_tool_bytes(len(text.encode())):
+            text = _omitted_note("Tool result", len(text.encode()))
+        self.pending_tool_results[call_id] = text
+
+    def _charge_tool_bytes(self, count: int) -> bool:
+        # One turn's tool data shares the pending budget with its narration (181).
+        if self.pending_tool_bytes + count > MAX_PENDING_MESSAGE_BYTES:
+            return False
+        self.pending_tool_bytes += count
+        return True
 
     def _consume_oversized_tool_response(self, event: Any, line_bytes: int) -> bool:
         if not isinstance(event, dict) or event.get("type") != "message":
@@ -193,9 +213,8 @@ class IncrementalGooseProjector:
                 continue
             call_id = block.get("id")
             if isinstance(call_id, str):
-                self.pending_tool_results[call_id] = (
-                    f"[Tool result omitted from live preview: {line_bytes} bytes; "
-                    "download raw agent output for full retained evidence.]"
+                self.pending_tool_results[call_id] = _omitted_note(
+                    "Tool result", line_bytes
                 )
                 matched = True
         return matched
@@ -252,6 +271,7 @@ class IncrementalGooseProjector:
         self.pending_tool_results.clear()
         self.pending_timestamp = None
         self.pending_bytes = 0
+        self.pending_tool_bytes = 0
         self.saw_content = False
 
     def _emit(

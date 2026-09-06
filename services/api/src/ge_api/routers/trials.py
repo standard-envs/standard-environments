@@ -138,7 +138,17 @@ async def _authoritative_or_projected_trajectory(
     projected = await asyncio.to_thread(
         project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
     )
-    return projected.model_dump(mode="json") if projected is not None else trajectory
+    if projected is None:
+        return trajectory
+    folded = projected.model_dump(mode="json")
+    # Top-level metadata (final_metrics, cost) stays authoritative; steps re-fold.
+    agent = trajectory.get("agent")
+    return {
+        **trajectory,
+        "schema_version": folded["schema_version"],
+        "agent": {**folded["agent"], **(agent if isinstance(agent, dict) else {})},
+        "steps": folded["steps"],
+    }
 
 
 class EventStreamResponse(StreamingResponse):

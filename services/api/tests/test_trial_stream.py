@@ -376,6 +376,58 @@ async def test_terminal_stream_projects_an_oversize_goose_step_not_the_raw_docum
     assert "understanding the task" in response.text
 
 
+async def test_terminal_stream_keeps_authoritative_metadata_when_projecting(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Re-folding replaces the steps, never the sealed document's top-level
+    metadata such as final_metrics (PR 243, Codex P2)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(_GOOSE_FIXTURE.read_text())
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"RAW padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose", "version": "1.49.0"},
+            "final_metrics": {"total_cost_usd": 1.25, "marker": "KEEP-FINAL-METRICS"},
+            "steps": [{"step_id": 1, "source": "agent", "message": "RAW SEALED"}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "KEEP-FINAL-METRICS" in response.text
+    assert (
+        '"version": "1.49.0"' in response.text or '"version":"1.49.0"' in response.text
+    )
+    assert "RAW SEALED" not in response.text
+    assert "goose is ready" in response.text
+
+
 async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
     client, session, users, stream_task, tmp_path
 ) -> None:

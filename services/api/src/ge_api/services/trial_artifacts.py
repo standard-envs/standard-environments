@@ -52,8 +52,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.visibility import public_task_trial_clause
+from ge_core.codex_projection import TailLimitError
 from ge_core.live_trajectory import safe_trial_directory
-from ge_core.native_projection_registry import incremental_projector_for
+from ge_core.native_projection_registry import (
+    SAME_FILE_PROJECTED_AGENTS,
+    incremental_projector_for,
+)
 from ge_core.ports.identity import Principal
 from ge_core.scrubber import scrub
 
@@ -681,6 +685,8 @@ def project_oversized_transcript(
     sealed document over the wire the moment a goose trial completes."""
     if not _AGENT_NAME.fullmatch(agent_name):
         return None
+    if agent_name not in SAME_FILE_PROJECTED_AGENTS:
+        return None
     projector = incremental_projector_for(agent_name)
     if projector is None:
         return None
@@ -707,8 +713,16 @@ def project_oversized_transcript(
         os.close(descriptor)
     if payload is None:
         return None
-    lines = scrub(payload.decode("utf-8", errors="replace")).splitlines()
-    projection = projector.feed(lines, finalize=True)
+    # JSONL delimits on "\n" only; U+2028/2029 inside a JSON string is data.
+    lines = [
+        line
+        for line in scrub(payload.decode("utf-8", errors="replace")).split("\n")
+        if line
+    ]
+    try:
+        projection = projector.feed(lines, finalize=True)
+    except (TailLimitError, ValueError):
+        return None  # an unprojectable log keeps the tail-and-download view
     return ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**projection.agent),

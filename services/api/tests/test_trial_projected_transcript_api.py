@@ -239,3 +239,92 @@ async def test_a_stranger_cannot_read_a_private_trials_projected_transcript(
     )
 
     assert response.status_code == 404, response.text
+
+
+def _goose_txt(trial: Trial) -> Path:
+    return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "goose.txt"
+
+
+async def test_a_projection_limit_failure_falls_back_to_not_eligible(
+    client, session, users, tmp_path
+) -> None:
+    """One line above the supported oversize limit raises inside the projector;
+    the route answers 404 so the client keeps its tail view (PR 243, Codex P1)."""
+    from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
+
+    task = await _task(session, name="goose-unprojectable")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    _goose_txt(trial).write_text("x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1) + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_codex_is_never_projected_from_its_raw_floor_file(
+    client, session, users, tmp_path
+) -> None:
+    """Codex has a projector but its structured source is the rollout tree, not
+    `agent/codex.txt`; projecting the floor file would yield an empty document."""
+    task = await _task(session, name="codex-oversize")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="codex",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_a_line_separator_inside_a_json_string_is_not_a_record_boundary(
+    client, session, users, tmp_path
+) -> None:
+    import json
+
+    task = await _task(session, name="goose-u2028")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    event = json.dumps(
+        {
+            "type": "message",
+            "message": {
+                "id": "gen-1",
+                "role": "assistant",
+                "created": 1,
+                "content": [{"type": "text", "text": "first\u2028second"}],
+            },
+        },
+        ensure_ascii=False,
+    )
+    _goose_txt(trial).write_text("goose is ready\n" + event + "\n", encoding="utf-8")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    steps = response.json()["steps"]
+    assert [step["source"] for step in steps] == ["system", "agent"]
+    assert steps[1]["message"] == "first\u2028second"
