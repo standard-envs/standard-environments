@@ -54,6 +54,7 @@ from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
+    RETRY_POLICY_REGISTRY,
     RetryClassification,
     RetryDisposition,
     RetryScheduleReason,
@@ -356,9 +357,9 @@ def _automatic_retry_state(
         is_current
         and source.status == RunStatus.FAILED
         and source.cancel_requested_at is None
-        and source.failure_stage == "agent"
         and source.failure_retryable is True
-        and source.failure_reason in _RETAINED_SYSTEM_FAILURES
+        and (source.failure_reason or "", source.failure_stage or "")
+        in _RETAINED_SYSTEM_FAILURES
     ):
         return "pending"
     return "not_applicable"
@@ -412,9 +413,10 @@ async def read_run_group_operator_retry_state(
     retained_retryable = sa.and_(
         failed,
         JobSubmission.cancel_requested_at.is_(None),
-        JobSubmission.failure_stage == "agent",
         JobSubmission.failure_retryable.is_(True),
-        JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
+            tuple(_RETAINED_SYSTEM_FAILURES)
+        ),
     )
     pending = sa.and_(
         retained_retryable,
@@ -506,12 +508,14 @@ def _canonical_derived_decimal(value: Decimal) -> str:
         raise RunGroupRefused("retry spend must be finite and non-negative") from exc
 
 
-_RETAINED_SYSTEM_FAILURES = {
-    "rate_limit": SystemErrorKind.RATE_LIMIT,
-    "gateway_transport": SystemErrorKind.TRANSIENT_PROVIDER_5XX,
-    "runner_transport": SystemErrorKind.SANDBOX_STARTUP_LOSS,
-    "prelaunch_cleanup": SystemErrorKind.WORKER_LEASE_LOSS,
-    "bundle_unavailable": SystemErrorKind.SANDBOX_STARTUP_LOSS,
+#: 182: derived from the single shared registry (ge_core.retry_policy), never
+#: duplicated -- a (failure_reason, failure_stage) pair the group scheduler
+#: and operator endpoint both treat as retryable.
+_RETAINED_SYSTEM_FAILURES: dict[tuple[str, str], SystemErrorKind] = {
+    (reason, stage): row.kind
+    for reason, row in RETRY_POLICY_REGISTRY.items()
+    for stage in row.stages
+    if row.automatic
 }
 
 
@@ -522,16 +526,20 @@ def _retained_retry_classification(source: JobSubmission) -> RetryClassification
         and source.failure_retryable is None
     ):
         raise RunGroupRetryPending("terminal failure classification is still pending")
-    kind = _RETAINED_SYSTEM_FAILURES.get(source.failure_reason or "")
-    if (
-        source.failure_stage != "agent"
-        or source.failure_retryable is not True
-        or kind is None
-    ):
+    kind = _RETAINED_SYSTEM_FAILURES.get(
+        (source.failure_reason or "", source.failure_stage or "")
+    )
+    if source.failure_retryable is not True or kind is None:
         raise RunGroupRefused(
             "logical attempt has no retained retryable system failure"
         )
     return classify_retry_outcome(SystemError(kind))
+
+
+def _is_grader_regrade(source: JobSubmission) -> bool:
+    """182 scope item 2: a grader-stage failure regrades retained agent
+    output instead of re-running the agent."""
+    return source.failure_stage == "grader" and source.retained_output_ref is not None
 
 
 def _estimated_slot_spend(source: JobSubmission) -> Decimal:
@@ -727,6 +735,63 @@ def _build_frozen_replacement(
     )
 
 
+def _build_frozen_grading_replacement(
+    source: JobSubmission,
+    slot: RunGroupAttemptSlot,
+    credentials: Sequence[tuple[CredentialRole, UUID]],
+) -> JobSubmission:
+    """182 scope item 2: regrade the source's retained agent output; the
+    agent never runs and its spend is never repeated."""
+    if source.kind != HARBOR_RUN_KIND:
+        raise RunGroupRefused("retry source is not an ordinary Harbor run")
+    if source.retained_output_ref is None:
+        raise RunGroupRefused("retry source has no retained output to regrade")
+    config = deepcopy(source.harbor_job_config)
+    config.pop("agents", None)
+    config.pop("n_attempts", None)
+    config["source_jobs"] = [
+        {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
+    ]
+    judge_credential_id = next(
+        (cid for role, cid in credentials if role is CredentialRole.JUDGE), None
+    )
+    return JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by=source.submitted_by,
+        task_id=slot.task_id,
+        status=RunStatus.PENDING,
+        environment=source.environment,
+        sandbox_project_id=source.sandbox_project_id,
+        sandbox_region=source.sandbox_region,
+        sandbox_machine_type=source.sandbox_machine_type,
+        sandbox_provisioning_model=source.sandbox_provisioning_model,
+        harbor_job_config=config,
+        # The agent never runs; the source's own estimate is a safe (if
+        # conservative) ceiling until grading-only cost is split out.
+        estimated_usd=source.estimated_usd,
+        max_attempts=source.max_attempts,
+        credential_source=source.credential_source,
+        env=[JobEnv(name=row.name, value=row.value) for row in source.env],
+        credentials=(
+            [
+                JobCredential(
+                    role=CredentialRole.JUDGE, credential_id=judge_credential_id
+                )
+            ]
+            if judge_credential_id is not None
+            else []
+        ),
+        sandbox_images=[
+            JobSandboxImage(
+                reference=row.reference,
+                registry_reference=row.registry_reference,
+            )
+            for row in source.sandbox_images
+        ],
+    )
+
+
 def _execution_read(
     row: RunGroupAttemptExecution, current: RunGroupAttemptCurrentExecution
 ) -> AttemptExecutionRead:
@@ -906,7 +971,14 @@ async def _create_run_group_attempt_replacement(
     )
     if reserved is not None:
         raise RunGroupRefused("current logical attempt already has a retry request")
+    grader_regrade = _is_grader_regrade(source)
     if source.gateway_route is not None:
+        if grader_regrade:
+            # 182: a self-hosted alias couples agent and judge model in one
+            # row; regrading a foreign digest through it is not yet built.
+            raise RunGroupRefused(
+                "grader regrade does not yet support a self-hosted gateway route"
+            )
         # A frozen self-hosted alias is cloned only while it may still run.
         reason = await self_hosted_route_refusal(
             session,
@@ -926,8 +998,12 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused(str(exc)) from exc
     if reason := await dead_sandbox_image_reason(session, source, image_liveness):
         raise RunGroupRefused(reason)
-    replacement = _build_frozen_replacement(
-        source, slot, current.attempt_number, gateway_route_lifecycle, credentials
+    replacement = (
+        _build_frozen_grading_replacement(source, slot, credentials)
+        if grader_regrade
+        else _build_frozen_replacement(
+            source, slot, current.attempt_number, gateway_route_lifecycle, credentials
+        )
     )
     attempt_number = current.attempt_number + 1
     replacement.available_at = schedule.next_attempt_at
@@ -971,22 +1047,69 @@ async def _create_run_group_attempt_replacement(
     return AttemptReplacementResult(_execution_read(execution, current), False)
 
 
+async def _retryable_reason_codes_present(
+    session: AsyncSession, group_id: UUID
+) -> tuple[SystemErrorKind, ...]:
+    """182: every registry-retryable reason among the group's current
+    failures -- the "retry retryable failures" one-click default."""
+    current_join = sa.and_(
+        RunGroupAttemptExecution.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        RunGroupAttemptExecution.attempt_number
+        == RunGroupAttemptCurrentExecution.attempt_number,
+        RunGroupAttemptExecution.job_id == RunGroupAttemptCurrentExecution.job_id,
+    )
+    pairs = (
+        (
+            await session.execute(
+                sa.select(JobSubmission.failure_reason, JobSubmission.failure_stage)
+                .select_from(RunGroupAttemptCurrentExecution)
+                .join(RunGroupAttemptExecution, current_join)
+                .join(
+                    JobSubmission,
+                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                )
+                .where(
+                    RunGroupAttemptExecution.group_id == group_id,
+                    JobSubmission.status == RunStatus.FAILED,
+                    JobSubmission.cancel_requested_at.is_(None),
+                    JobSubmission.failure_retryable.is_(True),
+                )
+                .distinct()
+            )
+        )
+        .tuples()
+        .all()
+    )
+    kinds = {
+        _RETAINED_SYSTEM_FAILURES[(reason or "", stage or "")]
+        for reason, stage in pairs
+        if (reason or "", stage or "") in _RETAINED_SYSTEM_FAILURES
+    }
+    return tuple(sorted(kinds, key=lambda kind: kind.value))
+
+
 async def retry_run_group_failures(
     session: AsyncSession,
     group_id: UUID,
     principal: Principal,
     *,
     idempotency_key: str,
-    reason_codes: tuple[SystemErrorKind, ...],
+    reason_codes: tuple[SystemErrorKind, ...] | None,
     max_replacements: int,
     spend_ceiling_usd: Decimal,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
 ) -> OperatorRetryResult:
-    """Replace selected failed current slots under fresh operator authority."""
+    """Replace selected failed current slots under fresh operator authority.
+
+    182: `reason_codes=None` is "retry retryable failures" -- every
+    registry-retryable reason currently present in the group is selected.
+    """
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
+    if reason_codes is None:
+        reason_codes = await _retryable_reason_codes_present(session, group_id)
     if not reason_codes or len(reason_codes) != len(set(reason_codes)):
         raise RunGroupRefused("retry reason codes must be nonempty and unique")
     if any(not isinstance(reason, SystemErrorKind) for reason in reason_codes):
@@ -1237,9 +1360,10 @@ async def schedule_automatic_run_group_retries(
             .where(
                 JobSubmission.status == RunStatus.FAILED,
                 JobSubmission.cancel_requested_at.is_(None),
-                JobSubmission.failure_stage == "agent",
                 JobSubmission.failure_retryable.is_(True),
-                JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+                sa.tuple_(
+                    JobSubmission.failure_reason, JobSubmission.failure_stage
+                ).in_(tuple(_RETAINED_SYSTEM_FAILURES)),
                 eligible_current,
             )
             .order_by(JobSubmission.finished_at, JobSubmission.job_id)
@@ -1379,9 +1503,10 @@ async def schedule_automatic_run_group_retries(
                 JobSubmission.job_id.in_(complete_source_ids),
                 JobSubmission.status == RunStatus.FAILED,
                 JobSubmission.cancel_requested_at.is_(None),
-                JobSubmission.failure_stage == "agent",
                 JobSubmission.failure_retryable.is_(True),
-                JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+                sa.tuple_(
+                    JobSubmission.failure_reason, JobSubmission.failure_stage
+                ).in_(tuple(_RETAINED_SYSTEM_FAILURES)),
             )
             .order_by(JobSubmission.job_id)
             .with_for_update(skip_locked=True)
