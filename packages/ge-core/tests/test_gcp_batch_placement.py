@@ -14,6 +14,7 @@ from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
     DEFAULT_US_PLACEMENTS,
     DEFAULT_US_REGIONS,
+    GLOBAL_CPUS_METRIC,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
@@ -21,6 +22,7 @@ from ge_core.gcp_batch.placement import (
     PlacementCandidate,
     PlacementConfigError,
     QuotaPacing,
+    binding_metric,
     eligible_candidates,
     machine_vcpus,
     quota_metric_for,
@@ -744,8 +746,6 @@ async def test_spot_without_a_preemptible_row_is_sized_on_the_family_pool():
 
 async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
     """Macroscope r1: CPUS_ALL_REGIONS is short even when each region has room."""
-    from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
-
     s = _settings()
     cap = FakeCapacity(
         quotas=_quotas("us-east1"), offered={"us-east1-b": {"e2-standard-4"}}
@@ -768,6 +768,38 @@ async def test_the_project_wide_cpu_cap_makes_every_region_ineligible():
     cap.project_raises = _Denied("403 Required 'compute.projects.get' permission")
     with pytest.raises(PlacementConfigError, match="compute.projects.get"):
         await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+
+
+async def test_binding_metric_names_the_global_cap_when_it_is_short():
+    """183: the global cap binds every candidate alike, so the caller waits."""
+    s = _settings(placements=DEFAULT_US_PLACEMENTS, subnetwork=None)
+    cap = FakeCapacity(quotas=_quotas(*DEFAULT_US_REGIONS), offered={})
+    cap.project[GLOBAL_CPUS_METRIC] = (64.0, 62.0)  # two vCPUs left, four needed
+    assert (
+        await binding_metric(s, cap, machine_type="e2-standard-4") == GLOBAL_CPUS_METRIC
+    )
+
+
+async def test_binding_metric_names_the_regional_cpu_row_when_global_has_room():
+    """183: a genuine regional exhaustion names its own metric, not the global
+    one, so a prompt refusal can tell the caller what to raise."""
+    s = _settings(region="us-east1")
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (4.0, 4.0),  # zero headroom
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    assert await binding_metric(s, cap, machine_type="e2-standard-4") == "CPUS"
+
+
+async def test_binding_metric_is_none_on_a_physical_zone_stockout():
+    """183: ample quota everywhere means the exhaustion is a reservation
+    stockout, not a metric to name."""
+    s = _settings(region="us-east1")
+    cap = FakeCapacity(quotas=_quotas("us-east1"), offered={})
+    assert await binding_metric(s, cap, machine_type="e2-standard-4") is None
 
 
 class CountingCapacity(FakeCapacity):

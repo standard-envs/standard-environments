@@ -59,6 +59,9 @@ class PhaseRecord(BaseModel):
     created_at: datetime | None = None
     scheduled_at: datetime | None = None
     running_at: datetime | None = None
+    #: A VM was secured (reservation held, or Batch's own RUNNING as the
+    #: fallback signal) — distinct from `running_at`'s container boot (183).
+    capacity_acquired_at: datetime | None = None
     ended_at: datetime | None = None
     output_digest: str | None = None
     #: The VM-reported run status of Harbor itself, once `done.json` exists.

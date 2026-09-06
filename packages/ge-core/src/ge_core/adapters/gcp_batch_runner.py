@@ -76,6 +76,7 @@ from ge_core.gcp_batch.placement import (
     PlacementCandidate,
     PlacementConfigError,
     as_eligible,
+    binding_metric,
     eligible_candidates,
     machine_vcpus,
     quota_metric_for,
@@ -109,6 +110,9 @@ CAPACITY_UNAVAILABLE = "capacity_unavailable"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
+#: No candidate has room for even one VM right now (183): reported promptly,
+#: retryably, instead of creating an unbound job that waits SCHEDULED.
+PLACEMENT_NO_CAPACITY = "placement_no_capacity"
 _T = TypeVar("_T")
 _JITTER = random.SystemRandom()
 
@@ -596,7 +600,10 @@ class GcpBatchRunner:
             status=status,
             external_ref=typed.model_dump_json(),
             output_dir=self._output_dir(typed.job_id),
-            started_at=typed.agent.created_at,
+            # 183: `started_at` means container boot (Batch RUNNING), not job
+            # creation; `capacity_acquired_at` is the earlier, distinct stage.
+            started_at=typed.agent.running_at,
+            capacity_acquired_at=typed.agent.capacity_acquired_at,
             finished_at=self._clock() if finished else None,
             error=error,
             # 182: the retained digest plus the job id whose CAS layout it
@@ -805,7 +812,11 @@ class GcpBatchRunner:
     async def _positions(
         self, clients: GcpBatchClients, typed: GcpBatchHandle, *, reserving: bool
     ) -> list[_Position]:
-        """Every place the live phase may try, in declared order (R2, KTD10)."""
+        """Every place the live phase may try, in declared order (R2, KTD10). One
+        Batch job asks for exactly one VM, so 183's ranking can't separate two
+        eligible candidates here (both cap at 1); the group's real ranking is
+        computed once by `group_eligible_candidates` and threaded down via
+        `target`/`follow` below."""
         s = self._settings
         requested = self._machine_type_of(typed)
         eligible = await self._eligible(
@@ -1040,9 +1051,10 @@ class GcpBatchRunner:
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if self._budget_expired(typed):
             return await self._expire_budget(typed, observer)
-        # Unbound queueing stays at the candidate this job was placed for, so a
-        # temporary eligibility failure never drags the group's decision to the
-        # last region (Macroscope r5).
+        # No eligible position anywhere: report it at the candidate this job was
+        # seeded for, so a temporary eligibility failure never drags the group's
+        # decision to the last region (Macroscope r5), then decide wait vs refuse
+        # (183) — no Batch job is created for an unbound position.
         seeded = (
             follow.candidate_index
             if follow is not None
@@ -1055,22 +1067,52 @@ class GcpBatchRunner:
         # The group may move again while we report the start; follow it, bounded
         # by the declared order (Macroscope r6, Greptile r7).
         for _ in range(len(s.placements)):
-            position = self._unbound_position(index, machine_type)
+            position = self._reported_position(index, machine_type)
             settled = await _notify_started(observer, position, attempt, phase=phase)
             if settled is None or settled.candidate_index <= index:
                 break
             follow = self._follow_group(typed, phase, position, settled)
             index = min(follow.candidate_index, len(s.placements) - 1)
             machine_type = follow.machine_type or machine_type
+        metric = (
+            await binding_metric(
+                s,
+                clients.capacity,
+                machine_type=machine_type,
+                provisioning_model=self._provisioning_of(typed),
+            )
+            if clients.capacity is not None
+            else None
+        )
+        if metric == GLOBAL_CPUS_METRIC:
+            key = (typed.job_id, typed.phase.value, attempt)
+            if key not in self._waiting_logged:
+                self._waiting_logged.add(key)
+                logger.warning(
+                    "batch %s %s: no capacity anywhere while %s is exhausted; "
+                    "waiting for the wave",
+                    typed.job_id,
+                    typed.phase.value,
+                    GLOBAL_CPUS_METRIC,
+                )
+            return self._run_handle(typed, RunStatus.RUNNING)
+        hint = f" ({metric})" if metric else ""
         logger.warning(
-            "no eligible capacity for %s %s; queueing unbound in %s",
+            "no eligible capacity for %s %s%s; refusing promptly",
             typed.job_id,
             typed.phase.value,
-            position.region,
+            hint,
         )
-        return await self._create(typed, position, attempt, hold=None)
+        return await self._terminal(
+            typed,
+            RunStatus.FAILED,
+            f"placement: no_capacity{hint}",
+            failure=(typed.phase.value, PLACEMENT_NO_CAPACITY, True),
+        )
 
-    def _unbound_position(self, index: int, machine_type: str) -> _Position:
+    def _reported_position(self, index: int, machine_type: str) -> _Position:
+        """A candidate to report to the observer with no zone chosen — bookkeeping
+        only; never passed to `_create` (183 removes the unbound-job fallback)."""
         candidate = self._settings.placements[index]
         return _Position(
             candidate_index=index,
@@ -1198,6 +1240,9 @@ class GcpBatchRunner:
             reservation=hold.name if hold else None,
             zone=hold.zone if hold else None,
             reservation_state="held" if hold else None,
+            # Reserve-then-run secures the VM at the hold, ahead of Batch's own
+            # RUNNING event; on-demand has no earlier signal (183).
+            capacity_acquired_at=self._clock() if hold else None,
             region=position.region,
             candidate_index=position.candidate_index,
             attempt=attempt,
@@ -2464,6 +2509,10 @@ def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
             update.setdefault("scheduled_at", event.time)
         elif "to RUNNING" in text and record.running_at is None:
             update.setdefault("running_at", event.time)
+            # A reservation hold already marked capacity acquired earlier;
+            # RUNNING is the only signal on-demand placement ever gets (183).
+            if record.capacity_acquired_at is None:
+                update.setdefault("capacity_acquired_at", event.time)
         elif record.ended_at is None and any(
             f"to {s}" in text for s in TERMINAL_STATES
         ):
@@ -2488,6 +2537,7 @@ def _with_record(typed: GcpBatchHandle, record: PhaseRecord) -> GcpBatchHandle:
 __all__ = [
     "CAPACITY_UNAVAILABLE",
     "CAPACITY_UNAVAILABLE_QUOTA_PACED",
+    "PLACEMENT_NO_CAPACITY",
     "JOB_LABEL",
     "MANAGED_LABEL",
     "PHASE_LABEL",

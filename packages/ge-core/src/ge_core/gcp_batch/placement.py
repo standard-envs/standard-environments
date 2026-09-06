@@ -25,6 +25,7 @@ __all__ = [
     "PREEMPTIBLE_METRIC",
     "SHARED_CORE_VCPUS",
     "as_eligible",
+    "binding_metric",
     "DEFAULT_US_PLACEMENTS",
     "GLOBAL_CPUS_METRIC",
     "group_eligible_candidates",
@@ -573,3 +574,65 @@ async def eligible_candidates(
     # one; declared order (the enumerate index) is the tie-break only.
     out.sort(key=lambda e: (-e.available_vm_count, e.index))
     return out
+
+
+async def binding_metric(
+    settings: GcpBatchSettings,
+    capacity: CapacityClient,
+    *,
+    machine_type: str,
+    provisioning_model: str = "STANDARD",
+) -> str | None:
+    """The metric holding every declared candidate at zero (183): called only
+    when `eligible_candidates` found nothing, so a prompt refusal can name
+    what to raise. `GLOBAL_CPUS_METRIC` means every candidate is blocked the
+    same way; a regional metric or None (a physical zone stockout) means the
+    caller should refuse rather than wait."""
+    vcpus = machine_vcpus(machine_type)
+    metric = quota_metric_for(machine_type, provisioning_model)
+    global_fit = await _global_metric_fit(capacity, vcpus)
+    if global_fit is not None and global_fit.fit <= 0:
+        return GLOBAL_CPUS_METRIC
+    for candidate in settings.placements:
+        try:
+            quotas = await capacity.region_quotas(candidate.region)
+        except Exception as exc:  # noqa: BLE001 -- a skipped region names nothing
+            logger.debug("binding-metric read for %s failed: %s", candidate.region, exc)
+            continue
+        regional = metric
+        if regional not in quotas and provisioning_model.upper() == "SPOT":
+            regional = quota_metric_for(machine_type)
+        try:
+            cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
+            inst_limit, inst_usage = _quota_row(
+                quotas, candidate.region, INSTANCES_METRIC
+            )
+            disk_limit, disk_usage = _quota_row(
+                quotas, candidate.region, BOOT_DISK_METRIC
+            )
+        except PlacementConfigError:
+            continue
+        fits = [
+            _MetricFit(
+                regional,
+                cpu_limit - cpu_usage,
+                cpu_limit,
+                _fit_count(cpu_limit - cpu_usage, vcpus),
+            ),
+            _MetricFit(
+                INSTANCES_METRIC,
+                inst_limit - inst_usage,
+                inst_limit,
+                _fit_count(inst_limit - inst_usage, 1),
+            ),
+            _MetricFit(
+                BOOT_DISK_METRIC,
+                disk_limit - disk_usage,
+                disk_limit,
+                _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+            ),
+        ]
+        binding = min(fits, key=lambda f: f.fit)
+        if binding.fit <= 0:
+            return binding.metric
+    return None

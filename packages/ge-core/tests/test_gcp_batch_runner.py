@@ -1813,29 +1813,89 @@ async def test_reserve_first_holds_capacity_before_the_batch_job(
     assert h.reservations.held == {}  # type: ignore[attr-defined]
 
 
-async def test_no_capacity_anywhere_queues_unpinned_on_batch(tmp_path: Path) -> None:
+async def test_a_reservation_hold_marks_capacity_acquired_before_boot(
+    tmp_path: Path,
+) -> None:
+    """183: reserve-then-run secures the VM at the hold, well ahead of Batch's
+    own RUNNING event; `started_at` (boot) still waits for that event."""
+    h = _reserving(tmp_path, {("us-east1-c", "c2d-standard-4")})
+    spec = h.spec()
+    handle = await h.launch(spec)
+    typed = _typed(handle)
+    assert typed.agent.reservation_state == "held"
+    assert typed.agent.capacity_acquired_at is not None
+    assert typed.agent.running_at is None
+    assert handle.capacity_acquired_at is not None
+    assert handle.started_at is None
+
+    h.batch.set_state(typed.agent.job_name, RUNNING)
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert typed.agent.running_at is not None
+    assert typed.agent.capacity_acquired_at < typed.agent.running_at
+    assert handle.started_at == typed.agent.running_at
+    assert handle.capacity_acquired_at == typed.agent.capacity_acquired_at
+
+
+async def test_on_demand_placement_has_no_earlier_signal_than_running(
+    tmp_path: Path,
+) -> None:
+    """183: without a reservation, Batch's own RUNNING is the only capacity
+    signal available, so `capacity_acquired_at` and `started_at` coincide."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    typed = _typed(handle)
+    assert typed.agent.capacity_acquired_at is None
+    assert handle.capacity_acquired_at is None
+    assert handle.started_at is None
+
+    h.batch.set_state(typed.agent.job_name, RUNNING)
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert typed.agent.capacity_acquired_at == typed.agent.running_at
+    assert handle.capacity_acquired_at == handle.started_at
+
+
+async def test_no_capacity_anywhere_creates_no_batch_job(tmp_path: Path) -> None:
+    """183: a genuine zone stockout everywhere refuses promptly and retryably
+    instead of queueing an unbound job that would sit SCHEDULED."""
     h = _reserving(tmp_path, set())
     spec = h.spec()
     handle = await h.launch(spec)
-    [request] = h.batch.requests
-    assert request.zone is None and request.machine_type == h.settings.machine_type
-    assert request.reservation is None and request.region == REGION
+    assert h.batch.requests == []
     assert h.reservations.held == {}  # type: ignore[attr-defined]
-    # Every zone x machine type was probed once before queueing unbound.
+    # Every zone x machine type was probed once before refusing.
     assert len(h.reservations.attempts) == 4  # type: ignore[attr-defined]
-    assert _typed(handle).agent.reservation_state is None
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "placement_no_capacity"
+    assert handle.failure_retryable is True
 
 
-async def test_unbound_queueing_stays_at_the_seeded_candidate(tmp_path: Path) -> None:
+async def test_no_capacity_waits_when_the_pacer_is_global(tmp_path: Path) -> None:
+    """183: when CPUS_ALL_REGIONS is what binds, no region or zone move can
+    help, so the runner waits for the next wave rather than refusing."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    assert h.capacity is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # no headroom project-wide
+    spec = h.spec()
+    handle = await h.launch(spec)
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.RUNNING
+    assert handle.failure_reason is None
+
+
+async def test_no_capacity_stays_at_the_seeded_candidate(tmp_path: Path) -> None:
     """Macroscope r5: no eligible capacity anywhere must not drag a sibling, and
     with it the group's decision, to the last declared region."""
     h = _two_regions(tmp_path, set())
     obs = RecordingObserver()
     handle = await h.launch(h.spec(placement_candidate_index=0), observer=obs)
-    [request] = h.batch.requests
-    assert request.zone is None and request.region == "us-east1"
-    agent = _typed(handle).agent
-    assert (agent.candidate_index, agent.region) == (0, "us-east1")
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "placement_no_capacity"
     started = [e for e in obs.events if e[0] == "started"]
     assert started[-1][1] == 0 and started[-1][2] == "us-east1"
 
@@ -3487,19 +3547,21 @@ async def test_a_left_behind_hold_is_dropped_when_the_group_moved_on(
     assert [e[1] for e in obs.events if e[0] == "started"] == [0, 1]
 
 
-async def test_unbound_queueing_follows_a_group_that_moved_meanwhile(
+async def test_no_capacity_still_follows_a_group_that_moved_meanwhile(
     tmp_path: Path,
 ) -> None:
-    """Macroscope r6 / Greptile r7: no capacity anywhere and the group moved on
-    while this sibling reported its start; the unbound job lands with the group."""
+    """Macroscope r6 / Greptile r7, as amended by 183: no capacity anywhere and
+    the group moved on while this sibling reported its start; the refusal is
+    still reported at the candidate the group settled on, and no job is created."""
     h = _two_regions(tmp_path, set())
     obs = RecordingObserver()
     obs.started_answer = 1
     handle = await h.launch(h.spec(placement_candidate_index=0), observer=obs)
-    [request] = h.batch.requests
-    assert request.zone is None and request.region == "us-central1"
-    agent = _typed(handle).agent
-    assert (agent.candidate_index, agent.region) == (1, "us-central1")
+    assert h.batch.requests == []
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "placement_no_capacity"
+    # us-east1 stalls to us-central1 mid-queue, then the fallback re-affirms it.
+    assert [e[1] for e in obs.events if e[0] == "started"] == [0, 1, 1]
 
 
 async def test_the_initiating_runner_takes_the_groups_sized_shape_too(
