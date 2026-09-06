@@ -6823,7 +6823,8 @@
           "rate_limit",
           "transient_provider_5xx",
           "sandbox_startup_loss",
-          "worker_lease_loss"
+          "worker_lease_loss",
+          "capacity_unavailable"
         ],
         "title": "OperatorRetryReason",
         "type": "string"
@@ -8254,7 +8255,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots under one explicit operator authority.",
+        "description": "Select typed failed slots under one explicit operator authority.\n\n182: omitting `reason_codes` is \"retry retryable failures\" -- every\nregistry-retryable reason currently present in the group is selected.",
         "properties": {
           "idempotency_key": {
             "maxLength": 200,
@@ -8269,13 +8270,19 @@
             "type": "integer"
           },
           "reason_codes": {
-            "items": {
-              "$ref": "#/components/schemas/OperatorRetryReason"
-            },
-            "maxItems": 4,
-            "minItems": 1,
-            "title": "Reason Codes",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OperatorRetryReason"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Codes"
           },
           "spend_ceiling_usd": {
             "anyOf": [
@@ -8293,7 +8300,6 @@
         },
         "required": [
           "idempotency_key",
-          "reason_codes",
           "max_replacements",
           "spend_ceiling_usd"
         ],
@@ -9624,6 +9630,7 @@
           "transient_provider_5xx",
           "sandbox_startup_loss",
           "worker_lease_loss",
+          "capacity_unavailable",
           "authentication_failure",
           "configuration_failure",
           "schema_failure",

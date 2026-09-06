@@ -38,9 +38,9 @@ generated:
   by: "claude-fable/5.1"
   at: "2026-09-05T21:08:18Z"
 verified:
-  by: "ge-okf/0.1.0"
-  at: "2026-09-05T21:08:18Z"
-  method: "automated-schema-check"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 182, which added an optional retained_output_ref field to ports/runner.py's RunHandle (populated by gcp_batch_runner.py) and touched none of this page's dataset-loading subject matter"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from ge_core.retry_policy import (
+    RETRY_POLICY_REGISTRY,
     RetryClassification,
     RetryDisposition,
     RetryScheduleReason,
@@ -16,6 +17,8 @@ from ge_core.retry_policy import (
     TerminalOutcomeKind,
     classify_retry_outcome,
     decide_retry_schedule,
+    retry_policy_row,
+    retryable_per_policy,
 )
 
 
@@ -26,6 +29,7 @@ from ge_core.retry_policy import (
         SystemErrorKind.TRANSIENT_PROVIDER_5XX,
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
         SystemErrorKind.WORKER_LEASE_LOSS,
+        SystemErrorKind.CAPACITY_UNAVAILABLE,
     ],
 )
 def test_typed_transient_system_errors_are_retry_eligible(
@@ -587,3 +591,45 @@ def test_scheduler_requires_a_valid_merged_classification(
             jitter=timedelta(0),
             now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
         )
+
+
+def test_capacity_unavailable_is_registered_for_agent_and_grader() -> None:
+    """182: the single row backing both the agent and grader phases."""
+    row = RETRY_POLICY_REGISTRY["capacity_unavailable"]
+
+    assert row.kind is SystemErrorKind.CAPACITY_UNAVAILABLE
+    assert row.stages == frozenset({"agent", "grader"})
+    assert row.automatic is True
+
+
+def test_retry_policy_row_is_stage_scoped() -> None:
+    """182: rate_limit is registered for the agent stage only."""
+    assert retry_policy_row("rate_limit", "agent") is not None
+    assert retry_policy_row("rate_limit", "grader") is None
+    assert retry_policy_row("capacity_unavailable", "agent") is not None
+    assert retry_policy_row("capacity_unavailable", "grader") is not None
+    assert retry_policy_row("agent_execution", "agent") is None
+    assert retry_policy_row(None, "agent") is None
+    assert retry_policy_row("capacity_unavailable", None) is None
+
+
+@pytest.mark.parametrize(
+    ("reason", "stage", "runner_reported", "expected"),
+    [
+        # 182: the registry decides; the runner may only narrow it.
+        ("capacity_unavailable", "agent", True, True),
+        ("capacity_unavailable", "grader", True, True),
+        ("capacity_unavailable", "agent", False, False),
+        ("capacity_unavailable", "agent", None, False),
+        ("rate_limit", "grader", True, False),
+        ("agent_execution", "agent", True, False),
+        (None, "agent", True, False),
+    ],
+)
+def test_retryable_per_policy_narrows_never_widens(
+    reason: str | None,
+    stage: str | None,
+    runner_reported: bool | None,
+    expected: bool,
+) -> None:
+    assert retryable_per_policy(reason, stage, runner_reported) is expected

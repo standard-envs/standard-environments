@@ -691,6 +691,95 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
     assert grader.model_route is None
 
 
+async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
+    tmp_path: Path,
+) -> None:
+    """182 scope item 2: a regrade replacement starts in the grader phase
+    directly -- no agent phase is ever placed."""
+    h = Harness(tmp_path)
+    foreign_digest = "b" * 64
+    source_job_id = uuid4()
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{foreign_digest}:{source_job_id}",
+                    }
+                ],
+            }
+        }
+    )
+
+    handle = await h.runner.submit(spec)
+
+    assert handle.status is RunStatus.RUNNING
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.GRADER
+    assert typed.agent.output_digest == foreign_digest
+    # 182: the retained tree's own directory layout is keyed by the job
+    # that first archived it, not this regrade-only job's fresh id.
+    assert typed.regrade_source_job_id == source_job_id
+    assert typed.grader is not None
+    assert typed.grader.candidate_index == 0
+    # No agent placement is ever attempted for a regrade-only submission.
+    assert h.batch.requests == []
+    assert handle.retained_output_ref == f"cas:{foreign_digest}:{source_job_id}"
+
+    grader = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    )
+    assert grader.source_output_digest == foreign_digest
+    assert grader.source_job_id == source_job_id
+    assert grader.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+    ]
+    assert "agents" not in grader.harbor_job_config
+    assert grader.harbor_job_config["tasks"] == [
+        {"path": f"{TASK_PATH_SCHEME}{DIGEST}"}
+    ]
+    assert grader.model_route is None
+    with pytest.raises(FileNotFoundError):
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+
+
+async def test_grading_only_regrade_refuses_a_platform_image_collision(
+    tmp_path: Path,
+) -> None:
+    """182 finding #2: a grading-only regrade may not silently replace the
+    egress sidecar or a platform image (Macroscope PR 244 review)."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    h = Harness(tmp_path)
+    foreign_digest = "c" * 64
+    source_job_id = uuid4()
+    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): evil})
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{foreign_digest}:{source_job_id}",
+                    }
+                ],
+            }
+        }
+    )
+
+    with pytest.raises(GcpBatchRefused, match="platform image"):
+        await h.runner.submit(spec)
+
+
 async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     h = Harness(tmp_path)
     spec = h.spec()
@@ -3996,3 +4085,31 @@ async def test_a_bare_valueerror_from_the_sidecar_lookup_refuses_the_submit(
     with pytest.raises(GcpBatchRefused, match="egress sidecar image"):
         await h.launch(h.spec())
     assert h.batch.requests == []
+
+
+def test_regrade_reference_parses_an_algorithm_prefixed_digest() -> None:
+    """Production references are `cas:sha256:<hex>:<job_id>`; splitting at the
+    first colon misread them and sent every regrade down the agent path (PR 244)."""
+    from ge_core.adapters.gcp_batch_runner import _foreign_regrade_reference
+
+    job_id = uuid4()
+    reference = _foreign_regrade_reference(
+        {"source_jobs": [{"type": "cas", "path": f"cas:sha256:{'c' * 64}:{job_id}"}]}
+    )
+    assert reference is not None
+    assert reference.source_output_digest == f"sha256:{'c' * 64}"
+    assert reference.source_job_id == job_id
+
+
+def test_regrade_reference_ignores_malformed_source_jobs() -> None:
+    """A string, mapping, or non-mapping entry must reach Harbor's validation,
+    not raise AttributeError at submit (PR 244)."""
+    from ge_core.adapters.gcp_batch_runner import _foreign_regrade_reference
+
+    assert _foreign_regrade_reference({"source_jobs": "cas:abc:def"}) is None
+    assert _foreign_regrade_reference({"source_jobs": {"path": "cas:a:b"}}) is None
+    assert _foreign_regrade_reference({"source_jobs": ["cas:a:b", 7, None]}) is None
+    assert (
+        _foreign_regrade_reference({"source_jobs": [{"path": "cas:onlydigest"}]})
+        is None
+    )

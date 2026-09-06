@@ -68,6 +68,10 @@ class RunHandle(BaseModel):
     failure_stage: str | None = None
     failure_reason: str | None = None
     failure_retryable: bool | None = None
+    #: 182: a durable, cross-worker digest for evidence this job already
+    #: produced (e.g. a completed agent phase), so a retry can regrade it
+    #: instead of re-running. None when the runner retains nothing reusable.
+    retained_output_ref: str | None = None
 
 
 class JobSpec(BaseModel):
