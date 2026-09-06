@@ -42,6 +42,7 @@ __all__ = [
     "PlacementCandidate",
     "PlacementConfigError",
     "QuotaPacing",
+    "UNKNOWN_METRIC",
     "default_us_placements",
     "quota_paced_payload",
     "eligible_candidates",
@@ -78,6 +79,10 @@ BOOT_DISK_METRIC = "SSD_TOTAL_GB"
 GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
 #: Spot capacity is one regional pool regardless of family.
 PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
+#: `binding_metric`'s answer when a transient read left the sweep unconfirmed
+#: (fobcR, fodP9): never a real GCP metric, so a caller can wait instead of
+#: refusing on an outage it mistook for exhaustion.
+UNKNOWN_METRIC = "UNKNOWN"
 #: Shared-core shapes expose no numeric suffix; vCPU count per GCP's machine docs.
 SHARED_CORE_VCPUS: dict[str, int] = {
     "e2-micro": 2,
@@ -122,12 +127,13 @@ class QuotaPacing(BaseModel):
     """The quota metric currently binding a candidate below the full ask (180).
 
     Units follow `metric`: vCPUs for a CPU metric, VM count for `INSTANCES`,
-    GB for the boot-disk metric.
+    GB for the boot-disk metric — `headroom`/`limit` stay unit-neutral names
+    since the value's unit depends on which metric bound it (Macroscope r8).
     """
 
     metric: str
-    headroom_vcpus: float
-    limit_vcpus: float
+    headroom: float
+    limit: float
 
 
 class EligibleCandidate(BaseModel):
@@ -326,17 +332,22 @@ def _fit_count(headroom: float, per_vm: float) -> int:
     return max(0, int(headroom // per_vm))
 
 
+class _CapacityReadFailed(Exception):
+    """A metric-fit read was skipped this pass (transient, not confirmed)."""
+
+
 async def _global_metric_fit(
     capacity: CapacityClient, vcpus: float
 ) -> _MetricFit | None:
-    """`CPUS_ALL_REGIONS` caps every region at once (180); None means unbounded
-    (no row) or the read was skipped this pass. A denied read is a config fault."""
+    """`CPUS_ALL_REGIONS` caps every region at once (180); None means no row
+    (unbounded). Raises `_CapacityReadFailed` on a transient read; a denied
+    read is a config fault instead."""
     try:
         project = await capacity.project_quotas()
     except Exception as exc:  # noqa: BLE001 -- provider errors are skippable here
         _refuse_if_denied("the project", exc)
         logger.debug("project quota read failed: %s", exc)
-        return None
+        raise _CapacityReadFailed from exc
     row = project.get(GLOBAL_CPUS_METRIC)
     if row is None:
         return None
@@ -418,8 +429,8 @@ def quota_paced_payload(
         return None
     return {
         "metric": candidate.pacing.metric,
-        "headroom_vcpus": candidate.pacing.headroom_vcpus,
-        "limit_vcpus": candidate.pacing.limit_vcpus,
+        "headroom": candidate.pacing.headroom,
+        "limit": candidate.pacing.limit,
         "wave_size": candidate.available_vm_count,
         "group_size": group_size,
     }
@@ -469,7 +480,10 @@ async def eligible_candidates(
     sized on `available_vm_count`). Config faults raise `PlacementConfigError`."""
     metric = quota_metric_for(machine_type, provisioning_model)
     vcpus = machine_vcpus(machine_type)
-    global_fit = await _global_metric_fit(capacity, vcpus)
+    try:
+        global_fit = await _global_metric_fit(capacity, vcpus)
+    except _CapacityReadFailed:
+        global_fit = None  # a transient global read never blocks eligibility here
     if global_fit is not None and global_fit.fit <= 0:
         logger.warning(
             "%s has %.0f vCPUs of headroom (limit %.0f); %s needed for even one "
@@ -524,15 +538,17 @@ async def eligible_candidates(
         ]
         if global_fit is not None:
             fits.append(global_fit)
-        binding = min(fits, key=lambda f: f.fit)
+        # A tie prefers the global metric (fobSy): it binds every other region
+        # too, so it is the one worth raising, not whichever row sorts first.
+        binding = min(fits, key=lambda f: (f.fit, f.metric != GLOBAL_CPUS_METRIC))
         available = min(binding.fit, vm_count)
         if available <= 0:
             return None
         pacing = (
             QuotaPacing(
                 metric=binding.metric,
-                headroom_vcpus=binding.headroom,
-                limit_vcpus=binding.limit,
+                headroom=binding.headroom,
+                limit=binding.limit,
             )
             if available < vm_count
             else None
@@ -586,18 +602,27 @@ async def binding_metric(
     """The metric holding every declared candidate at zero (183): called only
     when `eligible_candidates` found nothing, so a prompt refusal can name
     what to raise. `GLOBAL_CPUS_METRIC` means every candidate is blocked the
-    same way; a regional metric or None (a physical zone stockout) means the
-    caller should refuse rather than wait."""
+    same way; a regional metric means that one row blocks every candidate;
+    `UNKNOWN_METRIC` means the sweep could not confirm exhaustion (a
+    transient read failed) and the caller should wait, not refuse; None
+    means a confirmed physical zone stockout, with quota to spare (fobS1,
+    fobcR)."""
     vcpus = machine_vcpus(machine_type)
     metric = quota_metric_for(machine_type, provisioning_model)
-    global_fit = await _global_metric_fit(capacity, vcpus)
+    try:
+        global_fit = await _global_metric_fit(capacity, vcpus)
+    except _CapacityReadFailed:
+        return UNKNOWN_METRIC
     if global_fit is not None and global_fit.fit <= 0:
         return GLOBAL_CPUS_METRIC
+    blocking: str | None = None
+    inconclusive = False
     for candidate in settings.placements:
         try:
             quotas = await capacity.region_quotas(candidate.region)
-        except Exception as exc:  # noqa: BLE001 -- a skipped region names nothing
+        except Exception as exc:  # noqa: BLE001 -- an unread region is inconclusive
             logger.debug("binding-metric read for %s failed: %s", candidate.region, exc)
+            inconclusive = True
             continue
         regional = metric
         if regional not in quotas and provisioning_model.upper() == "SPOT":
@@ -611,6 +636,7 @@ async def binding_metric(
                 quotas, candidate.region, BOOT_DISK_METRIC
             )
         except PlacementConfigError:
+            inconclusive = True
             continue
         fits = [
             _MetricFit(
@@ -633,6 +659,14 @@ async def binding_metric(
             ),
         ]
         binding = min(fits, key=lambda f: f.fit)
-        if binding.fit <= 0:
-            return binding.metric
-    return None
+        if binding.fit > 0:
+            # Confirmed headroom here: the pass-wide zero is a stockout
+            # elsewhere, not a quota row every candidate needs raised.
+            return None
+        if blocking is None:
+            blocking = binding.metric
+        elif blocking != binding.metric:
+            blocking = ""  # differing metrics block different candidates
+    if inconclusive:
+        return UNKNOWN_METRIC
+    return blocking or None

@@ -718,8 +718,9 @@ class PlacementDecision(NamedTuple):
     region: str
     #: The shape the group's headroom was sized on; every sibling submits it.
     machine_type: str | None
-    #: `{metric, headroom_vcpus, limit_vcpus, wave_size, group_size}` when the
-    #: candidate can't yet take every sibling; null on a full fit (180).
+    #: `{metric, headroom, limit, wave_size, group_size}` when the candidate
+    #: can't yet take every sibling; null on a full fit (180). Unit-neutral
+    #: names since the unit follows `metric` (fobSq): vCPUs, VM count, or GB.
     quota_paced: dict[str, Any] | None
 
 
@@ -729,15 +730,15 @@ def _quota_paced_columns(quota_paced: dict[str, Any] | None) -> dict[str, Any]:
     if quota_paced is None:
         return {
             "quota_paced_metric": None,
-            "quota_paced_headroom_vcpus": None,
-            "quota_paced_limit_vcpus": None,
+            "quota_paced_headroom": None,
+            "quota_paced_limit": None,
             "quota_paced_wave_size": None,
             "quota_paced_group_size": None,
         }
     return {
         "quota_paced_metric": quota_paced["metric"],
-        "quota_paced_headroom_vcpus": quota_paced["headroom_vcpus"],
-        "quota_paced_limit_vcpus": quota_paced["limit_vcpus"],
+        "quota_paced_headroom": quota_paced["headroom"],
+        "quota_paced_limit": quota_paced["limit"],
         "quota_paced_wave_size": quota_paced["wave_size"],
         "quota_paced_group_size": quota_paced["group_size"],
     }
@@ -745,8 +746,8 @@ def _quota_paced_columns(quota_paced: dict[str, Any] | None) -> dict[str, Any]:
 
 def _quota_paced_from_columns(
     metric: str | None,
-    headroom_vcpus: float | None,
-    limit_vcpus: float | None,
+    headroom: float | None,
+    limit: float | None,
     wave_size: int | None,
     group_size: int | None,
 ) -> dict[str, Any] | None:
@@ -755,8 +756,8 @@ def _quota_paced_from_columns(
         return None
     return {
         "metric": metric,
-        "headroom_vcpus": headroom_vcpus,
-        "limit_vcpus": limit_vcpus,
+        "headroom": headroom,
+        "limit": limit,
         "wave_size": wave_size,
         "group_size": group_size,
     }
@@ -771,8 +772,8 @@ async def placement_decision(
         RunGroupPlacementDecision.region,
         RunGroupPlacementDecision.machine_type,
         RunGroupPlacementDecision.quota_paced_metric,
-        RunGroupPlacementDecision.quota_paced_headroom_vcpus,
-        RunGroupPlacementDecision.quota_paced_limit_vcpus,
+        RunGroupPlacementDecision.quota_paced_headroom,
+        RunGroupPlacementDecision.quota_paced_limit,
         RunGroupPlacementDecision.quota_paced_wave_size,
         RunGroupPlacementDecision.quota_paced_group_size,
     ).where(RunGroupPlacementDecision.group_id == group_id)

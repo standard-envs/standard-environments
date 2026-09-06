@@ -766,9 +766,14 @@ function groupSummary(group: RunGroup): {
   return { label: "complete", tone: "ok" };
 }
 
+//: Mirrors ge_core.gcp_batch.placement.UNKNOWN_METRIC (fobcR): a transient
+//: capacity read, never a real GCP quota name to link out to.
+const UNKNOWN_METRIC = "UNKNOWN";
+
 function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): string {
   const base = `quota-paced · ${quotaPaced.waveSize} of ${quotaPaced.groupSize} at a time`;
-  return quotaPaced.metric
-    ? `${base} (${quotaPaced.metric} ${quotaPaced.limitVcpus})`
-    : base;
+  if (!quotaPaced.metric || quotaPaced.metric === UNKNOWN_METRIC) {
+    return quotaPaced.metric === UNKNOWN_METRIC ? `${base} (checking capacity)` : base;
+  }
+  return `${base} (${quotaPaced.metric} ${quotaPaced.limit})`;
 }

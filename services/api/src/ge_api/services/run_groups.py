@@ -71,6 +71,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
+from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
@@ -1091,8 +1092,8 @@ async def _run_group_reads(
         sa.select(
             RunGroupPlacementDecision.group_id,
             RunGroupPlacementDecision.quota_paced_metric,
-            RunGroupPlacementDecision.quota_paced_headroom_vcpus,
-            RunGroupPlacementDecision.quota_paced_limit_vcpus,
+            RunGroupPlacementDecision.quota_paced_headroom,
+            RunGroupPlacementDecision.quota_paced_limit,
             RunGroupPlacementDecision.quota_paced_wave_size,
             RunGroupPlacementDecision.quota_paced_group_size,
         ).where(RunGroupPlacementDecision.group_id.in_(group_ids))
@@ -1103,13 +1104,13 @@ async def _run_group_reads(
             if group_size is None
             else {
                 "metric": metric,
-                "headroom_vcpus": headroom_vcpus,
-                "limit_vcpus": limit_vcpus,
+                "headroom": headroom,
+                "limit": limit,
                 "wave_size": wave_size,
                 "group_size": group_size,
             }
         )
-        for group_id, metric, headroom_vcpus, limit_vcpus, wave_size, group_size in (
+        for group_id, metric, headroom, limit, wave_size, group_size in (
             quota_paced_rows
         )
     }
@@ -1466,13 +1467,13 @@ def _quota_paced(
     metric = quota_paced.get("metric")
     return RunGroupQuotaPacedRead(
         metric=metric,
-        headroom_vcpus=quota_paced["headroom_vcpus"],
-        limit_vcpus=quota_paced["limit_vcpus"],
+        headroom=quota_paced["headroom"],
+        limit=quota_paced["limit"],
         wave_size=quota_paced["wave_size"],
         group_size=quota_paced["group_size"],
         quota_console_url=(
             _quota_console_url(group.sandbox_project_id, metric)
-            if metric is not None
+            if metric is not None and metric != UNKNOWN_METRIC
             else None
         ),
     )

@@ -149,7 +149,7 @@ class SettledPlacement(NamedTuple):
 
     candidate_index: int
     machine_type: str | None = None
-    #: `{metric, headroom_vcpus, limit_vcpus, wave_size, group_size}` when the
+    #: `{metric, headroom, limit, wave_size, group_size}` when the
     #: decision is wave-paced; None on a full fit or before one exists (180).
     quota_paced: dict[str, Any] | None = None
 

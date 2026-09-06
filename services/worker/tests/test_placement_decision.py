@@ -36,6 +36,7 @@ from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
     DEFAULT_US_PLACEMENTS,
+    GLOBAL_CPUS_METRIC,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
@@ -60,10 +61,15 @@ class FakeCapacity:
     """Regional headroom by metric; every zone offers every machine type."""
 
     def __init__(
-        self, headroom: dict[str, dict[str, float]], *, default: float = 1000.0
+        self,
+        headroom: dict[str, dict[str, float]],
+        *,
+        default: float = 1000.0,
+        project: dict[str, tuple[float, float]] | None = None,
     ) -> None:
         self.headroom = headroom
         self.default = default
+        self.project = project or {}
 
     async def region_quotas(self, region: str) -> dict[str, tuple[float, float]]:
         metrics = (
@@ -84,7 +90,7 @@ class FakeCapacity:
         return True
 
     async def project_quotas(self) -> dict[str, tuple[float, float]]:
-        return {}
+        return dict(self.project)
 
 
 class PlacementFakeRunner(FakeRunner):
@@ -324,8 +330,8 @@ def _quota_paced(decision: RunGroupPlacementDecision) -> dict[str, Any] | None:
         return None
     return {
         "metric": decision.quota_paced_metric,
-        "headroom_vcpus": decision.quota_paced_headroom_vcpus,
-        "limit_vcpus": decision.quota_paced_limit_vcpus,
+        "headroom": decision.quota_paced_headroom,
+        "limit": decision.quota_paced_limit,
         "wave_size": decision.quota_paced_wave_size,
         "group_size": decision.quota_paced_group_size,
     }
@@ -560,7 +566,7 @@ async def test_group_eligibility_needs_headroom_for_every_sibling(
     us_east1 = next(e for e in eligible if e.index == 0)
     assert us_east1.available_vm_count == 5
     assert us_east1.pacing is not None
-    assert (us_east1.pacing.metric, us_east1.pacing.headroom_vcpus) == (
+    assert (us_east1.pacing.metric, us_east1.pacing.headroom) == (
         "C2D_CPUS",
         20.0,
     )
@@ -976,8 +982,8 @@ async def test_a_group_advance_lands_on_a_wave_when_nothing_forward_is_fuller(
     assert decision.region == "us-east4"
     assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
-        "headroom_vcpus": 8.0,
-        "limit_vcpus": 8.0,
+        "headroom": 8.0,
+        "limit": 8.0,
         "wave_size": 2,
         "group_size": 6,
     }
@@ -1009,8 +1015,8 @@ async def test_pacing_refreshes_in_place_when_headroom_shrinks_without_a_move(
     assert decision is not None and decision.candidate_index == 0
     assert _quota_paced(decision) == {
         "metric": "C2D_CPUS",
-        "headroom_vcpus": 8.0,
-        "limit_vcpus": 8.0,
+        "headroom": 8.0,
+        "limit": 8.0,
         "wave_size": 2,
         "group_size": 6,
     }
@@ -1127,14 +1133,50 @@ async def test_zero_headroom_everywhere_waits_and_logs_once(
         assert settled is None
     decision = await _decision(session, group_id)
     assert decision is not None
+    # fobSx/fobSv/fodP3: the waiting marker names the confirmed binding
+    # metric instead of a bare None that could mean anything.
     assert _quota_paced(decision) == {
-        "metric": None,
-        "headroom_vcpus": 0.0,
-        "limit_vcpus": 0.0,
+        "metric": "C2D_CPUS",
+        "headroom": 0.0,
+        "limit": 0.0,
         "wave_size": 0,
         "group_size": 6,
     }
     assert len(caplog.records) == 1
+
+
+async def test_global_exhaustion_preserves_the_global_metric_on_the_waiting_marker(
+    session, users
+) -> None:
+    """fobSx/fodP3: a group stuck on CPUS_ALL_REGIONS must persist that metric
+    so `_globally_paced` sees it and the runner waits instead of refusing."""
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+            ),
+        ],
+    )
+    capacity = FakeCapacity(
+        {"us-east1": {"CPUS": 100.0}},
+        project={GLOBAL_CPUS_METRIC: (64.0, 62.0)},  # two vCPUs left, four needed
+    )
+    group_id, jobs = await _seed_group(session, count=6, machine_type="e2-standard-4")
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    observer = runner.observers[0]
+    assert observer is not None
+    settled = await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "e2-standard-4", 1, phase="agent"
+    )
+    assert settled is None
+    decision = await _decision(session, group_id)
+    assert decision is not None
+    quota_paced = _quota_paced(decision)
+    assert quota_paced is not None and quota_paced["metric"] == GLOBAL_CPUS_METRIC
 
 
 class ProbingRunner(PlacementFakeRunner):

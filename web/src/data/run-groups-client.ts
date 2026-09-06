@@ -105,8 +105,8 @@ const groupWireSchema = z.object({
   quota_paced: z
     .object({
       metric: z.string().nullable(),
-      headroom_vcpus: z.number(),
-      limit_vcpus: z.number(),
+      headroom: z.number(),
+      limit: z.number(),
       wave_size: z.number().int().nonnegative(),
       group_size: z.number().int().positive(),
       quota_console_url: z.string().nullable(),
@@ -274,8 +274,8 @@ export interface RunGroup {
   /** Null when the group's placement decision has a full fit, or none yet (180). */
   readonly quotaPaced: {
     readonly metric: string | null;
-    readonly headroomVcpus: number;
-    readonly limitVcpus: number;
+    readonly headroom: number;
+    readonly limit: number;
     readonly waveSize: number;
     readonly groupSize: number;
     readonly quotaConsoleUrl: string | null;
@@ -444,8 +444,8 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     quotaPaced: wire.quota_paced
       ? {
           metric: wire.quota_paced.metric,
-          headroomVcpus: wire.quota_paced.headroom_vcpus,
-          limitVcpus: wire.quota_paced.limit_vcpus,
+          headroom: wire.quota_paced.headroom,
+          limit: wire.quota_paced.limit,
           waveSize: wire.quota_paced.wave_size,
           groupSize: wire.quota_paced.group_size,
           quotaConsoleUrl: wire.quota_paced.quota_console_url,

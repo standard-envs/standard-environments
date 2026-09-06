@@ -2710,8 +2710,8 @@ async def test_a_globally_paced_quota_stall_waits_instead_of_moving(
         "e2-standard-4",
         {
             "metric": GLOBAL_CPUS_METRIC,
-            "headroom_vcpus": 32.0,
-            "limit_vcpus": 32.0,
+            "headroom": 32.0,
+            "limit": 32.0,
             "wave_size": 8,
             "group_size": 50,
         },
@@ -2747,8 +2747,8 @@ async def test_a_regionally_paced_quota_stall_still_recreates_the_same_candidate
         "e2-standard-4",
         {
             "metric": "CPUS",
-            "headroom_vcpus": 8.0,
-            "limit_vcpus": 24.0,
+            "headroom": 8.0,
+            "limit": 24.0,
             "wave_size": 2,
             "group_size": 6,
         },
@@ -2887,8 +2887,8 @@ async def test_a_globally_paced_trial_survives_the_base_placement_timeout(
         "e2-standard-4",
         {
             "metric": GLOBAL_CPUS_METRIC,
-            "headroom_vcpus": 32.0,
-            "limit_vcpus": 32.0,
+            "headroom": 32.0,
+            "limit": 32.0,
             "wave_size": 8,
             "group_size": 50,
         },
@@ -2933,8 +2933,8 @@ async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
         "e2-standard-4",
         {
             "metric": GLOBAL_CPUS_METRIC,
-            "headroom_vcpus": 32.0,
-            "limit_vcpus": 32.0,
+            "headroom": 32.0,
+            "limit": 32.0,
             "wave_size": 8,
             "group_size": 50,
         },

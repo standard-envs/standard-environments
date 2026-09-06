@@ -71,6 +71,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
     GLOBAL_CPUS_METRIC,
+    UNKNOWN_METRIC,
     CapacityClient,
     EligibleCandidate,
     PlacementCandidate,
@@ -752,10 +753,15 @@ class GcpBatchRunner:
     ) -> GcpBatchHandle:
         """Mark the live attempt quota-held while Batch reports our quota check,
         or while the group's own wave data says the pacer is global (180)."""
-        record = typed.live()
         held = (stall is not None and stall[1] == "QUOTA_CHECK") or (
             await self._globally_paced(observer)
         )
+        return self._apply_quota_hold(typed, held)
+
+    def _apply_quota_hold(self, typed: GcpBatchHandle, held: bool) -> GcpBatchHandle:
+        """The quota-held transition itself, so a caller that already knows
+        `held` (fobS0's no-Batch-job wait) need not fake a stall/observer."""
+        record = typed.live()
         if held and record.quota_held_at is None:
             logger.warning(
                 "batch %s %s held by project quota; placement budget paused",
@@ -1095,6 +1101,24 @@ class GcpBatchRunner:
                     typed.phase.value,
                     GLOBAL_CPUS_METRIC,
                 )
+            # fobS0: this path never creates a Batch job, so `_track_quota_hold`
+            # is never reached from `_status`; hold it here or the next poll's
+            # `_budget_expired` uses the short ceiling and expires it early.
+            typed = self._apply_quota_hold(typed, True)
+            self._write_handle(typed)
+            return self._run_handle(typed, RunStatus.RUNNING)
+        if metric == UNKNOWN_METRIC:
+            # fobcR/fodP9: a transient read, not confirmed exhaustion — wait
+            # for the next poll's re-check instead of refusing on an outage.
+            key = (typed.job_id, typed.phase.value, attempt)
+            if key not in self._waiting_logged:
+                self._waiting_logged.add(key)
+                logger.warning(
+                    "batch %s %s: capacity reads failed everywhere this pass; "
+                    "waiting for the next poll instead of refusing",
+                    typed.job_id,
+                    typed.phase.value,
+                )
             return self._run_handle(typed, RunStatus.RUNNING)
         hint = f" ({metric})" if metric else ""
         logger.warning(
@@ -1204,6 +1228,17 @@ class GcpBatchRunner:
         )
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
+        record = typed.live()
+        # fobSz: a hold this record already tracks (a same-candidate recreate,
+        # or one recovered after a crash) keeps its true acquisition time; only
+        # a hold obtained just now gets the clock.
+        acquired_at = (
+            record.capacity_acquired_at
+            if hold is not None
+            and record.reservation == hold.name
+            and record.capacity_acquired_at is not None
+            else (self._clock() if hold is not None else None)
+        )
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
         intent = AdvanceTarget(
@@ -1212,6 +1247,7 @@ class GcpBatchRunner:
             zone=hold.zone if hold else position.zone,
             machine_type=request.machine_type,
             skip_quota_check=skip_quota_check,
+            capacity_acquired_at=acquired_at,
         )
         typed = typed.model_copy(update={"advance_pending": intent})
         self._write_handle(typed)
@@ -1241,8 +1277,10 @@ class GcpBatchRunner:
             zone=hold.zone if hold else None,
             reservation_state="held" if hold else None,
             # Reserve-then-run secures the VM at the hold, ahead of Batch's own
-            # RUNNING event; on-demand has no earlier signal (183).
-            capacity_acquired_at=self._clock() if hold else None,
+            # RUNNING event; on-demand has no earlier signal (183). The intent
+            # carries the true acquisition time through a crash-recovery
+            # adopt, rather than this call's own clock (fobSz).
+            capacity_acquired_at=intent.capacity_acquired_at,
             region=position.region,
             candidate_index=position.candidate_index,
             attempt=attempt,

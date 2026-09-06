@@ -28,11 +28,11 @@ def upgrade() -> None:
     )
     op.add_column(
         "run_group_placement_decisions",
-        sa.Column("quota_paced_headroom_vcpus", sa.Float(), nullable=True),
+        sa.Column("quota_paced_headroom", sa.Float(), nullable=True),
     )
     op.add_column(
         "run_group_placement_decisions",
-        sa.Column("quota_paced_limit_vcpus", sa.Float(), nullable=True),
+        sa.Column("quota_paced_limit", sa.Float(), nullable=True),
     )
     op.add_column(
         "run_group_placement_decisions",
@@ -46,8 +46,8 @@ def upgrade() -> None:
         "quota_paced_complete",
         "run_group_placement_decisions",
         "(quota_paced_group_size IS NULL) = (quota_paced_wave_size IS NULL) "
-        "AND (quota_paced_group_size IS NULL) = (quota_paced_headroom_vcpus IS NULL) "
-        "AND (quota_paced_group_size IS NULL) = (quota_paced_limit_vcpus IS NULL)",
+        "AND (quota_paced_group_size IS NULL) = (quota_paced_headroom IS NULL) "
+        "AND (quota_paced_group_size IS NULL) = (quota_paced_limit IS NULL)",
     )
     op.create_check_constraint(
         "quota_paced_wave_nonneg",
@@ -84,6 +84,6 @@ def downgrade() -> None:
     )
     op.drop_column("run_group_placement_decisions", "quota_paced_group_size")
     op.drop_column("run_group_placement_decisions", "quota_paced_wave_size")
-    op.drop_column("run_group_placement_decisions", "quota_paced_limit_vcpus")
-    op.drop_column("run_group_placement_decisions", "quota_paced_headroom_vcpus")
+    op.drop_column("run_group_placement_decisions", "quota_paced_limit")
+    op.drop_column("run_group_placement_decisions", "quota_paced_headroom")
     op.drop_column("run_group_placement_decisions", "quota_paced_metric")

@@ -275,8 +275,8 @@ it("renders the quota-paced badge with a link to the console quota page", async 
         groupWire({
           quota_paced: {
             metric: "CPUS_ALL_REGIONS",
-            headroom_vcpus: 32,
-            limit_vcpus: 32,
+            headroom: 32,
+            limit: 32,
             wave_size: 8,
             group_size: 50,
             quota_console_url:
@@ -304,6 +304,35 @@ it("omits the quota-paced badge when the group has a full fit", async () => {
 
   await screen.findByText("grok-build");
   expect(screen.queryByText(/quota-paced/)).not.toBeInTheDocument();
+});
+
+it("renders an unlinked checking-capacity badge for an inconclusive sweep", async () => {
+  // fobcR/fobSv: an UNKNOWN metric is a transient read failure, never a
+  // real GCP quota to name or link out to.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "UNKNOWN",
+            headroom: 0,
+            limit: 0,
+            wave_size: 0,
+            group_size: 50,
+            quota_console_url: null,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "quota-paced · 0 of 50 at a time (checking capacity)",
+  );
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toBeNull();
 });
 
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {

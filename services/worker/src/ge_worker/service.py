@@ -93,6 +93,7 @@ from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     as_eligible,
+    binding_metric,
     group_eligible_candidates,
     quota_paced_payload,
     try_list,
@@ -800,11 +801,16 @@ class JobService:
 
     def _group_eligible_from(
         self, job: JobSubmission, runner: JobRunner
-    ) -> Callable[[int, int, int | None], Awaitable[EligibleCandidate | None]]:
+    ) -> Callable[
+        [int, int, int | None], Awaitable[tuple[EligibleCandidate | None, str | None]]
+    ]:
         """Ranked by capacity (183) among candidates at or after `start`; but
         when `prefer_index` is still viable at all, a routine re-check keeps
         it rather than chasing a better-ranked region out from under a group
-        already placed there (only a genuine stall should move it)."""
+        already placed there (only a genuine stall should move it). On a miss,
+        the second value names what `binding_metric` found blocking every
+        candidate — `None`, a real metric, or `UNKNOWN_METRIC` (fobSx,
+        fobSv, fodP3): the caller must never assume a bare exhaustion."""
         settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
         requested = _requested_machine_type(kwargs)
@@ -812,15 +818,18 @@ class JobService:
 
         async def pick(
             start: int, vm_count: int, prefer_index: int | None = None
-        ) -> EligibleCandidate | None:
+        ) -> tuple[EligibleCandidate | None, str | None]:
             capacity_client = getattr(runner, "capacity_client", None)
             capacity = await capacity_client() if capacity_client is not None else None
             if capacity is None:
                 if not 0 <= start < len(settings.placements):
-                    return None
+                    return None, None
                 candidate = settings.placements[start]
-                return as_eligible(
-                    start, candidate, try_list(candidate, requested)[0], vm_count
+                return (
+                    as_eligible(
+                        start, candidate, try_list(candidate, requested)[0], vm_count
+                    ),
+                    None,
                 )
             eligible = await group_eligible_candidates(
                 settings,
@@ -832,8 +841,24 @@ class JobService:
             if prefer_index is not None:
                 current = next((e for e in eligible if e.index == prefer_index), None)
                 if current is not None:
-                    return current
-            return next((e for e in eligible if e.index >= start), None)
+                    return current, None
+            found = next((e for e in eligible if e.index >= start), None)
+            if found is not None:
+                return found, None
+            probe = requested or (
+                settings.placements[0].machine_types[0] if settings.placements else None
+            )
+            metric = (
+                await binding_metric(
+                    settings,
+                    capacity,
+                    machine_type=probe,
+                    provisioning_model=provisioning,
+                )
+                if probe is not None
+                else None
+            )
+            return None, metric
 
         return pick
 

@@ -41,7 +41,11 @@ class PlacementDecisionObserver:
         job_id: UUID,
         placements: Sequence[PlacementCandidate],
         group_eligible_from: (
-            Callable[[int, int, int | None], Awaitable[EligibleCandidate | None]] | None
+            Callable[
+                [int, int, int | None],
+                Awaitable[tuple[EligibleCandidate | None, str | None]],
+            ]
+            | None
         ) = None,
     ) -> None:
         self._sessionmaker = sessionmaker
@@ -156,9 +160,13 @@ class PlacementDecisionObserver:
                 # A routine re-check (no stall) keeps the current candidate if it
                 # still has any room; only a real stall goes hunting elsewhere (183).
                 prefer_index = target if left_after is None else None
-                fitted = await self._group_eligible_from(target, vm_count, prefer_index)
+                fitted, unfit_metric = await self._group_eligible_from(
+                    target, vm_count, prefer_index
+                )
                 if fitted is None:
-                    await self._persist_waiting(session, self._group_id, vm_count)
+                    await self._persist_waiting(
+                        session, self._group_id, vm_count, unfit_metric
+                    )
                     await session.commit()
                     return None
                 machine_type = fitted.machine_type
@@ -170,8 +178,10 @@ class PlacementDecisionObserver:
                 # A wave whose region hasn't changed still needs its pacing kept
                 # current; `advance_placement_decision` below never touches a
                 # same-or-lower index, so that refresh has its own store call.
+                # Locked (fobSs): an unlocked read here raced a sibling's own
+                # advance and returned a decision this transaction then stomped.
                 current = await store.placement_decision(
-                    session, self._group_id, for_update=False
+                    session, self._group_id, for_update=True
                 )
                 if (
                     current is not None
@@ -234,17 +244,24 @@ class PlacementDecisionObserver:
         return settled
 
     async def _persist_waiting(
-        self, session: AsyncSession, group_id: UUID, vm_count: int
+        self,
+        session: AsyncSession,
+        group_id: UUID,
+        vm_count: int,
+        metric: str | None,
     ) -> None:
         """No candidate fits even one VM: record it once so the log and the UI
-        badge don't spin every ~25s while the group waits (180)."""
+        badge don't spin every ~25s while the group waits (180). `metric` is
+        whatever `binding_metric` confirmed (or `UNKNOWN_METRIC` for an
+        inconclusive sweep) — never a bare None standing in for either
+        (fobSx, fobSv, fodP3)."""
         current = await store.placement_decision(session, group_id, for_update=False)
         if current is None:
             return
         waiting = {
-            "metric": None,
-            "headroom_vcpus": 0.0,
-            "limit_vcpus": 0.0,
+            "metric": metric,
+            "headroom": 0.0,
+            "limit": 0.0,
             "wave_size": 0,
             "group_size": vm_count,
         }
@@ -277,13 +294,13 @@ class PlacementDecisionObserver:
             )
             return
         logger.info(
-            "run group %s: quota-paced by %s (limit %.0f, %.0f vCPUs available "
+            "run group %s: quota-paced by %s (limit %.0f, %.0f available "
             "now) in %s; placing %s of %s VMs at a time — raise %s to place more "
             "at once",
             self._group_id,
             quota_paced["metric"],
-            quota_paced["limit_vcpus"],
-            quota_paced["headroom_vcpus"],
+            quota_paced["limit"],
+            quota_paced["headroom"],
             region,
             quota_paced["wave_size"],
             quota_paced["group_size"],

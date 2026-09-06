@@ -4414,8 +4414,8 @@ async def test_run_group_serializes_quota_paced_from_its_placement_decision(
             zone="us-east1-b",
             machine_type="n2-standard-4",
             quota_paced_metric="CPUS_ALL_REGIONS",
-            quota_paced_headroom_vcpus=32.0,
-            quota_paced_limit_vcpus=32.0,
+            quota_paced_headroom=32.0,
+            quota_paced_limit=32.0,
             quota_paced_wave_size=8,
             quota_paced_group_size=50,
         )
@@ -4427,8 +4427,8 @@ async def test_run_group_serializes_quota_paced_from_its_placement_decision(
     quota_paced = paced.json()["quota_paced"]
     assert quota_paced is not None
     assert quota_paced["metric"] == "CPUS_ALL_REGIONS"
-    assert quota_paced["headroom_vcpus"] == 32.0
-    assert quota_paced["limit_vcpus"] == 32.0
+    assert quota_paced["headroom"] == 32.0
+    assert quota_paced["limit"] == 32.0
     assert quota_paced["wave_size"] == 8
     assert quota_paced["group_size"] == 50
     assert quota_paced["quota_console_url"] == (
@@ -4440,14 +4440,55 @@ async def test_run_group_serializes_quota_paced_from_its_placement_decision(
     decision = await session.get(RunGroupPlacementDecision, group_id)
     assert decision is not None
     decision.quota_paced_metric = None
-    decision.quota_paced_headroom_vcpus = 0.0
-    decision.quota_paced_limit_vcpus = 0.0
+    decision.quota_paced_headroom = 0.0
+    decision.quota_paced_limit = 0.0
     decision.quota_paced_wave_size = 0
     decision.quota_paced_group_size = 50
     await session.commit()
     waiting = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
     assert waiting.status_code == 200, waiting.text
     assert waiting.json()["quota_paced"]["quota_console_url"] is None
+
+
+async def test_an_unknown_metric_never_links_to_the_console(
+    client, session, users
+) -> None:
+    """fobcR: `UNKNOWN` names an inconclusive sweep, not a real GCP quota —
+    linking it to the console quota page would 404."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="quota-paced-unknown-metric"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    group.sandbox_project_id = "ge-prod-123"
+    session.add(
+        RunGroupPlacementDecision(
+            group_id=group_id,
+            candidate_index=0,
+            region="us-east1",
+            zone="us-east1-b",
+            machine_type="n2-standard-4",
+            quota_paced_metric="UNKNOWN",
+            quota_paced_headroom=0.0,
+            quota_paced_limit=0.0,
+            quota_paced_wave_size=0,
+            quota_paced_group_size=50,
+        )
+    )
+    await session.commit()
+
+    response = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert response.status_code == 200, response.text
+    quota_paced = response.json()["quota_paced"]
+    assert quota_paced is not None
+    assert quota_paced["metric"] == "UNKNOWN"
+    assert quota_paced["quota_console_url"] is None
 
 
 async def test_lane_fail_fast_cancels_only_queued_current_group_siblings(

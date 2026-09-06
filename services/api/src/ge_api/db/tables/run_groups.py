@@ -106,8 +106,8 @@ class RunGroupPlacementDecision(Base):
         sa.CheckConstraint(
             "(quota_paced_group_size IS NULL) = (quota_paced_wave_size IS NULL) "
             "AND (quota_paced_group_size IS NULL) "
-            "= (quota_paced_headroom_vcpus IS NULL) "
-            "AND (quota_paced_group_size IS NULL) = (quota_paced_limit_vcpus IS NULL)",
+            "= (quota_paced_headroom IS NULL) "
+            "AND (quota_paced_group_size IS NULL) = (quota_paced_limit IS NULL)",
             name="quota_paced_complete",
         ),
         sa.CheckConstraint(
@@ -134,9 +134,10 @@ class RunGroupPlacementDecision(Base):
     #: individually by the API and UI, so this is category B, not a document.
     #: `metric` is null both on a full fit and on the zero-wave "waiting"
     #: marker; the other four travel together, null exactly when unset.
+    #: `headroom`/`limit` are unit-neutral (fobSq): the unit follows `metric`.
     quota_paced_metric: Mapped[str | None] = mapped_column(sa.Text)
-    quota_paced_headroom_vcpus: Mapped[float | None] = mapped_column(sa.Float)
-    quota_paced_limit_vcpus: Mapped[float | None] = mapped_column(sa.Float)
+    quota_paced_headroom: Mapped[float | None] = mapped_column(sa.Float)
+    quota_paced_limit: Mapped[float | None] = mapped_column(sa.Float)
     quota_paced_wave_size: Mapped[int | None] = mapped_column(sa.Integer)
     quota_paced_group_size: Mapped[int | None] = mapped_column(sa.Integer)
     decided_by_job_id: Mapped[UUID | None] = mapped_column(

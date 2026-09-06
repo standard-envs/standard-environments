@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T01:40:03.648934+00:00",
+    "extracted_at": "2026-09-06T03:13:50.689744+00:00",
     "root_path": ".",
     "node_count": 201,
     "edge_count": 595,
@@ -156,12 +156,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-04T18:15:00Z",
+      "timestamp": "2026-09-06T03:13:11Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0d3ea4a3fe673d1ccab485019f1f22517a8512e3a48022def374b642eea04bd6",
+        "sha256": "0099cd07caa2f64cbb6a5836841ed1284bbba948fcdce4cadd36efc4be3d79bb",
         "word_count": 320,
         "verified_count": 1
       }
@@ -669,12 +669,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-04T23:27:59Z",
+      "timestamp": "2026-09-06T03:13:11Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8f0bb8d3d993227e10975339effbcbcc775611c35c70fa6fb3e1936352ddc7eb",
+        "sha256": "02af01b6897cc8ececf9c9efa7792288b7dc9b766cffb5ce11ef5a334ff47fd5",
         "word_count": 853,
         "verified_count": 1
       }

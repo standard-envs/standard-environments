@@ -8407,19 +8407,19 @@
         "type": "object"
       },
       "RunGroupQuotaPacedRead": {
-        "description": "The group's placement decision can't yet take every sibling at once (180).",
+        "description": "The group's placement decision can't yet take every sibling at once (180).\n\n`headroom`/`limit` are unit-neutral (fobSq): the unit follows `metric` \u2014\nvCPUs for a CPU metric, VM count for `INSTANCES`, GB for the disk metric.",
         "properties": {
           "group_size": {
             "minimum": 1.0,
             "title": "Group Size",
             "type": "integer"
           },
-          "headroom_vcpus": {
-            "title": "Headroom Vcpus",
+          "headroom": {
+            "title": "Headroom",
             "type": "number"
           },
-          "limit_vcpus": {
-            "title": "Limit Vcpus",
+          "limit": {
+            "title": "Limit",
             "type": "number"
           },
           "metric": {
@@ -8452,8 +8452,8 @@
         },
         "required": [
           "metric",
-          "headroom_vcpus",
-          "limit_vcpus",
+          "headroom",
+          "limit",
           "wave_size",
           "group_size"
         ],

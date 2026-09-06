@@ -225,6 +225,42 @@ async def test_a_quota_paced_capacity_failure_keeps_its_retryable_reason(
     assert job.failure_retryable is True
 
 
+async def test_a_prompt_no_capacity_refusal_keeps_its_retryable_reason(
+    session, users
+) -> None:
+    """fodP5: the runner reports `placement_no_capacity` retryably; KTD11's
+    blanket non-retryable rule must except it too, not just the quota-paced
+    reason, or a placeable job never gets the standalone retry it earned."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    settings = WorkerSettings(
+        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
+    )
+    service = make_service(session, FakeRunner(), settings)
+    service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
+    job = await _enqueue(session, "gcpbatch")
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="placement_no_capacity",
+            failure_retryable=True,
+        ),
+    )
+
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "placement_no_capacity"
+    assert job.failure_retryable is True
+
+
 async def test_an_unclassified_failed_handle_still_reports_missing_results(
     session, users
 ) -> None:
