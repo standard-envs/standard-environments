@@ -537,9 +537,19 @@ def _retained_retry_classification(source: JobSubmission) -> RetryClassification
 
 
 def _is_grader_regrade(source: JobSubmission) -> bool:
-    """182 scope item 2: a grader-stage failure regrades retained agent
-    output instead of re-running the agent."""
-    return source.failure_stage == "grader" and source.retained_output_ref is not None
+    """A grader-stage failure regrades retained output only when the source
+    structurally backs exactly one slot; Harbor's regrade otherwise
+    reprocesses every trial the retained tree contains (Macroscope PR 244)."""
+    if source.failure_stage != "grader" or source.retained_output_ref is None:
+        return False
+    targets = source.harbor_job_config.get("agents")
+    attempts = source.harbor_job_config.get("n_attempts")
+    return (
+        isinstance(targets, list)
+        and len(targets) == 1
+        and type(attempts) is int
+        and attempts == 1
+    )
 
 
 def _estimated_slot_spend(source: JobSubmission) -> Decimal:
@@ -740,8 +750,9 @@ def _build_frozen_grading_replacement(
     slot: RunGroupAttemptSlot,
     credentials: Sequence[tuple[CredentialRole, UUID]],
 ) -> JobSubmission:
-    """182 scope item 2: regrade the source's retained agent output; the
-    agent never runs and its spend is never repeated."""
+    """Regrade the source's retained agent output; the agent never runs.
+    Only correct for a single-slot source -- `_is_grader_regrade` enforces
+    that before this is ever called (Macroscope PR 244 review)."""
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
     if source.retained_output_ref is None:
@@ -988,11 +999,20 @@ async def _create_run_group_attempt_replacement(
         )
         if reason is not None:
             raise RunGroupRefused(reason)
+    source_bindings = [(row.role, row.credential_id) for row in source.credentials]
+    if grader_regrade:
+        # 182: the agent never runs, so an unusable agent credential
+        # must not block a regrade that only needs the judge (PR 244).
+        source_bindings = [
+            (role, credential_id)
+            for role, credential_id in source_bindings
+            if role is CredentialRole.JUDGE
+        ]
     try:
         credentials = await reresolve_for_retry(
             session,
             user_id=source.submitted_by or "",
-            bindings=[(row.role, row.credential_id) for row in source.credentials],
+            bindings=source_bindings,
         )
     except (CredentialUnusable, CredentialNotFound) as exc:
         raise RunGroupRefused(str(exc)) from exc

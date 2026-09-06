@@ -5721,6 +5721,117 @@ async def test_automatic_retry_regrades_a_grader_stage_capacity_failure(
     ]
 
 
+async def test_automatic_retry_falls_back_to_full_rerun_for_a_multi_slot_source(
+    client, session, users
+) -> None:
+    """182 finding #3: a multi-slot source must not regrade the full
+    retained output per failed slot -- it falls back to a full rerun
+    instead (Macroscope PR 244 review)."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="capacity-unavailable-multi-slot")
+    run = request["run"]
+    assert isinstance(run, dict)
+    # Leave n_attempts at its default of 4: one source job backs 4 slots.
+    run["automatic_retry"] = {"max_retries": 2, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    assert source.harbor_job_config.get("n_attempts") == 4
+    source.status = RunStatus.FAILED
+    source.failure_stage = "grader"
+    source.failure_reason = "capacity_unavailable"
+    source.failure_retryable = True
+    source.retained_output_ref = "cas:" + "a" * 64
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.exhausted) == (4, 4, 0)
+    executions = (
+        await session.scalars(
+            sa.select(RunGroupAttemptCurrentExecution).order_by(
+                RunGroupAttemptCurrentExecution.slot_id
+            )
+        )
+    ).all()
+    assert len(executions) == 4
+    for current in executions:
+        assert current.job_id != source_id
+        replacement = await session.get(JobSubmission, current.job_id)
+        assert replacement is not None
+        assert replacement.status is RunStatus.PENDING
+        # The full-rerun fallback, not a grading-only regrade.
+        assert "agents" in replacement.harbor_job_config
+        assert replacement.harbor_job_config["n_attempts"] == 1
+
+
+async def test_grader_regrade_ignores_a_revoked_agent_credential(
+    client, session, users
+) -> None:
+    """182 finding #4 (Macroscope PR 244 review): the agent never runs on a
+    grader-only regrade, so a revoked/expired AGENT-role credential must not
+    block re-resolution -- only the JUDGE binding needs to be usable."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="capacity-unavailable-agent-revoked")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 2, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    # Revoked, and no other anthropic/oauth_subscription credential to
+    # fall back to -- unresolvable unless filtered out before the regrade.
+    stale_agent = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="Agent Sub (revoked)",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="claude",
+        revoked_at=datetime.now(UTC),
+        is_default=False,
+    )
+    judge = _oauth_credential(label="Judge Sub", default=True)
+    session.add_all([stale_agent, judge])
+    await session.flush()
+    source.credentials.append(
+        JobCredential(
+            role=CredentialRole.AGENT, credential_id=stale_agent.credential_id
+        )
+    )
+    source.credentials.append(
+        JobCredential(role=CredentialRole.JUDGE, credential_id=judge.credential_id)
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "grader"
+    source.failure_reason = "capacity_unavailable"
+    source.failure_retryable = True
+    source.retained_output_ref = "cas:" + "a" * 64
+    await session.commit()
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.exhausted) == (1, 1, 0)
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    assert replacement.status is RunStatus.PENDING
+    assert "agents" not in replacement.harbor_job_config
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.JUDGE, judge.credential_id)
+    ]
+
+
 async def test_automatic_retry_exhausts_a_capacity_unavailable_slot_at_zero_retries(
     client, session, users
 ) -> None:
