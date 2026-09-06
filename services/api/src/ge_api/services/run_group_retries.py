@@ -67,6 +67,34 @@ from ge_core.retry_policy import (
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
+_CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
+_OPERATOR_RETRY_DECISIONS = (
+    RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
+    RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
+)
+
+
+class RunGroupCredentialRefused(RunGroupRefused):
+    """An original credential blocks admission, without authorizing substitution."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(_CREDENTIAL_REFUSAL_PREFIX + detail)
+
+
+def _operator_retry_eligible_clause() -> sa.ColumnElement[bool]:
+    return sa.or_(
+        RunGroupAttemptExecution.automatic_retry_decision.in_(
+            _OPERATOR_RETRY_DECISIONS
+        ),
+        sa.and_(
+            RunGroupAttemptExecution.automatic_retry_decision == _REPLACEMENT_REFUSED,
+            RunGroupAttemptExecution.automatic_retry_error.startswith(
+                _CREDENTIAL_REFUSAL_PREFIX, autoescape=True
+            ),
+        ),
+    )
+
+
 LineageCursor = tuple[int, int, int, int]
 
 
@@ -375,11 +403,15 @@ def _operator_retry_reason(
         not is_current
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
-        or execution.automatic_retry_decision
-        not in {
-            RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
-            RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
-        }
+        or not (
+            execution.automatic_retry_decision in _OPERATOR_RETRY_DECISIONS
+            or (
+                execution.automatic_retry_decision == _REPLACEMENT_REFUSED
+                and (execution.automatic_retry_error or "").startswith(
+                    _CREDENTIAL_REFUSAL_PREFIX
+                )
+            )
+        )
     ):
         return None
     try:
@@ -423,12 +455,7 @@ async def read_run_group_operator_retry_state(
     )
     retryable = sa.and_(
         retained_retryable,
-        RunGroupAttemptExecution.automatic_retry_decision.in_(
-            (
-                RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
-                RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
-            )
-        ),
+        _operator_retry_eligible_clause(),
     )
     row = (
         await session.execute(
@@ -924,12 +951,12 @@ async def _create_run_group_attempt_replacement(
             bindings=[(row.role, row.credential_id) for row in source.credentials],
         )
     except (CredentialNotFound, CredentialForbidden) as exc:
-        raise RunGroupRefused(
+        raise RunGroupCredentialRefused(
             "the original credential is unavailable to the run owner; "
             "explicitly select an owned credential for a new run"
         ) from exc
     except CredentialUnusable as exc:
-        raise RunGroupRefused(str(exc)) from exc
+        raise RunGroupCredentialRefused(str(exc)) from exc
     if reason := await dead_sandbox_image_reason(session, source, image_liveness):
         raise RunGroupRefused(reason)
     replacement = _build_frozen_replacement(
@@ -1104,12 +1131,7 @@ async def retry_run_group_failures(
                         RunGroupAttemptSlot.group_id == group_id,
                         JobSubmission.status == RunStatus.FAILED,
                         JobSubmission.cancel_requested_at.is_(None),
-                        RunGroupAttemptExecution.automatic_retry_decision.in_(
-                            (
-                                RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
-                                RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
-                            )
-                        ),
+                        _operator_retry_eligible_clause(),
                     )
                     .order_by(
                         RunGroupAttemptSlot.task_id,
@@ -1163,6 +1185,7 @@ async def retry_run_group_failures(
         await _retained_group_spend(session, group_id)
     ) + spend_ceiling_usd
     replacement_job_ids: list[UUID] = []
+    credential_refusal: RunGroupCredentialRefused | None = None
     remaining = max_replacements
     for source_job_id, source_rows in rows_by_source.items():
         if source_job_id in retained_trial_jobs or len(source_rows) > remaining:
@@ -1190,10 +1213,27 @@ async def retry_run_group_failures(
                         image_liveness=image_liveness,
                     )
                     source_replacements.append(result.execution.job_id)
+        except RunGroupCredentialRefused as exc:
+            credential_refusal = exc
+            await session.execute(
+                sa.update(RunGroupAttemptExecution)
+                .where(
+                    RunGroupAttemptExecution.group_id == group_id,
+                    RunGroupAttemptExecution.job_id == source_job_id,
+                )
+                .values(
+                    automatic_retry_decision=_REPLACEMENT_REFUSED,
+                    automatic_retry_error=str(exc),
+                    automatic_retry_evaluated_at=now,
+                )
+            )
+            continue
         except RunGroupRefused:
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
+    if credential_refusal is not None and not replacement_job_ids:
+        raise credential_refusal
     request.created_count = len(replacement_job_ids)
     request.skipped_count = affected_count - request.created_count
     await session.flush()

@@ -5754,3 +5754,160 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
     assert body["progress"]["succeeded_count"] == 1
     assert body["progress"]["failed_count"] == 2
     assert body["progress"]["terminal_count"] == 3
+
+
+@pytest.mark.parametrize("automatic_budget", [0, 1])
+async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
+    client, api_app, session, users, automatic_budget
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="credential-recovery")
+    request["run"]["n_attempts"] = 1
+    request["run"]["automatic_retry"] = {
+        "max_retries": automatic_budget,
+        "spend_ceiling_usd": "0",
+    }
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    original = _oauth_credential(label="Original")
+    original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    alternative = _oauth_credential(label="Different default", default=True)
+    session.add_all([original, alternative])
+    await session.flush()
+    original_id = original.credential_id
+    source.credentials.append(
+        JobCredential(role=CredentialRole.JUDGE, credential_id=original_id)
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    automatic = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert automatic.created == 0
+    assert automatic.refused == automatic_budget
+    assert await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    ) == AutomaticRetryBatchResult(0, 0, 0, 0)
+
+    async def transactional_request_session():
+        async with session.begin_nested():
+            yield session
+
+    api_app.dependency_overrides[get_session] = transactional_request_session
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 1
+    retry_request = {
+        "idempotency_key": "same-credential-recovery",
+        "reason_codes": ["sandbox_startup_loss"],
+        "max_replacements": 1,
+        "spend_ceiling_usd": "0",
+    }
+    refused = await client.post(
+        f"/run-groups/{group_id}/retry", json=retry_request, headers=as_user(USER)
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith("credential_unavailable: ")
+    assert "explicitly select a credential for a new run" in refused.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupOperatorRetryRequest)
+        )
+        == 0
+    )
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == original_id)
+        .values(expires_at=None)
+    )
+    recovered = await client.post(
+        f"/run-groups/{group_id}/retry", json=retry_request, headers=as_user(USER)
+    )
+    assert recovered.status_code == 202, recovered.text
+    assert recovered.json()["created_count"] == 1
+    replacement_id = UUID(recovered.json()["replacement_job_ids"][0])
+    bindings = (
+        await session.execute(
+            sa.select(JobCredential.role, JobCredential.credential_id).where(
+                JobCredential.job_id == replacement_id
+            )
+        )
+    ).all()
+    assert bindings == [(CredentialRole.JUDGE, original_id)]
+    replay = await client.post(
+        f"/run-groups/{group_id}/retry", json=retry_request, headers=as_user(USER)
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["replayed"] is True
+    assert replay.json()["replacement_job_ids"] == [str(replacement_id)]
+
+
+async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_source(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="partial-credential-recovery")
+    request["run"]["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    credential = _oauth_credential(label="Expired original")
+    credential.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.add(credential)
+    await session.flush()
+    for index, source_id in enumerate(source_ids):
+        source = await session.get(JobSubmission, source_id)
+        source.status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+        if index == 0:
+            source.credentials.append(
+                JobCredential(
+                    role=CredentialRole.JUDGE, credential_id=credential.credential_id
+                )
+            )
+    automatic = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert automatic.exhausted == 2
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "partial-retry",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 2,
+            "spend_ceiling_usd": "0",
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1
+    assert response.json()["skipped_count"] == 1
+    execution = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == source_ids[0]
+        )
+    )
+    assert execution.automatic_retry_decision == "replacement_refused"
+    assert execution.automatic_retry_error.startswith("credential_unavailable: ")
+    assert (
+        "explicitly select a credential for a new run"
+        in execution.automatic_retry_error
+    )
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 1

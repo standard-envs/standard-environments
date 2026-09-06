@@ -54,10 +54,19 @@ replacement job, cloning gateway intent or reserving retry lineage. Existing
 budget limits, idempotency and attempt lineage continue to apply.
 
 The automatic scheduler persists `replacement_refused` and its actionable error
-against the source execution. Subsequent ticks do not rescan that execution or
-create blocked replacement jobs. Restoring the same credential can permit an
-explicit manual retry under the existing budget policy; automatic scheduling is
-not silently rearmed by a Settings change.
+against the source execution. Credential failures use the stable machine prefix
+`credential_unavailable: ` in the existing error column, independent of the human
+message. Subsequent ticks do not rescan that execution or create blocked jobs.
+The manual retry endpoint and eligibility reads recognize only this credential
+subtype in addition to ordinary budget/count exhaustion; unrelated automatic
+refusals remain excluded. Every manual attempt revalidates the original binding.
+
+When no operator replacement can be created because of a credential, the endpoint
+returns HTTP 409 with its actionable detail, and rolls back the request so the
+same idempotency key can succeed after recovery. For a partially successful batch,
+the refused source retains the credential diagnostic and manual eligibility.
+Restoring the same credential permits an explicit manual retry under the existing
+budget policy; automatic scheduling is not silently rearmed by a Settings change.
 
 Rollback must retain this refusal boundary. Restoring automatic substitution would
 reintroduce unauthorized credential/account selection and requires a new decision.
@@ -83,5 +92,8 @@ retain budget and lineage regression coverage; the controller owns the push gate
 
 The old default-selection tests intentionally change from successful substitution
 to refusal; the new requirement changes their expected behavior. Valid original
-bindings have separate successful manual and automatic cases. No claim is made
-that the full auth/BYOK rollout or its lifecycle review gates are complete.
+bindings have separate successful manual and automatic cases. PR242 review identified missing HTTP recovery and swallowed refusal details.
+The follow-up run-group suite passed 106 tests, including same-key recovery after
+HTTP 409, idempotency rollback/replay and partial-batch diagnostic retention.
+No claim is made that the full auth/BYOK rollout or its lifecycle review gates are
+complete.
