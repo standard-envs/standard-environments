@@ -2187,11 +2187,13 @@ async def test_a_demoted_job_keeps_the_attempts_own_retryability(
     assert job.failure_retryable is True
 
 
-async def test_a_runner_reason_stays_non_retryable_when_not_demoted(
+async def test_a_registry_reason_stays_retryable_when_not_demoted(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """Without demotion, a runner-classified reason's own retryability is
-    still overridden to False (164 Phase A)."""
+    """182: capacity_unavailable is in the retry-policy registry for the
+    agent stage, so the runner's own retryable=True is no longer discarded
+    (tonight's launch 14e197cc: 7/50 trials failed capacity_unavailable and
+    nothing retried them)."""
     service = make_service(
         session,
         FakeRunner(),
@@ -2221,7 +2223,140 @@ async def test_a_runner_reason_stays_non_retryable_when_not_demoted(
     )
 
     assert job.failure_reason == "capacity_unavailable"
+    assert job.failure_retryable is True
+
+
+async def test_a_runner_reason_outside_the_registry_stays_non_retryable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """182: the registry decides retryability; a reason it does not name at
+    this stage stays non-retryable even when the runner reports True."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "runner-reason-unknown",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="agent_execution",
+            failure_retryable=True,
+        ),
+    )
+
+    assert job.failure_reason == "agent_execution"
     assert job.failure_retryable is False
+
+
+async def test_a_runner_reason_narrowed_false_stays_non_retryable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """182: a runner may only narrow the registry's decision, never widen
+    it -- a registry-eligible reason the runner itself reports False stays
+    non-retryable."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "runner-reason-narrowed",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="capacity_unavailable",
+            failure_retryable=False,
+        ),
+    )
+
+    assert job.failure_reason == "capacity_unavailable"
+    assert job.failure_retryable is False
+
+
+async def test_a_registry_reason_outside_its_stage_stays_non_retryable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """182: capacity_unavailable is registered for agent and grader stages
+    only -- a reason valid at one stage does not leak retryability to a
+    reason the registry does not carry at all (defence in depth)."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "runner-reason-wrong-stage",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    await service._record_terminal_failure(
+        session,
+        job,
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="agent",
+            failure_reason="rate_limit",
+            failure_retryable=True,
+        ),
+    )
+    assert job.failure_retryable is True
+
+    other = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await service._record_terminal_failure(
+        session,
+        other,
+        RunHandle(
+            job_id=other.job_id,
+            status=RunStatus.FAILED,
+            failure_stage="grader",
+            failure_reason="rate_limit",
+            failure_retryable=True,
+        ),
+    )
+    assert other.failure_retryable is False
 
 
 async def test_a_job_with_one_graded_trial_keeps_harbor_success(

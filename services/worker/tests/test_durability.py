@@ -1594,6 +1594,8 @@ async def test_a_checkpointed_capacity_failure_survives_a_restart(
 
     Without it the resumed job reports `run_result_missing` and loses the
     provider's reason, which is what the delayed capacity retry keys on.
+    182: capacity_unavailable is in the retry-policy registry, so the
+    checkpointed retryable=True survives the restart too.
     """
     crashing = _CapacityClassifyingRunner()
     service = make_service(session, crashing, worker_settings)
@@ -1618,7 +1620,7 @@ async def test_a_checkpointed_capacity_failure_survives_a_restart(
     assert fresh_runner.submissions == []
     assert job.failure_reason == "capacity_unavailable"
     assert job.failure_stage == "agent"
-    assert job.failure_retryable is False
+    assert job.failure_retryable is True
 
 
 async def test_resume_finds_the_handle_in_the_database_not_in_memory(
