@@ -366,6 +366,42 @@ describe("streamTrial", () => {
     ]);
     expect(cancelled).toBe(true);
   });
+
+  it("consumes one oversize single-line frame in near-linear time (181)", async () => {
+    /* The real cause of the 40c4c91b tab freeze: a goose trial's sealed
+       trajectory arrives as one ~25 MB `data:` line with no interior
+       newline. Rebuilding one growing string and re-scanning it from the
+       start on every network chunk is O(n^2); at realistic 1 KB chunk
+       sizes that measured 20-30s for this exact payload size before the
+       fix (packages/ge-core scratch benchmark), which would blow past
+       vitest's 5s default timeout. This asserts it stays well inside it. */
+    const padding = "x".repeat(20 * 1024 * 1024);
+    const trajectory = {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "goose" },
+      steps: [{ step_id: 1, source: "agent", message: padding }],
+    };
+    const frame =
+      "event: complete\n" +
+      `data: ${JSON.stringify({ state: "complete", trial_id: null, trajectory })}\n\n`;
+    const chunkSize = 1024;
+    const chunks: string[] = [];
+    for (let offset = 0; offset < frame.length; offset += chunkSize) {
+      chunks.push(frame.slice(offset, offset + chunkSize));
+    }
+    const fetch = vi.fn().mockResolvedValue(streamedResponse(chunks));
+    vi.stubGlobal("fetch", fetch);
+    const events: TrialStreamEvent[] = [];
+
+    const start = performance.now();
+    await streamTrial("trial-ref", "dev-contributor", (event) => {
+      events.push(event);
+    });
+    const elapsed = performance.now() - start;
+
+    expect(events.map((event) => event.type)).toEqual(["complete"]);
+    expect(elapsed).toBeLessThan(2_000);
+  });
 });
 
 describe("trial traces", () => {

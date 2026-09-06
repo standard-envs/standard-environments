@@ -454,7 +454,9 @@ async function consumeFrames(
   if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 1) throw protocolError();
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let pending = "";
+  // Joined only when a chunk carries a "\n" (181): re-scanning one growing
+  // string on every chunk is O(n^2) for one oversize line (~25s @ 25 MB).
+  let parts: string[] = [];
   let pendingBytes = 0;
   let frame: string[] = [];
   let frameBytes = 0;
@@ -480,6 +482,24 @@ async function consumeFrames(
     return false;
   };
 
+  /** Extract every complete line from *joined*; returns whether a terminal
+   *  event ended the stream, and whatever incomplete tail remains. */
+  const flushLines = async (
+    joined: string,
+  ): Promise<{ terminal: boolean; tail: string }> => {
+    let text = joined;
+    let boundary = text.indexOf("\n");
+    while (boundary >= 0) {
+      const rawLine = text.slice(0, boundary);
+      const lineBytes = encoder.encode(rawLine).byteLength + 1;
+      pendingBytes -= lineBytes;
+      if (await acceptLine(rawLine, lineBytes)) return { terminal: true, tail: "" };
+      text = text.slice(boundary + 1);
+      boundary = text.indexOf("\n");
+    }
+    return { terminal: false, tail: text };
+  };
+
   try {
     while (true) {
       let read: ReadableStreamReadResult<Uint8Array>;
@@ -492,13 +512,13 @@ async function consumeFrames(
       const { done, value } = read;
       if (done) break;
       pendingBytes += value.byteLength;
-      pending += decoder.decode(value, { stream: true });
-      let boundary = pending.indexOf("\n");
-      while (boundary >= 0) {
-        const rawLine = pending.slice(0, boundary);
-        const lineBytes = encoder.encode(rawLine).byteLength + 1;
-        pendingBytes -= lineBytes;
-        if (await acceptLine(rawLine, lineBytes)) {
+      const chunk = decoder.decode(value, { stream: true });
+      parts.push(chunk);
+      if (chunk.indexOf("\n") >= 0) {
+        const joined = parts.join("");
+        parts = [];
+        const result = await flushLines(joined);
+        if (result.terminal) {
           try {
             await reader.cancel();
           } catch {
@@ -506,12 +526,11 @@ async function consumeFrames(
           }
           return;
         }
-        pending = pending.slice(boundary + 1);
-        boundary = pending.indexOf("\n");
+        if (result.tail) parts.push(result.tail);
       }
       if (frameBytes + pendingBytes > maxFrameBytes) throw protocolError();
     }
-    pending += decoder.decode();
+    parts.push(decoder.decode());
     throw transportError();
   } catch (error) {
     try {
