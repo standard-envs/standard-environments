@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-05T19:36:31Z"
+timestamp: "2026-09-06T03:12:10Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -18,9 +18,9 @@ sources:
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
 verified:
-  by: "claude/ticket-169-openrouter-catalog"
-  at: "2026-09-05T19:36:31Z"
-  method: "automated-schema-check; re-attested for PR 236 review item 1 (roster embeds a bounded per-row catalog page, ge_api/services/agents.py)"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-06T03:12:10Z"
+  method: "automated-schema-check; re-attested for ticket 182 (openapi.json diff is limited to run-group retry fields and reason codes; the agent-roster contract itself is unchanged)"
   status: pass
 stale_after: "2027-08-31"
 related:

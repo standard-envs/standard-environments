@@ -22,9 +22,9 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T23:27:59Z"
-  method: "automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this ADR's Cloud Run/Cloud SQL gateway subject matter"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

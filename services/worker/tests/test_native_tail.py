@@ -870,6 +870,95 @@ def test_raw_restart_without_a_durable_cursor_never_replays(tmp_path: Path) -> N
         RawTextNativeTailer().tail(trial, last_step_id=1, agent_name=RAW_AGENT)
 
 
+def _goose_message(msg_id: str, role: str, content: list[dict]) -> str:
+    return json.dumps(
+        {
+            "type": "message",
+            "message": {"id": msg_id, "role": role, "content": content},
+        },
+        separators=(",", ":"),
+    )
+
+
+def test_goose_agent_gets_the_registered_projector_not_the_raw_floor(
+    tmp_path: Path,
+) -> None:
+    """`agent/goose.txt` is read structured (181), unlike an unregistered agent."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    transcript.write_text(
+        _goose_message("id-1", "assistant", [{"type": "text", "text": "hi"}]) + "\n"
+    )
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="goose")
+
+    assert result.projection.agent["name"] == "goose"
+    # Nothing flushes yet -- the projector is folding, not raw-echoing lines.
+    assert result.projection.steps == []
+
+
+def test_goose_final_record_without_a_trailing_newline_is_consumed_at_eof(
+    tmp_path: Path,
+) -> None:
+    """A complete last JSONL record with no newline is folded once the file is
+    exhausted (PR 243, Codex); a truncated record still waits."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    opener = _goose_message("id-1", "assistant", [{"type": "text", "text": "one"}])
+    closer = _goose_message("id-2", "assistant", [{"type": "text", "text": "two"}])
+    transcript.write_text(opener + "\n" + closer[:-4])
+    tailer = RawTextNativeTailer()
+
+    waiting = tailer.tail(trial, last_step_id=0, agent_name="goose")
+    assert waiting.projection.steps == []
+    assert not waiting.source_exhausted
+
+    with transcript.open("a") as stream:
+        stream.write(closer[-4:])
+    result = tailer.tail(trial, last_step_id=0, agent_name="goose")
+
+    assert [s["message"] for s in result.projection.steps] == ["one"]
+    assert result.source_exhausted  # every byte consumed; id-2 stays pending
+
+
+def test_goose_final_banner_without_a_newline_is_consumed_but_a_json_prefix_waits(
+    tmp_path: Path,
+) -> None:
+    """A trailing banner can never be a record in flight, so it commits at EOF;
+    a trailing `{` prefix is a record being written and still waits (PR 243)."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    transcript.write_text("starting session | provider: openrouter\ngoose is ready")
+    tailer = RawTextNativeTailer()
+
+    result = tailer.tail(trial, last_step_id=0, agent_name="goose")
+    assert [s["message"] for s in result.projection.steps] == [
+        "starting session | provider: openrouter",
+        "goose is ready",
+    ]
+    assert result.source_exhausted
+
+    with transcript.open("a") as stream:
+        stream.write('\n{"type":"message","message":{"id":"id-9"')
+    waiting = tailer.tail(trial, last_step_id=2, agent_name="goose")
+    assert waiting.projection.steps == []
+    assert not waiting.source_exhausted
+
+
+def test_goose_source_exhausted_even_with_a_still_open_final_turn(
+    tmp_path: Path,
+) -> None:
+    """A pending final turn must not block the verifier-stdout handoff (181):
+    `source_exhausted` tracks bytes read, not steps committed."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    transcript.write_text(
+        _goose_message("id-1", "assistant", [{"type": "text", "text": "still going"}])
+        + "\n"
+    )
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="goose")
+
+    assert result.projection.steps == []
+    assert result.source_exhausted
+
+
 def test_raw_partial_utf8_sequence_waits_for_its_remaining_bytes(
     tmp_path: Path,
 ) -> None:

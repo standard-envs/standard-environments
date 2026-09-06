@@ -253,6 +253,9 @@ class JobSubmission(Base):
         index=True,
     )
     source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: 182: a durable digest this job retained (e.g. a completed agent phase),
+    #: so a grader-stage retry can regrade it instead of re-running the agent.
+    retained_output_ref: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

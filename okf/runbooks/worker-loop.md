@@ -9,15 +9,16 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-05T18:49:04Z"
+timestamp: "2026-09-06T00:24:46Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
+  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "process:okf-source-reconciliation"
-  at: "2026-09-05T18:49:04Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/ticket-181-goose-transcript-projector"
+  at: "2026-09-06T00:24:46Z"
+  method: "source-inspection; re-attested for ticket 181 (native_tail.py's live-preview projector selection is now a registry keyed by agent name, extended with a goose row; the leasing/ingestion loop this runbook describes is unchanged)"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -61,6 +62,14 @@ materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
 
+While a trial runs, `ge_worker.native_tail` publishes a live ATIF preview by
+tailing the agent's transcript. Which incremental projector folds that
+transcript into steps is a registry keyed by agent name
+(`ge_core.native_projection_registry`) rather than a growing if-chain; Codex
+reads a separate rollout JSONL tree, while goose folds its own
+`agent/goose.txt` in place, since Harbor's goose ATIF otherwise collapses a
+whole run into one oversize step (ticket 181).
+
 ## Start and inspect
 
 Use the [isolated development stack runbook](isolated-worktree-dev-stack.md)
@@ -89,6 +98,20 @@ for current submission arguments. The web run detail links an exact job using
   queue status as proof that a model was reached.
 - Ordinary job retries are diagnosed through the worker and persisted lineage.
   Temporal Web is for the workflows actually registered with Temporal.
+- 182: a runner's `failure_retryable` is narrowed, never trusted verbatim.
+  `_record_terminal_failure` consults `ge_core.retry_policy.RETRY_POLICY_REGISTRY`
+  (also consumed by `run_group_retries.py`) keyed by `(failure_reason,
+  failure_stage)`; `capacity_unavailable` is registered for both the agent
+  and grader phases. A grader-stage `capacity_unavailable` retry regrades the
+  job's retained agent output only when `retained_output_ref` is present and
+  the source structurally backs exactly one slot (one target, one sample) --
+  older records, a multi-slot source, and anything else missing the digest
+  take the ordinary per-slot agent replacement path instead. When it applies,
+  the GCP Batch adapter's `submit()` starts the replacement already in the
+  grader phase, referencing the digest (`RunHandle.retained_output_ref`,
+  persisted as `job_submissions.retained_output_ref`) and the id of the job
+  whose CAS directory layout it uses, so the VM resolves the correct
+  retained trial rather than its own (Macroscope PR 244 review).
 
 ## Evidence limits
 
