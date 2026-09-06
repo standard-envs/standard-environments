@@ -7,7 +7,13 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables.identity import Contributor, Identity, User, UserCapability
+from ge_api.db.tables.identity import (
+    Contributor,
+    Identity,
+    IdentityDeletion,
+    User,
+    UserCapability,
+)
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 
@@ -18,6 +24,8 @@ class DatabasePrincipalRepository:
 
     async def resolve(self, provider: str, subject: str) -> Principal | None:
         async with self._sessions() as session, session.begin():
+            if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                return None
             identity = await session.get(Identity, (provider, subject))
             if identity is None:
                 await session.execute(
@@ -26,6 +34,8 @@ class DatabasePrincipalRepository:
                     ),
                     {"identity": f"{provider}\n{subject}"},
                 )
+                if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                    return None
                 identity = await session.get(Identity, (provider, subject))
             if identity is None:
                 user = User(user_id=str(uuid4()), role=Role.CONTRIBUTOR, is_active=True)
@@ -55,6 +65,17 @@ class DatabasePrincipalRepository:
     async def _principal(session: AsyncSession, user_id: str) -> Principal | None:
         user = await session.get(User, user_id)
         if user is None or not user.is_active:
+            return None
+        deleted = await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    Identity.user_id == user_id,
+                    Identity.provider == IdentityDeletion.provider,
+                    Identity.subject == IdentityDeletion.subject,
+                )
+            )
+        )
+        if deleted:
             return None
         capabilities = await session.scalars(
             sa.select(UserCapability.capability).where(

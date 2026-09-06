@@ -1,0 +1,173 @@
+"""Bounded deletion reconciliation and explicit existing-owner identity mapping."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Literal
+
+import httpx
+import sqlalchemy as sa
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables.identity import (
+    Identity,
+    IdentityDeletion,
+    IdentityEventCursor,
+    User,
+)
+
+
+class DeletedUser(BaseModel):
+    id: str = Field(pattern=r"^user_[A-Za-z0-9]+$", max_length=256)
+
+
+class DeletionEvent(BaseModel):
+    id: str = Field(pattern=r"^event_[A-Za-z0-9]+$", max_length=256)
+    event: Literal["user.deleted"]
+    data: DeletedUser
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def aware_time(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("Event timestamps require a timezone")
+        return value
+
+
+class OwnerMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    subject: str = Field(pattern=r"^user_[A-Za-z0-9]+$", max_length=256)
+    user_id: str = Field(min_length=1, max_length=256)
+
+
+async def identity_lock(session: AsyncSession, key: str) -> None:
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
+        {"identity": key},
+    )
+
+
+class WorkOSDeletionFeed:
+    def __init__(
+        self, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None
+    ):
+        if not api_key:
+            raise ValueError("WorkOS Events API key is required")
+        self._api_key = api_key
+        self._transport = transport
+
+    async def fetch(self, after: str | None) -> list[DeletionEvent]:
+        params = {"events": "user.deleted", "limit": "100", "order": "asc"}
+        if after:
+            params["after"] = after
+        async with (
+            httpx.AsyncClient(
+                transport=self._transport, timeout=10, follow_redirects=False
+            ) as client,
+            client.stream(
+                "GET",
+                "https://api.workos.com/events",
+                params=params,
+                headers={"Authorization": f"Bearer {self._api_key}"},
+            ) as response,
+        ):
+            response.raise_for_status()
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > 1_000_000:
+                    raise ValueError("WorkOS event response exceeds size limit")
+        document = json.loads(body)
+        rows = document.get("data") if isinstance(document, dict) else None
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise ValueError("Invalid WorkOS event response")
+        return [DeletionEvent.model_validate(row) for row in rows]
+
+
+class IdentityLifecycle:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], provider: str):
+        self._sessions = sessions
+        self._provider = provider
+
+    async def reconcile(
+        self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]
+    ) -> int:
+        async with self._sessions() as session, session.begin():
+            await identity_lock(session, f"workos-deletion-feed\n{self._provider}")
+            cursor = await session.get(IdentityEventCursor, self._provider)
+            rows = await fetch(cursor.event_id if cursor else None)
+            for row in sorted(rows, key=lambda row: row.data.id):
+                await identity_lock(session, f"{self._provider}\n{row.data.id}")
+                await session.execute(
+                    insert(IdentityDeletion)
+                    .values(
+                        provider=self._provider,
+                        subject=row.data.id,
+                        event_id=row.id,
+                        deleted_at=row.created_at,
+                    )
+                    .on_conflict_do_nothing()
+                )
+            if cursor is None:
+                cursor = IdentityEventCursor(provider=self._provider)
+                session.add(cursor)
+            if rows:
+                cursor.event_id = rows[-1].id
+            cursor.checked_at = datetime.now(UTC)
+            return len(rows)
+
+    async def map_owners(
+        self, rows: list[OwnerMapping], *, apply: bool = False
+    ) -> list[str]:
+        if len({row.subject for row in rows}) != len(rows):
+            raise ValueError("Duplicate subjects in mapping")
+        if len({row.user_id for row in rows}) != len(rows):
+            raise ValueError(
+                "Multiple subjects for an owner require a separate linking review"
+            )
+        results: list[str] = []
+        async with self._sessions() as session, session.begin():
+            for user_id in sorted(row.user_id for row in rows):
+                await session.execute(
+                    sa.select(User).where(User.user_id == user_id).with_for_update()
+                )
+            for row in sorted(rows, key=lambda row: row.subject):
+                await identity_lock(session, f"{self._provider}\n{row.subject}")
+                if await session.get(IdentityDeletion, (self._provider, row.subject)):
+                    raise ValueError(f"Deleted subject: {row.subject}")
+                user = await session.get(User, row.user_id)
+                if user is None:
+                    raise ValueError(f"Unknown GE owner: {row.user_id}")
+                identity = await session.get(Identity, (self._provider, row.subject))
+                if identity and identity.user_id != row.user_id:
+                    raise ValueError(
+                        f"Subject already belongs to another owner: {row.subject}"
+                    )
+                other = await session.scalar(
+                    sa.select(Identity.subject)
+                    .where(
+                        Identity.provider == self._provider,
+                        Identity.user_id == row.user_id,
+                        Identity.subject != row.subject,
+                    )
+                    .limit(1)
+                )
+                if other:
+                    raise ValueError(
+                        f"Owner already has another identity: {row.user_id}"
+                    )
+                results.append("existing" if identity else "add")
+                if apply and not identity:
+                    session.add(
+                        Identity(
+                            provider=self._provider,
+                            subject=row.subject,
+                            user_id=row.user_id,
+                        )
+                    )
+            return results
