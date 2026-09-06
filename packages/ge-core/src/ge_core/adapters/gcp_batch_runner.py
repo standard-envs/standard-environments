@@ -109,6 +109,20 @@ _T = TypeVar("_T")
 _JITTER = random.SystemRandom()
 
 
+def _foreign_regrade_digest(config: dict[str, Any]) -> str | None:
+    """182: a run-group replacement asking to regrade a retained agent output
+    (a foreign job's, or its own) instead of running one, named by a `cas:`
+    `source_jobs` path -- never `SOURCE_PATH_PLACEHOLDER`, which only ever
+    resolves within a job's own already-placed agent phase."""
+    if config.get("agents"):
+        return None
+    for source in config.get("source_jobs") or []:
+        path = source.get("path")
+        if isinstance(path, str) and path.startswith(TASK_PATH_SCHEME):
+            return path[len(TASK_PATH_SCHEME) :]
+    return None
+
+
 class GcpBatchRefused(ValueError):
     """The job cannot be submitted to Batch; the message is the reason."""
 
@@ -562,6 +576,13 @@ class GcpBatchRunner:
             started_at=typed.agent.created_at,
             finished_at=self._clock() if finished else None,
             error=error,
+            # 182: the agent phase's retained CAS digest, if any, so a grader-
+            # stage failure can be regraded later without re-running the agent.
+            retained_output_ref=(
+                f"cas:{typed.agent.output_digest}"
+                if typed.agent.output_digest
+                else None
+            ),
             failure_stage=stage,
             failure_reason=reason,
             failure_retryable=retryable,
@@ -1277,6 +1298,12 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
+        regrade_digest = _foreign_regrade_digest(spec.harbor_job_config)
+        if regrade_digest is not None:
+            return await self._submit_grading_only(
+                spec, regrade_digest, kwargs=kwargs, candidate_index=candidate_index
+            )
+
         digests = self._task_digests(spec.harbor_job_config)
         agent_config = self._agent_config(spec, digests)
         images = kwargs.get("images") or {}
@@ -1359,6 +1386,102 @@ class GcpBatchRunner:
             agent=PhaseRecord(
                 machine_type=machine_type,
                 candidate_index=candidate_index,
+            ),
+            placement_started_at=self._clock(),
+        )
+        self._write_handle(typed)
+        self._write_phases(typed)
+        self._output_dir(spec.job_id).mkdir(parents=True, exist_ok=True)
+        return self._run_handle(typed, RunStatus.RUNNING)
+
+    async def _submit_grading_only(
+        self,
+        spec: JobSpec,
+        source_output_digest: str,
+        *,
+        kwargs: dict[str, Any],
+        candidate_index: int,
+    ) -> RunHandle:
+        """182: regrade a foreign job's retained agent output; no agent runs.
+
+        Starts the handle already in the grader phase, exactly the state a
+        normal job reaches once its own agent phase completes -- placement
+        (KTD5/KTD10/KTD13) needs no changes to place it."""
+        assert self._task_cas is not None
+        s = self._settings
+        assert s.project and s.region and s.bucket
+        digests = self._task_digests(spec.harbor_job_config)
+        config = copy.deepcopy(spec.harbor_job_config)
+        for task, digest in zip(config.get("tasks") or [], digests, strict=True):
+            task["path"] = f"{TASK_PATH_SCHEME}{digest}"
+        config.pop("agents", None)
+        config.pop("n_attempts", None)
+        verifier = dict(config.get("verifier") or {})
+        verifier.pop("disable", None)
+        config["verifier"] = verifier
+        config["source_jobs"] = [
+            {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+        ]
+        config.setdefault("debug", True)
+        images = kwargs.get("images") or {}
+        if not isinstance(images, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
+        ):
+            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
+        images = {**(await self._platform_images()), **images}
+        manifest = PhaseManifest(
+            job_id=spec.job_id,
+            phase=BatchPhase.GRADER,
+            harbor_job_config=config,
+            task_archive_digests=digests,
+            task_cas=self._task_cas,
+            source_output_digest=source_output_digest,
+            extra_env=dict(spec.extra_env),
+            images=images,
+            model_route=None,
+            submitted_by=spec.submitted_by,
+            n_concurrent_trials=self._n_concurrent_trials,
+        )
+        await self._write_named(
+            manifest_object(spec.job_id, BatchPhase.GRADER),
+            manifest.model_dump_json().encode(),
+        )
+        payload = SecretPayload(
+            judge_credential=spec.judge_credential,
+            litellm_key=spec.litellm_key,
+            gateway_runtime=spec.gateway_runtime,
+        )
+        secret_id = secret_id_for(spec.job_id)
+        assert s.runner_service_account
+        await self._ensure_secret(
+            secret_id,
+            payload.model_dump_json().encode(),
+            accessor=s.runner_service_account,
+            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
+        )
+        machine_type = str(kwargs.get("machine_type") or s.machine_type)
+        machine_type_requested = bool(kwargs.get("machine_type"))
+        dataset = kwargs.get("dataset")
+        boot_image = s.boot_image_for(str(dataset) if dataset else None)
+        provisioning_model = str(
+            kwargs.get("provisioning_model") or s.provisioning_model
+        ).upper()
+        typed = GcpBatchHandle(
+            job_id=spec.job_id,
+            project=s.project,
+            region=s.region,
+            bucket=s.bucket,
+            machine_type=machine_type,
+            machine_type_requested=machine_type_requested,
+            boot_image=boot_image,
+            provisioning_model=provisioning_model,
+            phase=BatchPhase.GRADER,
+            secret_id=secret_id,
+            # A synthetic completed agent record: this job never runs one,
+            # but its retained output is the very digest being regraded.
+            agent=PhaseRecord(output_digest=source_output_digest),
+            grader=PhaseRecord(
+                machine_type=machine_type, candidate_index=candidate_index
             ),
             placement_started_at=self._clock(),
         )

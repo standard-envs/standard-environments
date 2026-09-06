@@ -691,6 +691,58 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
     assert grader.model_route is None
 
 
+async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
+    tmp_path: Path,
+) -> None:
+    """182 scope item 2: a run-group replacement asking to regrade a
+    retained agent output starts already in the grader phase -- no agent
+    phase is placed, and it never re-runs the agent."""
+    h = Harness(tmp_path)
+    foreign_digest = "b" * 64
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{foreign_digest}",
+                    }
+                ],
+            }
+        }
+    )
+
+    handle = await h.runner.submit(spec)
+
+    assert handle.status is RunStatus.RUNNING
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.GRADER
+    assert typed.agent.output_digest == foreign_digest
+    assert typed.grader is not None
+    assert typed.grader.candidate_index == 0
+    # No agent placement is ever attempted for a regrade-only submission.
+    assert h.batch.requests == []
+
+    grader = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    )
+    assert grader.source_output_digest == foreign_digest
+    assert grader.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+    ]
+    assert "agents" not in grader.harbor_job_config
+    assert grader.harbor_job_config["tasks"] == [
+        {"path": f"{TASK_PATH_SCHEME}{DIGEST}"}
+    ]
+    assert grader.model_route is None
+    with pytest.raises(FileNotFoundError):
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+
+
 async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     h = Harness(tmp_path)
     spec = h.spec()
