@@ -485,7 +485,7 @@ class RawTextNativeTailer:
         lines = complete.split(b"\n")
         state.partial = lines.pop()
         unterminated = False
-        if at_eof and state.partial and _is_complete_json(state.partial):
+        if at_eof and state.partial and _final_record_complete(state.partial):
             # A final record with no trailing newline is complete once the file is.
             lines.append(state.partial)
             state.partial = b""
@@ -1106,6 +1106,11 @@ def _read_checkpoint(descriptor: int, offset: int) -> str:
     length = min(offset, _CHECKPOINT_BYTES)
     payload = os.pread(descriptor, length, offset - length) if length else b""
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"
+
+
+def _final_record_complete(tail: bytes) -> bool:
+    """Complete JSON, or text that can never be a JSON record in flight (a banner)."""
+    return not tail.lstrip().startswith(b"{") or _is_complete_json(tail)
 
 
 def _is_complete_json(record: bytes) -> bool:

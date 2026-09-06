@@ -731,6 +731,41 @@ describe("trial traces", () => {
     );
   });
 
+  it("falls through to the download route when the projection request fails", async () => {
+    const trajectory = {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "goose" },
+      steps: [{ step_id: 1, source: "agent", message: "downloaded" }],
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return Response.json({
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 5_200_000,
+          modified_at: "2026-09-05T00:00:00Z",
+          truncated: true,
+          text: "…tail…",
+        });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        throw new TypeError("network read failed");
+      }
+      if (path.endsWith("/download")) {
+        return new Response(JSON.stringify(trajectory), { status: 200 });
+      }
+      return new Response("null", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(result).toEqual({ kind: "trajectory", trajectory });
+  });
+
   it("loads a truncated trajectory envelope through the whole-file route", async () => {
     const trajectory = {
       schema_version: "ATIF-v1.7",

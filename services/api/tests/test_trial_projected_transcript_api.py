@@ -613,3 +613,100 @@ async def test_an_invalid_utf8_transcript_is_not_eligible(
     )
 
     assert response.status_code == 404, response.text
+
+
+def test_projection_cache_is_bounded_by_bytes_not_only_entries() -> None:
+    """Sixteen large documents must not pin hundreds of MiB per worker (PR 243,
+    Macroscope): the cache evicts by serialized size too."""
+    from ge_api.services.trial_artifacts import (
+        ProjectedTranscriptAgent,
+        ProjectedTranscriptRead,
+        _ProjectionCache,
+    )
+
+    cache = _ProjectionCache(capacity=16, max_bytes=5_000)
+    document = ProjectedTranscriptRead(
+        schema_version="ATIF-v1.7-preview",
+        agent=ProjectedTranscriptAgent(
+            name="goose", version=None, model_name=None, extra={}
+        ),
+        steps=[{"step_id": 1, "source": "agent", "message": "m" * 1_500}],
+    )
+    for index in range(6):
+        cache.put((f"trial-{index}", (1, 1), (1, 1)), document)
+
+    assert cache.size_bytes <= 5_000
+    assert cache.get(("trial-0", (1, 1), (1, 1))) is None
+    assert cache.get(("trial-5", (1, 1), (1, 1))) is not None
+
+
+async def test_a_projection_with_no_recognized_steps_is_not_eligible(
+    client, session, users, tmp_path
+) -> None:
+    """Valid but unsupported records fold to nothing; an empty fold must not
+    replace the bounded tail-and-download view (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    task = await _task(session, name="goose-unsupported-records")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    _goose_txt(trial).write_text(
+        json.dumps({"type": "status", "status": "thinking"})
+        + "\n"
+        + json.dumps({"type": "future_block", "payload": {"x": 1}})
+        + "\n"
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_projected_agent_metadata_is_scrubbed(
+    client, session, users, tmp_path
+) -> None:
+    """`metadata.inference.requestedModel` reaches `projection.agent`; a secret
+    there must be scrubbed like step text is (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    task = await _task(session, name="goose-agent-secret")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    secret = "sk-proj-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"
+    event = json.dumps(
+        {
+            "type": "message",
+            "message": {
+                "id": "gen-1",
+                "role": "assistant",
+                "created": 1,
+                "metadata": {"inference": {"requestedModel": f"model?key={secret}"}},
+                "content": [{"type": "text", "text": "hello"}],
+            },
+        }
+    )
+    _goose_txt(trial).write_text(event + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert secret not in response.text
+    assert response.json()["agent"]["model_name"].startswith("model?key=")

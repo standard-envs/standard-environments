@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 MAX_SYSTEM_MESSAGE_CHARS = 4_096
 #: Aggregate budget for system (non-JSON) output across one projection (PR 243).
 MAX_SYSTEM_TOTAL_BYTES = 512 * 1024
+_FALLBACK_RESULT = "[no output recorded]"
+_FALLBACK_RESULT_BYTES = len(json.dumps(_FALLBACK_RESULT).encode())
 #: Tool data may take at most half the pending budget so narration always fits.
 MAX_PENDING_TOOL_BYTES = MAX_PENDING_MESSAGE_BYTES // 2
 
@@ -199,7 +201,7 @@ class IncrementalGooseProjector:
         if not isinstance(arguments, dict):
             arguments = {}
         call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
-        fallback = {"source_call_id": call_id, "content": "[no output recorded]"}
+        fallback = {"source_call_id": call_id, "content": _FALLBACK_RESULT}
         retained = len(json.dumps(call).encode()) + len(json.dumps(fallback).encode())
         if not self._charge_tool_bytes(retained):
             return  # budget spent: no further calls this turn (PR 243)
@@ -216,11 +218,17 @@ class IncrementalGooseProjector:
         text = _tool_result_text(result)
         if text is None:
             return
+        if call_id not in self.pending_tool_results:
+            self._release_tool_bytes(_FALLBACK_RESULT_BYTES)  # replaces the fallback
         if not self._charge_tool_bytes(len(text.encode())):
             text = _omitted_note("Tool result", len(text.encode()))
             if not self._charge_tool_bytes(len(text.encode())):
                 return
         self.pending_tool_results[call_id] = text
+
+    def _release_tool_bytes(self, count: int) -> None:
+        self.pending_tool_bytes = max(0, self.pending_tool_bytes - count)
+        self.pending_bytes = max(0, self.pending_bytes - count)
 
     def _charge_tool_bytes(self, count: int) -> bool:
         # Tool data shares the turn budget with narration, capped at half of it.
@@ -292,7 +300,7 @@ class IncrementalGooseProjector:
                 {
                     "source_call_id": call["tool_call_id"],
                     "content": self.pending_tool_results.get(
-                        call["tool_call_id"], "[no output recorded]"
+                        call["tool_call_id"], _FALLBACK_RESULT
                     ),
                 }
                 for call in self.pending_tool_calls

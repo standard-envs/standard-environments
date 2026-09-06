@@ -483,6 +483,75 @@ async def test_terminal_stream_bounds_the_raw_fallback_in_aggregate(
     assert "METRIC-mmm" in complete and "m" * 5_000 not in complete
 
 
+async def test_projected_terminal_document_is_bounded_in_aggregate(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Many individually bounded projected turns, plus sealed metadata, still
+    cannot make a multi-megabyte terminal event (PR 243, Codex/Greptile/Macroscope)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 30_000)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    turns = [
+        json.dumps(
+            {
+                "type": "message",
+                "message": {
+                    "id": f"g{i}",
+                    "role": "assistant",
+                    "created": i,
+                    "content": [{"type": "text", "text": f"TURN-{i} " + "t" * 200}],
+                },
+            }
+        )
+        for i in range(1, 501)
+    ]
+    (trial / "agent" / "goose.txt").write_text("\n".join(turns) + "\n")
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose", "extra": {"blob": "EXTRA-" + "e" * 5_000}},
+            "steps": [{"step_id": 1, "source": "agent", "message": "x" * 40}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    complete = lines[lines.index("event: complete") + 1]
+    assert len(complete) < 40_000
+    assert "TURN-1 " in complete
+    assert "TURN-500 " not in complete
+    assert "more steps not shown" in complete
+    assert "EXTRA-eeee" in complete and "e" * 5_000 not in complete
+
+
 async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_ones(
     client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:

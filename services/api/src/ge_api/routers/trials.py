@@ -154,12 +154,14 @@ async def _authoritative_or_projected_trajectory(
         for key, value in (agent if isinstance(agent, dict) else {}).items()
         if value not in (None, {}, "")
     }
-    return {
-        **trajectory,
-        "schema_version": folded["schema_version"],
-        "agent": {**folded["agent"], **sealed_agent},
-        "steps": folded["steps"],
-    }
+    return bound_trajectory(
+        {
+            **trajectory,
+            "schema_version": folded["schema_version"],
+            "agent": {**folded["agent"], **sealed_agent},
+            "steps": folded["steps"],
+        }
+    )
 
 
 class EventStreamResponse(StreamingResponse):

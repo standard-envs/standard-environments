@@ -920,7 +920,9 @@ export async function fetchRecordedTrajectory(
     // Harbor's goose ATIF folds a whole run into one oversize agent step
     // (181); re-derive the folded steps from the raw transcript before
     // falling back to downloading or tailing the unreadable document.
-    const projected = await fetchProjectedTranscript(trialId, devUserId);
+    const projected = await fetchProjectedTranscript(trialId, devUserId).catch(
+      () => null, // the optional projection never blocks the download/tail fallback
+    );
     if (projected) return { kind: "trajectory", trajectory: projected };
   }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {

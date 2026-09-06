@@ -919,6 +919,29 @@ def test_goose_final_record_without_a_trailing_newline_is_consumed_at_eof(
     assert result.source_exhausted  # every byte consumed; id-2 stays pending
 
 
+def test_goose_final_banner_without_a_newline_is_consumed_but_a_json_prefix_waits(
+    tmp_path: Path,
+) -> None:
+    """A trailing banner can never be a record in flight, so it commits at EOF;
+    a trailing `{` prefix is a record being written and still waits (PR 243)."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    transcript.write_text("starting session | provider: openrouter\ngoose is ready")
+    tailer = RawTextNativeTailer()
+
+    result = tailer.tail(trial, last_step_id=0, agent_name="goose")
+    assert [s["message"] for s in result.projection.steps] == [
+        "starting session | provider: openrouter",
+        "goose is ready",
+    ]
+    assert result.source_exhausted
+
+    with transcript.open("a") as stream:
+        stream.write('\n{"type":"message","message":{"id":"id-9"')
+    waiting = tailer.tail(trial, last_step_id=2, agent_name="goose")
+    assert waiting.projection.steps == []
+    assert not waiting.source_exhausted
+
+
 def test_goose_source_exhausted_even_with_a_still_open_final_turn(
     tmp_path: Path,
 ) -> None:

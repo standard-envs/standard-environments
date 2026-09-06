@@ -440,3 +440,19 @@ def test_huge_non_json_line_becomes_a_bounded_system_step() -> None:
     assert steps[0]["source"] == "system"
     assert len(steps[0]["message"]) < MAX_SYSTEM_MESSAGE_CHARS + 200
     assert "Rest of line omitted" in steps[0]["message"]
+
+
+def test_a_real_result_releases_the_fallback_reservation(monkeypatch) -> None:
+    """The call's fallback observation is reserved up front; a real result that
+    fits once the reservation is released must not be omitted (PR 243)."""
+    import ge_core.goose_projection as module
+
+    projector = IncrementalGooseProjector(native_line_limit=10_000)
+    projector.feed_line(_message("id-1", "assistant", _requests(1)))
+    reserved = projector.pending_tool_bytes
+    monkeypatch.setattr(module, "MAX_PENDING_TOOL_BYTES", reserved + 10)
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", reserved + 10)
+    # 30 bytes: fits only because the 22-byte fallback reservation is released.
+    projector.feed_line(_tool_response("resp-0", "call-0", "y" * 30))
+    step = projector.feed([], finalize=True).steps[0]
+    assert step["observation"]["results"][0]["content"] == "y" * 30

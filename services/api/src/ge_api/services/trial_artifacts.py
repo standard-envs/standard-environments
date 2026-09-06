@@ -734,10 +734,12 @@ def project_oversized_transcript(
         projection = projector.feed(lines, finalize=True)
     except (TailLimitError, ValueError, RecursionError):
         return None  # an unprojectable log keeps the tail-and-download view
+    if not projection.steps:
+        return None  # nothing recognized: the bounded tail beats an empty fold
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
     projected = ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
-        agent=ProjectedTranscriptAgent(**projection.agent),
+        agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
         steps=[_scrub_step(step) for step in projection.steps],
     )
     _PROJECTION_CACHE.put(cache_key, projected)
@@ -766,38 +768,65 @@ def _entry_identity(entry: _Entry) -> tuple[int, int] | None:
 
 def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
     """Scrub every text that can carry agent-printed secrets in one ATIF step."""
-    scrubbed = json.loads(scrub(json.dumps(step, ensure_ascii=False)))
-    return scrubbed if isinstance(scrubbed, dict) else step
+    return _scrub_document(step)
+
+
+def _scrub_document(document: dict[str, Any]) -> dict[str, Any]:
+    scrubbed = json.loads(scrub(json.dumps(document, ensure_ascii=False)))
+    return scrubbed if isinstance(scrubbed, dict) else document
 
 
 _CacheKey = tuple[str, tuple[int, int], tuple[int, int]]
 
 
-class _ProjectionCache:
-    """Small process-local LRU keyed by artifact identity (path, size, mtime)."""
+#: Process-local projection cache budget, by serialized size (PR 243, Macroscope).
+MAX_PROJECTION_CACHE_BYTES = 64 * 1024 * 1024
 
-    def __init__(self, capacity: int = 16) -> None:
+
+class _ProjectionCache:
+    """Small process-local LRU keyed by artifact identity and bounded by bytes."""
+
+    def __init__(
+        self, capacity: int = 16, max_bytes: int = MAX_PROJECTION_CACHE_BYTES
+    ) -> None:
         self._capacity = capacity
+        self._max_bytes = max_bytes
+        self._bytes = 0
         self._lock = threading.Lock()
-        self._items: OrderedDict[_CacheKey, ProjectedTranscriptRead] = OrderedDict()
+        self._items: OrderedDict[_CacheKey, tuple[ProjectedTranscriptRead, int]] = (
+            OrderedDict()
+        )
 
     def get(self, key: _CacheKey) -> ProjectedTranscriptRead | None:
         with self._lock:
             hit = self._items.get(key)
-            if hit is not None:
-                self._items.move_to_end(key)
-            return hit
+            if hit is None:
+                return None
+            self._items.move_to_end(key)
+            return hit[0]
 
     def put(self, key: _CacheKey, value: ProjectedTranscriptRead) -> None:
+        size = len(value.model_dump_json())
+        if size > self._max_bytes:
+            return  # too large to be worth pinning in memory
         with self._lock:
-            self._items[key] = value
-            self._items.move_to_end(key)
-            while len(self._items) > self._capacity:
-                self._items.popitem(last=False)
+            previous = self._items.pop(key, None)
+            if previous is not None:
+                self._bytes -= previous[1]
+            self._items[key] = (value, size)
+            self._bytes += size
+            while len(self._items) > self._capacity or self._bytes > self._max_bytes:
+                _, (_, evicted) = self._items.popitem(last=False)
+                self._bytes -= evicted
+
+    @property
+    def size_bytes(self) -> int:
+        return self._bytes
 
     def clear(self) -> None:
         with self._lock:
             self._items.clear()
+            self._bytes = 0
 
 
 _PROJECTION_CACHE = _ProjectionCache()
