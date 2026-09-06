@@ -1,7 +1,6 @@
-"""Placement candidates are declared in order; eligibility is computed (KD1, KD4).
-
-Ticket 164 U2: the candidate set is typed, zone-then-region ordered, and filtered
-by offered-in-zone plus quota headroom. Nothing here ranks candidates.
+"""Placement candidates are typed and filtered (164 U2, KD4), then ranked by
+live capacity (183, reversing 164's KD1): a full fit always beats a partial
+one, with declared order only as the tie-break.
 """
 
 from __future__ import annotations
@@ -651,15 +650,16 @@ async def test_group_eligibility_sizes_each_candidate_on_its_own_machine_type():
         settings, cap, requested_machine_type=None, vm_count=6
     )
     # 180: us-east1 is now eligible too, sized on its own wave of two rather
-    # than dropped for missing headroom for all six.
+    # than dropped for missing headroom for all six. 183: ranked by capacity,
+    # so us-east4's full fit of six leads even though it's declared second.
     assert [(e.region, e.machine_type, e.available_vm_count) for e in group] == [
-        ("us-east1", "c2d-standard-4", 2),
         ("us-east4", "n2-standard-4", 6),
+        ("us-east1", "c2d-standard-4", 2),
     ]
-    assert group[0].pacing == QuotaPacing(
+    assert group[0].pacing is None
+    assert group[1].pacing == QuotaPacing(
         metric="C2D_CPUS", headroom_vcpus=8.0, limit_vcpus=8.0
     )
-    assert group[1].pacing is None
     override = await group_eligible_candidates(
         settings, cap, requested_machine_type="e2-standard-4", vm_count=6
     )

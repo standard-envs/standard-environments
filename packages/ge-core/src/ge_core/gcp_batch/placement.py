@@ -1,6 +1,8 @@
 """Typed placement candidates and computed eligibility (ticket 164 U2).
 
-Operators declare the order (KD1); eligibility is a filter, never a ranking.
+Ranked by live capacity, not declared order (ticket 183, reversing 164's
+KD1): a full fit always beats a partial one; declared order is the
+tie-break only.
 """
 
 from __future__ import annotations
@@ -430,8 +432,9 @@ async def group_eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
-    """Declared order, each candidate carrying the first machine type of the
-    try list the runner will attempt there that has headroom for `vm_count`."""
+    """Ranked by available_vm_count descending (183); each candidate carries
+    whichever try-list machine type fits most there, ties kept in try-list
+    order."""
     lists = [try_list(c, requested_machine_type) for c in settings.placements]
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
@@ -445,11 +448,10 @@ async def group_eligible_candidates(
         by_type[machine_type] = {e.index: e for e in found}
     out: list[EligibleCandidate] = []
     for index, machine_types in enumerate(lists):
-        match = next(
-            (by_type[m][index] for m in machine_types if index in by_type[m]), None
-        )
-        if match is not None:
-            out.append(match)
+        candidates = [by_type[m][index] for m in machine_types if index in by_type[m]]
+        if candidates:
+            out.append(max(candidates, key=lambda e: e.available_vm_count))
+    out.sort(key=lambda e: (-e.available_vm_count, e.index))
     return out
 
 
@@ -461,9 +463,9 @@ async def eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
 ) -> list[EligibleCandidate]:
-    """Declared order, filtered to zones offering `machine_type` and regions with
-    room for at least one VM (180: a partial fit is eligible, sized on
-    `available_vm_count`). Config faults raise `PlacementConfigError`."""
+    """Ranked by capacity (183), filtered to zones offering `machine_type` and
+    regions with room for at least one VM (180: a partial fit is eligible,
+    sized on `available_vm_count`). Config faults raise `PlacementConfigError`."""
     metric = quota_metric_for(machine_type, provisioning_model)
     vcpus = machine_vcpus(machine_type)
     global_fit = await _global_metric_fit(capacity, vcpus)
@@ -567,4 +569,7 @@ async def eligible_candidates(
         elif result is not None:
             assert isinstance(result, EligibleCandidate)
             out.append(result)
+    # Ranked by capacity descending (183): a full fit always beats a partial
+    # one; declared order (the enumerate index) is the tie-break only.
+    out.sort(key=lambda e: (-e.available_vm_count, e.index))
     return out
