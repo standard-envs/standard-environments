@@ -1,10 +1,69 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { forwardAuthenticatedRequest } from "./api-transport";
 
 const configuration = { origin: "https://ge.test", upstream: "https://api.internal.test" };
 
 describe("authenticated API bridge", () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("keeps a pending SSE body alive past the header deadline but cancels on disconnect", async () => {
+    vi.useFakeTimers();
+    // Node's native AbortSignal.timeout bypasses fake timers; model its clock too.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), milliseconds);
+      return controller.signal;
+    });
+    const client = new AbortController();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
+      init!.signal!.addEventListener("abort", () => stream.error(init!.signal!.reason), { once: true });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/events", { signal: client.signal }),
+      ["events"], configuration, "token", fetcher,
+    );
+    const reader = response.body!.getReader();
+    const pending = reader.read();
+    await vi.advanceTimersByTimeAsync(240_001);
+    expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(false);
+    stream.enqueue(new TextEncoder().encode("data: still-running\n\n"));
+    expect(new TextDecoder().decode((await pending).value)).toBe("data: still-running\n\n");
+    const disconnected = expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+    client.abort();
+    await disconnected;
+  });
+
+  it("times out an upstream that never returns response headers", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+    }));
+    const response = forwardAuthenticatedRequest(new Request("https://ge.test/"), ["events"], configuration, "token", fetcher);
+    await vi.advanceTimersByTimeAsync(239_999);
+    expect(fetcher.mock.calls[0][1]!.signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await response).status).toBe(502);
+    expect(fetcher.mock.calls[0][1]!.signal!.reason.name).toBe("TimeoutError");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("propagates client cancellation while waiting for headers and clears the timer", async () => {
+    vi.useFakeTimers();
+    const client = new AbortController();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+    }));
+    const response = forwardAuthenticatedRequest(new Request("https://ge.test/", { signal: client.signal }), ["events"], configuration, "token", fetcher);
+    client.abort();
+    expect((await response).status).toBe(502);
+    expect(fetcher.mock.calls[0][1]!.signal!.reason.name).toBe("AbortError");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("forwards only the session token and approved headers", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { headers: {
       "content-type": "application/json", "set-cookie": "upstream-admin=secret", "x-private": "private",

@@ -35,13 +35,18 @@ export async function forwardAuthenticatedRequest(
       else controller.enqueue(chunk);
     },
   }));
+  const headerDeadline = new AbortController();
+  const headerTimer = setTimeout(() => {
+    headerDeadline.abort(new DOMException("API response headers timed out", "TimeoutError"));
+  }, 240_000);
   try {
     const init: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, cache: "no-store", redirect: "manual",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(240_000)]),
+      signal: AbortSignal.any([request.signal, headerDeadline.signal]),
     };
     if (body && !["GET", "HEAD"].includes(request.method)) { init.body = body; init.duplex = "half"; }
     const upstream = await fetcher(url, init);
+    clearTimeout(headerTimer);
     if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
       await upstream.body?.cancel();
       return error(502, "Unexpected API redirect");
@@ -54,5 +59,7 @@ export async function forwardAuthenticatedRequest(
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch {
     return error(exceeded ? 413 : 502, exceeded ? "Request body is too large" : "GE API is unavailable");
+  } finally {
+    clearTimeout(headerTimer);
   }
 }

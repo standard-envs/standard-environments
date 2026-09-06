@@ -88,9 +88,13 @@ the lifecycle integration lands; GE account suspension is checked from durable s
 ## WorkOS test application and web configuration
 
 Use the actual dashboard to create/select a test application. Configure a callback
-such as `http://127.0.0.1:3117/auth/callback` and a sign-out URI of
-`http://127.0.0.1:3117/auth/signed-out`. Configure the agreed login methods and session
+such as `http://localhost:3117/auth/callback` and a sign-out URI of
+`http://localhost:3117/auth/signed-out`. Configure the agreed login methods and session
 lifetime in WorkOS; hosting the login screen does not decide those product policies.
+For this example, open the browser at `http://localhost:3117`, set
+`GE_WEB_ORIGIN=http://localhost:3117`, and set `NEXT_PUBLIC_WORKOS_REDIRECT_URI`
+to the callback above. Keep the browser, cookie, callback, sign-out and mutation
+origins on the same host; do not interchange `localhost` and `127.0.0.1`.
 
 Keep configuration in an ignored local environment file or deployment secret store:
 
@@ -121,10 +125,13 @@ The account menu displays safe profile information and offers server-action sign
 
 Browser data clients use `/api/ge/...` in OIDC mode. The bridge authenticates with
 AuthKit, forwards only approved request headers and a server-resolved bearer token,
-and preserves streamed responses. It strips browser identity/cookie/admin headers,
+and preserves streamed responses. The current-account OpenAPI contract documents the
+401 authentication error payload and Bearer challenge header. It strips browser identity/cookie/admin headers,
 requires the configured Origin on mutations, refuses unexpected redirects and prevents
 caching. FastAPI still authenticates every protected call independently. Requests have
-a 128 MiB body limit and four-minute transport timeout; long streams must reconnect.
+a 128 MiB body limit and a four-minute wait for response headers. Once headers arrive,
+the deadline is cleared so long streams remain open; client disconnects still cancel
+the upstream response.
 Protected signed downloads and provider event handling require their own later reviews.
 
 ## Verification and release limits
