@@ -442,9 +442,13 @@ async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
     job, trial = await _stream_job(session, stream_task, tmp_path)
     (trial / "agent").mkdir(parents=True)
     (trial / "agent" / "goose.txt").write_text(
-        "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1) + "\n"
+        '{"type":"message","message":{"id":"g","role":"assistant","created":1,'
+        '"content":[{"type":"text","text":"'
+        + "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1)
+        + '"}]}}\n'
     )
     huge = "RAW-" + "z" * 50_000
+    nested = "ARG-" + "y" * 50_000
     (trial / "agent" / "trajectory.json").write_text(
         '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
         '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
@@ -455,7 +459,20 @@ async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
         {
             "schema_version": "ATIF-v1.2",
             "agent": {"name": "goose"},
-            "steps": [{"step_id": 1, "source": "agent", "message": huge}],
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "message": huge,
+                    "tool_calls": [
+                        {
+                            "tool_call_id": "c1",
+                            "function_name": "f",
+                            "arguments": {"body": nested},
+                        }
+                    ],
+                }
+            ],
         },
         stream_ref=stream_ref,
     )
@@ -479,7 +496,9 @@ async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
     assert response.status_code == 200, response.text
     assert "event: complete" in response.text
     assert huge not in response.text
+    assert nested not in response.text
     assert "RAW-zzz" in response.text
+    assert "ARG-yyy" in response.text
     assert "more characters not shown" in response.text
 
 

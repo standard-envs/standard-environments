@@ -100,11 +100,12 @@ class IncrementalGooseProjector:
                 raise TailLimitError("native log line limit exceeded")
             try:
                 oversized = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise TailLimitError("native log line limit exceeded") from exc
-            if not self._consume_oversized_tool_response(oversized, line_bytes):
-                raise TailLimitError("native log line limit exceeded")
-            return steps
+            except json.JSONDecodeError:
+                oversized = None  # a huge banner/log line becomes a bounded system step
+            if oversized is not None:
+                if not self._consume_oversized_tool_response(oversized, line_bytes):
+                    raise TailLimitError("native log line limit exceeded")
+                return steps
         try:
             event = json.loads(line)
         except json.JSONDecodeError:

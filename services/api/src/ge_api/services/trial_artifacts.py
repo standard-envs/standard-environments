@@ -843,23 +843,19 @@ def bound_trajectory_steps(trajectory: dict[str, Any]) -> dict[str, Any]:
 
 
 def _bound_step(step: Any) -> Any:
-    if not isinstance(step, dict):
-        return step
-    out = dict(step)
-    message = out.get("message")
-    if isinstance(message, str) and len(message) > MAX_FALLBACK_STEP_CHARS:
-        out["message"] = _cut_text(message)
-    observation = out.get("observation")
-    if isinstance(observation, dict) and isinstance(observation.get("results"), list):
-        results = []
-        for result in observation["results"]:
-            if isinstance(result, dict) and isinstance(result.get("content"), str):
-                content = result["content"]
-                if len(content) > MAX_FALLBACK_STEP_CHARS:
-                    result = {**result, "content": _cut_text(content)}
-            results.append(result)
-        out["observation"] = {**observation, "results": results}
-    return out
+    """Truncate every string anywhere in the step (message, tool arguments,
+    observation content, extra) so no nested field can carry megabytes."""
+    return _bound_value(step)
+
+
+def _bound_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _cut_text(value) if len(value) > MAX_FALLBACK_STEP_CHARS else value
+    if isinstance(value, dict):
+        return {key: _bound_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_bound_value(item) for item in value]
+    return value
 
 
 def _cut_text(text: str) -> str:

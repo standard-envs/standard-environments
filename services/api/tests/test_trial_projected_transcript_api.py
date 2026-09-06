@@ -260,7 +260,25 @@ async def test_a_projection_limit_failure_falls_back_to_not_eligible(
         agent_name="goose",
         trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
     )
-    _goose_txt(trial).write_text("x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1) + "\n")
+    import json
+
+    huge = json.dumps(
+        {
+            "type": "message",
+            "message": {
+                "id": "gen-huge",
+                "role": "assistant",
+                "created": 1,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1),
+                    }
+                ],
+            },
+        }
+    )
+    _goose_txt(trial).write_text(huge + "\n")
 
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/projected-transcript",

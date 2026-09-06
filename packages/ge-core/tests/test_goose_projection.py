@@ -222,10 +222,21 @@ def test_oversized_tool_response_line_is_omitted_not_dropped() -> None:
     assert content.startswith("[Tool result omitted from live preview:")
 
 
-def test_truly_unparseable_oversized_line_raises() -> None:
+def test_an_oversized_non_json_line_becomes_a_bounded_system_step() -> None:
+    from ge_core.goose_projection import MAX_SYSTEM_MESSAGE_CHARS
+
     projector = IncrementalGooseProjector(native_line_limit=8)
+    steps = projector.feed_line("not json but long enough to exceed the limit")
+    assert steps[0]["source"] == "system"
+    assert len(steps[0]["message"]) <= MAX_SYSTEM_MESSAGE_CHARS + 200
+
+
+def test_an_oversized_json_line_that_is_not_a_tool_response_raises() -> None:
+    projector = IncrementalGooseProjector(native_line_limit=64)
     with pytest.raises(TailLimitError):
-        projector.feed_line("not json but long enough to exceed the limit")
+        projector.feed_line(
+            _message("id-1", "assistant", [{"type": "text", "text": "t" * 500}])
+        )
 
 
 def test_next_step_id_resumes_from_a_restored_cursor() -> None:
