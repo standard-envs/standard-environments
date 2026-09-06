@@ -642,12 +642,20 @@ async def quota_waiting_count(
     """RUNNING rows holding no Batch job while globally quota-paced (fr39K):
     they wait on the project cap, not on a lane slot."""
     handle = sa.cast(JobSubmission.external_ref, JSONB)
+    # fsSLK: the live phase's record carries the wait -- grader after the agent.
+    live = sa.type_coerce(
+        sa.case(
+            (handle["phase"].astext == "grader", handle["grader"]),
+            else_=handle["agent"],
+        ),
+        JSONB,
+    )
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.terminal_status.is_(None),
         JobSubmission.external_ref.is_not(None),
-        handle["agent"]["job_name"].astext.is_(None),
-        handle["agent"]["quota_held_at"].astext.is_not(None),
+        live["job_name"].astext.is_(None),
+        live["quota_held_at"].astext.is_not(None),
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))

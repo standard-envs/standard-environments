@@ -1,4 +1,4 @@
-"""fr39K: no-job quota waits must not occupy the shared remote running cap."""
+"""fr39K/fsSLK: no-job quota waits must not occupy the shared remote running cap."""
 
 from __future__ import annotations
 
@@ -10,24 +10,37 @@ from ge_core.ports.runner import RunStatus
 from ge_worker import store
 
 
-def _handle(*, job_name: str | None, quota_held: bool) -> str:
+def _handle(
+    *, job_name: str | None, quota_held: bool, phase: BatchPhase = BatchPhase.AGENT
+) -> str:
+    held = datetime(2026, 9, 6, tzinfo=UTC) if quota_held else None
+    live = PhaseRecord(
+        job_name=job_name, state="SCHEDULED" if job_name else None, quota_held_at=held
+    )
+    if phase is BatchPhase.GRADER:
+        agent = PhaseRecord(job_name="ge-x-agent", state="SUCCEEDED")
+        return GcpBatchHandle(
+            job_id=uuid4(),
+            project="p",
+            region="us-east1",
+            bucket="b",
+            phase=phase,
+            agent=agent,
+            grader=live,
+        ).model_dump_json()
     return GcpBatchHandle(
         job_id=uuid4(),
         project="p",
         region="us-east1",
         bucket="b",
-        phase=BatchPhase.AGENT,
-        agent=PhaseRecord(
-            job_name=job_name,
-            state="SCHEDULED" if job_name else None,
-            quota_held_at=datetime(2026, 9, 6, tzinfo=UTC) if quota_held else None,
-        ),
+        phase=phase,
+        agent=live,
     ).model_dump_json()
 
 
 async def test_quota_waits_are_counted_apart_from_running_jobs(session) -> None:
     rows = [
-        await store.enqueue(session, harbor_job_config={"jobs": []}) for _ in range(4)
+        await store.enqueue(session, harbor_job_config={"jobs": []}) for _ in range(5)
     ]
     for row in rows:
         row.status = RunStatus.RUNNING
@@ -36,9 +49,13 @@ async def test_quota_waits_are_counted_apart_from_running_jobs(session) -> None:
     rows[1].external_ref = _handle(job_name=None, quota_held=True)
     rows[2].external_ref = _handle(job_name="ge-x-agent", quota_held=True)  # has a job
     rows[3].external_ref = _handle(job_name=None, quota_held=False)  # still placing
+    # fsSLK: a grader waiting on quota has a finished agent with a job name.
+    rows[4].external_ref = _handle(
+        job_name=None, quota_held=True, phase=BatchPhase.GRADER
+    )
     await session.flush()
 
     running = await store.running_count(session, environments=["gcpbatch"])
     waiting = await store.quota_waiting_count(session, environments=["gcpbatch"])
-    assert running == 4
-    assert waiting == 2
+    assert running == 5
+    assert waiting == 3

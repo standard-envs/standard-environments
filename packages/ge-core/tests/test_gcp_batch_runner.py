@@ -2881,6 +2881,22 @@ async def test_an_explicit_request_never_falls_through_to_the_excluded_primary(
     assert _typed(handle).agent.job_name is None
 
 
+async def test_a_reshape_to_the_primary_during_the_probe_is_followed(
+    tmp_path: Path,
+) -> None:
+    """fsSK0: the group refreshed to the excluded primary while the reservation
+    probe was in flight; the post-probe re-read must rebuild positions for it."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-b", "c2d-standard-4")}
+    )
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(0, "e2-standard-4", None)  # seen post-probe
+    handle = await h.launch(h.spec(machine_type="c2d-standard-4"), obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.machine_type == "e2-standard-4"
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
 async def test_a_zero_wave_arriving_during_the_probe_vetoes_the_create(
     tmp_path: Path,
 ) -> None:

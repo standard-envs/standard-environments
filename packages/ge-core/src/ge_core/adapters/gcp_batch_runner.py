@@ -1109,6 +1109,15 @@ class GcpBatchRunner:
                     phase=phase,
                 )
                 follow = self._follow_group(typed, phase, position, settled)
+                if follow.machine_type and not any(
+                    p.machine_type == follow.machine_type for p in positions
+                ):  # fsSK0: the group may have reshaped during the probe
+                    positions = await self._positions(
+                        clients,
+                        typed,
+                        reserving=reserving,
+                        also=frozenset({follow.machine_type}),
+                    )
                 queue = _from_settled(positions, follow)
                 continue
             return await self._create(typed, position, attempt, hold=hold)
