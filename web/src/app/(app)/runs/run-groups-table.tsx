@@ -771,14 +771,15 @@ function groupSummary(group: RunGroup): {
 const UNKNOWN_METRIC = "UNKNOWN";
 
 function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): string {
-  // fo2lq: a confirmed-null metric with no wave at all is a physical zone
-  // stockout, not quota pressure — say so instead of "0 of N at a time".
+  // fo2lq/frvN4: a null metric with no wave means no candidate fits one VM; the
+  // cause may be stock or differing quotas, so keep the label generic.
   if (quotaPaced.metric == null && quotaPaced.waveSize === 0) {
-    return "capacity unavailable (physical zone stockout)";
+    return "capacity unavailable (no candidate fits one VM)";
   }
-  const base = `quota-paced · ${quotaPaced.waveSize} of ${quotaPaced.groupSize} at a time`;
+  // frvN0: the wave is what the last quota snapshot could admit, not a launch limit.
+  const base = `quota fits ${quotaPaced.waveSize} of ${quotaPaced.groupSize} (last snapshot`;
   if (!quotaPaced.metric || quotaPaced.metric === UNKNOWN_METRIC) {
-    return quotaPaced.metric === UNKNOWN_METRIC ? `${base} (checking capacity)` : base;
+    return quotaPaced.metric === UNKNOWN_METRIC ? `${base}; checking capacity)` : `${base})`;
   }
-  return `${base} (${quotaPaced.metric} ${quotaPaced.limit})`;
+  return `${base}; ${quotaPaced.metric} ${quotaPaced.limit})`;
 }

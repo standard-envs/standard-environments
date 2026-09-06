@@ -832,9 +832,12 @@ class GcpBatchRunner:
         )
         out: list[_Position] = []
         for index, candidate in enumerate(s.placements):
-            for machine_type in self._try_list(
+            # frvNr: every declared shape stays reachable so a same-index refresh
+            # to the candidate's primary can be followed; the try-list leads.
+            shapes = self._try_list(
                 candidate, requested, override=typed.machine_type_requested
-            ):
+            )
+            for machine_type in dict.fromkeys([*shapes, *candidate.machine_types]):
                 match = eligible[machine_type].get(index)
                 if match is None:
                     continue
@@ -1173,6 +1176,7 @@ class GcpBatchRunner:
                     typed.job_id,
                     typed.phase.value,
                 )
+            self._write_handle(typed)  # frs_8: a released hold must not rehydrate
             return self._run_handle(typed, RunStatus.RUNNING)
         hint = f" ({metric})" if metric else ""
         logger.warning(
@@ -2158,7 +2162,10 @@ class GcpBatchRunner:
         # Tracked before the expiry latch (fo2lp): a job paced on this very
         # poll must get the hold before this poll can also decide it's spent.
         stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
-        typed = await self._track_quota_hold(typed, stall, observer)
+        if record.running_at is None:  # frvNy: a running VM needs no quota sweep
+            typed = await self._track_quota_hold(typed, stall, observer)
+        else:
+            typed = self._apply_quota_hold(typed, False)  # capacity is in hand
         if typed.budget_expired:
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)

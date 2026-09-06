@@ -606,6 +606,7 @@ async def _offered_shapes(
                     zone, machine_type
                 )
             except Exception as exc:  # noqa: BLE001 -- a failed probe is unknown
+                _refuse_if_denied(f"zone {zone}", exc)  # frvNv: a 403 is a config fault
                 return machine_type, exc
 
     pairs = [
@@ -616,6 +617,13 @@ async def _offered_shapes(
     ]
     results = await asyncio.gather(*(probe(z, t) for z, t in pairs))
     offered = {shape for shape, ok in results if ok is True}
+    # frrj2: a region-level (zoneless) candidate places without an offering probe.
+    offered |= {
+        shape
+        for candidate in settings.placements
+        if not candidate.zones
+        for shape in try_list(candidate, requested)
+    }
     failed = any(isinstance(ok, BaseException) for _, ok in results)
     return offered, failed
 
@@ -753,11 +761,15 @@ async def binding_metric(
             # type at zero, and a failed probe is unconfirmed (fpFEN, fpFEO).
             if not candidate.zones:
                 headroom_confirmed = True
+                eligible_now = True  # frvNt: region-level placement needs no probe
                 continue
             offered = await asyncio.gather(
                 *(offered_in(z, machine_type) for z in candidate.zones),
                 return_exceptions=True,
             )
+            for zone, ok in zip(candidate.zones, offered, strict=True):
+                if isinstance(ok, BaseException):
+                    _refuse_if_denied(f"zone {zone}", ok)  # frvNv
             if any(isinstance(ok, BaseException) for ok in offered):
                 inconclusive = True
                 continue

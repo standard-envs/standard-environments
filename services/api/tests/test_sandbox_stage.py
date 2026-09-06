@@ -18,6 +18,7 @@ def _handle(
     job_name="ge-x-agent",
     state="RUNNING",
     capacity_acquired_at: datetime | None = None,
+    quota_held_at: datetime | None = None,
 ) -> str:
     return GcpBatchHandle(
         job_id=uuid4(),
@@ -26,7 +27,10 @@ def _handle(
         bucket="b",
         phase=phase,
         agent=PhaseRecord(
-            job_name=job_name, state=state, capacity_acquired_at=capacity_acquired_at
+            job_name=job_name,
+            state=state,
+            capacity_acquired_at=capacity_acquired_at,
+            quota_held_at=quota_held_at,
         ),
         grader=PhaseRecord(job_name="ge-x-grader", state="QUEUED")
         if phase is BatchPhase.GRADER
@@ -46,6 +50,17 @@ def test_docker_jobs_run_the_moment_they_are_live() -> None:
 def test_a_handle_without_a_batch_job_is_placing() -> None:
     ref = _handle(job_name=None, state=None)
     assert sandbox_stage("gcpbatch", RunStatus.RUNNING, ref) is SandboxStage.PLACING
+
+
+def test_a_no_job_quota_wait_is_acquiring_capacity() -> None:
+    """frvNx: a global quota hold with no Batch job yet is capacity acquisition."""
+    ref = _handle(
+        job_name=None, state=None, quota_held_at=datetime(2026, 9, 6, tzinfo=UTC)
+    )
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, ref)
+        is SandboxStage.ACQUIRING_CAPACITY
+    )
 
 
 @pytest.mark.parametrize("state", ["QUEUED", "SCHEDULED"])

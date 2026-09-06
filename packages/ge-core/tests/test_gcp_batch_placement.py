@@ -1230,3 +1230,54 @@ async def test_an_unoffered_fallback_cannot_release_the_global_hold() -> None:
     cap = FakeCapacity(quotas={}, offered={"us-east4-a": {"e2-standard-4"}})
     cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
     assert await global_pacing_holds(s, cap, None, 50) is True
+
+
+async def test_zoneless_candidates_count_as_offered_and_eligible() -> None:
+    """frrj2/frvNt: a region-level candidate places without an offering probe,
+    so its shapes can release the hold and its headroom marks eligibility."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=[],
+            machine_types=["e2-standard-2"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.project = {GLOBAL_CPUS_METRIC: (152.0, 32.0)}
+    assert await offered_anywhere(s, cap, "e2-standard-999999") is True
+    assert await global_pacing_holds(s, cap, None, 50) is False
+    verdict = await binding_metric(s, cap, requested_machine_type="e2-standard-2")
+    assert verdict.metric is None and verdict.eligible_now is True
+
+
+async def test_a_denied_offering_probe_is_a_configuration_fault() -> None:
+    """frvNv: a 403 on the machine-type read is the worker's IAM, not an outage."""
+    placements = [
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east4", "CPUS"): (200.0, 0.0),
+            ("us-east4", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.offer_raises["us-east4-a"] = _Denied("403 compute.machineTypes.get denied")
+    with pytest.raises(PlacementConfigError, match="machineTypes"):
+        await offered_anywhere(s, cap, "e2-standard-4")
+    with pytest.raises(PlacementConfigError, match="machineTypes"):
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")

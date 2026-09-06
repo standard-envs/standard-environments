@@ -2855,6 +2855,21 @@ async def test_a_same_index_shape_refresh_is_followed_before_creating(
     assert [r.machine_type for r in h.batch.requests] == ["c2d-standard-4"]
 
 
+async def test_a_refresh_to_the_primary_is_followed_after_a_fallback_request(
+    tmp_path: Path,
+) -> None:
+    """frvNr: the worker seeded this job on the fallback, so it arrives requesting
+    it; a refresh to the candidate's primary must still be placeable."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-b", "c2d-standard-4")}
+    )
+    obs = RecordingObserver()
+    obs.started_answer = SettledPlacement(0, "e2-standard-4", None)
+    handle = await h.launch(h.spec(machine_type="c2d-standard-4"), obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).agent.machine_type == "e2-standard-4"
+
+
 async def test_a_zero_wave_arriving_during_the_probe_vetoes_the_create(
     tmp_path: Path,
 ) -> None:

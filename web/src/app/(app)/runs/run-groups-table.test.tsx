@@ -289,7 +289,7 @@ it("renders the quota-paced badge with a link to the console quota page", async 
   renderTable();
 
   const badge = await screen.findByText(
-    "quota-paced · 8 of 50 at a time (CPUS_ALL_REGIONS 32)",
+    "quota fits 8 of 50 (last snapshot; CPUS_ALL_REGIONS 32)",
   );
   expect(badge).toBeInTheDocument();
   expect(badge.closest("a")).toHaveAttribute(
@@ -329,7 +329,7 @@ it("renders an unlinked checking-capacity badge for an inconclusive sweep", asyn
   renderTable();
 
   const badge = await screen.findByText(
-    "quota-paced · 0 of 50 at a time (checking capacity)",
+    "quota fits 0 of 50 (last snapshot; checking capacity)",
   );
   expect(badge).toBeInTheDocument();
   expect(badge.closest("a")).toBeNull();
@@ -357,7 +357,7 @@ it("labels a confirmed zero-wave with no metric as a physical stockout", async (
   );
   renderTable();
 
-  const badge = await screen.findByText("capacity unavailable (physical zone stockout)");
+  const badge = await screen.findByText("capacity unavailable (no candidate fits one VM)");
   expect(badge).toBeInTheDocument();
   expect(badge.closest("a")).toBeNull();
 });

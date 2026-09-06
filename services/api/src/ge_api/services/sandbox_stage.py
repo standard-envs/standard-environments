@@ -48,6 +48,9 @@ def sandbox_stage(
     if handle.phase is BatchPhase.GRADER:
         return SandboxStage.GRADING
     if handle.agent.job_name is None:
+        # frvNx: a quota wait with no Batch job is capacity acquisition, not placing.
+        if handle.agent.quota_held_at is not None:
+            return SandboxStage.ACQUIRING_CAPACITY
         return SandboxStage.PLACING
     if handle.agent.state in _NOT_YET_RUNNING:
         # A reservation hold (or, for on-demand, Batch's own RUNNING event)
