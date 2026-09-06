@@ -27,3 +27,27 @@ it.each(["http://public.test", "https://secret:password@api.test", "https://api.
   vi.stubEnv("GE_API_INTERNAL_URL", origin);
   expect(authConfiguration).toThrow();
 });
+
+it.each(["GE_WEB_ORIGIN", "GE_API_INTERNAL_URL"] as const)("requires explicit %s outside local development", (name) => {
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "production");
+  vi.stubEnv("GE_WEB_ORIGIN", "https://app.test");
+  vi.stubEnv("GE_API_INTERNAL_URL", "https://api.test");
+  vi.stubEnv(name, undefined);
+  expect(authConfiguration).toThrow(`${name} is required`);
+  vi.stubEnv(name, " ");
+  expect(authConfiguration).toThrow(`${name} is required`);
+});
+
+it("retains loopback defaults for local development", () => {
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
+  vi.stubEnv("GE_WEB_ORIGIN", undefined);
+  vi.stubEnv("GE_API_INTERNAL_URL", undefined);
+  expect(authConfiguration()).toEqual({ origin: "http://localhost:3000", upstream: "http://localhost:8000" });
+});
+
+it("accepts explicit deployment origins", () => {
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "production");
+  vi.stubEnv("GE_WEB_ORIGIN", "https://app.test");
+  vi.stubEnv("GE_API_INTERNAL_URL", "https://api.test");
+  expect(authConfiguration()).toEqual({ origin: "https://app.test", upstream: "https://api.test" });
+});
