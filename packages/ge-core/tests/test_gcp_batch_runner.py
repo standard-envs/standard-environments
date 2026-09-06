@@ -694,9 +694,8 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
 async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
     tmp_path: Path,
 ) -> None:
-    """182 scope item 2: a run-group replacement asking to regrade a
-    retained agent output starts already in the grader phase -- no agent
-    phase is placed, and it never re-runs the agent."""
+    """182 scope item 2: a regrade replacement starts in the grader phase
+    directly -- no agent phase is ever placed."""
     h = Harness(tmp_path)
     foreign_digest = "b" * 64
     spec = h.spec()

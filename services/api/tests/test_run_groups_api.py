@@ -5685,9 +5685,7 @@ async def test_automatic_retry_regrades_a_grader_stage_capacity_failure(
     client, session, users
 ) -> None:
     """182 scope item 2: a grader-stage capacity failure regrades the
-    retained agent output instead of re-running the agent (2 of the 7
-    2026-09-05 launch 14e197cc failures were grader-phase capacity
-    timeouts, both after the agent had already finished)."""
+    retained agent output instead of re-running the agent (launch 14e197cc)."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="capacity-unavailable-grader")
     run = request["run"]

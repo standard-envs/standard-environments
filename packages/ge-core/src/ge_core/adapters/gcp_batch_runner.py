@@ -110,10 +110,8 @@ _JITTER = random.SystemRandom()
 
 
 def _foreign_regrade_digest(config: dict[str, Any]) -> str | None:
-    """182: a run-group replacement asking to regrade a retained agent output
-    (a foreign job's, or its own) instead of running one, named by a `cas:`
-    `source_jobs` path -- never `SOURCE_PATH_PLACEHOLDER`, which only ever
-    resolves within a job's own already-placed agent phase."""
+    """182: a `cas:` `source_jobs` path asks to regrade a retained output;
+    `SOURCE_PATH_PLACEHOLDER` is only for a job's own agent phase."""
     if config.get("agents"):
         return None
     for source in config.get("source_jobs") or []:
@@ -1404,9 +1402,7 @@ class GcpBatchRunner:
     ) -> RunHandle:
         """182: regrade a foreign job's retained agent output; no agent runs.
 
-        Starts the handle already in the grader phase, exactly the state a
-        normal job reaches once its own agent phase completes -- placement
-        (KTD5/KTD10/KTD13) needs no changes to place it."""
+        Starts already in the grader phase, so placement needs no changes."""
         assert self._task_cas is not None
         s = self._settings
         assert s.project and s.region and s.bucket

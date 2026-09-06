@@ -2190,10 +2190,8 @@ async def test_a_demoted_job_keeps_the_attempts_own_retryability(
 async def test_a_registry_reason_stays_retryable_when_not_demoted(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """182: capacity_unavailable is in the retry-policy registry for the
-    agent stage, so the runner's own retryable=True is no longer discarded
-    (tonight's launch 14e197cc: 7/50 trials failed capacity_unavailable and
-    nothing retried them)."""
+    """182: capacity_unavailable is in the retry-policy registry, so the
+    runner's own retryable=True is no longer discarded (launch 14e197cc)."""
     service = make_service(
         session,
         FakeRunner(),

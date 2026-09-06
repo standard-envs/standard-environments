@@ -155,9 +155,7 @@ async def test_a_runner_classified_capacity_failure_keeps_its_reason(
     session, users
 ) -> None:
     """164 KTD11: the runner's reason survives. 182: capacity_unavailable is
-    in the retry-policy registry, so its retryable=True survives too (the
-    2026-09-05 launch 14e197cc incident: this used to force False here, so
-    nothing ever retried the 7 capacity-timeout failures)."""
+    in the registry, so its retryable=True survives too (launch 14e197cc)."""
     from dataclasses import replace
 
     from test_durability import FakeRunner, make_service
