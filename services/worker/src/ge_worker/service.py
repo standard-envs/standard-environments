@@ -2981,6 +2981,11 @@ class JobService:
                     running_remote = await store.running_count(
                         session, kinds=self._settings.kinds, environments=remote
                     )
+                    # fr39K: a no-job quota wait holds no lane slot, so one
+                    # contributor's paced group cannot starve the shared cap.
+                    running_remote -= await store.quota_waiting_count(
+                        session, kinds=self._settings.kinds, environments=remote
+                    )
                     cap_remote = max(
                         0, self._settings.max_running_remote_jobs - running_remote
                     )

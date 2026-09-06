@@ -819,7 +819,12 @@ class GcpBatchRunner:
         return out
 
     async def _positions(
-        self, clients: GcpBatchClients, typed: GcpBatchHandle, *, reserving: bool
+        self,
+        clients: GcpBatchClients,
+        typed: GcpBatchHandle,
+        *,
+        reserving: bool,
+        also: frozenset[str] = frozenset(),
     ) -> list[_Position]:
         """Every place the live phase may try, in declared order (R2, KTD10); the
         group's capacity ranking (183) arrives via `target`/`follow`."""
@@ -832,12 +837,13 @@ class GcpBatchRunner:
         )
         out: list[_Position] = []
         for index, candidate in enumerate(s.placements):
-            # frvNr: every declared shape stays reachable so a same-index refresh
-            # to the candidate's primary can be followed; the try-list leads.
+            # frvNr/frzvn: only an observer-directed shape (`also`) may extend an
+            # explicit request's try-list; ordinary placement never does.
             shapes = self._try_list(
                 candidate, requested, override=typed.machine_type_requested
             )
-            for machine_type in dict.fromkeys([*shapes, *candidate.machine_types]):
+            extra = [t for t in candidate.machine_types if t in also]
+            for machine_type in dict.fromkeys([*shapes, *extra]):
                 match = eligible[machine_type].get(index)
                 if match is None:
                     continue
@@ -999,7 +1005,14 @@ class GcpBatchRunner:
                 await self._release_reservation(left_behind.name, zone=left_behind.zone)
 
         try:
-            positions = await self._positions(clients, typed, reserving=reserving)
+            positions = await self._positions(
+                clients,
+                typed,
+                reserving=reserving,
+                also=frozenset(
+                    {follow.machine_type} if follow and follow.machine_type else ()
+                ),
+            )
         except PlacementConfigError as exc:
             return await self._refuse_placement(typed, exc)
         if zero_wave:
@@ -1036,6 +1049,15 @@ class GcpBatchRunner:
                 )
             ):
                 follow = self._follow_group(typed, phase, position, settled)
+                if follow.machine_type and not any(
+                    p.machine_type == follow.machine_type for p in positions
+                ):
+                    positions = await self._positions(
+                        clients,
+                        typed,
+                        reserving=reserving,
+                        also=frozenset({follow.machine_type}),
+                    )
                 queue = _from_settled(positions, follow)
                 continue
             if settled is not None and is_zero_wave(settled.quota_paced):

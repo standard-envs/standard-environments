@@ -34,6 +34,7 @@ from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -617,6 +618,36 @@ async def running_count(
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.terminal_status.is_(None),
+    ]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
+    return int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(sa.and_(*conditions))
+        )
+        or 0
+    )
+
+
+async def quota_waiting_count(
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
+) -> int:
+    """RUNNING rows holding no Batch job while globally quota-paced (fr39K):
+    they wait on the project cap, not on a lane slot."""
+    handle = sa.cast(JobSubmission.external_ref, JSONB)
+    conditions = [
+        JobSubmission.status == RunStatus.RUNNING,
+        JobSubmission.terminal_status.is_(None),
+        JobSubmission.external_ref.is_not(None),
+        handle["agent"]["job_name"].astext.is_(None),
+        handle["agent"]["quota_held_at"].astext.is_not(None),
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))

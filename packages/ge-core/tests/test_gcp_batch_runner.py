@@ -2870,6 +2870,17 @@ async def test_a_refresh_to_the_primary_is_followed_after_a_fallback_request(
     assert _typed(handle).agent.machine_type == "e2-standard-4"
 
 
+async def test_an_explicit_request_never_falls_through_to_the_excluded_primary(
+    tmp_path: Path,
+) -> None:
+    """frzvn: without a group refresh, an explicit request and its fallbacks
+    exhausted must not launch the candidate's excluded primary."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})  # only the primary
+    handle = await h.launch(h.spec(machine_type="c2d-standard-4"), RecordingObserver())
+    assert h.batch.requests == []
+    assert _typed(handle).agent.job_name is None
+
+
 async def test_a_zero_wave_arriving_during_the_probe_vetoes_the_create(
     tmp_path: Path,
 ) -> None:
