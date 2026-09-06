@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T00:09:49.642451+00:00",
+    "extracted_at": "2026-09-06T00:17:13.763053+00:00",
     "root_path": ".",
     "node_count": 233,
-    "edge_count": 675,
-    "density": 0.012487,
+    "edge_count": 676,
+    "density": 0.012506,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -1529,8 +1529,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "53fae456709c75c1c00d287ec60b58bca59147612db3c914984c99a962afe93e",
-        "word_count": 1005,
+        "sha256": "c54cf22d2f1a0a8ac32efdba92e6bc783577e6842c08509a4f3c230231dec994",
+        "word_count": 1045,
         "verified_count": 0
       }
     },
@@ -12669,6 +12669,18 @@
         "text": "Outcome classification",
         "line_number": 95,
         "raw_target": "../architectures/run-outcome-classification.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-auth-foundation.md",
+      "target": "services/api/src/ge_api/cli.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/cli.py"
       }
     },
     {

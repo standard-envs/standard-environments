@@ -168,10 +168,10 @@ from ge_api.settings import get_api_settings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
+    build_gcp_batch_runner,
     build_model_gateway,
     build_object_storage,
     build_secret_store,
-    build_services,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
@@ -2509,12 +2509,12 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
 
 async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
     """Sweep the Batch estate against the queue. Names only, never values."""
-    services = build_services(get_settings())
-    runner = services.runners.get("gcpbatch")
+    settings = get_settings()
+    runner = build_gcp_batch_runner(settings, build_secret_store(settings))
     if runner is None:
         print(
             "error: gcpbatch is not configured here: "
-            + ", ".join(get_settings().gcpbatch.missing()),
+            + ", ".join(settings.gcpbatch.missing()),
             file=sys.stderr,
         )
         return 2
@@ -2534,7 +2534,7 @@ async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
                 )
             )
         )
-    report = await runner.reconcile(active, known)  # type: ignore[attr-defined]
+    report = await runner.reconcile(active, known)
     print(f"active jobs       {len(active)}")
     print(f"foreign jobs      {len(report.foreign_jobs)}")
     print(f"kept jobs         {len(report.kept_jobs)}")
