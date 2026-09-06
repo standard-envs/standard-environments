@@ -1063,6 +1063,56 @@ async def test_pacing_clears_when_headroom_recovers_without_moving(
     assert _quota_paced(decision) is None
 
 
+async def test_a_routine_recheck_refreshes_shape_and_pacing_together(
+    session, users
+) -> None:
+    """fo7jA: a multi-fallback candidate's best-fit type can flip between
+    routine re-checks without the candidate itself moving; the equality
+    guard must not skip the refresh just because the shape also changed."""
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["e2-standard-4", "n2-standard-4"],
+            ),
+        ],
+    )
+    capacity = FakeCapacity(
+        {"us-east1": {"CPUS": 20.0, "N2_CPUS": 8.0}}
+    )  # e2 fits five of six; n2 fits only two
+    group_id, jobs = await _seed_group(session, count=6)
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.machine_type == "e2-standard-4"
+    assert _quota_paced(decision) == {
+        "metric": "CPUS",
+        "headroom": 20.0,
+        "limit": 20.0,
+        "wave_size": 5,
+        "group_size": 6,
+    }
+
+    observer = runner.observers[0]
+    assert observer is not None
+    # n2 now fits every VM; e2 barely fits one. n2 outranks it at the same
+    # candidate — a routine re-check, not a stall.
+    capacity.headroom["us-east1"]["CPUS"] = 4.0
+    capacity.headroom["us-east1"]["N2_CPUS"] = 24.0
+    settled = await observer.attempt_started(
+        0, "us-east1", "us-east1-b", "e2-standard-4", 1, phase="agent"
+    )
+    assert settled is None  # same candidate: nothing "ahead" to report (R4)
+    decision = await _decision(session, group_id)
+    assert decision is not None and decision.candidate_index == 0
+    assert decision.machine_type == "n2-standard-4"
+    assert _quota_paced(decision) is None  # a full fit under the new shape
+
+
 async def test_the_per_trial_launch_path_ignores_wave_size(session, users) -> None:
     """180 condition 2: wave data is signal, not a throttle. Every sibling still
     submits independently of `_advance`; more launches than the wave proceed."""

@@ -175,32 +175,30 @@ class PlacementDecisionObserver:
                     target = fitted.index
                     region = fitted.region
                     zone = fitted.zones[0] if fitted.zones else None
-                # A wave whose region hasn't changed still needs its pacing kept
-                # current; `advance_placement_decision` below never touches a
-                # same-or-lower index, so that refresh has its own store call.
+                # A wave whose region hasn't changed still needs its shape and
+                # pacing refreshed atomically (fo7jA); `advance_placement_decision`
+                # below never touches a same-or-lower index, so this has its own call.
                 # Locked (fobSs): an unlocked read here raced a sibling's own
                 # advance and returned a decision this transaction then stomped.
                 current = await store.placement_decision(
                     session, self._group_id, for_update=True
                 )
-                if (
-                    current is not None
-                    and current.candidate_index == target
-                    and current.machine_type == machine_type
-                ):
+                if current is not None and current.candidate_index == target:
+                    shape_changed = current.machine_type != machine_type
                     pacing_changed = current.quota_paced != quota_paced
-                    if pacing_changed:
+                    if shape_changed or pacing_changed:
                         await store.update_placement_pacing(
                             session,
                             group_id=self._group_id,
                             candidate_index=target,
                             quota_paced=quota_paced,
+                            machine_type=machine_type if shape_changed else None,
                         )
                         current = await store.placement_decision(
                             session, self._group_id
                         )
                     await session.commit()
-                    if pacing_changed and current is not None:
+                    if (shape_changed or pacing_changed) and current is not None:
                         self._log_pacing(target, region, quota_paced)
                     return (
                         SettledPlacement(

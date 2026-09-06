@@ -867,17 +867,24 @@ async def update_placement_pacing(
     group_id: UUID,
     candidate_index: int,
     quota_paced: dict[str, Any] | None,
+    machine_type: str | None = None,
 ) -> bool:
     """Refresh wave-pacing metadata without moving the decision (180): headroom
-    at the current candidate can change without a region move. Guarded on the
-    candidate the caller last saw, so a concurrent move is never clobbered."""
+    at the current candidate can change without a region move. `machine_type`
+    also updates the decided shape atomically when a multi-fallback
+    candidate's best fit changes type without changing index (fo7jA); omitted,
+    it leaves the shape untouched. Guarded on the candidate the caller last
+    saw, so a concurrent move is never clobbered."""
+    values: dict[str, Any] = dict(_quota_paced_columns(quota_paced))
+    if machine_type is not None:
+        values["machine_type"] = machine_type
     updated = await session.scalar(
         sa.update(RunGroupPlacementDecision)
         .where(
             RunGroupPlacementDecision.group_id == group_id,
             RunGroupPlacementDecision.candidate_index == candidate_index,
         )
-        .values(**_quota_paced_columns(quota_paced))
+        .values(**values)
         .returning(RunGroupPlacementDecision.group_id)
     )
     return updated is not None

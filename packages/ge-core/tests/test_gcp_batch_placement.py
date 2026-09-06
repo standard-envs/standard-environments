@@ -888,6 +888,38 @@ async def test_binding_metric_stays_unknown_despite_a_later_regions_headroom():
     )
 
 
+async def test_binding_metric_stays_unknown_when_headroom_is_confirmed_first():
+    """fo7i-: the same bug, ordered so the confirmed-headroom candidate is
+    checked before the inconclusive one — an early return here would skip
+    the later region's failed read entirely, not just discard its flag."""
+    from ge_core.gcp_batch.placement import UNKNOWN_METRIC
+
+    placements = [
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+        ),
+        PlacementCandidate(
+            region="us-east4",
+            zones=["us-east4-a"],
+            machine_types=["e2-standard-4"],
+            subnetwork="ge-batch-subnet-us-east4",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(
+        quotas={
+            ("us-east1", "CPUS"): (200.0, 0.0),  # ample headroom, confirmed first
+            ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        },
+        offered={},
+    )
+    cap.raises["us-east4"] = RuntimeError("compute regions.get: 503")
+    assert (
+        await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+        == UNKNOWN_METRIC
+    )
+
+
 async def test_binding_metric_sizes_each_candidate_on_its_own_declared_type():
     """fo2lt: with no job override, each candidate is checked on its own
     try-list type — not a caller-supplied type foreign to every candidate,
