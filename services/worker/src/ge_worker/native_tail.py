@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import stat
@@ -433,7 +434,10 @@ class RawTextNativeTailer:
         state.checkpoint = _read_checkpoint(descriptor, state.offset)
 
         if state.projector is not None:
-            steps = self._feed_structured(state, descriptor, buffer_start, chunk)
+            at_eof = state.offset >= file_stat.st_size
+            steps = self._feed_structured(
+                state, descriptor, buffer_start, chunk, at_eof=at_eof
+            )
             consumed_offset = state.offset - len(state.partial)
         else:
             steps = self._feed_raw(
@@ -467,7 +471,12 @@ class RawTextNativeTailer:
 
     @staticmethod
     def _feed_structured(
-        state: _RawTailState, descriptor: int, buffer_start: int, chunk: bytes
+        state: _RawTailState,
+        descriptor: int,
+        buffer_start: int,
+        chunk: bytes,
+        *,
+        at_eof: bool = False,
     ) -> list[dict]:
         """Fold complete lines through the registered projector (181); a flush
         commits before its line, which may also have opened the next turn."""
@@ -475,6 +484,12 @@ class RawTextNativeTailer:
         complete = state.partial + chunk
         lines = complete.split(b"\n")
         state.partial = lines.pop()
+        unterminated = False
+        if at_eof and state.partial and _is_complete_json(state.partial):
+            # A final record with no trailing newline is complete once the file is.
+            lines.append(state.partial)
+            state.partial = b""
+            unterminated = True
         if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
             raise TailLimitError("native line length limit exceeded")
         nonempty = [line for line in lines if line]
@@ -485,8 +500,10 @@ class RawTextNativeTailer:
         steps: list[dict] = []
         line_start = buffer_start
         committed = False
-        for line in lines:
-            line_end = line_start + len(line) + 1
+        last_index = len(lines) - 1
+        for index, line in enumerate(lines):
+            terminator = 0 if unterminated and index == last_index else 1
+            line_end = line_start + len(line) + terminator
             produced = False
             if line:
                 state.event_count += 1
@@ -1089,6 +1106,14 @@ def _read_checkpoint(descriptor: int, offset: int) -> str:
     length = min(offset, _CHECKPOINT_BYTES)
     payload = os.pread(descriptor, length, offset - length) if length else b""
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"
+
+
+def _is_complete_json(record: bytes) -> bool:
+    try:
+        json.loads(record)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return False
+    return True
 
 
 def _bounded_event_chunk(partial: bytes, chunk: bytes) -> bytes:

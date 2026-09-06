@@ -896,6 +896,29 @@ def test_goose_agent_gets_the_registered_projector_not_the_raw_floor(
     assert result.projection.steps == []
 
 
+def test_goose_final_record_without_a_trailing_newline_is_consumed_at_eof(
+    tmp_path: Path,
+) -> None:
+    """A complete last JSONL record with no newline is folded once the file is
+    exhausted (PR 243, Codex); a truncated record still waits."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    opener = _goose_message("id-1", "assistant", [{"type": "text", "text": "one"}])
+    closer = _goose_message("id-2", "assistant", [{"type": "text", "text": "two"}])
+    transcript.write_text(opener + "\n" + closer[:-4])
+    tailer = RawTextNativeTailer()
+
+    waiting = tailer.tail(trial, last_step_id=0, agent_name="goose")
+    assert waiting.projection.steps == []
+    assert not waiting.source_exhausted
+
+    with transcript.open("a") as stream:
+        stream.write(closer[-4:])
+    result = tailer.tail(trial, last_step_id=0, agent_name="goose")
+
+    assert [s["message"] for s in result.projection.steps] == ["one"]
+    assert result.source_exhausted  # every byte consumed; id-2 stays pending
+
+
 def test_goose_source_exhausted_even_with_a_still_open_final_turn(
     tmp_path: Path,
 ) -> None:

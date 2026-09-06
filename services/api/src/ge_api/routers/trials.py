@@ -79,7 +79,7 @@ from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     TrialArtifactRead,
     TrialOutputMemberContent,
-    bound_trajectory_steps,
+    bound_trajectory,
     list_artifacts,
     open_artifact_download,
     open_output_member_download,
@@ -145,14 +145,19 @@ async def _authoritative_or_projected_trajectory(
             project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
         )
     if projected is None:
-        return bound_trajectory_steps(trajectory)
+        return bound_trajectory(trajectory)
     folded = projected.model_dump(mode="json")
-    # Top-level metadata (final_metrics, cost) stays authoritative; steps re-fold.
+    # Top-level metadata stays authoritative; empty sealed agent fields defer to fold
     agent = trajectory.get("agent")
+    sealed_agent = {
+        key: value
+        for key, value in (agent if isinstance(agent, dict) else {}).items()
+        if value not in (None, {}, "")
+    }
     return {
         **trajectory,
         "schema_version": folded["schema_version"],
-        "agent": {**folded["agent"], **(agent if isinstance(agent, dict) else {})},
+        "agent": {**folded["agent"], **sealed_agent},
         "steps": folded["steps"],
     }
 

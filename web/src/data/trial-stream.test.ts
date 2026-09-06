@@ -688,6 +688,49 @@ describe("trial traces", () => {
     );
   });
 
+  it("falls back to the download route when a streamed projection exceeds the byte limit", async () => {
+    // No Content-Length; three-byte characters make the UTF-16 length a poor proxy.
+    const chunk = "€".repeat(1_024);
+    const chunkCount = Math.ceil(PROJECTED_TRANSCRIPT_MAX_BYTES / (3 * 1_024)) + 16;
+    let sent = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return Response.json({
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 5_200_000,
+          modified_at: "2026-09-05T00:00:00Z",
+          truncated: true,
+          text: "…tail…",
+        });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent >= chunkCount) return controller.close();
+            sent += 1;
+            controller.enqueue(encoder.encode(chunk));
+          },
+        });
+        return new Response(body, { status: 200 });
+      }
+      return new Response("null", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    // The reader stopped at the limit instead of draining the whole body.
+    expect(sent).toBeLessThan(chunkCount);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
+    );
+  });
+
   it("loads a truncated trajectory envelope through the whole-file route", async () => {
     const trajectory = {
       schema_version: "ATIF-v1.7",

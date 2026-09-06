@@ -271,9 +271,22 @@ def test_cumulative_tool_results_in_one_turn_are_bounded(monkeypatch) -> None:
     (PR 243, Codex P1): the overflow is replaced by the omission note."""
     import ge_core.goose_projection as module
 
-    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 1_000)
+    # Each retained call is charged with its fallback (~130 bytes), so 1,300
+    # fits three calls and two 400-byte results but not the third (PR 243).
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 1_300)
     projector = IncrementalGooseProjector(native_line_limit=10_000)
-    requests = [
+    projector.feed_line(_message("id-1", "assistant", _requests(3)))
+    for i in range(3):
+        projector.feed_line(_tool_response(f"resp-{i}", f"call-{i}", "y" * 400))
+    step = projector.feed([], finalize=True).steps[0]
+    contents = [r["content"] for r in step["observation"]["results"]]
+    assert contents[0] == "y" * 400
+    assert contents[1] == "y" * 400
+    assert contents[2].startswith("[Tool result omitted from live preview: 400 bytes")
+
+
+def _requests(count: int) -> list[dict]:
+    return [
         {
             "type": "toolRequest",
             "id": f"call-{i}",
@@ -282,16 +295,53 @@ def test_cumulative_tool_results_in_one_turn_are_bounded(monkeypatch) -> None:
                 "value": {"name": "read", "arguments": {}},
             },
         }
-        for i in range(3)
+        for i in range(count)
     ]
-    projector.feed_line(_message("id-1", "assistant", requests))
-    for i in range(3):
-        projector.feed_line(_tool_response(f"resp-{i}", f"call-{i}", "y" * 400))
+
+
+def test_retained_tool_calls_are_charged_against_the_turn_budget(monkeypatch) -> None:
+    """Many tiny calls with no results must not add up past the pending budget
+    (PR 243, Codex): the call and its fallback observation are charged up front."""
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 300)
+    projector = IncrementalGooseProjector(native_line_limit=10_000)
+    projector.feed_line(_message("id-1", "assistant", _requests(10)))
     step = projector.feed([], finalize=True).steps[0]
-    contents = [r["content"] for r in step["observation"]["results"]]
-    assert contents[0] == "y" * 400
-    assert contents[1] == "y" * 400
-    assert contents[2].startswith("[Tool result omitted from live preview: 400 bytes")
+    assert 0 < len(step["tool_calls"]) < 10
+    assert len(step["observation"]["results"]) == len(step["tool_calls"])
+
+
+def test_a_tool_response_for_no_pending_call_is_never_retained(monkeypatch) -> None:
+    """Responses are matched to pending calls (PR 243, Codex): a stray one neither
+    appears in the observation nor spends the turn's budget."""
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 1_000)
+    projector = IncrementalGooseProjector(native_line_limit=10_000)
+    projector.feed_line(_message("id-1", "assistant", _requests(1)))
+    projector.feed_line(_tool_response("resp-x", "call-nope", "z" * 700))
+    projector.feed_line(_tool_response("resp-0", "call-0", "y" * 400))
+    step = projector.feed([], finalize=True).steps[0]
+    results = step["observation"]["results"]
+    assert [r["source_call_id"] for r in results] == ["call-0"]
+    assert results[0]["content"] == "y" * 400
+
+
+def test_system_output_has_a_cumulative_budget(monkeypatch) -> None:
+    """Non-JSON banner lines are bounded in aggregate, not only per line (PR 243,
+    Codex): past the budget one omission note is emitted and the rest dropped."""
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_SYSTEM_TOTAL_BYTES", 100)
+    projector = IncrementalGooseProjector(native_line_limit=10_000)
+    steps = projector.feed(
+        [f"banner line {i} " + "b" * 25 for i in range(6)], finalize=True
+    ).steps
+    assert [s["source"] for s in steps] == ["system"] * 3
+    assert steps[0]["message"].startswith("banner line 0")
+    assert steps[1]["message"].startswith("banner line 1")
+    assert steps[2]["message"].startswith("[Further non-JSON output omitted")
 
 
 def test_oversize_tool_arguments_drop_the_call_not_the_turn(monkeypatch) -> None:
@@ -333,8 +383,9 @@ def _request(call_id: str, args: dict) -> dict:
 def test_tool_requests_past_the_budget_are_dropped_not_appended(monkeypatch) -> None:
     import ge_core.goose_projection as module
 
-    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 400)
-    monkeypatch.setattr(module, "MAX_PENDING_TOOL_BYTES", 200)
+    # One serialized call (~215 bytes) plus its fallback fits 300; two do not.
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 600)
+    monkeypatch.setattr(module, "MAX_PENDING_TOOL_BYTES", 300)
     projector = IncrementalGooseProjector(native_line_limit=100_000)
     requests = [_request(f"call-{i}", {"body": "q" * 150}) for i in range(20)]
     projector.feed_line(_message("id-1", "assistant", requests))
@@ -353,7 +404,9 @@ def test_tool_data_and_narration_share_one_turn_budget(monkeypatch) -> None:
     projector.feed_line(
         _message("id-1", "assistant", [{"type": "text", "text": "n" * 200}])
     )
-    assert projector.pending_bytes >= 350
+    # The call, its fallback, and the narration are all charged (the 150-byte
+    # result exceeds the 200-byte tool share and is dropped with its note).
+    assert projector.pending_bytes >= 300
     with pytest.raises(TailLimitError):
         projector.feed_line(
             _message("id-1", "assistant", [{"type": "text", "text": "n" * 100}])

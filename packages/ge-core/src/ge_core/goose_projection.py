@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 #: Non-JSON lines (banner, logs) are kept as system steps but never whole (PR 243).
 MAX_SYSTEM_MESSAGE_CHARS = 4_096
+#: Aggregate budget for system (non-JSON) output across one projection (PR 243).
+MAX_SYSTEM_TOTAL_BYTES = 512 * 1024
 #: Tool data may take at most half the pending budget so narration always fits.
 MAX_PENDING_TOOL_BYTES = MAX_PENDING_MESSAGE_BYTES // 2
 
@@ -73,6 +75,8 @@ class IncrementalGooseProjector:
         self.pending_text: list[str] = []
         self.pending_bytes = 0
         self.pending_tool_bytes = 0
+        self.system_bytes = 0
+        self.system_budget_spent = False
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_tool_results: dict[str, str] = {}
         self.pending_timestamp: str | None = None
@@ -116,6 +120,19 @@ class IncrementalGooseProjector:
                 line = line[:MAX_SYSTEM_MESSAGE_CHARS] + _omitted_note(
                     "Rest of line", len(line.encode())
                 )
+            self.system_bytes += len(line.encode())
+            if self.system_bytes > MAX_SYSTEM_TOTAL_BYTES:
+                if not self.system_budget_spent:
+                    self.system_budget_spent = True
+                    self._emit(
+                        steps,
+                        source="system",
+                        timestamp=None,
+                        message=_omitted_note(
+                            "Further non-JSON output", self.system_bytes
+                        ),
+                    )
+                return steps
             self._emit(steps, source="system", timestamp=None, message=line)
             return steps
         if isinstance(event, dict) and event.get("type") == "message":
@@ -181,11 +198,12 @@ class IncrementalGooseProjector:
         arguments = value.get("arguments") if isinstance(value, dict) else None
         if not isinstance(arguments, dict):
             arguments = {}
-        elif not self._charge_tool_bytes(len(json.dumps(arguments).encode())):
+        call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
+        fallback = {"source_call_id": call_id, "content": "[no output recorded]"}
+        retained = len(json.dumps(call).encode()) + len(json.dumps(fallback).encode())
+        if not self._charge_tool_bytes(retained):
             return  # budget spent: no further calls this turn (PR 243)
-        self.pending_tool_calls.append(
-            {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
-        )
+        self.pending_tool_calls.append(call)
         self.saw_content = True
 
     def _consume_tool_response(self, block: dict[str, Any]) -> None:
@@ -193,11 +211,15 @@ class IncrementalGooseProjector:
         result = block.get("toolResult")
         if not isinstance(call_id, str) or not isinstance(result, dict):
             return
+        if call_id not in {call["tool_call_id"] for call in self.pending_tool_calls}:
+            return  # a response for no pending call is never retained
         text = _tool_result_text(result)
         if text is None:
             return
         if not self._charge_tool_bytes(len(text.encode())):
             text = _omitted_note("Tool result", len(text.encode()))
+            if not self._charge_tool_bytes(len(text.encode())):
+                return
         self.pending_tool_results[call_id] = text
 
     def _charge_tool_bytes(self, count: int) -> bool:

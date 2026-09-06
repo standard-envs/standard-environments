@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 from contextlib import suppress
@@ -426,6 +427,120 @@ async def test_terminal_stream_keeps_authoritative_metadata_when_projecting(
     )
     assert "RAW SEALED" not in response.text
     assert "goose is ready" in response.text
+
+
+async def test_terminal_stream_bounds_the_raw_fallback_in_aggregate(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Thousands of individually small steps, or a huge `agent.extra`, must not
+    add up to an unbounded terminal event (PR 243, Codex + CodeRabbit)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 20_000)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    steps = [
+        {"step_id": i, "source": "agent", "message": f"STEP-{i} " + "s" * 100}
+        for i in range(1, 2_001)
+    ]
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "codex", "extra": {"blob": "EXTRA-" + "e" * 5_000}},
+            "steps": steps,
+            "final_metrics": {"notes": "METRIC-" + "m" * 5_000},
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="codex",
+            model_name="gpt-5.2",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    complete = lines[lines.index("event: complete") + 1]
+    assert len(complete) < 25_000
+    assert "STEP-1 " in complete
+    assert "STEP-2000 " not in complete
+    assert "more steps not shown" in complete
+    assert "EXTRA-eeee" in complete and "e" * 5_000 not in complete
+    assert "METRIC-mmm" in complete and "m" * 5_000 not in complete
+
+
+async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_ones(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """A sealed agent block with empty fields defers to the fold's values; a
+    non-empty sealed field still wins (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(
+        '{"type":"message","message":{"id":"g","role":"assistant","created":1,'
+        '"content":[{"type":"text","text":"folded hello"}]}}\n'
+    )
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {
+                "name": "sealed-goose",
+                "version": None,
+                "model_name": "",
+                "extra": {},
+            },
+            "steps": [{"step_id": 1, "source": "agent", "message": "x" * 40}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    complete = lines[lines.index("event: complete") + 1]
+    document = json.loads(complete.removeprefix("data: "))["trajectory"]
+    assert document["agent"]["name"] == "sealed-goose"
+    assert document["agent"]["version"] == "unknown"  # folded, not the sealed None
+    assert document["steps"][0]["message"] == "folded hello"
 
 
 async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(

@@ -689,24 +689,32 @@ def project_oversized_transcript(
     projector = incremental_projector_for(agent_name)
     if projector is None:
         return None
-    if not _single_oversize_agent_step(trial_dir):
-        return None
-    entry = _Entry(
+    transcript = _Entry(
         name=f"agent/{agent_name}.txt",
         kind="agent-transcript",
         root=trial_dir,
         segments=("agent",),
         filename=f"{agent_name}.txt",
     )
-    opened = _open_entry(entry)
+    trajectory_identity = _entry_identity(_TRAJECTORY_ENTRY(trial_dir))
+    if trajectory_identity is None:
+        return None
+    opened = _open_entry(transcript)
     if opened is None:
         return None
     descriptor, file_stat = opened
-    cache_key = (str(trial_dir / entry.name), file_stat.st_size, file_stat.st_mtime_ns)
+    cache_key = (
+        str(trial_dir),
+        trajectory_identity,
+        (file_stat.st_size, file_stat.st_mtime_ns),
+    )
     try:
         cached = _PROJECTION_CACHE.get(cache_key)
         if cached is not None:
             return cached
+        # Cache miss only: the sealed document is read and parsed once per identity.
+        if not _single_oversize_agent_step(trial_dir):
+            return None
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return None
         payload = _read_exact(descriptor, file_stat)
@@ -716,10 +724,12 @@ def project_oversized_transcript(
         os.close(descriptor)
     if payload is None:
         return None
+    try:
+        text = payload.decode("utf-8")  # strict: altered evidence is no evidence
+    except UnicodeDecodeError:
+        return None
     # JSONL delimits on "\n" only; U+2028/2029 inside a JSON string is data.
-    lines = [
-        line for line in payload.decode("utf-8", errors="replace").split("\n") if line
-    ]
+    lines = [line for line in text.split("\n") if line]
     try:
         projection = projector.feed(lines, finalize=True)
     except (TailLimitError, ValueError, RecursionError):
@@ -734,10 +744,33 @@ def project_oversized_transcript(
     return projected
 
 
+def _TRAJECTORY_ENTRY(trial_dir: Path) -> _Entry:
+    return _Entry(
+        name="agent/trajectory.json",
+        kind="agent-trajectory",
+        root=trial_dir,
+        segments=("agent",),
+        filename="trajectory.json",
+    )
+
+
+def _entry_identity(entry: _Entry) -> tuple[int, int] | None:
+    """(size, mtime_ns) of an artifact without reading it; None when absent."""
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    os.close(descriptor)
+    return (file_stat.st_size, file_stat.st_mtime_ns)
+
+
 def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
     """Scrub every text that can carry agent-printed secrets in one ATIF step."""
     scrubbed = json.loads(scrub(json.dumps(step, ensure_ascii=False)))
     return scrubbed if isinstance(scrubbed, dict) else step
+
+
+_CacheKey = tuple[str, tuple[int, int], tuple[int, int]]
 
 
 class _ProjectionCache:
@@ -746,18 +779,16 @@ class _ProjectionCache:
     def __init__(self, capacity: int = 16) -> None:
         self._capacity = capacity
         self._lock = threading.Lock()
-        self._items: OrderedDict[tuple[str, int, int], ProjectedTranscriptRead] = (
-            OrderedDict()
-        )
+        self._items: OrderedDict[_CacheKey, ProjectedTranscriptRead] = OrderedDict()
 
-    def get(self, key: tuple[str, int, int]) -> ProjectedTranscriptRead | None:
+    def get(self, key: _CacheKey) -> ProjectedTranscriptRead | None:
         with self._lock:
             hit = self._items.get(key)
             if hit is not None:
                 self._items.move_to_end(key)
             return hit
 
-    def put(self, key: tuple[str, int, int], value: ProjectedTranscriptRead) -> None:
+    def put(self, key: _CacheKey, value: ProjectedTranscriptRead) -> None:
         with self._lock:
             self._items[key] = value
             self._items.move_to_end(key)
@@ -790,8 +821,7 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
         if file_stat.st_size <= MAX_ARTIFACT_BYTES:
             return False
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            # Too big to parse: one `"step_id"` marker is the single-step shape.
-            return _count_marker(descriptor, file_stat, b'"step_id"') == 1
+            return False  # fail closed: the shape cannot be established cheaply
         payload = _read_exact(descriptor, file_stat)
     except OSError:
         return False
@@ -812,40 +842,47 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
     )
 
 
-def _count_marker(descriptor: int, file_stat: os.stat_result, marker: bytes) -> int:
-    """Count `marker` in a file with bounded memory (1 MiB chunks, overlap kept)."""
-    count, offset, carry = 0, 0, b""
-    while offset < file_stat.st_size:
-        chunk = os.pread(descriptor, 1024 * 1024, offset)
-        if not chunk:
-            break
-        window = carry + chunk
-        count += window.count(marker)
-        carry = window[-(len(marker) - 1) :] if len(marker) > 1 else b""
-        offset += len(chunk)
-    return count
-
-
-#: A terminal SSE fallback never ships one step's text past this (PR 243).
+#: A terminal SSE fallback never ships one string past this (PR 243).
 MAX_FALLBACK_STEP_CHARS = 64_000
+#: Nor the whole serialized document past this; steps are elided to fit.
+MAX_FALLBACK_TOTAL_CHARS = 1_000_000
 
 
-def bound_trajectory_steps(trajectory: dict[str, Any]) -> dict[str, Any]:
-    """Truncate oversize step text in a sealed document so the SSE terminal
-    event stays bounded when no projection is available (PR 243)."""
-    steps = trajectory.get("steps")
+def bound_trajectory(trajectory: dict[str, Any]) -> dict[str, Any]:
+    """Bound every string, then the whole document, of a sealed trajectory so the
+    SSE terminal event stays small when no projection is available (PR 243)."""
+    bounded = _bound_value(trajectory)
+    steps = bounded.get("steps")
     if not isinstance(steps, list):
-        return trajectory
-    bounded = [_bound_step(step) for step in steps]
-    if bounded == steps:
-        return trajectory
-    return {**trajectory, "steps": bounded}
+        steps = []
+    keep = len(steps)
+    while (
+        _serialized_length({**bounded, "steps": _elide(steps, keep)})
+        > MAX_FALLBACK_TOTAL_CHARS
+    ):
+        if keep == 0:
+            return {**bounded, "steps": _elide(steps, 0)[:1]}
+        keep = keep // 2
+    return {**bounded, "steps": _elide(steps, keep)}
 
 
-def _bound_step(step: Any) -> Any:
-    """Truncate every string anywhere in the step (message, tool arguments,
-    observation content, extra) so no nested field can carry megabytes."""
-    return _bound_value(step)
+def _elide(steps: list[Any], keep: int) -> list[Any]:
+    if keep >= len(steps):
+        return steps
+    head = steps[: max(keep - 1, 0)]
+    hidden = len(steps) - len(head)
+    marker = {
+        "step_id": (head[-1].get("step_id", 0) + 1)
+        if head and isinstance(head[-1], dict)
+        else 1,
+        "source": "system",
+        "message": f"… {hidden:,} more steps not shown; download the trace for them",
+    }
+    return [*head, marker]
+
+
+def _serialized_length(document: dict[str, Any]) -> int:
+    return len(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
 
 
 def _bound_value(value: Any) -> Any:

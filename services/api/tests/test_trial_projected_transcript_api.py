@@ -432,8 +432,8 @@ def _trajectory_json(trial: Trial) -> Path:
 async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
     client, session, users, tmp_path, monkeypatch
 ) -> None:
-    """Above the projectable cap the shape is checked by counting step markers,
-    not assumed from size alone (PR 243, Macroscope)."""
+    """Above the projectable cap the shape cannot be established cheaply, so the
+    trial is not eligible at all (PR 243, Codex: fail closed, no marker heuristic)."""
     import json
 
     import ge_api.services.trial_artifacts as module
@@ -486,6 +486,126 @@ async def test_a_deeply_nested_trajectory_is_not_eligible_rather_than_a_500(
     _trajectory_json(trial).write_text(
         "[" * depth + "]" * depth + " " * MAX_ARTIFACT_BYTES
     )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """Even a genuine one-step trajectory above the cap fails closed: the old
+    marker count let a crafted document pass without parsing (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(
+        module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
+    )
+    task = await _task(session, name="goose-single-huge")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 100,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_a_cached_projection_does_not_reparse_the_trajectory(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """The cache is consulted before the sealed trajectory is re-read: a hit
+    costs two stats, not a multi-megabyte parse (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    shape_checks: list[Path] = []
+    real_check = module._single_oversize_agent_step
+
+    def counting_check(trial_dir: Path) -> bool:
+        shape_checks.append(trial_dir)
+        return real_check(trial_dir)
+
+    monkeypatch.setattr(module, "_single_oversize_agent_step", counting_check)
+    task = await _task(session, name="goose-cached-shape")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+
+    first = await client.get(url, headers=as_user(RUNNER))
+    second = await client.get(url, headers=as_user(RUNNER))
+
+    assert first.status_code == second.status_code == 200
+    assert len(shape_checks) == 1
+
+
+async def test_a_rewritten_trajectory_invalidates_the_cached_projection(
+    client, session, users, tmp_path
+) -> None:
+    """The cache key carries the trajectory's identity too: shrinking it to a
+    normal multi-step document must not keep serving the fold (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    task = await _task(session, name="goose-trajectory-swap")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+    assert (await client.get(url, headers=as_user(RUNNER))).status_code == 200
+
+    _trajectory_json(trial).write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.2",
+                "agent": {"name": "goose"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "small"}],
+            }
+        )
+    )
+
+    response = await client.get(url, headers=as_user(RUNNER))
+    assert response.status_code == 404, response.text
+
+
+async def test_an_invalid_utf8_transcript_is_not_eligible(
+    client, session, users, tmp_path
+) -> None:
+    """Bytes that are not UTF-8 are altered evidence, not replacement characters
+    (PR 243, Codex): the strict decode fails and the tail-and-download view stays."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    task = await _task(session, name="goose-bad-utf8")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    _goose_txt(trial).write_bytes(_GOOSE_TRANSCRIPT.encode() + b"\xff\xfe\n")
 
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/projected-transcript",

@@ -839,6 +839,38 @@ export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
 export const PROJECTED_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
 const PROJECTED_TRANSCRIPT_MAX_STEPS = 10_000;
 
+/** Read a body up to `maxBytes` of UTF-8, cancelling the stream past it;
+ *  null means the body was too large (Content-Length is advisory only). */
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string | null> {
+  if (!response.body) {
+    const whole = await response.arrayBuffer();
+    return whole.byteLength > maxBytes ? null : new TextDecoder().decode(whole);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const joined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    joined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(joined);
+}
+
 async function fetchProjectedTranscript(
   trialId: string,
   devUserId: string,
@@ -853,8 +885,8 @@ async function fetchProjectedTranscript(
   }
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (declared > PROJECTED_TRANSCRIPT_MAX_BYTES) return null;
-  const text = await response.text();
-  if (text.length > PROJECTED_TRANSCRIPT_MAX_BYTES) return null;
+  const text = await readBoundedText(response, PROJECTED_TRANSCRIPT_MAX_BYTES);
+  if (text === null) return null;
   let payload: unknown;
   try {
     payload = JSON.parse(text) as unknown;
