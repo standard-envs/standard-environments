@@ -1278,7 +1278,10 @@ function truncatedTranscript(
           id: "trajectory-tail",
           kind: "output",
           name: "agent/trajectory.json",
-          detail: redactSecrets(source.text),
+          // Bounded before redaction, like every other step (181): the
+          // server's own 4 MiB tail is still too large for an unbounded
+          // multi-pass regex scrub to run on the main thread.
+          detail: redactSecrets(boundedStepText(source.text)),
           durationMs: 0,
         },
       ],

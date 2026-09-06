@@ -138,6 +138,7 @@ from ge_core.ports.secrets import SecretNotFound
 from ge_core.retry_policy import (
     agent_failure_is_retryable,
     grading_failure_is_retryable,
+    retryable_per_policy,
 )
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
@@ -193,6 +194,9 @@ def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) ->
     """Persist the runner's terminal classification with the terminal checkpoint.
 
     Without it a restart before `_record_terminal_failure` loses the reason."""
+    # 182: retained regardless of outcome, so a restart never loses it.
+    if current.retained_output_ref is not None:
+        job.retained_output_ref = current.retained_output_ref
     if current.failure_reason is None:
         return
     if current.failure_stage in ("agent", "grader"):
@@ -210,6 +214,7 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "failure_stage": job.failure_stage,
             "failure_reason": job.failure_reason,
             "failure_retryable": job.failure_retryable,
+            "retained_output_ref": job.retained_output_ref,
         }
     )
 
@@ -2235,15 +2240,24 @@ class JobService:
         if current.status is not RunStatus.FAILED:
             return
         if current.failure_reason is not None:
-            # Phase A keeps runner reasons non-retryable (164 KTD11, U15); a job
-            # demoted by its attempts (166) keeps the attempt's retryability.
+            # A job demoted by its own attempts (166) keeps Harbor's attempt
+            # classification verbatim -- a different vocabulary and trust
+            # boundary than a runner's infrastructure-failure reason. For an
+            # undemoted runner reason, 182's registry decides retryability;
+            # the runner may only narrow it, never widen past the registry.
             job.failure_stage = (
                 current.failure_stage
                 if current.failure_stage in ("agent", "grader")
                 else _retry_failure_stage(job)
             )
             job.failure_reason = current.failure_reason
-            job.failure_retryable = current.failure_retryable if demoted else False
+            job.failure_retryable = (
+                current.failure_retryable
+                if demoted
+                else retryable_per_policy(
+                    job.failure_reason, job.failure_stage, current.failure_retryable
+                )
+            )
             return
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False

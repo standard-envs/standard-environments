@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-05T18:48:12Z"
+timestamp: "2026-09-05T22:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -20,9 +20,9 @@ sources:
   - "services/worker/src/ge_worker/service.py"
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T18:48:12Z"
-  method: "automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path; re-attested again for ticket 182's grader-only regrade replacement, which narrows the replacement's credential set to JUDGE without changing reresolve_for_retry itself"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -85,7 +85,11 @@ not touch.
    while it is runnable and otherwise substitutes the user's current default
    of the same provider and kind (`reresolve_for_retry`), refusing by name
    when none exists. Pinning the exact row made every retry after a
-   re-registration fail on the revoked one.
+   re-registration fail on the revoked one. Ticket 182's grader-only regrade
+   replacement (a `capacity_unavailable` failure in the grader phase) still
+   calls `reresolve_for_retry` across every bound role, but keeps only the
+   `JUDGE` credential on the replacement -- the agent never runs, so an
+   agent-role credential has nothing to authorize.
 
 ## Alternatives considered
 

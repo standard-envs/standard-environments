@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-09-05T18:49:04Z"
+timestamp: "2026-09-05T22:00:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/154-multi-task-run-groups.md"
 verified:
-  by: "process:okf-source-reconciliation"
-  at: "2026-09-05T18:49:04Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 182, which added a capacity_unavailable row to retry_policy.py's registry and touched none of this page's Temporal/orchestrator subject matter"
   status: pass
 stale_after: "2027-08-29"
 related:

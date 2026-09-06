@@ -154,7 +154,8 @@ async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) ->
 async def test_a_runner_classified_capacity_failure_keeps_its_reason(
     session, users
 ) -> None:
-    """164 KTD11: the runner's reason survives; U15 adds the delayed retry."""
+    """164 KTD11: the runner's reason survives. 182: capacity_unavailable is
+    in the registry, so its retryable=True survives too (launch 14e197cc)."""
     from dataclasses import replace
 
     from test_durability import FakeRunner, make_service
@@ -182,7 +183,7 @@ async def test_a_runner_classified_capacity_failure_keeps_its_reason(
 
     assert job.failure_stage == "agent"
     assert job.failure_reason == "capacity_unavailable"
-    assert job.failure_retryable is False
+    assert job.failure_retryable is True
 
 
 async def test_an_unclassified_failed_handle_still_reports_missing_results(

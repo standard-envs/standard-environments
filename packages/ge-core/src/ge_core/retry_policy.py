@@ -25,6 +25,7 @@ class SystemErrorKind(StrEnum):
     TRANSIENT_PROVIDER_5XX = "transient_provider_5xx"
     SANDBOX_STARTUP_LOSS = "sandbox_startup_loss"
     WORKER_LEASE_LOSS = "worker_lease_loss"
+    CAPACITY_UNAVAILABLE = "capacity_unavailable"
     AUTHENTICATION_FAILURE = "authentication_failure"
     CONFIGURATION_FAILURE = "configuration_failure"
     SCHEMA_FAILURE = "schema_failure"
@@ -37,6 +38,7 @@ _RETRY_ELIGIBLE_SYSTEM_ERRORS = frozenset(
         SystemErrorKind.TRANSIENT_PROVIDER_5XX,
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
         SystemErrorKind.WORKER_LEASE_LOSS,
+        SystemErrorKind.CAPACITY_UNAVAILABLE,
     }
 )
 _FAIL_FAST_SYSTEM_ERRORS = frozenset(
@@ -255,6 +257,65 @@ def decide_retry_schedule(
         outcome_reason=classification.reason,
         delay=delay,
         next_attempt_at=next_attempt_at,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RetryPolicyRow:
+    """182: one declarative row per infrastructure-failure reason."""
+
+    kind: SystemErrorKind
+    stages: frozenset[str]
+    automatic: bool
+
+
+#: 182 scope item 1 -- the single retry-policy registry API and worker both
+#: consult. A runner may only narrow this (report a reason non-retryable);
+#: it never widens a reason the registry does not carry.
+RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
+    "rate_limit": RetryPolicyRow(
+        SystemErrorKind.RATE_LIMIT, frozenset({"agent"}), automatic=True
+    ),
+    "gateway_transport": RetryPolicyRow(
+        SystemErrorKind.TRANSIENT_PROVIDER_5XX, frozenset({"agent"}), automatic=True
+    ),
+    "runner_transport": RetryPolicyRow(
+        SystemErrorKind.SANDBOX_STARTUP_LOSS, frozenset({"agent"}), automatic=True
+    ),
+    "prelaunch_cleanup": RetryPolicyRow(
+        SystemErrorKind.WORKER_LEASE_LOSS, frozenset({"agent"}), automatic=True
+    ),
+    "bundle_unavailable": RetryPolicyRow(
+        SystemErrorKind.SANDBOX_STARTUP_LOSS, frozenset({"agent"}), automatic=True
+    ),
+    # 182: capacity timeouts, agent or grader phase (2026-09-05 launch 14e197cc).
+    "capacity_unavailable": RetryPolicyRow(
+        SystemErrorKind.CAPACITY_UNAVAILABLE,
+        frozenset({"agent", "grader"}),
+        automatic=True,
+    ),
+}
+
+
+def retry_policy_row(
+    failure_reason: str | None, failure_stage: str | None
+) -> RetryPolicyRow | None:
+    """The registry row for a reason at a stage, or None if it names neither."""
+    row = RETRY_POLICY_REGISTRY.get(failure_reason or "")
+    if row is None or (failure_stage or "") not in row.stages:
+        return None
+    return row
+
+
+def retryable_per_policy(
+    failure_reason: str | None,
+    failure_stage: str | None,
+    runner_reported_retryable: bool | None,
+) -> bool:
+    """182: the registry decides retryability; a runner may only narrow it."""
+    return (
+        retry_policy_row(failure_reason, failure_stage) is not None
+        and runner_reported_retryable is True
     )
 
 

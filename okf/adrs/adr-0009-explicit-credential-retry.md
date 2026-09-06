@@ -35,8 +35,8 @@ Accepted for the bounded PR06 compatibility change in the auth/BYOK rollout.
 This supersedes **only decision 4, Retries re-resolve**, in ADR-0008. Its historical
 text and the separate platform-owned refresh decision remain preserved.
 
-Each retry retains every original credential ID and role while that credential
-belongs to the run owner and its metadata health remains runnable. A revoked,
+Each retry retains the original credential ID for every role it executes while
+that credential belongs to the run owner and its metadata health remains runnable. A revoked,
 expired, unsupported, missing or foreign-owner credential refuses admission.
 A newly saved key, a sole compatible candidate, a changed default and an admin
 retry action confer no authority to substitute another credential. OAuth cannot
@@ -45,6 +45,11 @@ fall through to API-key funding.
 The response tells the owner to reconnect the original credential where supported,
 or explicitly select a credential for a new run. In-place credential replacement
 and its approval receipts remain deferred. A generic retry does not grant consent.
+
+Ticket 182 adds single-slot grader-only regrades of retained output. Those retain
+and validate the original judge credential; a revoked agent credential is irrelevant
+because the agent never runs. Multi-slot full reruns continue to validate both
+roles. Inferred retry reason codes change failure selection, not credential identity.
 
 ## Enforcement and recovery
 
@@ -92,8 +97,13 @@ retain budget and lineage regression coverage; the controller owns the push gate
 
 The old default-selection tests intentionally change from successful substitution
 to refusal; the new requirement changes their expected behavior. Valid original
-bindings have separate successful manual and automatic cases. PR242 review identified missing HTTP recovery and swallowed refusal details.
+bindings have separate successful manual and automatic cases. PR242 review
+identified missing HTTP recovery and swallowed refusal details.
 The follow-up run-group suite passed 106 tests, including same-key recovery after
 HTTP 409, idempotency rollback/replay and partial-batch diagnostic retention.
+After integrating ticket 182, the combined run-group suite passed 120 tests. Its
+cross-path matrix covers agent reruns and judge-only regrades, explicit and inferred
+reason codes, expired original judges with a different default, unused revoked
+agent credentials, and same-credential recovery/idempotent replay.
 No claim is made that the full auth/BYOK rollout or its lifecycle review gates are
 complete.
