@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T03:13:50.689744+00:00",
+    "extracted_at": "2026-09-06T03:20:27.160171+00:00",
     "root_path": ".",
     "node_count": 201,
     "edge_count": 595,
@@ -525,12 +525,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-05T23:49:18Z",
+      "timestamp": "2026-09-06T03:20:25Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b73ea8ce015ad4d00cc6f0bdde186782e70c2491837cfdb517984b9f33e692d7",
+        "sha256": "01b53c6086e039e7cc4f18942540c76dbd9f225a77740ed390dbb86870dba00f",
         "word_count": 780,
         "verified_count": 1
       }
@@ -1392,13 +1392,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-06T01:39:47Z",
+      "timestamp": "2026-09-06T00:24:46Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4408fac74da8c392d562a64261b2ccb721bf7c9f71b1705a51b35ce5bad9e6d8",
-        "word_count": 786,
+        "sha256": "545b0da4451604959e419d301ed886eddfc0a837c5add30f690850922b62917f",
+        "word_count": 852,
         "verified_count": 1
       }
     },
@@ -1419,12 +1419,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-05T23:49:18Z",
+      "timestamp": "2026-09-06T03:19:49Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4c808c72f7bf227fc9ad070406d84ea6df809413f25e55b838852af6c81f76fd",
+        "sha256": "430be7306289cf3beae27ed456e0eae1737570d9477cf760ef381a98577b5b48",
         "word_count": 749,
         "verified_count": 1
       }
@@ -11164,7 +11164,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 66,
+        "line_number": 74,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -11178,7 +11178,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 142,
+        "line_number": 150,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

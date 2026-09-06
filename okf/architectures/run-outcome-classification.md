@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-06T00:24:46Z"
+timestamp: "2026-09-06T03:20:25Z"
 status: stable
 sources:
   - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/ticket-181-goose-transcript-projector"
-  at: "2026-09-06T00:24:46Z"
-  method: "automated-schema-check; re-attested for ticket 181 (web/src/data/trial-stream.ts gained a goose-only retained-transcript projection fetch; outcome classification itself is unchanged)"
+  by: "claude/ticket-180-quota-aware-wave-placement"
+  at: "2026-09-06T03:20:25Z"
+  method: "automated-schema-check; re-attested for ticket 180/183 (stage-tone.ts and runs-client.ts gained the quota-paced / acquiring-capacity stages; classification contract otherwise unchanged)"
   status: pass
 stale_after: "2027-09-04"
 related:
