@@ -4,6 +4,7 @@ import {
   fetchTrialAnalysis,
   TrialStreamError,
   fetchRecordedTrajectory,
+  PROJECTED_TRANSCRIPT_MAX_BYTES,
   WHOLE_TRAJECTORY_MAX_BYTES,
   fetchTrialOutput,
   fetchTrialOutputDownload,
@@ -644,6 +645,44 @@ describe("trial traces", () => {
       "folded turn",
     );
     expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/download"),
+      expect.anything(),
+    );
+  });
+
+  it("refuses an oversize projected transcript before parsing it (PR 243)", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === `/trials/${TRIAL}`) {
+        return new Response(JSON.stringify({ harbor_payload: null }), { status: 200 });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return new Response(
+          JSON.stringify({
+            name: "agent/trajectory.json",
+            kind: "agent-trajectory",
+            media_type: "application/json",
+            size_bytes: 5_200_000,
+            modified_at: "2026-09-05T00:00:00Z",
+            truncated: true,
+            text: "…tail…",
+          }),
+          { status: 200 },
+        );
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        return new Response('{"schema_version":"ATIF-v1.7-preview","agent":{"name":"goose"},"steps":[]}', {
+          status: 200,
+          headers: { "content-length": String(PROJECTED_TRANSCRIPT_MAX_BYTES + 1) },
+        });
+      }
+      return new Response("null", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/download"),
       expect.anything(),
     );

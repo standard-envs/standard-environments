@@ -405,3 +405,73 @@ async def test_projected_output_is_scrubbed(client, session, users, tmp_path) ->
     assert response.status_code == 200, response.text
     assert secret not in response.text
     assert "the key is" in response.text
+
+
+def _trajectory_json(trial: Trial) -> Path:
+    return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "trajectory.json"
+
+
+async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """Above the projectable cap the shape is checked by counting step markers,
+    not assumed from size alone (PR 243, Macroscope)."""
+    import json
+
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(
+        module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
+    )
+    task = await _task(session, name="goose-multistep-huge")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    steps = [
+        {"step_id": i, "source": "agent", "message": "m" * (MAX_ARTIFACT_BYTES // 2)}
+        for i in (1, 2, 3)
+    ]
+    _trajectory_json(trial).write_text(
+        json.dumps(
+            {"schema_version": "ATIF-v1.2", "agent": {"name": "goose"}, "steps": steps}
+        )
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_a_deeply_nested_trajectory_is_not_eligible_rather_than_a_500(
+    client, session, users, tmp_path
+) -> None:
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    task = await _task(session, name="goose-nested")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    depth = 200_000
+    _trajectory_json(trial).write_text(
+        "[" * depth + "]" * depth + " " * MAX_ARTIFACT_BYTES
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text

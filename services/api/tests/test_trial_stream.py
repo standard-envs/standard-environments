@@ -428,6 +428,61 @@ async def test_terminal_stream_keeps_authoritative_metadata_when_projecting(
     assert "goose is ready" in response.text
 
 
+async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """No projection (unprojectable transcript) must still never ship an
+    unbounded single-line document over the SSE terminal event (PR 243)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+    from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 1_000)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(
+        "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1) + "\n"
+    )
+    huge = "RAW-" + "z" * 50_000
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose"},
+            "steps": [{"step_id": 1, "source": "agent", "message": huge}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert huge not in response.text
+    assert "RAW-zzz" in response.text
+    assert "more characters not shown" in response.text
+
+
 async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
     client, session, users, stream_task, tmp_path
 ) -> None:

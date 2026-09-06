@@ -680,11 +680,8 @@ def read_artifact(
 def project_oversized_transcript(
     trial_dir: Path, agent_name: str
 ) -> ProjectedTranscriptRead | None:
-    """Re-fold `agent/<name>.txt` when the sealed trajectory collapsed into
-    one oversize agent step (181). ``None`` covers every reason this trial
-    does not qualify. Shared by the retained-trace route and the live
-    stream's terminal event, which would otherwise ship the same giant
-    sealed document over the wire the moment a goose trial completes."""
+    """Re-fold `agent/<name>.txt` when the sealed trajectory is one oversize agent
+    step (181); ``None`` covers every way this trial does not qualify."""
     if not _AGENT_NAME.fullmatch(agent_name):
         return None
     if agent_name not in SAME_FILE_PROJECTED_AGENTS:
@@ -725,7 +722,7 @@ def project_oversized_transcript(
     ]
     try:
         projection = projector.feed(lines, finalize=True)
-    except (TailLimitError, ValueError):
+    except (TailLimitError, ValueError, RecursionError):
         return None  # an unprojectable log keeps the tail-and-download view
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
     projected = ProjectedTranscriptRead(
@@ -793,7 +790,8 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
         if file_stat.st_size <= MAX_ARTIFACT_BYTES:
             return False
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return True
+            # Too big to parse: one `"step_id"` marker is the single-step shape.
+            return _count_marker(descriptor, file_stat, b'"step_id"') == 1
         payload = _read_exact(descriptor, file_stat)
     except OSError:
         return False
@@ -803,7 +801,7 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
         return False
     try:
         document = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         return False
     steps = document.get("steps") if isinstance(document, dict) else None
     return (
@@ -811,6 +809,64 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
         and len(steps) == 1
         and isinstance(steps[0], dict)
         and steps[0].get("source") == "agent"
+    )
+
+
+def _count_marker(descriptor: int, file_stat: os.stat_result, marker: bytes) -> int:
+    """Count `marker` in a file with bounded memory (1 MiB chunks, overlap kept)."""
+    count, offset, carry = 0, 0, b""
+    while offset < file_stat.st_size:
+        chunk = os.pread(descriptor, 1024 * 1024, offset)
+        if not chunk:
+            break
+        window = carry + chunk
+        count += window.count(marker)
+        carry = window[-(len(marker) - 1) :] if len(marker) > 1 else b""
+        offset += len(chunk)
+    return count
+
+
+#: A terminal SSE fallback never ships one step's text past this (PR 243).
+MAX_FALLBACK_STEP_CHARS = 64_000
+
+
+def bound_trajectory_steps(trajectory: dict[str, Any]) -> dict[str, Any]:
+    """Truncate oversize step text in a sealed document so the SSE terminal
+    event stays bounded when no projection is available (PR 243)."""
+    steps = trajectory.get("steps")
+    if not isinstance(steps, list):
+        return trajectory
+    bounded = [_bound_step(step) for step in steps]
+    if bounded == steps:
+        return trajectory
+    return {**trajectory, "steps": bounded}
+
+
+def _bound_step(step: Any) -> Any:
+    if not isinstance(step, dict):
+        return step
+    out = dict(step)
+    message = out.get("message")
+    if isinstance(message, str) and len(message) > MAX_FALLBACK_STEP_CHARS:
+        out["message"] = _cut_text(message)
+    observation = out.get("observation")
+    if isinstance(observation, dict) and isinstance(observation.get("results"), list):
+        results = []
+        for result in observation["results"]:
+            if isinstance(result, dict) and isinstance(result.get("content"), str):
+                content = result["content"]
+                if len(content) > MAX_FALLBACK_STEP_CHARS:
+                    result = {**result, "content": _cut_text(content)}
+            results.append(result)
+        out["observation"] = {**observation, "results": results}
+    return out
+
+
+def _cut_text(text: str) -> str:
+    hidden = len(text) - MAX_FALLBACK_STEP_CHARS
+    return (
+        f"{text[:MAX_FALLBACK_STEP_CHARS]}\n… {hidden:,} more characters not shown; "
+        "download the trace for the rest."
     )
 
 

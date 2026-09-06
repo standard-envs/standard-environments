@@ -469,9 +469,8 @@ class RawTextNativeTailer:
     def _feed_structured(
         state: _RawTailState, descriptor: int, buffer_start: int, chunk: bytes
     ) -> list[dict]:
-        """Fold complete lines through the registered incremental projector
-        (181): a flush commits *before* its line, since that line may also
-        have opened the still-pending next turn (see commit message)."""
+        """Fold complete lines through the registered projector (181); a flush
+        commits before its line, which may also have opened the next turn."""
         assert state.projector is not None
         complete = state.partial + chunk
         lines = complete.split(b"\n")

@@ -21,6 +21,12 @@ from ge_core.codex_projection import (
 logger = logging.getLogger(__name__)
 
 
+#: Non-JSON lines (banner, logs) are kept as system steps but never whole (PR 243).
+MAX_SYSTEM_MESSAGE_CHARS = 4_096
+#: Tool data may take at most half the pending budget so narration always fits.
+MAX_PENDING_TOOL_BYTES = MAX_PENDING_MESSAGE_BYTES // 2
+
+
 def _omitted_note(what: str, size: int) -> str:
     return (
         f"[{what} omitted from live preview: {size} bytes; "
@@ -105,6 +111,10 @@ class IncrementalGooseProjector:
             # A non-JSON line is goose's recipe banner or "goose is ready",
             # not corruption -- it stays visible as its own step (181).
             self._flush_pending(steps)
+            if len(line) > MAX_SYSTEM_MESSAGE_CHARS:
+                line = line[:MAX_SYSTEM_MESSAGE_CHARS] + _omitted_note(
+                    "Rest of line", len(line.encode())
+                )
             self._emit(steps, source="system", timestamp=None, message=line)
             return steps
         if isinstance(event, dict) and event.get("type") == "message":
@@ -171,9 +181,7 @@ class IncrementalGooseProjector:
         if not isinstance(arguments, dict):
             arguments = {}
         elif not self._charge_tool_bytes(len(json.dumps(arguments).encode())):
-            arguments = {
-                "omitted": _omitted_note("Tool arguments", len(json.dumps(arguments)))
-            }
+            return  # budget spent: no further calls this turn (PR 243)
         self.pending_tool_calls.append(
             {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
         )
@@ -192,10 +200,13 @@ class IncrementalGooseProjector:
         self.pending_tool_results[call_id] = text
 
     def _charge_tool_bytes(self, count: int) -> bool:
-        # One turn's tool data shares the pending budget with its narration (181).
-        if self.pending_tool_bytes + count > MAX_PENDING_MESSAGE_BYTES:
+        # Tool data shares the turn budget with narration, capped at half of it.
+        if self.pending_tool_bytes + count > MAX_PENDING_TOOL_BYTES:
+            return False
+        if self.pending_bytes + count > MAX_PENDING_MESSAGE_BYTES:
             return False
         self.pending_tool_bytes += count
+        self.pending_bytes += count
         return True
 
     def _consume_oversized_tool_response(self, event: Any, line_bytes: int) -> bool:
@@ -207,16 +218,18 @@ class IncrementalGooseProjector:
         content = message.get("content")
         if not isinstance(content, list):
             return False
+        pending_ids = {call["tool_call_id"] for call in self.pending_tool_calls}
         matched = False
         for block in content:
             if not isinstance(block, dict) or block.get("type") != "toolResponse":
                 continue
             call_id = block.get("id")
-            if isinstance(call_id, str):
-                self.pending_tool_results[call_id] = _omitted_note(
-                    "Tool result", line_bytes
-                )
-                matched = True
+            matched = True  # a toolResponse line is consumed even when unmatched
+            if not isinstance(call_id, str) or call_id not in pending_ids:
+                continue
+            omitted = _omitted_note("Tool result", line_bytes)
+            if self._charge_tool_bytes(len(omitted.encode())):
+                self.pending_tool_results[call_id] = omitted
         return matched
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
@@ -230,7 +243,12 @@ class IncrementalGooseProjector:
 
     def _note_timestamp(self, created: Any) -> None:
         if isinstance(created, int) and not isinstance(created, bool):
-            self.pending_timestamp = datetime.fromtimestamp(created, tz=UTC).isoformat()
+            try:
+                self.pending_timestamp = datetime.fromtimestamp(
+                    created, tz=UTC
+                ).isoformat()
+            except (OverflowError, OSError, ValueError):
+                self.pending_timestamp = None  # malformed metadata never aborts a fold
 
     def _note_model(self, metadata: Any) -> None:
         if not isinstance(metadata, dict):

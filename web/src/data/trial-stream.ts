@@ -834,17 +834,38 @@ export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
 
 /** The re-folded transcript for a retained trial's oversize single-step
  *  document (181), or `null` when this trial is not eligible for it. */
+/** A projected transcript is kilobytes by construction; anything larger is
+ *  refused before it can reach the main thread (PR 243, Macroscope). */
+export const PROJECTED_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
+const PROJECTED_TRANSCRIPT_MAX_STEPS = 10_000;
+
 async function fetchProjectedTranscript(
   trialId: string,
   devUserId: string,
 ): Promise<AtifTrajectory | null> {
-  const payload = await traceJson(
-    `/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
-    devUserId,
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
+    { method: "GET", headers: { "X-Dev-User": devUserId } },
   );
-  if (payload === null) return null;
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Trial traces request failed with HTTP ${response.status}`);
+  }
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > PROJECTED_TRANSCRIPT_MAX_BYTES) return null;
+  const text = await response.text();
+  if (text.length > PROJECTED_TRANSCRIPT_MAX_BYTES) return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
   const parsed = trajectorySchema.safeParse(payload);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success || parsed.data.steps.length > PROJECTED_TRANSCRIPT_MAX_STEPS) {
+    return null;
+  }
+  return parsed.data;
 }
 
 export async function fetchRecordedTrajectory(

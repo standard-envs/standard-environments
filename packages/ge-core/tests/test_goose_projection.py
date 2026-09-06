@@ -283,16 +283,18 @@ def test_cumulative_tool_results_in_one_turn_are_bounded(monkeypatch) -> None:
     assert contents[2].startswith("[Tool result omitted from live preview: 400 bytes")
 
 
-def test_oversize_tool_arguments_are_replaced_not_retained(monkeypatch) -> None:
+def test_oversize_tool_arguments_drop_the_call_not_the_turn(monkeypatch) -> None:
     import ge_core.goose_projection as module
 
     monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 200)
+    monkeypatch.setattr(module, "MAX_PENDING_TOOL_BYTES", 100)
     projector = IncrementalGooseProjector(native_line_limit=10_000)
     projector.feed_line(
         _message(
             "id-1",
             "assistant",
             [
+                {"type": "text", "text": "about to write"},
                 {
                     "type": "toolRequest",
                     "id": "call-1",
@@ -300,11 +302,77 @@ def test_oversize_tool_arguments_are_replaced_not_retained(monkeypatch) -> None:
                         "status": "success",
                         "value": {"name": "write", "arguments": {"body": "z" * 500}},
                     },
-                }
+                },
             ],
         )
     )
     step = projector.feed([], finalize=True).steps[0]
-    arguments = step["tool_calls"][0]["arguments"]
-    assert "body" not in arguments
-    assert arguments["omitted"].startswith("[Tool arguments omitted from live preview:")
+    assert step["message"] == "about to write"
+    assert "tool_calls" not in step
+
+
+def _request(call_id: str, args: dict) -> dict:
+    return {
+        "type": "toolRequest",
+        "id": call_id,
+        "toolCall": {"status": "success", "value": {"name": "read", "arguments": args}},
+    }
+
+
+def test_tool_requests_past_the_budget_are_dropped_not_appended(monkeypatch) -> None:
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 400)
+    monkeypatch.setattr(module, "MAX_PENDING_TOOL_BYTES", 200)
+    projector = IncrementalGooseProjector(native_line_limit=100_000)
+    requests = [_request(f"call-{i}", {"body": "q" * 150}) for i in range(20)]
+    projector.feed_line(_message("id-1", "assistant", requests))
+    step = projector.feed([], finalize=True).steps[0]
+    assert len(step["tool_calls"]) == 1
+
+
+def test_tool_data_and_narration_share_one_turn_budget(monkeypatch) -> None:
+    import ge_core.goose_projection as module
+
+    monkeypatch.setattr(module, "MAX_PENDING_MESSAGE_BYTES", 400)
+    monkeypatch.setattr(module, "MAX_PENDING_TOOL_BYTES", 200)
+    projector = IncrementalGooseProjector(native_line_limit=100_000)
+    projector.feed_line(_message("id-1", "assistant", [_request("call-1", {})]))
+    projector.feed_line(_tool_response("r-1", "call-1", "t" * 150))
+    projector.feed_line(
+        _message("id-1", "assistant", [{"type": "text", "text": "n" * 200}])
+    )
+    assert projector.pending_bytes >= 350
+    with pytest.raises(TailLimitError):
+        projector.feed_line(
+            _message("id-1", "assistant", [{"type": "text", "text": "n" * 100}])
+        )
+
+
+def test_oversized_response_for_an_unknown_call_is_ignored() -> None:
+    projector = IncrementalGooseProjector(native_line_limit=300)
+    projector.feed_line(_message("id-1", "assistant", [_request("call-1", {})]))
+    stray = _tool_response("r-9", "no-such-call", "x" * 5_000)
+    assert len(stray.encode()) > 300
+    projector.feed_line(stray)
+    assert projector.pending_tool_results == {}
+
+
+def test_out_of_range_created_timestamp_is_ignored() -> None:
+    projector = IncrementalGooseProjector()
+    projector.feed_line(
+        _message("id-1", "assistant", [{"type": "text", "text": "hi"}], created=10**18)
+    )
+    step = projector.feed([], finalize=True).steps[0]
+    assert step["timestamp"] is None
+    assert step["message"] == "hi"
+
+
+def test_huge_non_json_line_becomes_a_bounded_system_step() -> None:
+    from ge_core.goose_projection import MAX_SYSTEM_MESSAGE_CHARS
+
+    projector = IncrementalGooseProjector(native_line_limit=10**7)
+    steps = projector.feed_line("banner " * 20_000)
+    assert steps[0]["source"] == "system"
+    assert len(steps[0]["message"]) < MAX_SYSTEM_MESSAGE_CHARS + 200
+    assert "Rest of line omitted" in steps[0]["message"]

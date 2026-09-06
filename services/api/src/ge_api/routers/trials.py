@@ -79,6 +79,7 @@ from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     TrialArtifactRead,
     TrialOutputMemberContent,
+    bound_trajectory_steps,
     list_artifacts,
     open_artifact_download,
     open_output_member_download,
@@ -134,9 +135,8 @@ _PROJECTION_SLOTS = asyncio.Semaphore(2)
 async def _authoritative_or_projected_trajectory(
     resolved: ResolvedTrialStream,
 ) -> dict[str, Any] | None:
-    """The sealed trajectory, or its structured re-fold for a registered
-    projector's single-oversize-step shape (181): the SSE terminal event
-    must never ship that raw document whole (see commit message)."""
+    """The sealed trajectory (text bounded) or its structured re-fold (181):
+    the SSE terminal event never ships an unbounded document."""
     trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
     if trajectory is None:
         return None
@@ -145,7 +145,7 @@ async def _authoritative_or_projected_trajectory(
             project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
         )
     if projected is None:
-        return trajectory
+        return bound_trajectory_steps(trajectory)
     folded = projected.model_dump(mode="json")
     # Top-level metadata (final_metrics, cost) stays authoritative; steps re-fold.
     agent = trajectory.get("agent")
