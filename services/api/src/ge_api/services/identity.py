@@ -14,6 +14,7 @@ from ge_api.db.tables.identity import (
     User,
     UserCapability,
 )
+from ge_api.services.identity_lifecycle import identity_lock
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 
@@ -28,12 +29,7 @@ class DatabasePrincipalRepository:
                 return None
             identity = await session.get(Identity, (provider, subject))
             if identity is None:
-                await session.execute(
-                    sa.text(
-                        "SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"
-                    ),
-                    {"identity": f"{provider}\n{subject}"},
-                )
+                await identity_lock(session, f"{provider}\n{subject}")
                 if await session.get(IdentityDeletion, (provider, subject)) is not None:
                     return None
                 identity = await session.get(Identity, (provider, subject))
@@ -55,10 +51,25 @@ class DatabasePrincipalRepository:
                     ]
                 )
                 await session.flush()
-            return await self._principal(session, identity.user_id)
+            user_id = identity.user_id
+        return await self.principal_for(user_id)
 
     async def principal_for(self, user_id: str) -> Principal | None:
-        async with self._sessions() as session:
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                sa.select(User.user_id)
+                .where(User.user_id == user_id)
+                .with_for_update(read=True, key_share=True)
+            )
+            identities = await session.scalars(
+                sa.select(Identity)
+                .where(Identity.user_id == user_id)
+                .order_by(Identity.provider, Identity.subject)
+            )
+            for identity in identities:
+                await identity_lock(
+                    session, f"{identity.provider}\n{identity.subject}", shared=True
+                )
             return await self._principal(session, user_id)
 
     @staticmethod

@@ -305,3 +305,86 @@ def test_migration_refuses_to_erase_deletion_tombstones(migrated_database):
                 )
             )
         engine.dispose()
+
+
+async def assert_waiting_for_identity_lock(sessions, pending):
+    async def wait_for_database_waiter():
+        async with sessions() as probe:
+            while True:
+                assert not pending.done()
+                waiting = await probe.scalar(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks "
+                        "WHERE locktype = 'advisory' AND NOT granted "
+                        "AND database = (SELECT oid FROM pg_database "
+                        "WHERE datname = current_database()))"
+                    )
+                )
+                if waiting:
+                    return
+                await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(wait_for_database_waiter(), timeout=5)
+
+
+@pytest.mark.parametrize("lookup", ["resolve", "principal_for"])
+@pytest.mark.parametrize("linked", [False, True])
+async def test_principal_reads_wait_for_inflight_deletion(
+    isolated_engine, lookup, linked
+):
+    from ge_api.services.identity_lifecycle import identity_lock
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    principal = await repository.resolve(PROVIDER, "user_alice")
+    deleted_provider = PROVIDER + "linked" if linked else PROVIDER
+    deleted_subject = "user_linked" if linked else "user_alice"
+    if linked:
+        async with sessions() as session, session.begin():
+            session.add(
+                Identity(
+                    provider=deleted_provider,
+                    subject=deleted_subject,
+                    user_id=principal.user_id,
+                )
+            )
+    async with sessions() as session:
+        async with session.begin():
+            await identity_lock(session, f"{deleted_provider}\n{deleted_subject}")
+            session.add(
+                IdentityDeletion(
+                    provider=deleted_provider,
+                    subject=deleted_subject,
+                    event_id="event_delete",
+                    deleted_at=DeletionEvent.model_validate(event()).created_at,
+                )
+            )
+            await session.flush()
+            pending = asyncio.create_task(
+                repository.resolve(PROVIDER, "user_alice")
+                if lookup == "resolve"
+                else repository.principal_for(principal.user_id)
+            )
+            await assert_waiting_for_identity_lock(sessions, pending)
+        assert await asyncio.wait_for(pending, timeout=5) is None
+
+
+async def test_status_is_read_after_waiting_for_identity_lock(isolated_engine):
+    from ge_api.services.identity_lifecycle import identity_lock
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    principal = await repository.resolve(PROVIDER, "user_alice")
+    async with sessions() as blocker:
+        transaction = await blocker.begin()
+        await identity_lock(blocker, f"{PROVIDER}\nuser_alice")
+        pending = asyncio.create_task(repository.principal_for(principal.user_id))
+        await assert_waiting_for_identity_lock(sessions, pending)
+        async with sessions() as writer, writer.begin():
+            await writer.execute(
+                sa.update(User)
+                .where(User.user_id == principal.user_id)
+                .values(is_active=False)
+            )
+        await transaction.rollback()
+        assert await asyncio.wait_for(pending, timeout=5) is None

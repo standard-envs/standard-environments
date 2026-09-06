@@ -45,9 +45,12 @@ class OwnerMapping(BaseModel):
     user_id: str = Field(min_length=1, max_length=256)
 
 
-async def identity_lock(session: AsyncSession, key: str) -> None:
+async def identity_lock(
+    session: AsyncSession, key: str, *, shared: bool = False
+) -> None:
+    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
     await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
+        sa.text(f"SELECT {function}(hashtextextended(:identity, 0))"),
         {"identity": key},
     )
 

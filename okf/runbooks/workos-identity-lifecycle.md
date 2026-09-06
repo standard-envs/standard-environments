@@ -57,7 +57,11 @@ and full WorkOS state-API repair after an event-history gap remain release work.
 No claim is made that periodic deletion sync is already running.
 
 A tombstone prevents first-login account creation and denies later principal lookup,
-including worker lookup. Any tombstoned linked identity denies that GE account;
+including worker lookup. Final principal reads take shared identity locks, so an
+in-flight deletion holding the exclusive identity lock must commit before authorization
+can proceed. Reads stabilize the owner's mapping set with a key-share row lock;
+first-login insertion commits before final principal validation to preserve lock order.
+Any tombstoned linked identity denies that GE account;
 recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
 capabilities, owned data and mappings remain unchanged. Events cannot clear a local
 suspension or grant privileges. Creation/profile events are deliberately not consumed,
@@ -111,7 +115,7 @@ Synthetic transport tests cover fixed endpoint/authentication/filter/cursor, mal
 payloads, redirects, failures and size bounds. PostgreSQL tests cover delete-before-login,
 duplicate deliveries, worker denial, preserved local suspension/role, cursor rollback,
 concurrent consumers, migration dry run, all-or-nothing conflict handling, mapping/login
-races and refusal to downgrade across tombstones. Evidence is local; no real-provider
+races, blocking behind in-flight deletion commits and refusal to downgrade across tombstones. Evidence is local; no real-provider
 or production-lifecycle certification is implied.
 
 Local proof: 54 focused Python tests passed (36 unrelated migration tests deselected),
