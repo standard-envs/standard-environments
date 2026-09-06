@@ -43,6 +43,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -52,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.live_trajectory import safe_trial_directory
+from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.ports.identity import Principal
 from ge_core.scrubber import scrub
 
@@ -68,6 +70,10 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: A file larger than this is not a trace we are willing to stat, open, and
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
+
+#: Largest raw transcript this API will fully read and re-fold (181). Above
+#: this, a retained trial keeps its existing tail-and-download-link view.
+MAX_PROJECTABLE_TRANSCRIPT_BYTES = 64 * 1024 * 1024
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
 MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
@@ -144,6 +150,22 @@ class TrialOutputMemberContent(BaseModel):
     size_bytes: int
     truncated: bool
     text: str
+
+
+class ProjectedTranscriptAgent(BaseModel):
+    name: str
+    version: str | None
+    model_name: str | None
+    extra: dict[str, Any]
+
+
+class ProjectedTranscriptRead(BaseModel):
+    """An ATIF-shaped document re-folded from the raw transcript (181):
+    the retained-trial counterpart of the live projector's output."""
+
+    schema_version: str
+    agent: ProjectedTranscriptAgent
+    steps: list[dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,6 +668,87 @@ def read_artifact(
             if entry.kind == "output-file"
             else scrub(payload.decode("utf-8", errors="replace"))
         ),
+    )
+
+
+def project_oversized_transcript(
+    resolved: ResolvedTrialArtifacts,
+) -> ProjectedTranscriptRead | None:
+    """Re-fold `agent/<name>.txt` for a retained trial whose sealed
+    trajectory collapsed into one oversize agent step (181). ``None``
+    covers every reason this trial does not qualify."""
+    projector = incremental_projector_for(resolved.agent_name)
+    if projector is None:
+        return None
+    if not _single_oversize_agent_step(resolved):
+        return None
+    entry = next(
+        (
+            candidate
+            for candidate in _catalog(resolved)
+            if candidate.name == f"agent/{resolved.agent_name}.txt"
+        ),
+        None,
+    )
+    if entry is None:
+        return None
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    try:
+        if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+            return None
+        payload = _read_exact(descriptor, file_stat)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return None
+    lines = scrub(payload.decode("utf-8", errors="replace")).splitlines()
+    projection = projector.feed(lines, finalize=True)
+    return ProjectedTranscriptRead(
+        schema_version="ATIF-v1.7-preview",
+        agent=ProjectedTranscriptAgent(**projection.agent),
+        steps=projection.steps,
+    )
+
+
+def _single_oversize_agent_step(resolved: ResolvedTrialArtifacts) -> bool:
+    """Cheaply confirm the sealed trajectory is the shape this fallback is
+    for, without loading a document the client already cannot render."""
+    entry = next(
+        (c for c in _catalog(resolved) if c.name == "agent/trajectory.json"), None
+    )
+    if entry is None:
+        return False
+    opened = _open_entry(entry)
+    if opened is None:
+        return False
+    descriptor, file_stat = opened
+    try:
+        if file_stat.st_size <= MAX_ARTIFACT_BYTES:
+            return False
+        if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+            return True
+        payload = _read_exact(descriptor, file_stat)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return False
+    try:
+        document = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    steps = document.get("steps") if isinstance(document, dict) else None
+    return (
+        isinstance(steps, list)
+        and len(steps) == 1
+        and isinstance(steps[0], dict)
+        and steps[0].get("source") == "agent"
     )
 
 

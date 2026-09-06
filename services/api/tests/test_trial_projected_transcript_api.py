@@ -1,0 +1,241 @@
+"""181: a retained trial's oversize single-step trajectory re-folds structured.
+
+Harbor's goose ATIF collapses a whole run into one agent step, so the sealed
+`trajectory.json` for a real goose trial is unreadably large (5-25 MB single
+step). `/trials/{id}/artifacts/projected-transcript` re-derives the same
+folded steps the live projector would have shown, by running the raw
+`agent/goose.txt` transcript back through `ge_core.goose_projection`. It must
+only fire when the trajectory really is that shape -- a small trajectory or
+an agent with no registered projector keep the existing view.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Job, JobSubmission, Task, Trial
+from ge_api.services.trial_artifacts import MAX_ARTIFACT_BYTES
+from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+RUNNER = "dev-contributor"
+STRANGER = "dev-reviewer"
+
+_GOOSE_TRANSCRIPT = (
+    Path(__file__).parents[3]
+    / "packages"
+    / "ge-core"
+    / "tests"
+    / "fixtures"
+    / "goose-1.49-stream.jsonl"
+).read_text()
+
+
+def _digest(seed: str) -> str:
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _task(session: AsyncSession, *, name: str) -> Task:
+    task = Task(
+        org="acme",
+        name=name,
+        version=1,
+        digest=_digest(name),
+        contributor_id=RUNNER,
+        title=name.title(),
+        domain="office",
+        difficulty="medium",
+        state=ReviewState.DRAFT,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    task.visibility = TaskVisibility.PRIVATE
+    session.add(task)
+    await session.flush()
+    return task
+
+
+def _write_trial(
+    root: Path,
+    job_id: UUID,
+    trial_name: str,
+    *,
+    agent_name: str,
+    trajectory_step_bytes: int,
+) -> Path:
+    job_dir = root / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    trial_dir = output_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "verifier").mkdir(parents=True)
+    (job_dir / "harbor.log").write_text("harbor: launching trial\n")
+    (job_dir / "harbor.log").chmod(0o600)
+    transcript = trial_dir / "agent" / f"{agent_name}.txt"
+    transcript.write_text(_GOOSE_TRANSCRIPT)
+    transcript.chmod(0o600)
+    trajectory = trial_dir / "agent" / "trajectory.json"
+    trajectory.write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.2",
+                "agent": {"name": agent_name, "model_name": None, "extra": {}},
+                "steps": [
+                    {
+                        "step_id": 1,
+                        "source": "agent",
+                        "message": "x" * trajectory_step_bytes,
+                    }
+                ],
+            }
+        )
+    )
+    trajectory.chmod(0o600)
+    return output_dir
+
+
+async def _run(
+    session: AsyncSession,
+    tmp_path: Path,
+    *,
+    task: Task,
+    agent_name: str,
+    trajectory_step_bytes: int,
+    trial_name: str = "widget__abc1234",
+) -> Trial:
+    job_id = uuid4()
+    output_dir = _write_trial(
+        tmp_path,
+        job_id,
+        trial_name,
+        agent_name=agent_name,
+        trajectory_step_bytes=trajectory_step_bytes,
+    )
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            task_id=task.task_id,
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(output_dir),
+            external_ref="4242",
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name=trial_name,
+        trial_uri=f"file://{output_dir}/{trial_name}",
+        task_id=task.task_id,
+        task_name=f"acme/{task.name}",
+        task_digest=task.digest,
+        agent_name=agent_name,
+        model_name="unknown",
+        model_provider="openrouter",
+        cost_usd=None,
+        submitted_by=RUNNER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    return trial
+
+
+async def test_oversize_single_step_goose_trial_projects_structured(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="goose-oversize")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["agent"]["name"] == "goose"
+    assert body["agent"]["model_name"] == (
+        "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    )
+    sources = [step["source"] for step in body["steps"]]
+    assert "agent" in sources
+    assert sources[0] == "system"
+    assert all("{" not in (step["message"] or "") for step in body["steps"])
+
+
+async def test_small_trajectory_is_not_eligible_for_projection(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="goose-small")
+    trial = await _run(
+        session, tmp_path, task=task, agent_name="goose", trajectory_step_bytes=10
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_agent_without_a_registered_projector_is_not_eligible(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="unregistered-oversize")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="antigravity-cli",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_a_stranger_cannot_read_a_private_trials_projected_transcript(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="goose-private")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(STRANGER),
+    )
+
+    assert response.status_code == 404, response.text

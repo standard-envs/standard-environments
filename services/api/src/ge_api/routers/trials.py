@@ -75,12 +75,14 @@ from ge_api.services.trial_analysis import (
     trial_analysis_readiness,
 )
 from ge_api.services.trial_artifacts import (
+    ProjectedTranscriptRead,
     TrialArtifactContent,
     TrialArtifactRead,
     TrialOutputMemberContent,
     list_artifacts,
     open_artifact_download,
     open_output_member_download,
+    project_oversized_transcript,
     read_artifact,
     read_output_member,
     resolve_trial_artifacts,
@@ -805,6 +807,30 @@ async def list_trial_artifacts(
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
     return await asyncio.to_thread(list_artifacts, resolved)
+
+
+@router.get(
+    "/{trial_id}/artifacts/projected-transcript",
+    response_model=ProjectedTranscriptRead,
+    summary="Re-fold an oversize single-step transcript (181)",
+)
+async def get_trial_projected_transcript(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> ProjectedTranscriptRead:
+    """A retained trial's raw transcript, re-folded for an unreadably large
+    sealed trajectory (181). Declared before the greedy `{name:path}` route."""
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    projected = await asyncio.to_thread(project_oversized_transcript, resolved)
+    if projected is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no projectable transcript for trial {trial_id}",
+        )
+    return projected
 
 
 @router.get(
