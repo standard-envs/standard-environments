@@ -98,6 +98,15 @@ decision and logs once per state change, not once per ~25s poll. A wave
 smaller than the group is normal, not a stall; a wave of zero waits quietly
 until headroom frees up.
 
+Candidates are ranked by that live `available_vm_count`, descending, with
+declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
+is a filter, never a ranking"): a region offering a full fit always outranks one
+offering a smaller wave. A routine re-check of an already-placed group prefers
+its current candidate as long as it still has any room at all — only a genuine
+stall (`PlacementObserver.attempt_ended`) searches forward for a better-ranked
+region, so a group in flight is never fragmented by a passing shift in relative
+headroom.
+
 The GCP Batch stall-mover (`GcpBatchRunner._request_advance`) consults the
 same signal on a `QUOTA_CHECK` stall: when the group's decision names the
 global `CPUS_ALL_REGIONS` metric, a zone or region move cannot help, so it
