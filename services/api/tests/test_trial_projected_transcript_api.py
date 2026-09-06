@@ -328,3 +328,80 @@ async def test_a_line_separator_inside_a_json_string_is_not_a_record_boundary(
     steps = response.json()["steps"]
     assert [step["source"] for step in steps] == ["system", "agent"]
     assert steps[1]["message"] == "first\u2028second"
+
+
+async def test_projection_is_cached_by_artifact_identity(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """The second request for an unchanged transcript never re-reads the file
+    (PR 243, Codex security finding: repeated 30 MB re-folds were a cheap DoS)."""
+    import ge_api.services.trial_artifacts as module
+
+    module._PROJECTION_CACHE.clear()
+    reads: list[int] = []
+    real_read = module._read_exact
+
+    def counting_read(descriptor, file_stat):
+        reads.append(file_stat.st_size)
+        return real_read(descriptor, file_stat)
+
+    monkeypatch.setattr(module, "_read_exact", counting_read)
+    task = await _task(session, name="goose-cached")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+
+    first = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+    second = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    goose_size = _goose_txt(trial).stat().st_size
+    assert reads.count(goose_size) == 1
+
+
+async def test_projected_output_is_scrubbed(client, session, users, tmp_path) -> None:
+    """Scrubbing moved from the whole source to the projected output; a secret
+    printed by the agent must still never leave the server."""
+    import json
+
+    task = await _task(session, name="goose-secret")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    secret = "sk-proj-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"
+    event = json.dumps(
+        {
+            "type": "message",
+            "message": {
+                "id": "gen-9",
+                "role": "assistant",
+                "created": 1,
+                "content": [{"type": "text", "text": f"the key is {secret} ok"}],
+            },
+        }
+    )
+    _goose_txt(trial).write_text(event + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert secret not in response.text
+    assert "the key is" in response.text

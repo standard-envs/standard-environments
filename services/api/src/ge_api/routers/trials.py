@@ -126,6 +126,11 @@ async def _analysis_read(
     )
 
 
+#: Whole-transcript re-folds are CPU and memory heavy; two run at once per
+#: process, the rest queue (PR 243, Codex security finding).
+_PROJECTION_SLOTS = asyncio.Semaphore(2)
+
+
 async def _authoritative_or_projected_trajectory(
     resolved: ResolvedTrialStream,
 ) -> dict[str, Any] | None:
@@ -135,9 +140,10 @@ async def _authoritative_or_projected_trajectory(
     trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
     if trajectory is None:
         return None
-    projected = await asyncio.to_thread(
-        project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
-    )
+    async with _PROJECTION_SLOTS:
+        projected = await asyncio.to_thread(
+            project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
+        )
     if projected is None:
         return trajectory
     folded = projected.model_dump(mode="json")
@@ -850,9 +856,10 @@ async def get_trial_projected_transcript(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    projected = await asyncio.to_thread(
-        project_oversized_transcript, resolved.trial_dir, resolved.agent_name
-    )
+    async with _PROJECTION_SLOTS:
+        projected = await asyncio.to_thread(
+            project_oversized_transcript, resolved.trial_dir, resolved.agent_name
+        )
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -39,6 +39,8 @@ import os
 import re
 import stat
 import tarfile
+import threading
+from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -77,7 +79,7 @@ MAX_SOURCE_BYTES = 512 * 1024 * 1024
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
 #: this, a retained trial keeps its existing tail-and-download-link view.
-MAX_PROJECTABLE_TRANSCRIPT_BYTES = 64 * 1024 * 1024
+MAX_PROJECTABLE_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
 MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
@@ -703,7 +705,11 @@ def project_oversized_transcript(
     if opened is None:
         return None
     descriptor, file_stat = opened
+    cache_key = (str(trial_dir / entry.name), file_stat.st_size, file_stat.st_mtime_ns)
     try:
+        cached = _PROJECTION_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return None
         payload = _read_exact(descriptor, file_stat)
@@ -715,19 +721,58 @@ def project_oversized_transcript(
         return None
     # JSONL delimits on "\n" only; U+2028/2029 inside a JSON string is data.
     lines = [
-        line
-        for line in scrub(payload.decode("utf-8", errors="replace")).split("\n")
-        if line
+        line for line in payload.decode("utf-8", errors="replace").split("\n") if line
     ]
     try:
         projection = projector.feed(lines, finalize=True)
     except (TailLimitError, ValueError):
         return None  # an unprojectable log keeps the tail-and-download view
-    return ProjectedTranscriptRead(
+    # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
+    projected = ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**projection.agent),
-        steps=projection.steps,
+        steps=[_scrub_step(step) for step in projection.steps],
     )
+    _PROJECTION_CACHE.put(cache_key, projected)
+    return projected
+
+
+def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
+    """Scrub every text that can carry agent-printed secrets in one ATIF step."""
+    scrubbed = json.loads(scrub(json.dumps(step, ensure_ascii=False)))
+    return scrubbed if isinstance(scrubbed, dict) else step
+
+
+class _ProjectionCache:
+    """Small process-local LRU keyed by artifact identity (path, size, mtime)."""
+
+    def __init__(self, capacity: int = 16) -> None:
+        self._capacity = capacity
+        self._lock = threading.Lock()
+        self._items: OrderedDict[tuple[str, int, int], ProjectedTranscriptRead] = (
+            OrderedDict()
+        )
+
+    def get(self, key: tuple[str, int, int]) -> ProjectedTranscriptRead | None:
+        with self._lock:
+            hit = self._items.get(key)
+            if hit is not None:
+                self._items.move_to_end(key)
+            return hit
+
+    def put(self, key: tuple[str, int, int], value: ProjectedTranscriptRead) -> None:
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self._capacity:
+                self._items.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+_PROJECTION_CACHE = _ProjectionCache()
 
 
 def _single_oversize_agent_step(trial_dir: Path) -> bool:
