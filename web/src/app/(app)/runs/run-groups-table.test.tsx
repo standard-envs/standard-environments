@@ -785,6 +785,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "transient_provider_5xx",
       "sandbox_startup_loss",
       "worker_lease_loss",
+      "capacity_unavailable",
     ],
     max_replacements: 256,
     spend_ceiling_usd: "2.50",

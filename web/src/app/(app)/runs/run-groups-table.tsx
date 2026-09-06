@@ -409,6 +409,12 @@ function GroupRow({
                 {retryState.data.pendingCount} failed runs await automatic retry exhaustion
               </span>
             ) : null}
+            {/* 182: a compact "retry n/N scheduled" summary, additive block. */}
+            {retryState.data && retryState.data.pendingCount > 0 ? (
+              <Chip tone="warn">
+                retry {retryState.data.pendingCount}/{group.attempts.failedCount} scheduled
+              </Chip>
+            ) : null}
             {retryState.data && retryState.data.unavailableCount > 0 ? (
               <span>
                 {retryState.data.unavailableCount} failed runs are not retryable
