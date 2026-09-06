@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T23:51:46.153609+00:00",
+    "extracted_at": "2026-09-06T00:31:47.942046+00:00",
     "root_path": ".",
     "node_count": 201,
     "edge_count": 595,
@@ -1397,8 +1397,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7596cc7408e29192228b3f78d071a3d351b1da288a1e547aa793dc17dcef8029",
-        "word_count": 488,
+        "sha256": "df127bd5cf10e577d4c45e1888c50e76eec5f478435c3f55e26b196bab36a3b1",
+        "word_count": 595,
         "verified_count": 1
       }
     },
@@ -11178,7 +11178,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 107,
+        "line_number": 119,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

@@ -98,6 +98,18 @@ decision and logs once per state change, not once per ~25s poll. A wave
 smaller than the group is normal, not a stall; a wave of zero waits quietly
 until headroom frees up.
 
+The GCP Batch stall-mover (`GcpBatchRunner._request_advance`) consults the
+same signal on a `QUOTA_CHECK` stall: when the group's decision names the
+global `CPUS_ALL_REGIONS` metric, a zone or region move cannot help, so it
+waits for the next wave instead of cancelling and recreating the job. The
+1800s placement timeout treats a globally-paced trial as quota-held
+(`GcpBatchRunner._track_quota_hold`), the same as a Batch-reported quota
+stall, so a healthy queue behind the pacer never fails `capacity_unavailable`
+short of the much longer 4-hour hold ceiling. A capacity expiry that does
+happen while still globally paced is recorded as
+`capacity_unavailable_quota_paced` and stays retryable, the one exception to
+`_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
+
 ## Recovery and diagnosis
 
 - A default lease lasts 300 seconds (`WorkerSettings.lease_seconds`); expired
