@@ -20,7 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -163,6 +163,8 @@ async def run_phase(
         image_digests
     ),
     stage: Callable[[dict[str, str]], None] = stage_images,
+    before_submit: Callable[[], Awaitable[None]] | None = None,
+    on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
 ) -> PhaseDone:
     started_at = datetime.now(UTC)
     raw = await named.read(manifest_object(job_id, phase))
@@ -199,8 +201,16 @@ async def run_phase(
         # The VM is ours: no Docker Hub probe of a kernel we already know.
         assume_egress_kernel_support=True,
     )
+    if before_submit is not None:
+        await before_submit()
     handle: RunHandle = await runner.submit(spec)
     try:
+        if on_started is not None:
+            try:
+                await on_started(handle)
+            except BaseException:
+                await runner.cancel(handle)
+                raise
         while handle.status not in _TERMINAL:
             if stop is not None and stop.is_set():
                 handle = await runner.cancel(handle)

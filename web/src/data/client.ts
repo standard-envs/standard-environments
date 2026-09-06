@@ -97,7 +97,7 @@ export type StartRunInput = RunSubject & {
   readonly devUserId: string;
 };
 
-export type SandboxProvider = "docker" | "gcpbatch";
+export type SandboxProvider = "docker" | "gcpbatch" | "awsbatch";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -571,8 +571,8 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         ? { judge_credential_id: input.judgeCredentialId }
         : {}),
       ...(input.env ? { env: input.env } : {}),
-      ...(input.sandbox === "gcpbatch"
-        ? { sandbox: { provider: "gcpbatch" } }
+      ...(input.sandbox === "gcpbatch" || input.sandbox === "awsbatch"
+        ? { sandbox: { provider: input.sandbox } }
         : {}),
     }),
   });

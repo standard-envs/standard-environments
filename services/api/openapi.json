@@ -7947,6 +7947,9 @@
       },
       "RunGroupLaneReadinessRead": {
         "properties": {
+          "awsbatch": {
+            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          },
           "docker": {
             "$ref": "#/components/schemas/RunGroupLaneStatusRead"
           },
@@ -8070,6 +8073,18 @@
             "minimum": 1.0,
             "title": "N Attempts",
             "type": "integer"
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallelism"
           },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
@@ -8404,6 +8419,17 @@
           "n_attempts": {
             "title": "N Attempts",
             "type": "integer"
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallelism"
           },
           "planned_trial_count": {
             "title": "Planned Trial Count",
@@ -9060,7 +9086,8 @@
             "default": "docker",
             "enum": [
               "docker",
-              "gcpbatch"
+              "gcpbatch",
+              "awsbatch"
             ],
             "title": "Provider",
             "type": "string"

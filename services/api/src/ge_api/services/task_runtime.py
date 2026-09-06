@@ -28,7 +28,7 @@ def _registry_digest_reference(reference: str) -> bool:
 
 
 def inspect_image_references(
-    root: Path, raw: dict[str, Any] | None = None
+    root: Path, raw: dict[str, Any] | None = None, *, include_pinned: bool = False
 ) -> tuple[str, ...]:
     """Collect mutable or local image names from a task directory."""
     if raw is None:
@@ -41,7 +41,9 @@ def inspect_image_references(
         for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
         if path.is_file()
     )
-    return image_references(raw, dockerfiles, _compose_texts(root))
+    return image_references(
+        raw, dockerfiles, _compose_texts(root), include_pinned=include_pinned
+    )
 
 
 #: Compose stacks a bundle may ship; every `services.*.image` must be staged on
@@ -86,6 +88,8 @@ def image_references(
     raw: dict[str, Any],
     dockerfiles: Iterable[str],
     compose_files: Iterable[str] = (),
+    *,
+    include_pinned: bool = False,
 ) -> tuple[str, ...]:
     """Collect runtime image references from already-read task files."""
     references: list[str] = []
@@ -112,7 +116,7 @@ def image_references(
     return tuple(
         reference
         for reference in dict.fromkeys(references)
-        if not _registry_digest_reference(reference)
+        if include_pinned or not _registry_digest_reference(reference)
     )
 
 

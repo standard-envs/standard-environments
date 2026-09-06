@@ -274,7 +274,16 @@ class Services:
 def build_services(settings: Settings | None = None) -> Services:
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
+    storage = build_object_storage(resolved)
     runners: dict[str, JobRunner] = {}
+    if not resolved.awsbatch.missing():
+        from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+
+        runners[RunnerEnvironment.AWSBATCH.value] = AwsBatchRunner(
+            resolved.runner_work_dir / "awsbatch",
+            settings=resolved.awsbatch,
+            storage=storage,
+        )
     gcpbatch = build_gcp_batch_runner(resolved, secrets)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
@@ -301,7 +310,7 @@ def build_services(settings: Settings | None = None) -> Services:
         )
     return Services(
         settings=resolved,
-        storage=build_object_storage(resolved),
+        storage=storage,
         identity=build_identity_provider(resolved),
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),

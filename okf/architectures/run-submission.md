@@ -4,19 +4,21 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-05T21:15:28Z"
+timestamp: "2026-09-06T03:04:51Z"
 status: stable
 verified:
   by: "process:okf-source-reconciliation"
-  at: "2026-09-05T21:15:28Z"
-  method: "source-inspection; runtime not re-executed"
+  at: "2026-09-06T03:04:51Z"
+  method: "source-inspection and focused AWS submission tests; AWS live execution not accepted"
   status: pass
 covers:
+  - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/model_routes.py"
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
   - "services/api/src/ge_api/services/run_group*.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/job_env.py"
+  - "services/api/src/ge_api/services/task_runtime.py"
   - "services/api/src/ge_api/services/submission_eligibility.py"
   - "services/api/src/ge_api/services/sandbox*.py"
   - "services/api/src/ge_api/routers/run_groups.py"
@@ -105,3 +107,29 @@ rejects it at execution time.
 This page was reconciled against services and their frontend consumers. It does
 not certify a fresh benchmark run or claim completion of canary/quota admission
 work retained in private Ticket 174.
+
+
+## AWS physical execution admission
+
+The optional [AWS Batch lane](aws-batch.md) freezes CPU, memory, disk and regional
+image aliases at submission. It materializes the stored task before admitting
+resources and refuses unsupported host classes or image mappings. The UI exposes
+AWS only with readiness information; the deployment remains disabled pending
+live acceptance.
+
+AWS groups create one physical job per task/target/sample, while task-level
+children retain their existing summary role. Each physical Harbor config has one
+target and one attempt. Queries choose a representative task job instead of
+multiplying result rows through all physical memberships. Existing Docker/GCP
+fan-out and historical idempotency hashes retain their behavior.
+
+`run.parallelism` is optional and positive. An omitted value admits the initial
+group together, with one durable acquisition deadline across worker ticks.
+A deliberate limit admits waves; retries and new waves get fresh acquisition
+windows. A single-task AWS submission must describe exactly one execution;
+multiple targets/samples use the group endpoint.
+
+AWS capacity and startup refusals preserve typed manually retryable failures,
+including grader capacity refusal. Automatic retries are exhausted for these
+reasons, so capacity cannot become a hidden queue. An operator retry retains
+logical lineage and frozen resources in a new physical job.

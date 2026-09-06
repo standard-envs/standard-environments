@@ -401,6 +401,7 @@ it("reads server-owned readiness for both execution lanes", async () => {
     { headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
   );
   expect(readiness).toEqual({
+    awsbatch: { ready: false, reason: "AWS Batch is not configured" },
     docker: { ready: false, reason: "Docker daemon is not running" },
     gcpbatch: { ready: true, reason: null },
   });

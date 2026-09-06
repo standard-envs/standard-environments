@@ -51,7 +51,9 @@ API submission -> PostgreSQL lease -> worker -> JobRunner -> Harbor
                                       -> ingest trials/rewards -> terminal job
 ```
 
-The runner selects local Docker or GCP Batch through configured adapters. Harbor
+The runner selects local Docker or GCP Batch through configured adapters.
+The disabled [AWS lane](../architectures/aws-batch.md) adds separate acquisition,
+dispatch and polling; its live acceptance remains pending. Harbor
 owns task execution and grading; the worker owns durable coordination. Run-group
 retries retain the original physical execution and link its replacement.
 

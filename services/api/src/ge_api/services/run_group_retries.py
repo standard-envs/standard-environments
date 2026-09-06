@@ -49,6 +49,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.aws_batch.models import MANUAL_RETRY_REASONS
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
@@ -344,6 +345,25 @@ async def list_run_group_attempt_execution_history(
     )
 
 
+def _retained_stage(source: JobSubmission) -> bool:
+    return source.failure_stage == "agent" or (
+        source.environment == "awsbatch"
+        and source.failure_stage == "grader"
+        and source.failure_reason in MANUAL_RETRY_REASONS
+    )
+
+
+def _retained_stage_sql():
+    return sa.or_(
+        JobSubmission.failure_stage == "agent",
+        sa.and_(
+            JobSubmission.environment == "awsbatch",
+            JobSubmission.failure_stage == "grader",
+            JobSubmission.failure_reason.in_(MANUAL_RETRY_REASONS),
+        ),
+    )
+
+
 def _automatic_retry_state(
     execution: RunGroupAttemptExecution,
     source: JobSubmission,
@@ -356,7 +376,7 @@ def _automatic_retry_state(
         is_current
         and source.status == RunStatus.FAILED
         and source.cancel_requested_at is None
-        and source.failure_stage == "agent"
+        and _retained_stage(source)
         and source.failure_retryable is True
         and source.failure_reason in _RETAINED_SYSTEM_FAILURES
     ):
@@ -412,7 +432,7 @@ async def read_run_group_operator_retry_state(
     retained_retryable = sa.and_(
         failed,
         JobSubmission.cancel_requested_at.is_(None),
-        JobSubmission.failure_stage == "agent",
+        _retained_stage_sql(),
         JobSubmission.failure_retryable.is_(True),
         JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
     )
@@ -507,6 +527,7 @@ def _canonical_derived_decimal(value: Decimal) -> str:
 
 
 _RETAINED_SYSTEM_FAILURES = {
+    **dict.fromkeys(MANUAL_RETRY_REASONS, SystemErrorKind.SANDBOX_STARTUP_LOSS),
     "rate_limit": SystemErrorKind.RATE_LIMIT,
     "gateway_transport": SystemErrorKind.TRANSIENT_PROVIDER_5XX,
     "runner_transport": SystemErrorKind.SANDBOX_STARTUP_LOSS,
@@ -524,7 +545,7 @@ def _retained_retry_classification(source: JobSubmission) -> RetryClassification
         raise RunGroupRetryPending("terminal failure classification is still pending")
     kind = _RETAINED_SYSTEM_FAILURES.get(source.failure_reason or "")
     if (
-        source.failure_stage != "agent"
+        not _retained_stage(source)
         or source.failure_retryable is not True
         or kind is None
     ):
@@ -669,7 +690,11 @@ def _build_frozen_replacement(
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
-    target_ordinal = _target_ordinal(slot, source_attempt_number)
+    target_ordinal = (
+        0
+        if source.environment == "awsbatch"
+        else _target_ordinal(slot, source_attempt_number)
+    )
     expected_config = deepcopy(source.harbor_job_config)
     targets = expected_config.get("agents")
     if not isinstance(targets, list) or target_ordinal >= len(targets):
@@ -699,6 +724,9 @@ def _build_frozen_replacement(
         sandbox_region=source.sandbox_region,
         sandbox_machine_type=source.sandbox_machine_type,
         sandbox_provisioning_model=source.sandbox_provisioning_model,
+        sandbox_vcpus=source.sandbox_vcpus,
+        sandbox_memory_mib=source.sandbox_memory_mib,
+        sandbox_disk_gib=source.sandbox_disk_gib,
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
         max_attempts=source.max_attempts,
@@ -1237,7 +1265,7 @@ async def schedule_automatic_run_group_retries(
             .where(
                 JobSubmission.status == RunStatus.FAILED,
                 JobSubmission.cancel_requested_at.is_(None),
-                JobSubmission.failure_stage == "agent",
+                _retained_stage_sql(),
                 JobSubmission.failure_retryable.is_(True),
                 JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
                 eligible_current,
@@ -1379,7 +1407,7 @@ async def schedule_automatic_run_group_retries(
                 JobSubmission.job_id.in_(complete_source_ids),
                 JobSubmission.status == RunStatus.FAILED,
                 JobSubmission.cancel_requested_at.is_(None),
-                JobSubmission.failure_stage == "agent",
+                _retained_stage_sql(),
                 JobSubmission.failure_retryable.is_(True),
                 JobSubmission.failure_reason.in_(tuple(_RETAINED_SYSTEM_FAILURES)),
             )
@@ -1430,7 +1458,12 @@ async def schedule_automatic_run_group_retries(
                         Principal(user_id=group.submitted_by, role=Role.CONTRIBUTOR),
                         idempotency_key=key,
                         policy=AttemptRetryPolicy(
-                            max_retries=group.retry_max_retries,
+                            max_retries=0
+                            if (
+                                source.environment == "awsbatch"
+                                and source.failure_reason in MANUAL_RETRY_REASONS
+                            )
+                            else group.retry_max_retries,
                             spend_ceiling_usd=group.retry_spend_ceiling_usd,
                         ),
                         now=now,

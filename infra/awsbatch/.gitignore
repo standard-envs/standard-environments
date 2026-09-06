@@ -1,0 +1,4 @@
+.terraform/
+*.tfstate*
+*.tfplan
+*.auto.tfvars.json

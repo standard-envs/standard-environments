@@ -1,0 +1,175 @@
+"""AWS dispatch has its own capacity policy and independent SQL sessions."""
+
+import asyncio
+from dataclasses import replace
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_durability import FakeRunner, make_service
+
+from ge_api.db.tables.jobs import JobSubmission
+from ge_core.ports.runner import RunStatus
+from ge_worker.settings import WorkerSettings
+
+
+@pytest.mark.parametrize("count", [1, 10, 500])
+async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, count):
+    class ConcurrentRunner(FakeRunner):
+        def __init__(self):
+            super().__init__()
+            self.inflight = 0
+            self.peak = 0
+
+        async def submit(self, spec):
+            self.inflight += 1
+            self.peak = max(self.peak, self.inflight)
+            try:
+                await asyncio.sleep(0.02)
+                return await super().submit(spec)
+            finally:
+                self.inflight -= 1
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    remote = ConcurrentRunner()
+    job_ids = [uuid4() for _ in range(count)]
+    async with factory() as session:
+        session.add_all(
+            [
+                JobSubmission(
+                    job_id=job_id,
+                    kind="harbor_run",
+                    status=RunStatus.PENDING,
+                    environment="awsbatch",
+                    sandbox_vcpus=4,
+                    sandbox_memory_mib=8192,
+                    sandbox_disk_gib=100,
+                    harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                    max_attempts=1,
+                )
+                for job_id in job_ids
+            ]
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(
+                max_running_jobs=1,
+                max_running_remote_jobs=1,
+                max_launches_per_tick=1,
+                max_aws_launches_per_tick=500,
+                runtime_index_batch=0,
+                reconcile_interval_seconds=0,
+            ),
+        )
+        service._sessionmaker = factory
+        service._services = replace(service._services, runners={"awsbatch": remote})
+    await service.tick()
+    assert {spec.job_id for spec in remote.submissions} == set(job_ids)
+    assert all(
+        spec.environment_kwargs["resources"]["vcpus"] == 4
+        for spec in remote.submissions
+    )
+    if count > 1:
+        assert remote.peak > 1
+    async with factory() as session:
+        remaining = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.status == RunStatus.PENDING)
+        )
+        assert remaining == 0
+
+
+async def test_real_aws_runner_refusal_is_acknowledged_without_a_retry_loop(
+    isolated_engine, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
+    from ge_core.gcp_batch.objects import NamedObjectMissing
+    from ge_core.ports.runner import RuntimeState
+
+    values = {}
+
+    async def read(name):
+        if name not in values:
+            raise NamedObjectMissing(name)
+        return values[name]
+
+    async def write(name, data):
+        values[name] = data
+
+    store = SimpleNamespace(read=read, write=write, delete=AsyncMock())
+    region = RegionConfig(
+        region="us-east-2",
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image="unused",
+    )
+    settings = AwsBatchSettings(regions=[region])
+    clients = SimpleNamespace(call=AsyncMock(), settings=settings)
+    remote = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=clients,
+    )
+    remote.ensure_ready = AsyncMock()
+    remote._named = lambda *args, **kwargs: store
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.regional_capacity",
+        AsyncMock(return_value=None),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    job_id = uuid4()
+    async with factory() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                environment="awsbatch",
+                sandbox_vcpus=4,
+                sandbox_memory_mib=8192,
+                sandbox_disk_gib=100,
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=1,
+            )
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(
+                runtime_index_batch=0,
+                reconcile_interval_seconds=0,
+            ),
+        )
+        service._sessionmaker = factory
+        service._services = replace(service._services, runners={"awsbatch": remote})
+    await service.tick()
+    await service.tick()
+    async with factory() as session:
+        job = await session.get(JobSubmission, job_id)
+        assert job.status == RunStatus.FAILED
+        assert job.failure_reason == "capacity_unavailable"
+        assert job.failure_retryable is True
+        assert await service._runtime_state(job) is RuntimeState.INACTIVE
+        assert job.finished_at is not None
+    assert {call.args[2] for call in clients.call.await_args_list} == {"delete_secret"}
+    assert all(
+        str(job_id) in call.kwargs["SecretId"] for call in clients.call.await_args_list
+    )

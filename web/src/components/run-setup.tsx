@@ -1064,6 +1064,7 @@ export function EmptyRun({
             >
               <option value="docker">this worker (docker or gke)</option>
               <option value="gcpbatch">GCP Batch (private VM pair)</option>
+              <option value="awsbatch">AWS Batch (private VM pair)</option>
             </select>
           </label>
           {unavailableReason ? (

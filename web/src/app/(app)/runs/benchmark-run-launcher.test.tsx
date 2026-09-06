@@ -201,6 +201,7 @@ beforeEach(() => {
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
     docker: { ready: true, reason: null },
     gcpbatch: { ready: true, reason: null },
+      awsbatch: { ready: true, reason: null },
   });
   vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([
@@ -465,7 +466,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
   });
 
-  it("requires an explicit ready lane and retains the selected GCP provider", async () => {
+  it.each([["GCP Batch", "gcpbatch"], ["AWS Batch", "awsbatch"]] as const)("requires an explicit ready lane and retains %s", async (label, provider) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -479,7 +480,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(
-      runGroup({ environment: "gcpbatch" }),
+      runGroup({ environment: provider }),
     );
     const user = userEvent.setup();
     renderLauncher(DATASET_ID, "dev-contributor", false);
@@ -490,14 +491,14 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
-    expect(screen.getAllByText("ready")).toHaveLength(2);
+    expect(screen.getAllByText("ready")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
-    await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+    await user.click(screen.getByRole("radio", { name: label }));
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
+    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe(provider);
   });
 
   it("rechecks readiness after an unavailable lane recovers", async () => {
@@ -505,10 +506,12 @@ describe("BenchmarkRunLauncher", () => {
       .mockResolvedValueOnce({
         docker: { ready: false, reason: "Start Docker" },
         gcpbatch: { ready: true, reason: null },
+      awsbatch: { ready: true, reason: null },
       })
       .mockResolvedValueOnce({
         docker: { ready: true, reason: null },
         gcpbatch: { ready: true, reason: null },
+      awsbatch: { ready: true, reason: null },
       });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -531,7 +534,7 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() =>
       expect(runGroupsApi.fetchRunGroupLaneReadiness).toHaveBeenCalledTimes(2),
     );
-    expect(await screen.findAllByText("ready")).toHaveLength(2);
+    expect(await screen.findAllByText("ready")).toHaveLength(3);
     expect(screen.queryByText("Start Docker")).not.toBeInTheDocument();
   });
 

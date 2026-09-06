@@ -151,6 +151,10 @@ async def read_run_group_lane_readiness(
         },
     )
     return RunGroupLaneReadinessRead(
+        awsbatch=RunGroupLaneStatusRead(
+            ready=not settings.awsbatch.missing(),
+            reason="; ".join(settings.awsbatch.missing()) or None,
+        ),
         docker=RunGroupLaneStatusRead(
             ready=docker_reason is None, reason=docker_reason
         ),
@@ -214,7 +218,7 @@ async def create_run_group(
                     sorted(
                         (key, repr(value))
                         for key, value in kwargs.items()
-                        if key != "images"
+                        if key not in {"images", "resources"}
                     )
                 ),
             )
@@ -224,50 +228,82 @@ async def create_run_group(
             raise RunGroupRefused("child jobs resolved to different execution plans")
 
         jobs = []
+        job_slots: list[tuple[int, int]] = []
+        is_aws = body.run.sandbox.provider == "awsbatch"
+        launches = [body.run]
+        if is_aws:
+            if body.run.targets:
+                launches = [
+                    body.run.model_copy(update={"targets": [target], "n_attempts": 1})
+                    for target in body.run.targets
+                ]
+            else:
+                model_choices: list[str | None] = list(body.run.models or ()) or [None]
+                launches = [
+                    body.run.model_copy(
+                        update={
+                            "agents": [agent],
+                            "models": [model] if model else None,
+                            "n_attempts": 1,
+                        }
+                    )
+                    for agent in body.run.agents
+                    for model in model_choices
+                ]
         for selected, (child_environment, child_kwargs) in zip(
             prepared.tasks, resolved_sandboxes, strict=True
         ):
-            job = await submit_task_job(
-                session,
-                selected.task,
-                meter=services.meter,
-                bundle_root=services.settings.bundle_root,
-                agents=body.run.agents,
-                targets=(
-                    [
-                        ModelTarget(target.harness, target.provider_model_id)
-                        for target in body.run.targets
-                    ]
-                    if body.run.targets
-                    else None
-                ),
-                model_gateway=services.model_gateway,
-                platform_gateway=(
-                    services.gateway_route_lifecycle
-                    if body.run.gateway == "litellm"
-                    else None
-                ),
-                harness_registry=harness_registry,
-                catalogs=catalogs,
-                credential_id=body.run.credential_id,
-                judge_credential_id=body.run.judge_credential_id,
-                credential_preflight=credential_preflight,
-                env=body.run.env.as_mapping(),
-                models=body.run.models,
-                model_catalogs=settings.credential_model_catalogs,
-                n_attempts=body.run.n_attempts,
-                submitted_by=principal.user_id,
-                estimated_usd=body.run.estimated_usd,
-                estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
-                blended_usd_per_million_tokens=(
-                    settings.job_blended_usd_per_million_tokens
-                ),
-                environment=child_environment,
-                environment_kwargs=child_kwargs,
-                run_group_id=prepared.group_id,
-            )
-            jobs.append(job)
-        group = await finalize_run_group(session, principal, body, prepared, jobs)
+            for target_ordinal, launch in enumerate(launches):
+                for sample_ordinal in range(body.run.n_attempts if is_aws else 1):
+                    job = await submit_task_job(
+                        session,
+                        selected.task,
+                        meter=services.meter,
+                        bundle_root=services.settings.bundle_root,
+                        agents=launch.agents,
+                        targets=(
+                            [
+                                ModelTarget(target.harness, target.provider_model_id)
+                                for target in launch.targets
+                            ]
+                            if launch.targets
+                            else None
+                        ),
+                        model_gateway=services.model_gateway,
+                        platform_gateway=(
+                            services.gateway_route_lifecycle
+                            if launch.gateway == "litellm"
+                            else None
+                        ),
+                        harness_registry=harness_registry,
+                        catalogs=catalogs,
+                        credential_id=launch.credential_id,
+                        judge_credential_id=launch.judge_credential_id,
+                        credential_preflight=credential_preflight,
+                        env=launch.env.as_mapping(),
+                        models=launch.models,
+                        model_catalogs=settings.credential_model_catalogs,
+                        n_attempts=launch.n_attempts,
+                        submitted_by=principal.user_id,
+                        estimated_usd=launch.estimated_usd,
+                        estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+                        blended_usd_per_million_tokens=(
+                            settings.job_blended_usd_per_million_tokens
+                        ),
+                        environment=child_environment,
+                        environment_kwargs=child_kwargs,
+                        run_group_id=prepared.group_id,
+                    )
+                    jobs.append(job)
+                    job_slots.append((target_ordinal, sample_ordinal))
+        group = await finalize_run_group(
+            session,
+            principal,
+            body,
+            prepared,
+            jobs,
+            job_slots=job_slots if is_aws else None,
+        )
         await enforce_ceiling(
             services.meter,
             user_id=principal.user_id,

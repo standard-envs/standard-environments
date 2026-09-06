@@ -421,6 +421,16 @@ class JobService:
         self._sessionmaker = sessionmaker
         self._services = services
         self._settings = settings
+        from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+        from ge_worker.aws_batch_journal import PostgresAllocationJournal
+
+        for runner in services.runners.values():
+            if isinstance(runner, AwsBatchRunner) and not isinstance(
+                runner.allocation_journal, PostgresAllocationJournal
+            ):
+                runner.allocation_journal = PostgresAllocationJournal(
+                    sessionmaker, runner.allocation_journal
+                )
         self._trial_watcher = trial_watcher or TrialWatcher()
         self._last_reconcile_at: float | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
@@ -1153,7 +1163,10 @@ class JobService:
             elif job.kind == TRIAL_ANALYZE_KIND:
                 await prepare_trial_analysis(session, job)
             else:
-                if job.environment != RunnerEnvironment.GCPBATCH.value:
+                if job.environment not in {
+                    RunnerEnvironment.GCPBATCH.value,
+                    RunnerEnvironment.AWSBATCH.value,
+                }:
                     await prepare_task_job(
                         job,
                         storage=self._services.storage,
@@ -2243,7 +2256,11 @@ class JobService:
                 else _retry_failure_stage(job)
             )
             job.failure_reason = current.failure_reason
-            job.failure_retryable = current.failure_retryable if demoted else False
+            job.failure_retryable = (
+                current.failure_retryable
+                if (demoted or job.environment == RunnerEnvironment.AWSBATCH.value)
+                else False
+            )
             return
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False
@@ -2736,6 +2753,210 @@ class JobService:
             logger.info("resumed %d running job(s): %s", len(resumed), resumed)
         return resumed
 
+    async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
+        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
+
+        membership = (
+            sa.select(
+                RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id
+            )
+            .distinct()
+            .subquery()
+        )
+        running = (
+            sa.select(membership.c.group_id, sa.func.count().label("count"))
+            .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
+            .where(JobSubmission.status == RunStatus.RUNNING)
+            .group_by(membership.c.group_id)
+            .subquery()
+        )
+        ranked = (
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.available_at,
+                JobSubmission.submitted_at,
+                RunGroup.parallelism,
+                sa.func.coalesce(running.c.count, 0).label("running"),
+                sa.func.row_number()
+                .over(
+                    partition_by=sa.func.coalesce(
+                        membership.c.group_id, JobSubmission.job_id
+                    ),
+                    order_by=[
+                        JobSubmission.available_at,
+                        JobSubmission.submitted_at,
+                        JobSubmission.job_id,
+                    ],
+                )
+                .label("ordinal"),
+            )
+            .outerjoin(membership, membership.c.job_id == JobSubmission.job_id)
+            .outerjoin(RunGroup, RunGroup.group_id == membership.c.group_id)
+            .outerjoin(running, running.c.group_id == membership.c.group_id)
+            .where(
+                JobSubmission.environment == RunnerEnvironment.AWSBATCH.value,
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.available_at <= datetime.now(UTC),
+                JobSubmission.cancel_requested_at.is_(None),
+                JobSubmission.kind.in_(self._settings.kinds),
+            )
+            .subquery()
+        )
+        return list(
+            await session.scalars(
+                sa.select(ranked.c.job_id)
+                .where(
+                    sa.or_(
+                        ranked.c.parallelism.is_(None),
+                        ranked.c.ordinal <= ranked.c.parallelism - ranked.c.running,
+                    )
+                )
+                .order_by(ranked.c.available_at, ranked.c.submitted_at, ranked.c.job_id)
+                .limit(self._settings.max_aws_launches_per_tick)
+            )
+        )
+
+    async def _start_aws_admission(
+        self, session: AsyncSession, job_ids: list[UUID]
+    ) -> None:
+        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
+
+        await session.execute(
+            sa.update(RunGroup)
+            .where(
+                RunGroup.group_id.in_(
+                    sa.select(RunGroupAttemptExecution.group_id).where(
+                        RunGroupAttemptExecution.job_id.in_(job_ids),
+                        RunGroupAttemptExecution.attempt_number == 0,
+                    )
+                ),
+                RunGroup.parallelism.is_(None),
+                RunGroup.aws_admission_deadline.is_(None),
+            )
+            .values(
+                aws_admission_deadline=datetime.now(UTC)
+                + timedelta(
+                    seconds=self._services.settings.awsbatch.acquisition_seconds
+                )
+            )
+        )
+
+    async def _launch_aws_jobs(
+        self, job_ids: list[UUID], cancellation_attempts: set[UUID]
+    ) -> None:
+        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
+        from ge_core.aws_batch.models import Resources
+
+        runner = self._services.runner_for(RunnerEnvironment.AWSBATCH.value)
+        admit = getattr(runner, "admit", None)
+        if callable(admit):
+            async with self._sessionmaker() as admission_session:
+                rows = (
+                    (
+                        await admission_session.execute(
+                            sa.select(
+                                RunGroupAttemptExecution.job_id,
+                                RunGroupAttemptExecution.group_id,
+                                RunGroupAttemptExecution.attempt_number,
+                                RunGroup.aws_admission_deadline,
+                            )
+                            .join(
+                                RunGroup,
+                                RunGroup.group_id == RunGroupAttemptExecution.group_id,
+                            )
+                            .where(RunGroupAttemptExecution.job_id.in_(job_ids))
+                            .distinct()
+                        )
+                    )
+                    .tuples()
+                    .all()
+                )
+                memberships = {
+                    job_id: (group_id, number > 0)
+                    for job_id, group_id, number, _ in rows
+                }
+                deadlines = {group_id: deadline for _, group_id, _, deadline in rows}
+                jobs = list(
+                    await admission_session.scalars(
+                        sa.select(JobSubmission).where(
+                            JobSubmission.job_id.in_(job_ids),
+                            JobSubmission.cancel_requested_at.is_(None),
+                        )
+                    )
+                )
+                groups: dict[tuple[UUID, bool], dict[UUID, Resources]] = {}
+                for job in jobs:
+                    groups.setdefault(
+                        memberships.get(job.job_id, (job.job_id, False)), {}
+                    )[job.job_id] = Resources.model_validate(
+                        job.environment_kwargs["resources"]
+                    )
+            await asyncio.gather(
+                *(
+                    admit(
+                        group_id,
+                        jobs,
+                        deadline=None if retry else deadlines.get(group_id),
+                    )
+                    for (group_id, retry), jobs in groups.items()
+                )
+            )
+        semaphore = asyncio.Semaphore(self._services.settings.awsbatch.api_concurrency)
+
+        async def launch(job_id: UUID) -> None:
+            async with semaphore, self._sessionmaker() as launch_session:
+                job = await launch_session.get(JobSubmission, job_id)
+                if job is None or job.status is not RunStatus.RUNNING:
+                    return
+                await self.claim_and_launch(
+                    launch_session,
+                    claimed_job=job,
+                    check_ready=False,
+                    cancellation_attempts=cancellation_attempts,
+                )
+                await launch_session.commit()
+
+        outcomes = await asyncio.gather(
+            *(launch(job_id) for job_id in job_ids), return_exceptions=True
+        )
+        for job_id, outcome in zip(job_ids, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                logger.error(
+                    "AWS launch interrupted for %s: %s", job_id, type(outcome).__name__
+                )
+
+    async def _poll_aws_jobs(self, job_ids: list[UUID]) -> int:
+        if self._services.runner_for(RunnerEnvironment.AWSBATCH.value) is None:
+            return 0
+        semaphore = asyncio.Semaphore(self._services.settings.awsbatch.api_concurrency)
+
+        async def poll_one(job_id: UUID) -> int:
+            async with semaphore, self._sessionmaker() as poll_session:
+                job = await poll_session.scalar(
+                    sa.select(JobSubmission)
+                    .where(
+                        JobSubmission.job_id == job_id,
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.cancel_requested_at.is_(None),
+                    )
+                    .with_for_update(skip_locked=True)
+                )
+                if job is None:
+                    return 0
+                await self.poll(poll_session, job)
+                await poll_session.commit()
+                return 1
+
+        outcomes = await asyncio.gather(
+            *(poll_one(job_id) for job_id in job_ids), return_exceptions=True
+        )
+        for job_id, outcome in zip(job_ids, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                logger.error(
+                    "AWS poll interrupted for %s: %s", job_id, type(outcome).__name__
+                )
+        return sum(outcome for outcome in outcomes if isinstance(outcome, int))
+
     async def tick(self) -> int:
         """One pass: reclaim, launch, poll. Returns work items touched.
 
@@ -2897,10 +3118,17 @@ class JobService:
             ]
             runner_ready = not harbor_kinds or await self._runner_ready()
             local = self._local_environment()
-            remote = self._remote_environments()
+            remote = [
+                name
+                for name in self._remote_environments()
+                if name != RunnerEnvironment.AWSBATCH.value
+            ]
+            aws_enabled = (
+                RunnerEnvironment.AWSBATCH.value in self._remote_environments()
+            )
             claim_kinds = (
                 self._settings.kinds
-                if runner_ready or remote
+                if runner_ready or remote or aws_enabled
                 else [kind for kind in self._settings.kinds if kind == IMAGE_BUILD_KIND]
             )
             if claim_kinds:
@@ -2965,6 +3193,22 @@ class JobService:
                     reservations.append(claimed)
                     touched += 1
 
+                if aws_enabled:
+                    eligible_aws = await self._aws_claimable_ids(session)
+                    await self._start_aws_admission(session, eligible_aws)
+                    for _ in range(len(eligible_aws)):
+                        claimed = await store.claim(
+                            session,
+                            kinds=claim_kinds,
+                            environments=[RunnerEnvironment.AWSBATCH.value],
+                            lease_seconds=self._settings.lease_seconds,
+                            job_ids=eligible_aws,
+                        )
+                        if claimed is None:
+                            break
+                        reservations.append(claimed)
+                        touched += 1
+
                 await session.commit()
 
             heartbeat_guards: dict[UUID, tuple[asyncio.Event, asyncio.Task[None]]] = {}
@@ -2979,15 +3223,25 @@ class JobService:
                     ),
                 )
             try:
+                aws_jobs = [
+                    job
+                    for job in reservations
+                    if job.environment == RunnerEnvironment.AWSBATCH.value
+                ]
+                if aws_jobs:
+                    await self._launch_aws_jobs(
+                        [job.job_id for job in aws_jobs], attempted_cancellations
+                    )
                 for job in reservations:
                     guard = heartbeat_guards.get(job.job_id)
                     try:
-                        await self.claim_and_launch(
-                            session,
-                            claimed_job=job,
-                            check_ready=False,
-                            cancellation_attempts=attempted_cancellations,
-                        )
+                        if job.environment != RunnerEnvironment.AWSBATCH.value:
+                            await self.claim_and_launch(
+                                session,
+                                claimed_job=job,
+                                check_ready=False,
+                                cancellation_attempts=attempted_cancellations,
+                            )
                     except BaseException:
                         if guard is not None:
                             guard[0].set()
@@ -3031,7 +3285,17 @@ class JobService:
                 kinds=self._settings.kinds,
                 exclude_job_ids=attempted_cancellations,
             )
+            aws_running = [
+                job.job_id
+                for job in running
+                if job.environment == RunnerEnvironment.AWSBATCH.value
+            ]
+            await session.commit()
+            if aws_running:
+                touched += await self._poll_aws_jobs(aws_running)
             for job in running:
+                if job.environment == RunnerEnvironment.AWSBATCH.value:
+                    continue
                 if job.cancel_requested_at is not None:
                     if (
                         len(attempted_cancellations)

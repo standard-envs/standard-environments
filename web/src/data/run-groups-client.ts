@@ -132,6 +132,7 @@ const laneStatusWireSchema = z.object({
 const laneReadinessWireSchema = z.object({
   docker: laneStatusWireSchema,
   gcpbatch: laneStatusWireSchema,
+  awsbatch: laneStatusWireSchema.default({ ready: false, reason: "AWS Batch is not configured" }),
 });
 
 const lineageWireSchema = z.object({
@@ -276,6 +277,7 @@ export interface RunGroupCohort {
 export interface RunGroupLaneReadiness {
   readonly docker: { readonly ready: boolean; readonly reason: string | null };
   readonly gcpbatch: { readonly ready: boolean; readonly reason: string | null };
+  readonly awsbatch?: { readonly ready: boolean; readonly reason: string | null };
 }
 
 export interface RunGroupAttemptExecution {
@@ -344,10 +346,11 @@ export interface SubmitRunGroupInput {
     }[];
     readonly gateway?: "litellm";
     readonly nAttempts: number;
+    readonly parallelism?: number;
     readonly credentialId?: string;
     readonly judgeCredentialId?: string;
     readonly env?: Readonly<Record<string, string>>;
-    readonly sandbox: "docker" | "gcpbatch";
+    readonly sandbox: "docker" | "gcpbatch" | "awsbatch";
   };
 }
 
@@ -606,6 +609,7 @@ export async function submitRunGroup(
           : {}),
         ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
         n_attempts: input.run.nAttempts,
+        ...(input.run.parallelism !== undefined ? { parallelism: input.run.parallelism } : {}),
         ...(input.run.credentialId
           ? { credential_id: input.run.credentialId }
           : {}),

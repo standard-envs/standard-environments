@@ -30,7 +30,7 @@ const TASK_PAGE_SIZE = 500;
 export const MAX_SUBSET_TASKS = 500;
 
 type TaskSelectionMode = "all" | "subset";
-type RunLane = "docker" | "gcpbatch";
+type RunLane = "docker" | "gcpbatch" | "awsbatch";
 
 export function BenchmarkRunLauncher({
   datasetId,
@@ -90,6 +90,7 @@ function BenchmarkRunLauncherIntent({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
   const [rounds, setRounds] = useState(1);
+  const [parallelism, setParallelism] = useState("");
   const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,10 +136,15 @@ function BenchmarkRunLauncherIntent({
       judge.judgeCredentialId,
     ) ??
     judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
+  const parallelismRefusal =
+    runLane === "awsbatch" && parallelism &&
+    (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
+      ? "Enter a positive whole number for simultaneous executions."
+      : null;
   const selectedLaneStatus = runLane ? laneReadiness.data?.[runLane] : null;
   const laneRefusal =
     runLane === null
-      ? "Choose Local Docker or GCP Batch."
+      ? "Choose Local Docker, GCP Batch, or AWS Batch."
       : laneReadiness.isPending
         ? "Checking execution lane readiness…"
         : laneReadiness.error
@@ -192,7 +198,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   async function launch() {
-    if (!runLane || laneRefusal) return;
+    if (!runLane || laneRefusal || parallelismRefusal) return;
     const configured = configuredRunRequest({
       roster,
       selectedTargets: targets,
@@ -228,6 +234,7 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
+      ...(runLane === "awsbatch" && parallelism ? { parallelism: Number(parallelism) } : {}),
       sandbox: runLane,
     };
     setIsSubmitting(true);
@@ -453,6 +460,24 @@ function BenchmarkRunLauncherIntent({
             {plannedTrials} planned trials
           </span>
         </div>
+        {runLane === "awsbatch" ? (
+          <label className="grid gap-1 font-mono text-[11px] text-faint">
+            Max simultaneous executions
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={parallelism}
+              placeholder="All requested executions"
+              disabled={isSubmitting}
+              className="input w-56"
+              aria-label="Max simultaneous executions"
+              onChange={(event) => changeIntent(() => setParallelism(event.target.value))}
+            />
+            {parallelismRefusal ? <span role="alert">{parallelismRefusal}</span> : null}
+            <span>Leave blank for all executions. A lower limit runs them in waves.</span>
+          </label>
+        ) : null}
         <div data-launch-step="run-on">
           <fieldset
             className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
@@ -464,6 +489,7 @@ function BenchmarkRunLauncherIntent({
               [
                 ["docker", "Local Docker"],
                 ["gcpbatch", "GCP Batch"],
+                ["awsbatch", "AWS Batch"],
               ] as const
             ).map(([provider, label]) => {
               const status = laneReadiness.data?.[provider];
@@ -499,6 +525,7 @@ function BenchmarkRunLauncherIntent({
               isSubmitting ||
               Boolean(refusal) ||
               Boolean(laneRefusal) ||
+              Boolean(parallelismRefusal) ||
               selectedCount === 0
             }
           >
@@ -523,9 +550,9 @@ function BenchmarkRunLauncherIntent({
       </div>
 
       {laneReadiness.data
-        ? (["docker", "gcpbatch"] as const).map((provider) => {
+        ? (["docker", "gcpbatch", "awsbatch"] as const).map((provider) => {
             const status = laneReadiness.data[provider];
-            return status.reason ? (
+            return status?.reason ? (
               <p key={provider} className="mb-2 font-mono text-[11px] text-warn">
                 {status.reason}
               </p>

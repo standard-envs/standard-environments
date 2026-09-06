@@ -24,6 +24,7 @@ from ge_api.services.regrade import task_regrade_reasons
 from ge_api.services.task_runtime import inspect_image_references
 from ge_api.services.task_runtime_backfill import runtime_from_storage
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
+from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
@@ -122,6 +123,14 @@ async def resolve_sandbox(
         return settings.runner.environment.value, {}
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, {}
+    if selection.provider == "awsbatch":
+        return await resolve_aws_sandbox(
+            settings=settings,
+            storage=storage,
+            task=task,
+            bundle_root=bundle_root,
+            gateway=gateway,
+        )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     # The UI names only the provider; the estate comes from configuration.
@@ -216,6 +225,19 @@ async def resolve_run_group_sandboxes(
     from its stored bundle when `storage` is given, never admitted blind (166)."""
     if selection.provider == "docker":
         return [(RunnerEnvironment.DOCKER.value, {}) for _task in tasks]
+    if selection.provider == "awsbatch":
+        if storage is None or bundle_root is None:
+            raise JobSubmissionRefused("awsbatch requires stored task bundles")
+        return [
+            await resolve_aws_sandbox(
+                settings=settings,
+                storage=storage,
+                task=task,
+                bundle_root=bundle_root,
+                gateway=gateway,
+            )
+            for task in tasks
+        ]
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
@@ -324,3 +346,58 @@ async def _unmapped_reasons(
             + (f" (auto-publish unavailable: {failure})" if failure else "")
         )
     return reasons
+
+
+async def resolve_aws_sandbox(
+    *,
+    settings: Settings,
+    storage: ObjectStorage,
+    task: StoredRunSubject,
+    bundle_root: Path,
+    gateway: str | None,
+) -> tuple[str, dict[str, Any]]:
+    reasons = settings.awsbatch.missing()
+    if gateway == "litellm":
+        host = settings.meter.cloud_unreachable_host("awsbatch")
+        if host:
+            reasons.append(f"gateway address {host} is not reachable from AWS Batch")
+    if task.archive_digest is None:
+        reasons.append("task has no stored bundle to run")
+    if reasons:
+        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
+    assert task.archive_digest is not None
+    root = await materialise_bundle(storage, task.archive_digest, bundle_root)
+    task_toml = root / "task.toml"
+    if not task_toml.is_file():
+        raise JobSubmissionRefused("awsbatch task bundle has no task.toml")
+    reasons.extend(task_regrade_reasons(task_toml.read_text()))
+    try:
+        resources = task_resources(root)
+    except ValueError as exc:
+        raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc
+    if not any(
+        r.enabled and r.pool(resources.vcpus) and r.disk_gib >= resources.disk_gib
+        for r in settings.awsbatch.regions
+    ):
+        reasons.append("no AWS estate has the requested CPU and disk host class")
+    all_refs = inspect_image_references(root, include_pinned=True)
+    refs = local_image_references(root)
+    for ref in set(all_refs) - set(refs):
+        reasons.append(
+            f"embedded pinned image {ref!r} cannot be regionally remapped; "
+            "publish a task version using a mirrored image alias"
+        )
+    home = next(
+        r
+        for r in settings.awsbatch.regions
+        if r.region == settings.awsbatch.home_region
+    )
+    for ref in refs:
+        if ref not in home.images:
+            reasons.append(f"image {ref!r} has no published AWS registry digest")
+    if reasons:
+        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
+    return "awsbatch", {
+        "resources": resources.model_dump(),
+        "images": {ref: home.images[ref] for ref in refs},
+    }

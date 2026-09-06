@@ -8,7 +8,7 @@
 
 # Base comes from our own registry, published from the beast build host; Docker
 # Hub is never contacted (principal ruling, 2026-09-03).
-FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00
+FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00 AS runtime
 
 ARG DOCKER_CLI_VERSION=29.7.2
 ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
@@ -58,3 +58,8 @@ LABEL org.opencontainers.image.title="ge-batch-runner" \
 RUN mkdir -p /work
 WORKDIR /work
 ENTRYPOINT ["python", "-m", "ge_core.gcp_batch.runner"]
+
+FROM runtime AS awsbatch
+ENTRYPOINT ["python", "-m", "ge_core.aws_batch.runner"]
+
+FROM runtime AS gcpbatch

@@ -718,6 +718,9 @@ async def retry_agent_job(
         sandbox_region=source.sandbox_region,
         sandbox_machine_type=source.sandbox_machine_type,
         sandbox_provisioning_model=source.sandbox_provisioning_model,
+        sandbox_vcpus=source.sandbox_vcpus,
+        sandbox_memory_mib=source.sandbox_memory_mib,
+        sandbox_disk_gib=source.sandbox_disk_gib,
         harbor_job_config=deepcopy(source.harbor_job_config),
         estimated_usd=(
             float(prepared_route.total_estimated_usd)
@@ -1409,6 +1412,16 @@ async def submit_task_job(
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
+    if (
+        environment == "awsbatch"
+        and n_attempts
+        * (len(normalized_targets) or len(agents) * max(1, len(models or [])))
+        != 1
+    ):
+        raise JobSubmissionRefused(
+            "AWS single-task submission requires one target and one attempt; "
+            "use a run group for parallel execution slots"
+        )
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
             "exact targets cannot be combined with agents or models"
@@ -1715,6 +1728,13 @@ async def submit_task_job(
         sandbox_region=(environment_kwargs or {}).get("region"),
         sandbox_machine_type=(environment_kwargs or {}).get("machine_type"),
         sandbox_provisioning_model=(environment_kwargs or {}).get("provisioning_model"),
+        sandbox_vcpus=((environment_kwargs or {}).get("resources") or {}).get("vcpus"),
+        sandbox_memory_mib=((environment_kwargs or {}).get("resources") or {}).get(
+            "memory_mib"
+        ),
+        sandbox_disk_gib=((environment_kwargs or {}).get("resources") or {}).get(
+            "disk_gib"
+        ),
         sandbox_images=[
             JobSandboxImage(reference=reference, registry_reference=registry)
             for reference, registry in sorted(

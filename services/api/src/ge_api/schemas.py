@@ -532,7 +532,7 @@ class SandboxSelection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["docker", "gcpbatch"] = "docker"
+    provider: Literal["docker", "gcpbatch", "awsbatch"] = "docker"
     project_id: str | None = Field(default=None, max_length=64)
     region: str | None = Field(default=None, max_length=32)
     machine_type: str | None = Field(
@@ -543,13 +543,15 @@ class SandboxSelection(BaseModel):
 
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
-        if self.provider == "docker" and (
+        if self.provider != "gcpbatch" and (
             self.project_id
             or self.region
             or self.machine_type
             or self.provisioning_model
         ):
-            raise ValueError("sandbox docker takes no project, region, or machine")
+            raise ValueError(
+                f"sandbox {self.provider} takes no project, region, or machine"
+            )
         return self
 
     def kwargs(self) -> dict[str, str]:
@@ -703,9 +705,12 @@ class RunGroupLaunchRequest(BaseModel):
     judge_credential_id: UUID | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     sandbox: SandboxSelection
+    parallelism: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
+        if self.parallelism is not None and self.sandbox.provider != "awsbatch":
+            raise ValueError("parallelism is currently supported by AWS Batch")
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -744,6 +749,11 @@ class RunGroupLaneStatusRead(BaseModel):
 class RunGroupLaneReadinessRead(BaseModel):
     docker: RunGroupLaneStatusRead
     gcpbatch: RunGroupLaneStatusRead
+    awsbatch: RunGroupLaneStatusRead = Field(
+        default_factory=lambda: RunGroupLaneStatusRead(
+            ready=False, reason="AWS Batch is not configured"
+        )
+    )
 
 
 class RunGroupChildRead(BaseModel):
@@ -820,6 +830,7 @@ class RunGroupCohortRead(BaseModel):
 
 
 class RunGroupRead(BaseModel):
+    parallelism: int | None = None
     group_id: UUID
     dataset_id: UUID
     dataset_manifest_digest: str

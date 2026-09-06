@@ -26,6 +26,7 @@ related:
   - "okf/architectures/security-threat-model.md"
   - "okf/architectures/conversion-import-boundary.md"
   - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/aws-batch.md"
   - "okf/architectures/run-outcome-classification.md"
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/architectures/content-addressed-storage.md"
@@ -72,6 +73,7 @@ System blueprints, component topologies, and runtime data flows:
 - [General Environments Threat Model](architectures/security-threat-model.md)
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
+- [AWS Batch Resilience Lane](architectures/aws-batch.md) — implementation in progress; live acceptance pending.
 - [Run Outcome Classification](architectures/run-outcome-classification.md) — how a trial's outcome is decided at ingest and partitioned by a run group.
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
 - [Self-Hosted Model Relay Architecture](architectures/self-hosted-model-relay.md)

@@ -895,6 +895,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     body = RunGroupSubmitRequest.model_validate(request)
     legacy_intent = body.model_dump(mode="json")
     legacy_intent["run"].pop("automatic_retry")
+    legacy_intent["run"].pop("parallelism")
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
     )
@@ -5642,3 +5643,149 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
     assert body["progress"]["succeeded_count"] == 1
     assert body["progress"]["failed_count"] == 2
     assert body["progress"]["terminal_count"] == 3
+
+
+async def test_aws_slots_get_distinct_physical_jobs(
+    client, session, users, monkeypatch
+):
+    dataset_id, tasks = await _benchmark(session, count=2)
+
+    async def resolve(selection, *, tasks, **kwargs):
+        assert selection.provider == "awsbatch"
+        return [
+            (
+                "awsbatch",
+                {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}},
+            )
+            for _ in tasks
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
+    )
+    body = _request(dataset_id, tasks, key="aws-physical-slots")
+    body["run"].update(
+        sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=2
+    )
+    response = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    group = response.json()
+    assert group["planned_trial_count"] == 8
+    assert len(group["children"]) == 2
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(RunGroupJob)
+            .where(RunGroupJob.group_id == UUID(group["group_id"]))
+        )
+    )
+    assert len(jobs) == 8
+    assert all(
+        job.harbor_job_config["n_attempts"] == 1
+        and len(job.harbor_job_config["agents"]) == 1
+        for job in jobs
+    )
+    slots = list(
+        await session.scalars(
+            sa.select(RunGroupAttemptInitialJob).where(
+                RunGroupAttemptInitialJob.group_id == UUID(group["group_id"])
+            )
+        )
+    )
+    assert len({slot.job_id for slot in slots}) == 8
+    assert all(job.environment_kwargs["resources"]["vcpus"] == 4 for job in jobs)
+
+    from types import SimpleNamespace
+
+    from ge_core.config import Settings
+    from ge_worker.service import JobService
+
+    worker = object.__new__(JobService)
+    worker._services = SimpleNamespace(settings=Settings())
+    await worker._start_aws_admission(session, [jobs[0].job_id])
+    stored_group = await session.get(RunGroup, UUID(group["group_id"]))
+    first_deadline = stored_group.aws_admission_deadline
+    assert first_deadline is not None
+    await worker._start_aws_admission(session, [jobs[1].job_id])
+    assert stored_group.aws_admission_deadline == first_deadline
+
+
+@pytest.mark.parametrize(
+    "phase,reason",
+    [
+        ("agent", "capacity_unavailable"),
+        ("grader", "grader_capacity_unavailable"),
+    ],
+)
+async def test_aws_waves_are_explicit_and_capacity_retries_require_operator(
+    client, session, users, monkeypatch, phase, reason
+):
+    from ge_api.services.run_group_retries import read_run_group_operator_retry_state
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def resolve(selection, *, tasks, **kwargs):
+        return [
+            (
+                "awsbatch",
+                {
+                    "resources": {
+                        "vcpus": 4,
+                        "memory_mib": 8192,
+                        "disk_gib": 100,
+                    }
+                },
+            )
+            for _ in tasks
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
+    )
+    request = _request(dataset_id, tasks, key="aws-waves")
+    request["run"].update(sandbox={"provider": "awsbatch"}, parallelism=2, n_attempts=4)
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(RunGroupJob)
+            .where(RunGroupJob.group_id == group_id)
+        )
+    )
+    service = object.__new__(JobService)
+    service._settings = WorkerSettings(kinds=["harbor_run"])
+    first_wave = await service._aws_claimable_ids(session)
+    assert len(first_wave) == 2
+    for job in jobs:
+        if job.job_id in first_wave:
+            job.status = RunStatus.RUNNING
+    await session.flush()
+    assert await service._aws_claimable_ids(session) == []
+    for job in jobs:
+        if job.job_id == first_wave[0]:
+            job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    assert len(await service._aws_claimable_ids(session)) == 1
+    for job in jobs:
+        job.status = job.terminal_status = RunStatus.FAILED
+        job.failure_stage = phase
+        job.failure_reason = reason
+        job.failure_retryable = True
+    await session.flush()
+    automatic = await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=100,
+    )
+    assert automatic == AutomaticRetryBatchResult(4, 0, 4, 0)
+    state = await read_run_group_operator_retry_state(
+        session,
+        group_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+    )
+    assert state.retryable_count == 4
+    assert state.pending_count == 0
