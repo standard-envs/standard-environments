@@ -309,6 +309,73 @@ async def test_job_read_discovers_live_stream_and_resume_returns_terminal_atif(
     assert "event: complete" in response.text
 
 
+_GOOSE_FIXTURE = (
+    Path(__file__).parents[3]
+    / "packages"
+    / "ge-core"
+    / "tests"
+    / "fixtures"
+    / "goose-1.49-stream.jsonl"
+)
+
+
+async def test_terminal_stream_projects_an_oversize_goose_step_not_the_raw_document(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """The SSE `complete` event must never ship Harbor's raw sealed document
+    for a registered projector's single-oversize-step shape (181): that is
+    exactly the ~25 MB single line that froze the trial page's tab."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(_GOOSE_FIXTURE.read_text())
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent",'
+        '"message":"RAW SEALED DOCUMENT SHOULD NOT APPEAR padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "message": "RAW SEALED DOCUMENT SHOULD NOT APPEAR",
+                }
+            ],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert "RAW SEALED DOCUMENT SHOULD NOT APPEAR" not in response.text
+    assert "goose is ready" in response.text
+    assert "understanding the task" in response.text
+
+
 async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
     client, session, users, stream_task, tmp_path
 ) -> None:

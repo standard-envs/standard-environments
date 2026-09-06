@@ -672,26 +672,27 @@ def read_artifact(
 
 
 def project_oversized_transcript(
-    resolved: ResolvedTrialArtifacts,
+    trial_dir: Path, agent_name: str
 ) -> ProjectedTranscriptRead | None:
-    """Re-fold `agent/<name>.txt` for a retained trial whose sealed
-    trajectory collapsed into one oversize agent step (181). ``None``
-    covers every reason this trial does not qualify."""
-    projector = incremental_projector_for(resolved.agent_name)
+    """Re-fold `agent/<name>.txt` when the sealed trajectory collapsed into
+    one oversize agent step (181). ``None`` covers every reason this trial
+    does not qualify. Shared by the retained-trace route and the live
+    stream's terminal event, which would otherwise ship the same giant
+    sealed document over the wire the moment a goose trial completes."""
+    if not _AGENT_NAME.fullmatch(agent_name):
+        return None
+    projector = incremental_projector_for(agent_name)
     if projector is None:
         return None
-    if not _single_oversize_agent_step(resolved):
+    if not _single_oversize_agent_step(trial_dir):
         return None
-    entry = next(
-        (
-            candidate
-            for candidate in _catalog(resolved)
-            if candidate.name == f"agent/{resolved.agent_name}.txt"
-        ),
-        None,
+    entry = _Entry(
+        name=f"agent/{agent_name}.txt",
+        kind="agent-transcript",
+        root=trial_dir,
+        segments=("agent",),
+        filename=f"{agent_name}.txt",
     )
-    if entry is None:
-        return None
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -715,14 +716,16 @@ def project_oversized_transcript(
     )
 
 
-def _single_oversize_agent_step(resolved: ResolvedTrialArtifacts) -> bool:
+def _single_oversize_agent_step(trial_dir: Path) -> bool:
     """Cheaply confirm the sealed trajectory is the shape this fallback is
     for, without loading a document the client already cannot render."""
-    entry = next(
-        (c for c in _catalog(resolved) if c.name == "agent/trajectory.json"), None
+    entry = _Entry(
+        name="agent/trajectory.json",
+        kind="agent-trajectory",
+        root=trial_dir,
+        segments=("agent",),
+        filename="trajectory.json",
     )
-    if entry is None:
-        return False
     opened = _open_entry(entry)
     if opened is None:
         return False

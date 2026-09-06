@@ -89,6 +89,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
+    ResolvedTrialStream,
     current_attempt_failure,
     may_continue_trial_stream,
     resolve_trial_stream,
@@ -123,6 +124,21 @@ async def _analysis_read(
         report=analysis.report,
         error=analysis.error or job.last_error,
     )
+
+
+async def _authoritative_or_projected_trajectory(
+    resolved: ResolvedTrialStream,
+) -> dict[str, Any] | None:
+    """The sealed trajectory, or its structured re-fold for a registered
+    projector's single-oversize-step shape (181): the SSE terminal event
+    must never ship that raw document whole (see commit message)."""
+    trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
+    if trajectory is None:
+        return None
+    projected = await asyncio.to_thread(
+        project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
+    )
+    return projected.model_dump(mode="json") if projected is not None else trajectory
 
 
 class EventStreamResponse(StreamingResponse):
@@ -238,8 +254,8 @@ async def stream_trial(
                     else:
                         degraded_announced = False
                     if meta.state is LiveStreamState.COMPLETE:
-                        trajectory = await asyncio.to_thread(
-                            resolved.authoritative_trajectory
+                        trajectory = await _authoritative_or_projected_trajectory(
+                            resolved
                         )
                         if trajectory is None:
                             yield _sse(
@@ -294,8 +310,8 @@ async def stream_trial(
                         LiveStreamState.CANCELLED,
                     }:
                         payload = _public_meta(meta)
-                        trajectory = await asyncio.to_thread(
-                            resolved.authoritative_trajectory
+                        trajectory = await _authoritative_or_projected_trajectory(
+                            resolved
                         )
                         if trajectory is not None:
                             payload["trajectory"] = trajectory
@@ -824,7 +840,9 @@ async def get_trial_projected_transcript(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    projected = await asyncio.to_thread(project_oversized_transcript, resolved)
+    projected = await asyncio.to_thread(
+        project_oversized_transcript, resolved.trial_dir, resolved.agent_name
+    )
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
