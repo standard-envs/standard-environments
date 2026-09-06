@@ -48,6 +48,12 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_column("job_submissions", "retained_output_ref")
+    # Audit trail, not durable data: discard rather than refuse
+    # downgrade over a row the narrower CHECK can't hold (PR 244).
+    op.execute(
+        "DELETE FROM run_group_operator_retry_reasons "
+        "WHERE reason_code = 'capacity_unavailable'"
+    )
     op.drop_constraint(
         op.f("ck_run_group_operator_retry_reasons_reason_retryable"),
         "run_group_operator_retry_reasons",
