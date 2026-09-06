@@ -1123,18 +1123,19 @@ async def retry_run_group_failures(
 ) -> OperatorRetryResult:
     """Replace selected failed current slots under fresh operator authority.
 
-    182: `reason_codes=None` is "retry retryable failures" -- every
-    registry-retryable reason currently present in the group is selected.
-    """
+    182: a replay must check the idempotency record before recomputing an
+    omitted `reason_codes` against changed state (Macroscope PR 244)."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
-    if reason_codes is None:
-        reason_codes = await _retryable_reason_codes_present(session, group_id)
-    if not reason_codes or len(reason_codes) != len(set(reason_codes)):
+    if reason_codes is not None and (
+        not reason_codes or len(reason_codes) != len(set(reason_codes))
+    ):
         raise RunGroupRefused("retry reason codes must be nonempty and unique")
-    if any(not isinstance(reason, SystemErrorKind) for reason in reason_codes):
+    if reason_codes is not None and any(
+        not isinstance(reason, SystemErrorKind) for reason in reason_codes
+    ):
         raise RunGroupRefused("retry reason codes must be typed system failures")
-    if any(
+    if reason_codes is not None and any(
         classify_retry_outcome(SystemError(reason)).disposition
         is not RetryDisposition.RETRY_ELIGIBLE
         for reason in reason_codes
@@ -1163,12 +1164,6 @@ async def retry_run_group_failures(
         principal.is_admin or group.submitted_by == principal.user_id
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    digest = _operator_retry_request_digest(
-        group_id=group_id,
-        reason_codes=reason_codes,
-        max_replacements=max_replacements,
-        spend_ceiling_usd=spend_ceiling_usd,
-    )
     existing = await session.scalar(
         sa.select(RunGroupOperatorRetryRequest).where(
             RunGroupOperatorRetryRequest.submitted_by == principal.user_id,
@@ -1176,6 +1171,23 @@ async def retry_run_group_failures(
         )
     )
     if existing is not None:
+        # Replay what this key actually authorized -- never recompute an
+        # omitted reason_codes against the group's changed state (PR 244).
+        authorized_reasons = tuple(
+            await session.scalars(
+                sa.select(RunGroupOperatorRetryReason.reason_code).where(
+                    RunGroupOperatorRetryReason.request_id == existing.request_id
+                )
+            )
+        )
+        digest = _operator_retry_request_digest(
+            group_id=group_id,
+            reason_codes=(
+                reason_codes if reason_codes is not None else authorized_reasons
+            ),
+            max_replacements=max_replacements,
+            spend_ceiling_usd=spend_ceiling_usd,
+        )
         if existing.group_id != group_id or existing.request_digest != digest:
             raise RunGroupRefused("idempotency key belongs to another retry intent")
         existing_replacement_job_ids = tuple(
@@ -1204,6 +1216,18 @@ async def retry_run_group_failures(
             replayed=True,
             replacement_job_ids=existing_replacement_job_ids,
         )
+    # A genuinely new idempotency key: resolve and validate reason_codes
+    # against the group's current state now, not before the replay check.
+    if reason_codes is None:
+        reason_codes = await _retryable_reason_codes_present(session, group_id)
+    if not reason_codes:
+        raise RunGroupRefused("retry reason codes must be nonempty and unique")
+    digest = _operator_retry_request_digest(
+        group_id=group_id,
+        reason_codes=reason_codes,
+        max_replacements=max_replacements,
+        spend_ceiling_usd=spend_ceiling_usd,
+    )
     rows = tuple(
         AutomaticRetryCandidate(*row)
         for row in (

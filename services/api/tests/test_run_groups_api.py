@@ -5912,6 +5912,25 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
     assert response.json()["affected_count"] == 8
     assert response.json()["created_count"] == 8
 
+    # 182 finding #5: nothing is retryable now, but a replay of the same
+    # key must still return the original result (Macroscope PR 244).
+    replay = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-one-click",
+            "max_replacements": 8,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["affected_count"] == 8
+    assert replay.json()["created_count"] == 8
+    assert (
+        replay.json()["replacement_job_ids"] == response.json()["replacement_job_ids"]
+    )
+
 
 async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retryable(
     client, session, users
