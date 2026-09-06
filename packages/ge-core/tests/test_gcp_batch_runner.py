@@ -64,6 +64,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
+    GLOBAL_CPUS_METRIC,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
@@ -2634,6 +2635,80 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     assert typed.agent.attempt == 2 and not typed.agent.skip_quota_check
 
 
+async def test_a_globally_paced_quota_stall_waits_instead_of_moving(
+    tmp_path: Path,
+) -> None:
+    """180: CPUS_ALL_REGIONS caps every candidate alike, so cancelling to
+    recreate elsewhere only burns a cycle; the stall-mover waits instead."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom_vcpus": 32.0,
+            "limit_vcpus": 32.0,
+            "wave_size": 8,
+            "group_size": 50,
+        },
+    )
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    typed = _typed(handle)
+    assert typed.advance_pending is None
+    assert h.batch.cancelled == []
+    assert handle.status is RunStatus.RUNNING
+
+
+async def test_a_regionally_paced_quota_stall_still_recreates_the_same_candidate(
+    tmp_path: Path,
+) -> None:
+    """180: a regional pacer (not global) leaves the existing quota-recreate
+    behaviour untouched — only the global cap makes a move pointless."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": "CPUS",
+            "headroom_vcpus": 8.0,
+            "limit_vcpus": 24.0,
+            "wave_size": 2,
+            "group_size": 6,
+        },
+    )
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    handle = await h.runner.status(handle, observer=obs)
+    typed = _typed(handle)
+    target = typed.advance_pending
+    assert target is not None and target.skip_quota_check is True
+    assert h.batch.cancelled == [first.job_name]
+
+
 def _quota_bound(tmp_path: Path) -> Harness:
     """One zone, one machine type: a quota stall has nowhere to advance to."""
     h = Harness(
@@ -2697,13 +2772,13 @@ async def test_releasing_a_quota_hold_advances_the_placement_clock(
     spec = h.spec()
     handle = await h.launch(spec)
     typed = _typed(handle)
-    held = h.runner._track_quota_hold(typed, ("stalled", "QUOTA_CHECK"))
+    held = await h.runner._track_quota_hold(typed, ("stalled", "QUOTA_CHECK"), None)
     assert held.agent.quota_held_at == h.now
 
     h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
     assert h.runner._budget_expired(held) is False  # its own longer ceiling
 
-    released = h.runner._track_quota_hold(held, None)
+    released = await h.runner._track_quota_hold(held, None, None)
     assert released.agent.quota_held_at is None
     assert h.runner._budget_expired(released) is False
 
@@ -2738,6 +2813,80 @@ async def test_a_quota_hold_has_its_own_longer_ceiling(tmp_path: Path) -> None:
     handle = await h.runner.status(handle, observer=obs)
     assert handle.status is RunStatus.FAILED
     assert handle.failure_reason == "capacity_unavailable"
+
+
+async def test_a_globally_paced_trial_survives_the_base_placement_timeout(
+    tmp_path: Path,
+) -> None:
+    """180 addendum 2: waiting behind a global pacer is a normal queue, not a
+    capacity outage — it must not fail at the base placement timeout."""
+    h = _quota_bound(tmp_path)
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom_vcpus": 32.0,
+            "limit_vcpus": 32.0,
+            "wave_size": 8,
+            "group_size": 50,
+        },
+    )
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    h.batch.set_state(
+        first.job_name, SCHEDULED, at=h.now
+    )  # queued, no Batch quota text
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).agent.quota_held_at == h.now
+
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).budget_expired is False
+    assert _typed(handle).terminal_status is None
+
+
+async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
+    tmp_path: Path,
+) -> None:
+    """180 addendum 2: the grader phase inherits the same quota-paced rule."""
+    h = _quota_bound(tmp_path)
+    obs = RecordingObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    agent = _typed(handle).agent
+    assert agent.job_name is not None
+    h.batch.set_state(agent.job_name, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle, observer=obs)
+    typed = _typed(handle)
+    assert typed.phase is BatchPhase.GRADER and typed.grader is not None
+    grader = typed.grader
+    assert grader.job_name is not None
+
+    obs.current_answer = SettledPlacement(
+        grader.candidate_index or 0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom_vcpus": 32.0,
+            "limit_vcpus": 32.0,
+            "wave_size": 8,
+            "group_size": 50,
+        },
+    )
+    h.batch.set_state(grader.job_name, SCHEDULED, at=h.now)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).grader.quota_held_at == h.now
+
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).budget_expired is False
 
 
 async def test_runtime_state_is_active_while_an_advance_is_pending(

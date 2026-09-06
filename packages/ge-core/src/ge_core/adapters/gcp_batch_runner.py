@@ -70,6 +70,7 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
+    GLOBAL_CPUS_METRIC,
     CapacityClient,
     EligibleCandidate,
     PlacementCandidate,
@@ -105,6 +106,9 @@ PHASE_LABEL = "ge-phase"
 SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 #: The retryable terminal reason for a spent placement budget (R21, KTD11).
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
+#: A capacity expiry while the group's own decision was globally paced (180):
+#: the worker's KTD11 blanket non-retryable rule carves out this one reason.
+CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
 _T = TypeVar("_T")
 _JITTER = random.SystemRandom()
 
@@ -733,12 +737,18 @@ class GcpBatchRunner:
         limit = self._settings.placement_total_seconds
         return (self._clock() - started).total_seconds() >= limit
 
-    def _track_quota_hold(
-        self, typed: GcpBatchHandle, stall: tuple[str, str] | None
+    async def _track_quota_hold(
+        self,
+        typed: GcpBatchHandle,
+        stall: tuple[str, str] | None,
+        observer: PlacementObserver | None,
     ) -> GcpBatchHandle:
-        """Mark the live attempt quota-held while Batch reports our quota check."""
+        """Mark the live attempt quota-held while Batch reports our quota check,
+        or while the group's own wave data says the pacer is global (180)."""
         record = typed.live()
-        held = stall is not None and stall[1] == "QUOTA_CHECK"
+        held = (stall is not None and stall[1] == "QUOTA_CHECK") or (
+            await self._globally_paced(observer)
+        )
         if held and record.quota_held_at is None:
             logger.warning(
                 "batch %s %s held by project quota; placement budget paused",
@@ -1704,6 +1714,16 @@ class GcpBatchRunner:
         )
         return typed
 
+    async def _globally_paced(self, observer: PlacementObserver | None) -> bool:
+        """True when the group's shared decision is paced by the global CPU cap
+        (180): a zone or region move cannot help, so the caller should wait."""
+        settled = await _current_placement(observer)
+        return (
+            settled is not None
+            and settled.quota_paced is not None
+            and settled.quota_paced.get("metric") == GLOBAL_CPUS_METRIC
+        )
+
     async def _request_advance(
         self,
         typed: GcpBatchHandle,
@@ -1713,6 +1733,20 @@ class GcpBatchRunner:
     ) -> GcpBatchHandle:
         """Step 1: durable target first, then ask Batch to cancel the stalled job."""
         record = typed.live()
+        if reason == "QUOTA_CHECK" and await self._globally_paced(observer):
+            # Moving zones or regions cannot help a global cap; wait for the
+            # next wave instead of burning a cancel/re-create cycle (180).
+            key = (typed.job_id, typed.phase.value, record.attempt)
+            if key not in self._waiting_logged:
+                self._waiting_logged.add(key)
+                logger.warning(
+                    "batch %s %s stalled (QUOTA_CHECK); %s is the pacer, not "
+                    "this candidate — waiting for the next wave instead of moving",
+                    typed.job_id,
+                    typed.phase.value,
+                    GLOBAL_CPUS_METRIC,
+                )
+            return typed
         if outcome == "quota_recreate":
             target = AdvanceTarget(
                 candidate_index=record.candidate_index or 0,
@@ -1813,12 +1847,19 @@ class GcpBatchRunner:
             CAPACITY_UNAVAILABLE,
             phase=typed.phase.value,
         )
+        # A hold this long while still globally paced deserves a retry hint,
+        # not a hard failure (180 addendum 2): the KTD11 blanket rule below
+        # carves out exactly this reason.
+        paced = await self._globally_paced(observer)
+        reason = CAPACITY_UNAVAILABLE_QUOTA_PACED if paced else CAPACITY_UNAVAILABLE
+        hint = " — retry after the quota raise" if paced else ""
         return await self._terminal(
             typed,
             RunStatus.FAILED,
             f"no capacity for the {typed.phase.value} phase within "
-            f"{self._settings.placement_total_seconds}s across the declared candidates",
-            failure=(typed.phase.value, CAPACITY_UNAVAILABLE, True),
+            f"{self._settings.placement_total_seconds}s across the declared "
+            f"candidates{hint}",
+            failure=(typed.phase.value, reason, True),
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
@@ -1942,7 +1983,7 @@ class GcpBatchRunner:
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
             stall = self._stall_reason(typed, view)
-            typed = self._track_quota_hold(typed, stall)
+            typed = await self._track_quota_hold(typed, stall, observer)
             if typed.advance_pending is not None:
                 # Intent is durable; a cancel that never reached Batch is retried,
                 # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
@@ -2446,6 +2487,7 @@ def _with_record(typed: GcpBatchHandle, record: PhaseRecord) -> GcpBatchHandle:
 
 __all__ = [
     "CAPACITY_UNAVAILABLE",
+    "CAPACITY_UNAVAILABLE_QUOTA_PACED",
     "JOB_LABEL",
     "MANAGED_LABEL",
     "PHASE_LABEL",
