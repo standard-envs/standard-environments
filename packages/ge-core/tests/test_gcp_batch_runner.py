@@ -294,12 +294,19 @@ class FakeReservations:
         #: Called once per insert: a test's stand-in for the ~15 s a probe costs.
         self.tick: Callable[[], None] | None = None
         self.in_use_calls = 0
+        #: fpFEU: a `find()` recovery can report Compute's real creation time.
+        self.created_at: dict[str, datetime] = {}
 
     async def find(self, name: str) -> ReservationHold | None:
         if name not in self.held:
             return None
         zone, machine_type = self.held[name]
-        return ReservationHold(name=name, zone=zone, machine_type=machine_type)
+        return ReservationHold(
+            name=name,
+            zone=zone,
+            machine_type=machine_type,
+            created_at=self.created_at.get(name),
+        )
 
     async def reserve(
         self, name: str, *, zone: str, machine_type: str
@@ -411,6 +418,9 @@ class RecordingObserver:
         self.started_answer: int | SettledPlacement | None = None
         #: What a pre-create re-read of the decision returns.
         self.current_answer: int | SettledPlacement | None = None
+        #: A confirmed zero wave `attempt_started` must return outright,
+        #: same index or not — the real observer's fpFEQ veto contract.
+        self.zero_wave_answer: SettledPlacement | None = None
 
     async def cancel_requested(self) -> bool:
         self.cancel_checks += 1
@@ -430,6 +440,8 @@ class RecordingObserver:
             ("started", candidate_index, region, zone, machine_type, attempt)
         )
         self.phases.append(("started", phase))
+        if self.zero_wave_answer is not None:
+            return self.zero_wave_answer
         if self.started_answer is None:
             return None
         settled = _as_settled(self.started_answer)
@@ -1937,6 +1949,22 @@ async def test_a_reservation_left_by_a_crash_is_adopted_not_duplicated(
     assert typed.machine_type == h.settings.machine_type
 
 
+async def test_a_crash_left_reservation_keeps_computes_own_creation_time(
+    tmp_path: Path,
+) -> None:
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    spec = h.spec()
+    name = f"{batch_job_id(spec.job_id, BatchPhase.AGENT)}-res"
+    # A previous attempt reserved capacity well before this poll ever ran.
+    h.reservations.held[name] = ("us-east1-b", "e2-standard-4")  # type: ignore[attr-defined]
+    actually_acquired = h.now - timedelta(minutes=45)
+    h.reservations.created_at[name] = actually_acquired  # type: ignore[attr-defined]
+
+    handle = await h.launch(spec)
+    typed = _typed(handle)
+    assert typed.agent.capacity_acquired_at == actually_acquired
+
+
 async def test_spot_phases_do_not_hold_on_demand_reservations(tmp_path: Path) -> None:
     h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
     await h.launch(h.spec(provisioning_model="SPOT"))
@@ -2596,6 +2624,33 @@ async def test_budget_expiry_between_candidates_with_no_job_is_capacity_unavaila
     assert await h.runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
 
 
+async def test_a_confirmed_zero_wave_vetoes_creation_at_the_stale_position(
+    tmp_path: Path,
+) -> None:
+    """fpFEQ: the observer's own group-wide sweep just confirmed nothing fits
+    anywhere; the runner must not create from this position even though the
+    zone here is physically free, or the group queues with no capacity."""
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    obs = RecordingObserver()
+    obs.zero_wave_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": "CPUS",
+            "headroom": 0.0,
+            "limit": 0.0,
+            "wave_size": 0,
+            "group_size": 3,
+        },
+    )
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    assert h.batch.requests == []
+    assert h.reservations.attempts == []  # type: ignore[attr-defined]
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "placement_no_capacity"
+
+
 async def test_the_total_budget_survives_a_candidate_change(tmp_path: Path) -> None:
     """AE5: expiry at 1800 s cancels, releases, deletes the secret, fails retryably."""
     h = _reserving(
@@ -2638,6 +2693,45 @@ async def test_the_total_budget_survives_a_candidate_change(tmp_path: Path) -> N
     assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
     typed = _typed(handle)
     assert typed.agent.reservation_state == "released" and typed.advance_pending is None
+
+
+async def test_a_quota_check_stall_revalidates_before_trusting_the_global_pace(
+    tmp_path: Path,
+) -> None:
+    """fpFEK: the persisted decision is a pre-creation snapshot; a QUOTA_CHECK
+    stall must trigger a fresh routine re-check before the runner trusts it
+    to suppress every move for another four hours."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    obs = RecordingObserver()
+    obs.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {
+            "metric": GLOBAL_CPUS_METRIC,
+            "headroom": 0.0,
+            "limit": 64.0,
+            "wave_size": 0,
+            "group_size": 3,
+        },
+    )
+    spec = h.spec()
+    handle = await h.launch(spec, obs)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    quota = (
+        "VM in Managed Instance Group meets error: Batch Error: code - "
+        "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
+    )
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
+    obs.events.clear()
+    await h.runner.status(handle, observer=obs)
+    # A routine re-check ran at the current candidate before the stale
+    # globally-paced flag was ever trusted.
+    started = [e for e in obs.events if e[0] == "started"]
+    assert started and started[0][1] == 0
 
 
 async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_label(

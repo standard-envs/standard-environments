@@ -43,9 +43,11 @@ __all__ = [
     "PlacementConfigError",
     "QuotaPacing",
     "UNKNOWN_METRIC",
+    "BindingMetric",
     "default_us_placements",
     "quota_paced_payload",
     "eligible_candidates",
+    "is_zero_wave",
     "machine_family",
     "machine_vcpus",
     "quota_metric_for",
@@ -436,6 +438,12 @@ def quota_paced_payload(
     }
 
 
+def is_zero_wave(quota_paced: dict[str, Any] | None) -> bool:
+    """True when a decision's pacing marker confirms no candidate fits even
+    one VM (fpFEQ): the shared shape a runner must never create a job on."""
+    return quota_paced is not None and quota_paced.get("wave_size") == 0
+
+
 async def group_eligible_candidates(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
@@ -592,89 +600,122 @@ async def eligible_candidates(
     return out
 
 
+class BindingMetric(NamedTuple):
+    """`binding_metric()`'s verdict, plus the binding row's own headroom and
+    limit (fpFES) so a zero-wave marker can persist the real numbers."""
+
+    metric: str | None
+    headroom: float = 0.0
+    limit: float = 0.0
+
+
 async def binding_metric(
     settings: GcpBatchSettings,
     capacity: CapacityClient,
     *,
     requested_machine_type: str | None,
     provisioning_model: str = "STANDARD",
-) -> str | None:
-    """The metric holding every declared candidate at zero (183), each sized
-    on its own try-list type like `group_eligible_candidates` (fo2lt): a
-    real metric or `GLOBAL_CPUS_METRIC` means raise it; `UNKNOWN_METRIC`
-    means an unconfirmed read, wait; None means a stockout, quota to spare."""
+) -> BindingMetric:
+    """The metric holding every declared candidate at zero (183), every
+    try-list type tried per candidate (fpFEO): a real metric or
+    `GLOBAL_CPUS_METRIC` means raise it; `UNKNOWN_METRIC` means an
+    unconfirmed read, wait; None means a stockout, quota to spare."""
     blocking: str | None = None
+    blocking_row = _MetricFit("", 0.0, 0.0, 0)
     inconclusive = False
     headroom_confirmed = False
+    reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
+
+    async def offered_in(zone: str, machine_type: str) -> bool:
+        async with reads:
+            return await capacity.machine_type_offered(zone, machine_type)
+
     for candidate in settings.placements:
-        machine_type = try_list(candidate, requested_machine_type)[0]
-        vcpus = machine_vcpus(machine_type)
-        metric = quota_metric_for(machine_type, provisioning_model)
-        try:
-            global_fit = await _global_metric_fit(capacity, vcpus)
-        except _CapacityReadFailed:
-            inconclusive = True
-            continue
-        if global_fit is not None and global_fit.fit <= 0:
-            if blocking is None:
-                blocking = GLOBAL_CPUS_METRIC
-            elif blocking != GLOBAL_CPUS_METRIC:
-                blocking = ""
-            continue
-        try:
-            quotas = await capacity.region_quotas(candidate.region)
-        except Exception as exc:  # noqa: BLE001 -- an unread region is inconclusive
-            logger.debug("binding-metric read for %s failed: %s", candidate.region, exc)
-            inconclusive = True
-            continue
-        regional = metric
-        if regional not in quotas and provisioning_model.upper() == "SPOT":
-            regional = quota_metric_for(machine_type)
-        try:
-            cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
-            inst_limit, inst_usage = _quota_row(
-                quotas, candidate.region, INSTANCES_METRIC
+        for machine_type in try_list(candidate, requested_machine_type):
+            vcpus = machine_vcpus(machine_type)
+            metric = quota_metric_for(machine_type, provisioning_model)
+            try:
+                global_fit = await _global_metric_fit(capacity, vcpus)
+            except _CapacityReadFailed:
+                inconclusive = True
+                continue
+            if global_fit is not None and global_fit.fit <= 0:
+                if blocking is None:
+                    blocking, blocking_row = GLOBAL_CPUS_METRIC, global_fit
+                elif blocking != GLOBAL_CPUS_METRIC:
+                    blocking = ""
+                continue
+            try:
+                quotas = await capacity.region_quotas(candidate.region)
+            except Exception as exc:  # noqa: BLE001 -- an unread region is inconclusive
+                logger.debug(
+                    "binding-metric read for %s failed: %s", candidate.region, exc
+                )
+                inconclusive = True
+                continue
+            regional = metric
+            if regional not in quotas and provisioning_model.upper() == "SPOT":
+                regional = quota_metric_for(machine_type)
+            try:
+                cpu_limit, cpu_usage = _quota_row(quotas, candidate.region, regional)
+                inst_limit, inst_usage = _quota_row(
+                    quotas, candidate.region, INSTANCES_METRIC
+                )
+                disk_limit, disk_usage = _quota_row(
+                    quotas, candidate.region, BOOT_DISK_METRIC
+                )
+            except PlacementConfigError:
+                inconclusive = True
+                continue
+            fits = [
+                _MetricFit(
+                    regional,
+                    cpu_limit - cpu_usage,
+                    cpu_limit,
+                    _fit_count(cpu_limit - cpu_usage, vcpus),
+                ),
+                _MetricFit(
+                    INSTANCES_METRIC,
+                    inst_limit - inst_usage,
+                    inst_limit,
+                    _fit_count(inst_limit - inst_usage, 1),
+                ),
+                _MetricFit(
+                    BOOT_DISK_METRIC,
+                    disk_limit - disk_usage,
+                    disk_limit,
+                    _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+                ),
+            ]
+            binding = min(fits, key=lambda f: f.fit)
+            if binding.fit <= 0:
+                if blocking is None:
+                    blocking, blocking_row = binding.metric, binding
+                elif blocking != binding.metric:
+                    blocking = ""  # differing metrics block different candidates
+                continue
+            # Quota clears here; only a confirmed physical stockout in every
+            # zone still leaves this type at zero (fpFEN, fpFEO) — a failed
+            # offering probe is unconfirmed, not a stockout.
+            if not candidate.zones:
+                headroom_confirmed = True
+                continue
+            offered = await asyncio.gather(
+                *(offered_in(z, machine_type) for z in candidate.zones),
+                return_exceptions=True,
             )
-            disk_limit, disk_usage = _quota_row(
-                quotas, candidate.region, BOOT_DISK_METRIC
-            )
-        except PlacementConfigError:
-            inconclusive = True
-            continue
-        fits = [
-            _MetricFit(
-                regional,
-                cpu_limit - cpu_usage,
-                cpu_limit,
-                _fit_count(cpu_limit - cpu_usage, vcpus),
-            ),
-            _MetricFit(
-                INSTANCES_METRIC,
-                inst_limit - inst_usage,
-                inst_limit,
-                _fit_count(inst_limit - inst_usage, 1),
-            ),
-            _MetricFit(
-                BOOT_DISK_METRIC,
-                disk_limit - disk_usage,
-                disk_limit,
-                _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
-            ),
-        ]
-        binding = min(fits, key=lambda f: f.fit)
-        if binding.fit > 0:
+            if any(isinstance(ok, BaseException) for ok in offered):
+                inconclusive = True
+                continue
             # Confirmed headroom here: the pass-wide zero is a stockout
             # elsewhere, not a quota row every candidate needs raised — but
             # only once every candidate is checked (fo2VG, fo2ls): an
             # earlier return here skipped a later region's own read failure.
             headroom_confirmed = True
-            continue
-        if blocking is None:
-            blocking = binding.metric
-        elif blocking != binding.metric:
-            blocking = ""  # differing metrics block different candidates
     if inconclusive:
-        return UNKNOWN_METRIC
+        return BindingMetric(UNKNOWN_METRIC)
     if headroom_confirmed:
-        return None
-    return blocking or None
+        return BindingMetric(None)
+    if not blocking:
+        return BindingMetric(None)
+    return BindingMetric(blocking, blocking_row.headroom, blocking_row.limit)

@@ -16,6 +16,7 @@ from ge_api.db.tables import JobSubmission
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementCandidate,
+    is_zero_wave,
     quota_paced_payload,
 )
 from ge_core.ports.runner import SettledPlacement
@@ -43,7 +44,7 @@ class PlacementDecisionObserver:
         group_eligible_from: (
             Callable[
                 [int, int, int | None],
-                Awaitable[tuple[EligibleCandidate | None, str | None]],
+                Awaitable[tuple[EligibleCandidate | None, str | None, float, float]],
             ]
             | None
         ) = None,
@@ -75,7 +76,8 @@ class PlacementDecisionObserver:
         phase: str,
     ) -> SettledPlacement | None:
         """An agent start beyond the durable decision moves the group there (R4); a
-        start behind it learns the settled candidate under the decision's row lock."""
+        start behind it learns the settled candidate under the decision's row lock.
+        A confirmed zero wave is always returned too, vetoing creation (fpFEQ)."""
         if phase != _AGENT_PHASE:
             return None
         # Forward-only in the store: a start at or behind the decision is a no-op.
@@ -84,7 +86,11 @@ class PlacementDecisionObserver:
             # No fit for the group from here still leaves the decision where a
             # sibling put it; a start behind that must follow it (Greptile r6).
             settled = await self._current()
-        if settled is None or settled.candidate_index <= candidate_index:
+        if settled is None:
+            return None
+        if is_zero_wave(settled.quota_paced):
+            return settled
+        if settled.candidate_index <= candidate_index:
             return None
         return settled
 
@@ -160,12 +166,20 @@ class PlacementDecisionObserver:
                 # A routine re-check (no stall) keeps the current candidate if it
                 # still has any room; only a real stall goes hunting elsewhere (183).
                 prefer_index = target if left_after is None else None
-                fitted, unfit_metric = await self._group_eligible_from(
-                    target, vm_count, prefer_index
-                )
+                (
+                    fitted,
+                    unfit_metric,
+                    unfit_headroom,
+                    unfit_limit,
+                ) = await self._group_eligible_from(target, vm_count, prefer_index)
                 if fitted is None:
                     await self._persist_waiting(
-                        session, self._group_id, vm_count, unfit_metric
+                        session,
+                        self._group_id,
+                        vm_count,
+                        unfit_metric,
+                        unfit_headroom,
+                        unfit_limit,
                     )
                     await session.commit()
                     return None
@@ -247,19 +261,22 @@ class PlacementDecisionObserver:
         group_id: UUID,
         vm_count: int,
         metric: str | None,
+        headroom: float = 0.0,
+        limit: float = 0.0,
     ) -> None:
         """No candidate fits even one VM: record it once so the log and the UI
         badge don't spin every ~25s while the group waits (180). `metric` is
         whatever `binding_metric` confirmed (or `UNKNOWN_METRIC` for an
         inconclusive sweep) — never a bare None standing in for either
-        (fobSx, fobSv, fodP3)."""
+        (fobSx, fobSv, fodP3). `headroom`/`limit` are that same binding row's
+        real numbers, not a fabricated zero (fpFES)."""
         current = await store.placement_decision(session, group_id, for_update=False)
         if current is None:
             return
         waiting = {
             "metric": metric,
-            "headroom": 0.0,
-            "limit": 0.0,
+            "headroom": headroom,
+            "limit": limit,
             "wave_size": 0,
             "group_size": vm_count,
         }

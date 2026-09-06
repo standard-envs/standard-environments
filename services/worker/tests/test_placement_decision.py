@@ -42,6 +42,7 @@ from ge_core.gcp_batch.placement import (
     QUOTA_METRIC_BY_FAMILY,
     PlacementCandidate,
     eligible_candidates,
+    is_zero_wave,
 )
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -1180,7 +1181,9 @@ async def test_zero_headroom_everywhere_waits_and_logs_once(
         settled = await observer.attempt_started(
             0, "us-east1", "us-east1-b", "c2d-standard-4", 1, phase="agent"
         )
-        assert settled is None
+        # fpFEQ: a confirmed zero wave is always returned, vetoing creation
+        # instead of reading as "no override, proceed with the stale position."
+        assert settled is not None and is_zero_wave(settled.quota_paced)
     decision = await _decision(session, group_id)
     assert decision is not None
     # fobSx/fobSv/fodP3: the waiting marker names the confirmed binding
@@ -1222,11 +1225,15 @@ async def test_global_exhaustion_preserves_the_global_metric_on_the_waiting_mark
     settled = await observer.attempt_started(
         0, "us-east1", "us-east1-b", "e2-standard-4", 1, phase="agent"
     )
-    assert settled is None
+    # fpFEQ: the confirmed zero wave comes back instead of None, so the
+    # runner can veto creation rather than reading it as "proceed."
+    assert settled is not None and is_zero_wave(settled.quota_paced)
     decision = await _decision(session, group_id)
     assert decision is not None
     quota_paced = _quota_paced(decision)
     assert quota_paced is not None and quota_paced["metric"] == GLOBAL_CPUS_METRIC
+    # fpFES: the binding row's real headroom and limit, not a fabricated zero.
+    assert quota_paced["headroom"] == 2.0 and quota_paced["limit"] == 64.0
 
 
 class ProbingRunner(PlacementFakeRunner):

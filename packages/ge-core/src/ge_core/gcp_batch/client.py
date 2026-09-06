@@ -122,6 +122,9 @@ class ReservationHold:
     name: str
     zone: str
     machine_type: str
+    #: When Compute created it; set only when `find()` recovers one a crash
+    #: left behind, so the caller can restore its true acquisition time (fpFEU).
+    created_at: datetime | None = None
 
 
 @runtime_checkable
@@ -167,6 +170,16 @@ def _event(raw: Any) -> BatchEvent:
         else when
     )
     return BatchEvent(type=str(raw.type_), time=stamp, description=str(raw.description))
+
+
+def _parse_gce_timestamp(raw: str) -> datetime | None:
+    """Compute's RFC3339 `creationTimestamp` string, or None if unparseable."""
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
 
 
 def region_of(job_name: str) -> str | None:
@@ -474,6 +487,8 @@ class GoogleReservationClient:
                         name=name,
                         zone=scope.rsplit("/", 1)[-1],
                         machine_type=r.specific_reservation.instance_properties.machine_type,
+                        # fpFEU: Compute's own timestamp, not the moment we noticed it.
+                        created_at=_parse_gce_timestamp(r.creation_timestamp),
                     )
         return None
 

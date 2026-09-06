@@ -79,6 +79,7 @@ from ge_core.gcp_batch.placement import (
     as_eligible,
     binding_metric,
     eligible_candidates,
+    is_zero_wave,
     machine_vcpus,
     quota_metric_for,
     try_list,
@@ -1008,6 +1009,10 @@ class GcpBatchRunner:
                 follow = self._follow_group(typed, phase, position, settled)
                 queue = _from_settled(positions, follow)
                 continue
+            if settled is not None and is_zero_wave(settled.quota_paced):
+                # fpFEQ: the sweep just confirmed nothing fits anywhere; never
+                # create from this stale position on that answer.
+                break
             if position.zone is None:
                 return await self._create(typed, position, attempt, hold=None)
             hold, outcome, reason = await self._probe(clients, name, position)
@@ -1082,7 +1087,7 @@ class GcpBatchRunner:
             machine_type = follow.machine_type or machine_type
         # fo2lt: each candidate is sized on its own try-list type, not this
         # one reported type — pass the job's override only when it named one.
-        metric = (
+        binding = (
             await binding_metric(
                 s,
                 clients.capacity,
@@ -1094,6 +1099,7 @@ class GcpBatchRunner:
             if clients.capacity is not None
             else None
         )
+        metric = binding.metric if binding is not None else None
         if metric == GLOBAL_CPUS_METRIC:
             key = (typed.job_id, typed.phase.value, attempt)
             if key not in self._waiting_logged:
@@ -1233,15 +1239,18 @@ class GcpBatchRunner:
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
         record = typed.live()
-        # fobSz: a hold this record already tracks (a same-candidate recreate,
-        # or one recovered after a crash) keeps its true acquisition time; only
-        # a hold obtained just now gets the clock.
+        # fobSz: a hold this record already tracks keeps its true time. fpFEU:
+        # one `find()` just recovered carries Compute's own creation time too.
         acquired_at = (
             record.capacity_acquired_at
             if hold is not None
             and record.reservation == hold.name
             and record.capacity_acquired_at is not None
-            else (self._clock() if hold is not None else None)
+            else (
+                hold.created_at
+                if hold is not None and hold.created_at is not None
+                else (self._clock() if hold is not None else None)
+            )
         )
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
@@ -1824,6 +1833,18 @@ class GcpBatchRunner:
     ) -> GcpBatchHandle:
         """Step 1: durable target first, then ask Batch to cancel the stalled job."""
         record = typed.live()
+        if reason == "QUOTA_CHECK":
+            # fpFEK: the persisted decision is a pre-creation snapshot; a
+            # routine re-check refreshes it before trusting it to suppress this.
+            await _notify_started(
+                observer,
+                self._reported_position(
+                    record.candidate_index or 0,
+                    record.machine_type or self._machine_type_of(typed),
+                ),
+                record.attempt,
+                phase=typed.phase.value,
+            )
         if reason == "QUOTA_CHECK" and await self._globally_paced(observer):
             # Moving zones or regions cannot help a global cap; wait for the
             # next wave instead of burning a cancel/re-create cycle (180).
