@@ -103,10 +103,15 @@ for current submission arguments. The web run detail links an exact job using
   (also consumed by `run_group_retries.py`) keyed by `(failure_reason,
   failure_stage)`; `capacity_unavailable` is registered for both the agent
   and grader phases. A grader-stage `capacity_unavailable` retry regrades the
-  job's retained agent output (`RunHandle.retained_output_ref`, persisted as
-  `job_submissions.retained_output_ref`) instead of re-running the agent --
-  the GCP Batch adapter's `submit()` starts such a replacement already in
-  the grader phase.
+  job's retained agent output only when `retained_output_ref` is present and
+  the source structurally backs exactly one slot (one target, one sample) --
+  older records, a multi-slot source, and anything else missing the digest
+  take the ordinary per-slot agent replacement path instead. When it applies,
+  the GCP Batch adapter's `submit()` starts the replacement already in the
+  grader phase, referencing the digest (`RunHandle.retained_output_ref`,
+  persisted as `job_submissions.retained_output_ref`) and the id of the job
+  whose CAS directory layout it uses, so the VM resolves the correct
+  retained trial rather than its own (Macroscope PR 244 review).
 
 ## Evidence limits
 
