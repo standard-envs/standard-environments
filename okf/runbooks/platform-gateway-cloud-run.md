@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-04T23:27:59Z"
+timestamp: "2026-09-06T00:09:28Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"

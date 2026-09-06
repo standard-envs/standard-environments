@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-04T23:27:59Z"
+timestamp: "2026-09-06T00:09:28Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -97,6 +97,22 @@ and the platform must refuse, loudly, a lane it cannot serve.
    worker refuses at claim before minting a key, as `environment_configuration`,
    not retryable, because retries bypass submit. VPC addresses (`10.x`) are
    allowed since a gateway inside `ge-batch-vpc` is a legitimate shape.
+
+## Auth/BYOK configuration amendment (2026-09-05)
+
+The PR11 foundation adds `connector_enforcement = "REQUIRED"`,
+`ssl_mode = "ENCRYPTED_ONLY"` and both Terraform and Cloud SQL API database
+deletion protection. The existing Cloud Run connector socket and client IAM role
+remain the connection path. The checked-in configuration still disables LiteLLM
+backups and exposes one public HTTP origin for inference and administration.
+
+This amendment records inspected configuration and passing local mock-provider
+checks only. The historical live-apply verification above does not verify these
+new settings. A protected live plan review, connector checks, management isolation,
+approved recovery policy and isolated restore remain required before PR11 acceptance;
+the [gateway runbook](../runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates)
+records those gates. No infrastructure apply or key/salt rotation accompanied this
+amendment.
 
 ## Alternatives considered
 

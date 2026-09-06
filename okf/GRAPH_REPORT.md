@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-05T23:54:26.111904+00:00`
+**Extracted At:** `2026-09-06T00:09:28.666790+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -11,8 +11,8 @@
 | Metric | Value |
 | :--- | :--- |
 | **Total Nodes** | 203 |
-| **Total Edges** | 598 |
-| **Graph Density** | 0.014583 |
+| **Total Edges** | 599 |
+| **Graph Density** | 0.014608 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 9 (`adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -41,7 +41,7 @@
 | :--- | :---: | :---: |
 | `sources_from` | 191 | 31.9% |
 | `related_to` | 155 | 25.9% |
-| `references` | 109 | 18.2% |
+| `references` | 110 | 18.4% |
 | `implements_resource` | 52 | 8.7% |
 | `depends_on` | 36 | 6.0% |
 | `supersedes` | 33 | 5.5% |

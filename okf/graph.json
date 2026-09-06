@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-05T23:54:26.099290+00:00",
+    "extracted_at": "2026-09-06T00:09:28.653290+00:00",
     "root_path": ".",
     "node_count": 203,
-    "edge_count": 598,
-    "density": 0.014583,
+    "edge_count": 599,
+    "density": 0.014608,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -241,13 +241,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-04T23:27:59Z",
+      "timestamp": "2026-09-06T00:09:28Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "914e937302e9e40a3544c0de7f95b8f13c197dba046167a4009e3a3a8768d788",
-        "word_count": 760,
+        "sha256": "96b1eabbc88a6830d0d72fceae3dd0bd7b9309ff125165d5e3513ee551ad0d5e",
+        "word_count": 873,
         "verified_count": 1
       }
     },
@@ -1337,12 +1337,12 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-04T23:27:59Z",
+      "timestamp": "2026-09-06T00:09:28Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "human_reviewed",
       "metadata": {
-        "sha256": "b0ed9fe6daec75c5b1822648a8faf389f9afccc3ea70cf1aa9113bc44b17c91a",
+        "sha256": "3d3253fec9026d80ebba5a1958430c5b7adc4698acb95d31382d5f4ed4c5de7b",
         "word_count": 1662,
         "verified_count": 1
       }
@@ -6186,6 +6186,21 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/platform-gateway-cloud-run.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/runbooks/platform-gateway-cloud-run.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway runbook",
+        "line_number": 109,
+        "raw_target": "../runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates",
+        "anchor": "7-authbyok-hardening-and-recovery-gates"
       }
     },
     {
