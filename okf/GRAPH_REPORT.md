@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-06T03:20:27.176837+00:00`
+**Extracted At:** `2026-09-06T03:35:11.534378+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 201 |
-| **Total Edges** | 595 |
-| **Graph Density** | 0.014801 |
+| **Total Nodes** | 202 |
+| **Total Edges** | 600 |
+| **Graph Density** | 0.014778 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 9 (`adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,12 +22,12 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 80 | 39.8% |
-| `legacy` | 42 | 20.9% |
-| `external` | 17 | 8.5% |
-| `architectures` | 15 | 7.5% |
-| `research` | 11 | 5.5% |
-| `runbooks` | 11 | 5.5% |
+| `codebase` | 80 | 39.6% |
+| `legacy` | 43 | 21.3% |
+| `external` | 17 | 8.4% |
+| `architectures` | 15 | 7.4% |
+| `research` | 11 | 5.4% |
+| `runbooks` | 11 | 5.4% |
 | `adrs` | 8 | 4.0% |
 | `root` | 7 | 3.5% |
 | `schemas` | 6 | 3.0% |
@@ -39,11 +39,11 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 189 | 31.8% |
-| `related_to` | 155 | 26.1% |
-| `references` | 108 | 18.2% |
+| `sources_from` | 193 | 32.2% |
+| `related_to` | 155 | 25.8% |
+| `references` | 109 | 18.2% |
 | `implements_resource` | 52 | 8.7% |
-| `depends_on` | 36 | 6.1% |
+| `depends_on` | 36 | 6.0% |
 | `supersedes` | 33 | 5.5% |
 | `implements` | 22 | 3.7% |
 
@@ -53,7 +53,7 @@
 
 | Rank | Concept ID | Domain | In-Deg | Out-Deg | Total Deg |
 | :---: | :--- | :--- | :---: | :---: | :---: |
-| 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 16 | 14 | 30 |
+| 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 17 | 15 | 32 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 16 | 11 | 27 |
 | 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 14 | 10 | 24 |
 | 4 | `okf/architectures/conversion-import-boundary.md` | `architectures` | 13 | 12 | 25 |

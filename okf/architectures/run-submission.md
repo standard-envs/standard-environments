@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-05T22:00:00Z"
+timestamp: "2026-09-06T03:35:10Z"
 status: stable
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/ticket-180-quota-aware-wave-placement"
+  at: "2026-09-06T03:35:10Z"
+  method: "source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
   status: pass
 covers:
   - "services/api/src/ge_api/db/tables/model_routes.py"
