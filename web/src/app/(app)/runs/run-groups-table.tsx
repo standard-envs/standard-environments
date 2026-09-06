@@ -409,10 +409,18 @@ function GroupRow({
                 {retryState.data.pendingCount} failed runs await automatic retry exhaustion
               </span>
             ) : null}
-            {/* 182: a compact "retry n/N scheduled" summary, additive block. */}
+            {/* 182: a compact pending-retry summary, additive block. Uses
+                the retry-state's own failed-slot total as the denominator
+                -- attempts.failedCount is a different axis (trial outcomes,
+                not current-slot retry eligibility) and never lines up with
+                it (Macroscope PR 244 review). */}
             {retryState.data && retryState.data.pendingCount > 0 ? (
               <Chip tone="warn">
-                retry {retryState.data.pendingCount}/{group.attempts.failedCount} scheduled
+                {retryState.data.pendingCount}/
+                {retryState.data.pendingCount +
+                  retryState.data.retryableCount +
+                  retryState.data.unavailableCount}{" "}
+                awaiting retry evaluation
               </Chip>
             ) : null}
             {retryState.data && retryState.data.unavailableCount > 0 ? (

@@ -559,6 +559,42 @@ it("does not expose a pinned run group owned by another benchmark", async () => 
   ).not.toBeInTheDocument();
 });
 
+it("shows an awaiting-retry-evaluation chip sized by the retry-state's own failed-slot total", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 2,
+            retryable_count: 1,
+            unavailable_count: 1,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  // 182: denominator is pending + retryable + unavailable (2+1+1=4), never
+  // attempts.failedCount -- a different axis entirely.
+  expect(await screen.findByText("2/4 awaiting retry evaluation")).toBeVisible();
+});
+
 it("retries only current typed failures and reports affected, created, and skipped counts", async () => {
   let retryAttempts = 0;
   let successfulRetries = 0;
