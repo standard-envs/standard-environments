@@ -4027,7 +4027,8 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         "queued_count": 0,
         "running_count": 0,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
@@ -4300,7 +4301,8 @@ async def test_run_group_reports_exact_child_and_job_progress(
         "queued_count": 1,
         "running_count": 1,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
@@ -4309,7 +4311,7 @@ async def test_run_group_reports_exact_child_and_job_progress(
     }
 
 
-async def test_a_provisioning_gcpbatch_child_reports_scheduled_not_running(
+async def test_a_provisioning_gcpbatch_child_reports_acquiring_capacity_not_running(
     client, session, users
 ) -> None:
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -4343,10 +4345,11 @@ async def test_a_provisioning_gcpbatch_child_reports_scheduled_not_running(
     assert response.status_code == 200, response.text
     assert [
         (child["status"], child["stage"]) for child in response.json()["children"]
-    ] == [("running", "scheduled"), ("running", "running")]
+    ] == [("running", "acquiring_capacity"), ("running", "running")]
     progress = response.json()["progress"]
     assert progress["running_count"] == 2
-    assert progress["scheduled_count"] == 1
+    assert progress["acquiring_capacity_count"] == 1
+    assert progress["booting_count"] == 0
     assert progress["placing_count"] == 0
     assert progress["grading_count"] == 0
 
@@ -4634,7 +4637,8 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         "queued_count": 1,
         "running_count": 1,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 1,
         "succeeded_count": 0,
@@ -4725,7 +4729,8 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
         "queued_count": 0,
         "running_count": 2,
         "placing_count": 0,
-        "scheduled_count": 0,
+        "acquiring_capacity_count": 0,
+        "booting_count": 0,
         "grading_count": 0,
         "terminal_count": 0,
         "succeeded_count": 0,

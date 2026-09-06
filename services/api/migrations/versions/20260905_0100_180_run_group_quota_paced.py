@@ -3,6 +3,9 @@
 Five typed columns, not JSONB: `test_category_b_tables_have_no_jsonb` reserves
 JSONB for a document stored whole and never queried into, and every field
 here is read individually by the API and UI.
+
+Also adds `job_provider_phases.capacity_acquired_at` (ticket 183): kept on
+this revision rather than a second one, per the integrator's instruction.
 """
 
 from __future__ import annotations
@@ -56,9 +59,14 @@ def upgrade() -> None:
         "run_group_placement_decisions",
         "quota_paced_group_size IS NULL OR quota_paced_group_size >= 1",
     )
+    op.add_column(
+        "job_provider_phases",
+        sa.Column("capacity_acquired_at", sa.DateTime(timezone=True), nullable=True),
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("job_provider_phases", "capacity_acquired_at")
     op.drop_constraint(
         op.f("ck_run_group_placement_decisions_quota_paced_group_positive"),
         "run_group_placement_decisions",

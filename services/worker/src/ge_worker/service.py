@@ -374,7 +374,13 @@ def apply_provider_metadata(job: JobSubmission, metadata: dict[str, Any]) -> Non
         row.external_uid = record.get("uid")
         row.state = record.get("state")
         row.machine_type = metadata.get("machine_type")
-        for name in ("created_at", "scheduled_at", "running_at", "ended_at"):
+        for name in (
+            "created_at",
+            "scheduled_at",
+            "running_at",
+            "capacity_acquired_at",
+            "ended_at",
+        ):
             raw = record.get(name)
             setattr(row, name, datetime.fromisoformat(raw) if raw else None)
         row.harbor_status = record.get("harbor_status")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -11,14 +12,22 @@ from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import RunStatus
 
 
-def _handle(*, phase=BatchPhase.AGENT, job_name="ge-x-agent", state="RUNNING") -> str:
+def _handle(
+    *,
+    phase=BatchPhase.AGENT,
+    job_name="ge-x-agent",
+    state="RUNNING",
+    capacity_acquired_at: datetime | None = None,
+) -> str:
     return GcpBatchHandle(
         job_id=uuid4(),
         project="p",
         region="us-east1",
         bucket="b",
         phase=phase,
-        agent=PhaseRecord(job_name=job_name, state=state),
+        agent=PhaseRecord(
+            job_name=job_name, state=state, capacity_acquired_at=capacity_acquired_at
+        ),
         grader=PhaseRecord(job_name="ge-x-grader", state="QUEUED")
         if phase is BatchPhase.GRADER
         else None,
@@ -40,9 +49,21 @@ def test_a_handle_without_a_batch_job_is_placing() -> None:
 
 
 @pytest.mark.parametrize("state", ["QUEUED", "SCHEDULED"])
-def test_a_provisioning_vm_is_scheduled_not_running(state: str) -> None:
+def test_a_provisioning_vm_with_no_capacity_yet_is_acquiring_capacity(
+    state: str,
+) -> None:
     ref = _handle(state=state)
-    assert sandbox_stage("gcpbatch", RunStatus.RUNNING, ref) is SandboxStage.SCHEDULED
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, ref)
+        is SandboxStage.ACQUIRING_CAPACITY
+    )
+
+
+@pytest.mark.parametrize("state", ["QUEUED", "SCHEDULED"])
+def test_a_provisioning_vm_with_a_reservation_held_is_booting(state: str) -> None:
+    """183: reserve-then-run secures the VM before Batch even reaches RUNNING."""
+    ref = _handle(state=state, capacity_acquired_at=datetime(2026, 9, 6, tzinfo=UTC))
+    assert sandbox_stage("gcpbatch", RunStatus.RUNNING, ref) is SandboxStage.BOOTING
 
 
 def test_a_running_agent_vm_is_running() -> None:
@@ -62,7 +83,7 @@ def test_an_unreadable_handle_degrades_to_running() -> None:
 
 def test_a_task_with_several_live_jobs_reports_the_least_advanced() -> None:
     assert (
-        earliest_stage([SandboxStage.GRADING, None, SandboxStage.SCHEDULED])
-        is SandboxStage.SCHEDULED
+        earliest_stage([SandboxStage.GRADING, None, SandboxStage.ACQUIRING_CAPACITY])
+        is SandboxStage.ACQUIRING_CAPACITY
     )
     assert earliest_stage([None]) is None

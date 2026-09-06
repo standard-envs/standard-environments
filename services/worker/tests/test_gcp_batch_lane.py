@@ -59,6 +59,7 @@ async def test_provider_metadata_lands_as_phase_rows(session, users) -> None:
                     "state": "SUCCEEDED",
                     "created_at": "2026-08-28T19:43:19+00:00",
                     "running_at": "2026-08-28T19:44:32+00:00",
+                    "capacity_acquired_at": "2026-08-28T19:44:01+00:00",
                     "ended_at": "2026-08-28T19:45:42+00:00",
                     "harbor_status": "succeeded",
                     "harbor_exit_code": 0,
@@ -73,6 +74,9 @@ async def test_provider_metadata_lands_as_phase_rows(session, users) -> None:
     rows = {row.phase: row for row in job.provider_phases}
     assert set(rows) == {"agent", "grader"}
     assert rows["agent"].running_at is not None and rows["agent"].harbor_exit_code == 0
+    # 183: capacity acquired (reservation held) is distinct from running (boot).
+    assert rows["agent"].capacity_acquired_at is not None
+    assert rows["agent"].capacity_acquired_at < rows["agent"].running_at
     assert rows["agent"].machine_type == "e2-standard-4"
     assert rows["grader"].state is None
     assert job.artifact_ref == "gs://b/jobs/x/"

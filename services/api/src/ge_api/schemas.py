@@ -752,7 +752,8 @@ class RunGroupChildRead(BaseModel):
     #: The one current execution behind `status`; None when several are current.
     current_job_id: UUID | None = None
     status: RunStatus
-    #: What a running child is doing right now (placing, scheduled, running, grading).
+    #: What a running child is doing right now (placing, acquiring capacity,
+    #: booting, running, or grading).
     stage: SandboxStage | None = None
     error: str | None = None
 
@@ -762,7 +763,10 @@ class RunGroupProgressRead(BaseModel):
     running_count: int = Field(ge=0)
     #: Partition of `running_count` by sandbox stage; docker jobs count as running.
     placing_count: int = Field(default=0, ge=0)
-    scheduled_count: int = Field(default=0, ge=0)
+    #: Waiting on quota or a reservation; no VM secured yet (183).
+    acquiring_capacity_count: int = Field(default=0, ge=0)
+    #: A VM is secured and booting; the container has not started (183).
+    booting_count: int = Field(default=0, ge=0)
     grading_count: int = Field(default=0, ge=0)
     terminal_count: int = Field(ge=0)
     succeeded_count: int = Field(ge=0)

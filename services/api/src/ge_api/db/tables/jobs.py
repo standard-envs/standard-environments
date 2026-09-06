@@ -160,6 +160,8 @@ class JobProviderPhase(Base):
     created_at: Mapped[datetime | None] = mapped_column(Timestamp)
     scheduled_at: Mapped[datetime | None] = mapped_column(Timestamp)
     running_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When a VM was secured, distinct from `running_at`'s container boot (183).
+    capacity_acquired_at: Mapped[datetime | None] = mapped_column(Timestamp)
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
     harbor_status: Mapped[str | None] = mapped_column(sa.Text)
     harbor_exit_code: Mapped[int | None] = mapped_column(sa.Integer)
