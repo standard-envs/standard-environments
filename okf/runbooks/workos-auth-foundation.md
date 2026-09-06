@@ -51,7 +51,9 @@ WorkOS organization roles and browser dev headers cannot grant GE permissions.
 First login creates a separate minimum-privilege GE account without email-based
 linking or automatic adoption of dev-user data. Existing approved identity mappings
 are honored. An inactive user fails both request authentication and worker lookup.
-No migration of existing owners occurs automatically.
+No migration of existing owners occurs automatically. New accounts receive a qualifying
+contributor profile with zero earned standing, so first-time authors enter the qualifying
+review queue. Existing mapped accounts keep their current contributor standing.
 
 ## Backend configuration
 

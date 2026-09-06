@@ -7,7 +7,8 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables.identity import Identity, User, UserCapability
+from ge_api.db.tables.identity import Contributor, Identity, User, UserCapability
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 
 
@@ -33,7 +34,16 @@ class DatabasePrincipalRepository:
                 identity = Identity(
                     provider=provider, subject=subject, user_id=user.user_id
                 )
-                session.add(identity)
+                session.add_all(
+                    [
+                        identity,
+                        Contributor(
+                            user_id=user.user_id,
+                            handle=user.user_id,
+                            status=ContributorStatus.QUALIFYING,
+                        ),
+                    ]
+                )
                 await session.flush()
             return await self._principal(session, identity.user_id)
 

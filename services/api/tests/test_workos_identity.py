@@ -2,12 +2,15 @@
 
 import asyncio
 from dataclasses import replace
+from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables.identity import Identity, User, UserCapability
+from ge_api.db.tables.identity import Contributor, Identity, User, UserCapability
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Capability, Role
 
 
@@ -27,6 +30,52 @@ async def test_concurrent_first_login_is_one_minimum_privilege_account(isolated_
         assert (
             await session.scalar(sa.select(sa.func.count()).select_from(Identity)) == 1
         )
+
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(Contributor))
+            == 1
+        )
+        profile = await session.get(Contributor, principals[0].user_id)
+        assert profile.status is ContributorStatus.QUALIFYING
+        assert str(UUID(profile.handle)) == principals[0].user_id
+        assert profile.accepted_task_count == 0
+        assert profile.rejected_task_count == 0
+        assert profile.benchmark_inclusion_count == 0
+        assert profile.calibration_score is None
+
+
+@pytest.mark.parametrize(
+    "standing", [None, ContributorStatus.ACTIVE, ContributorStatus.SUSPENDED]
+)
+async def test_existing_identity_does_not_create_or_reset_contributor_standing(
+    isolated_engine, standing
+):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    async with sessions() as session, session.begin():
+        session.add(User(user_id="existing", role=Role.CONTRIBUTOR, is_active=True))
+        await session.flush()
+        session.add(
+            Identity(provider="workos-test", subject="existing", user_id="existing")
+        )
+        if standing is not None:
+            session.add(
+                Contributor(
+                    user_id="existing",
+                    handle="existing-handle",
+                    status=standing,
+                    accepted_task_count=3,
+                )
+            )
+    assert (await repository.resolve("workos-test", "existing")).user_id == "existing"
+    async with sessions() as session:
+        profile = await session.get(Contributor, "existing")
+        if standing is None:
+            assert profile is None
+        else:
+            assert profile.status is standing
+            assert profile.handle == "existing-handle"
+            assert profile.accepted_task_count == 3
 
 
 async def test_identities_do_not_share_users_and_suspension_is_durable(isolated_engine):
