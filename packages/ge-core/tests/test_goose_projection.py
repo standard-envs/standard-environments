@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ge_core.codex_projection import ProjectionState, TailLimitError
+from ge_core.goose_projection import (
+    GooseProjector,
+    IncrementalGooseProjector,
+)
+
+FIXTURE = Path(__file__).parent / "fixtures" / "goose-1.49-stream.jsonl"
+
+
+def _fixture_lines() -> list[str]:
+    return FIXTURE.read_text().splitlines()
+
+
+def _message(msg_id: str, role: str, content: list[dict], *, created: int = 1) -> str:
+    return json.dumps(
+        {
+            "type": "message",
+            "message": {
+                "id": msg_id,
+                "role": role,
+                "created": created,
+                "content": content,
+            },
+        },
+        separators=(",", ":"),
+    )
+
+
+def test_goose_projector_matches_real_1_49_fixture() -> None:
+    projection = GooseProjector().project(_fixture_lines())
+    assert projection.state is ProjectionState.SUPPORTED
+    assert projection.agent["name"] == "goose"
+    assert (
+        projection.agent["model_name"]
+        == "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    )
+
+    steps = projection.steps
+    # 5 banner lines + 1 turn with 3 parallel tool calls + 1 final turn.
+    assert len(steps) == 7
+    assert [step["source"] for step in steps] == [
+        "system",
+        "system",
+        "system",
+        "system",
+        "system",
+        "agent",
+        "agent",
+    ]
+
+    turn = steps[5]
+    assert "understanding the task" in turn["message"]
+    assert "I'll start by exploring the workspace" in turn["message"]
+    assert [call["function_name"] for call in turn["tool_calls"]] == [
+        "filesystem_server__list_files",
+        "filesystem_server__search_files",
+        "filesystem_server__search_files",
+    ]
+    results = {
+        r["source_call_id"]: r["content"] for r in turn["observation"]["results"]
+    }
+    assert results["call_ebb6f816fe3c4bb1a3a65746"] == "[not found: /workspace]\n"
+    assert results["call_165b11f785a847db82ca3254"].startswith("No files matching")
+    assert results["call_f6284d1f9a3e4e9c95d50492"].startswith("[tool error] ")
+    assert "permission denied" in results["call_f6284d1f9a3e4e9c95d50492"]
+
+    final = steps[6]
+    assert final["source"] == "agent"
+    assert "Task complete" in final["message"]
+    assert "tool_calls" not in final
+
+
+def test_banner_lines_stay_visible_and_do_not_start_a_turn() -> None:
+    projector = IncrementalGooseProjector()
+    steps: list[dict] = []
+    steps.extend(projector.feed_line("goose is ready"))
+    assert len(steps) == 1
+    assert steps[0] == {
+        "step_id": 1,
+        "timestamp": None,
+        "source": "system",
+        "message": "goose is ready",
+    }
+    assert projector.has_pending is False
+
+
+def test_consecutive_thinking_and_text_deltas_fold_into_one_message() -> None:
+    projector = IncrementalGooseProjector()
+    steps: list[dict] = []
+    steps.extend(
+        projector.feed_line(
+            _message("id-1", "assistant", [{"type": "thinking", "thinking": "Hmm"}])
+        )
+    )
+    steps.extend(
+        projector.feed_line(
+            _message(
+                "id-1",
+                "assistant",
+                [{"type": "thinking", "thinking": ", let me think."}],
+            )
+        )
+    )
+    steps.extend(
+        projector.feed_line(
+            _message("id-1", "assistant", [{"type": "text", "text": "Done."}])
+        )
+    )
+    assert steps == []
+    assert projector.has_pending is True
+    flushed = projector.feed([], finalize=True).steps
+    assert len(flushed) == 1
+    assert flushed[0]["message"] == "Hmm, let me think.\n\nDone."
+
+
+def test_a_new_message_id_flushes_the_previous_turn() -> None:
+    projector = IncrementalGooseProjector()
+    steps: list[dict] = []
+    steps.extend(
+        projector.feed_line(
+            _message("id-1", "assistant", [{"type": "text", "text": "First."}])
+        )
+    )
+    steps.extend(
+        projector.feed_line(
+            _message("id-2", "assistant", [{"type": "text", "text": "Second."}])
+        )
+    )
+    assert len(steps) == 1
+    assert steps[0]["message"] == "First."
+    remaining = projector.feed([], finalize=True).steps
+    assert len(remaining) == 1
+    assert remaining[0]["message"] == "Second."
+
+
+def test_error_tool_result_is_marked_in_observation() -> None:
+    projector = IncrementalGooseProjector()
+    request = _message(
+        "id-1",
+        "assistant",
+        [
+            {
+                "type": "toolRequest",
+                "id": "call-1",
+                "toolCall": {
+                    "status": "success",
+                    "value": {"name": "read", "arguments": {}},
+                },
+            }
+        ],
+    )
+    response = _message(
+        "id-2",
+        "user",
+        [
+            {
+                "type": "toolResponse",
+                "id": "call-1",
+                "toolResult": {
+                    "status": "error",
+                    "value": {
+                        "content": [{"type": "text", "text": "not found"}],
+                        "isError": True,
+                    },
+                },
+            }
+        ],
+    )
+    projector.feed_line(request)
+    projector.feed_line(response)
+    steps = projector.feed([], finalize=True).steps
+    assert steps[0]["observation"]["results"][0]["content"] == "[tool error] not found"
+
+
+def test_oversized_tool_response_line_is_omitted_not_dropped() -> None:
+    projector = IncrementalGooseProjector(native_line_limit=300)
+    projector.feed_line(
+        _message(
+            "id-1",
+            "assistant",
+            [
+                {
+                    "type": "toolRequest",
+                    "id": "call-1",
+                    "toolCall": {
+                        "status": "success",
+                        "value": {"name": "search", "arguments": {}},
+                    },
+                }
+            ],
+        )
+    )
+    huge_response = _message(
+        "id-2",
+        "user",
+        [
+            {
+                "type": "toolResponse",
+                "id": "call-1",
+                "toolResult": {
+                    "status": "success",
+                    "value": {
+                        "content": [{"type": "text", "text": "x" * 5_000}],
+                        "isError": False,
+                    },
+                },
+            }
+        ],
+    )
+    assert len(huge_response.encode()) > 300
+    steps = projector.feed_line(huge_response)
+    assert steps == []
+    flushed = projector.feed([], finalize=True).steps
+    content = flushed[0]["observation"]["results"][0]["content"]
+    assert content.startswith("[Tool result omitted from live preview:")
+
+
+def test_truly_unparseable_oversized_line_raises() -> None:
+    projector = IncrementalGooseProjector(native_line_limit=8)
+    with pytest.raises(TailLimitError):
+        projector.feed_line("not json but long enough to exceed the limit")
+
+
+def test_next_step_id_resumes_from_a_restored_cursor() -> None:
+    projector = IncrementalGooseProjector(next_step_id=42)
+    projector.feed_line(_message("id-1", "assistant", [{"type": "text", "text": "hi"}]))
+    steps = projector.feed([], finalize=True).steps
+    assert steps[0]["step_id"] == 42
