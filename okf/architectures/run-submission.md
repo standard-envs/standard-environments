@@ -4,11 +4,11 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-05T21:15:28Z"
+timestamp: "2026-09-05T22:00:00Z"
 status: stable
 verified:
-  by: "process:okf-source-reconciliation"
-  at: "2026-09-05T21:15:28Z"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
   method: "source-inspection; runtime not re-executed"
   status: pass
 covers:
@@ -94,6 +94,33 @@ roster refresh, deduped, and never blocking on a failed lookup. Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
+
+## Retry-policy registry (ticket 182)
+
+`ge_core.retry_policy.RETRY_POLICY_REGISTRY` is the single declarative table
+naming which `failure_reason`s are retryable, at which stage, and whether
+retry is automatic; both `run_group_retries.py` and the worker's
+terminalization derive their behavior from this one row set (principal
+intuition 9 -- no parallel copy). `capacity_unavailable` is registered for
+the agent and grader stages; the earlier five reasons remain agent-only.
+
+- **Terminalization narrows, never widens.** A runner reports
+  `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
+  with the registry's decision for `(failure_reason, failure_stage)`, so an
+  unregistered reason stays non-retryable even if a runner claims otherwise,
+  and a registered reason a runner explicitly narrows to `False` stays
+  non-retryable.
+- **A grader-stage retry regrades, not re-runs.** When the current failed
+  slot's stage is `grader` and it carries a `retained_output_ref` (a durable
+  CAS digest of the agent phase's output), `create_run_group_attempt_replacement`
+  builds an agent-less replacement (`source_jobs` pointing at that digest)
+  instead of cloning the agent config. The GCP Batch adapter's `submit()`
+  detects the marker and starts the replacement handle already in the
+  grader phase.
+- **Operator "retry retryable failures"** (`POST /run-groups/{id}/retry`
+  with `reason_codes` omitted) auto-selects every registry-retryable reason
+  currently present among the group's failed current slots, rather than
+  requiring the operator to name them.
 
 ## Related contracts and evidence
 

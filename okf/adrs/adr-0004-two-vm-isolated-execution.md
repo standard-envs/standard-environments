@@ -9,15 +9,16 @@ tags:
   - execution-topology
   - sandbox
   - security-isolation
-timestamp: "2026-09-04T18:15:00Z"
+timestamp: "2026-09-05T22:00:00Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/tickets/PROGRESS.md"
+  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T18:15:00Z"
-  method: "automated-schema-check"
+  by: "claude/ticket-182-infra-failure-retry-policy"
+  at: "2026-09-05T22:00:00Z"
+  method: "source-inspection; runtime not re-executed"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -72,3 +73,11 @@ We mandate a **Two-VM Isolated Execution Topology** on GCP Batch for all product
 ### Negative
 - Higher latency due to provisioning two VMs per trial (mitigated via resident boot disk image pre-baking).
 - Slight increase in GCP compute costs compared to single-container execution.
+
+### Ticket 182: regrading a retained output preserves the isolation invariant
+A grader-stage `capacity_unavailable` retry submits a grader-only job
+(`_submit_grading_only`) that never places an agent VM at all. Its secret
+payload carries the judge credential only (`credential=None`), so the
+invariant this ADR mandates -- the agent side never sees judge material --
+degrades to "there is no agent side" rather than being weakened. See
+[Two-VM GCP Batch Execution Architecture](../architectures/two-vm-gcp-batch.md#grader-only-regrade-of-a-foreign-jobs-output-ticket-182).

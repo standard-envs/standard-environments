@@ -56,6 +56,9 @@ class PhaseManifest(BaseModel):
     task_cas: CasLocation
     #: Layer-manifest digest of the agent phase's runner job dir (grader only).
     source_output_digest: str | None = None
+    #: 182: whose id the source digest's own directory layout uses -- the
+    #: same job by default (in-job advance), a foreign job for a regrade.
+    source_job_id: UUID | None = None
     extra_env: dict[str, str] = Field(default_factory=dict)
     #: Local image reference -> registry reference pinned by digest. The VM
     #: pulls the right-hand side and tags it as the left so a task that names

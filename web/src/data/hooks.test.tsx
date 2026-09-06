@@ -2542,4 +2542,25 @@ describe("boundedStepText", () => {
     expect(out.length).toBeLessThan(MAX_STEP_CHARS + 200);
     expect(out).toContain("5,000 more characters not shown");
   });
+
+  it("never hands a 5 MB single-step trajectory to the renderer whole (181)", () => {
+    /* Regression for the exact shape Harbor's goose ATIF produces: one
+       oversize agent step. A 21.7 MB version of this froze the tab
+       (2026-09-03) before this cap existed. */
+    const fiveMegabytes = "x".repeat(5 * 1024 * 1024);
+    const transcript = transcriptFromAtif(
+      "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      {
+        schema_version: "ATIF-v1.2",
+        agent: { name: "goose" },
+        steps: [{ step_id: 1, source: "agent", message: fiveMegabytes }],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps).toHaveLength(1);
+    const rendered = transcript.steps[0]?.detail ?? "";
+    expect(rendered.length).toBeLessThan(MAX_STEP_CHARS + 200);
+    expect(rendered).toContain("more characters not shown");
+  });
 });

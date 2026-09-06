@@ -849,15 +849,20 @@ class OperatorRetryReason(StrEnum):
     TRANSIENT_PROVIDER_5XX = SystemErrorKind.TRANSIENT_PROVIDER_5XX
     SANDBOX_STARTUP_LOSS = SystemErrorKind.SANDBOX_STARTUP_LOSS
     WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
+    CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
-    """Select typed failed slots under one explicit operator authority."""
+    """Select typed failed slots under one explicit operator authority.
+
+    182: omitting `reason_codes` is "retry retryable failures" -- every
+    registry-retryable reason currently present in the group is selected.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] = Field(min_length=1, max_length=4)
+    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=5)
     max_replacements: int = Field(ge=1, le=256)
     spend_ceiling_usd: RetrySpendCeiling
 
@@ -870,9 +875,13 @@ class RunGroupOperatorRetryRequest(BaseModel):
 
     @field_validator("reason_codes")
     @classmethod
-    def reasons_are_unique(
-        cls, value: list[OperatorRetryReason]
-    ) -> list[OperatorRetryReason]:
+    def reasons_are_nonempty_and_unique(
+        cls, value: list[OperatorRetryReason] | None
+    ) -> list[OperatorRetryReason] | None:
+        if value is None:
+            return value
+        if not value:
+            raise ValueError("reason_codes must be omitted or nonempty")
         if len(value) != len(set(value)):
             raise ValueError("reason_codes must be unique")
         return value

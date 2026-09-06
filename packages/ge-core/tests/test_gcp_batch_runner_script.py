@@ -265,6 +265,80 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
     assert (source_path / "result.json").is_file()
 
 
+async def test_grader_regrade_resolves_a_foreign_job_id_source(
+    tmp_path: Path,
+) -> None:
+    """182 finding #1: `source_job_id` must steer `resolve_job_config` and
+    `run_phase` to the job that archived the tree, not this job's own id
+    (Macroscope PR 244 review)."""
+    harbor = _fake_harbor(tmp_path)
+    named, batch_cas, task_cas, agent_manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    agent_done = await run_phase(
+        job_id=agent_manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work-agent",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    # A regrade replacement job: a fresh id, distinct from the one whose
+    # CAS tree actually archived the retained output.
+    grader_manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=BatchPhase.GRADER,
+        harbor_job_config={
+            "tasks": list(agent_manifest.harbor_job_config["tasks"]),
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+        task_archive_digests=agent_manifest.task_archive_digests,
+        task_cas=agent_manifest.task_cas,
+        source_output_digest=agent_done.output_digest,
+        source_job_id=agent_manifest.job_id,
+    )
+    await named.write(
+        manifest_object(grader_manifest.job_id, BatchPhase.GRADER),
+        grader_manifest.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=grader_manifest.job_id,
+        phase=BatchPhase.GRADER,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work-grader",
+        secret=SecretPayload(
+            judge_credential=CredentialMaterial(
+                env={"ANTHROPIC_API_KEY": "sk-judge"},
+                source=CredentialSource.BYO_API_KEY,
+            ),
+        ),
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    restored = tmp_path / "restored"
+    await batch_cas.materialise_dir(done.output_digest, restored)
+    result = json.loads(
+        (restored / "jobs" / str(grader_manifest.job_id) / "result.json").read_text()
+    )
+    # The resolved source path names the *agent* job's id, not the
+    # regrade replacement's own -- that is the id the archived tree uses.
+    source_path = Path(result["config"]["source_jobs"][0]["path"])
+    assert source_path == tmp_path / "work-grader" / "source" / "jobs" / str(
+        agent_manifest.job_id
+    )
+    assert (source_path / "result.json").is_file()
+
+
 async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:
     harbor = _fake_harbor(tmp_path, exit_code=3)
     named, batch_cas, task_cas, manifest = await _stage(

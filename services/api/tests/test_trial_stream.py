@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 from contextlib import suppress
@@ -307,6 +308,382 @@ async def test_job_read_discovers_live_stream_and_resume_returns_terminal_atif(
     assert '"message":"preview answer"' in response.text
     assert '"message":"authoritative answer"' in response.text
     assert "event: complete" in response.text
+
+
+_GOOSE_FIXTURE = (
+    Path(__file__).parents[3]
+    / "packages"
+    / "ge-core"
+    / "tests"
+    / "fixtures"
+    / "goose-1.49-stream.jsonl"
+)
+
+
+async def test_terminal_stream_projects_an_oversize_goose_step_not_the_raw_document(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """The SSE `complete` event must never ship Harbor's raw sealed document
+    for a registered projector's single-oversize-step shape (181): that is
+    exactly the ~25 MB single line that froze the trial page's tab."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(_GOOSE_FIXTURE.read_text())
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent",'
+        '"message":"RAW SEALED DOCUMENT SHOULD NOT APPEAR padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "message": "RAW SEALED DOCUMENT SHOULD NOT APPEAR",
+                }
+            ],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert "RAW SEALED DOCUMENT SHOULD NOT APPEAR" not in response.text
+    assert "goose is ready" in response.text
+    assert "understanding the task" in response.text
+
+
+async def test_terminal_stream_keeps_authoritative_metadata_when_projecting(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Re-folding replaces the steps, never the sealed document's top-level
+    metadata such as final_metrics (PR 243, Codex P2)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(_GOOSE_FIXTURE.read_text())
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"RAW padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose", "version": "1.49.0"},
+            "final_metrics": {"total_cost_usd": 1.25, "marker": "KEEP-FINAL-METRICS"},
+            "steps": [{"step_id": 1, "source": "agent", "message": "RAW SEALED"}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "KEEP-FINAL-METRICS" in response.text
+    assert (
+        '"version": "1.49.0"' in response.text or '"version":"1.49.0"' in response.text
+    )
+    assert "RAW SEALED" not in response.text
+    assert "goose is ready" in response.text
+
+
+async def test_terminal_stream_bounds_the_raw_fallback_in_aggregate(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Thousands of individually small steps, or a huge `agent.extra`, must not
+    add up to an unbounded terminal event (PR 243, Codex + CodeRabbit)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 20_000)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    steps = [
+        {"step_id": i, "source": "agent", "message": f"STEP-{i} " + "s" * 100}
+        for i in range(1, 2_001)
+    ]
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "codex", "extra": {"blob": "EXTRA-" + "e" * 5_000}},
+            "steps": steps,
+            "final_metrics": {"notes": "METRIC-" + "m" * 5_000},
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="codex",
+            model_name="gpt-5.2",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    complete = lines[lines.index("event: complete") + 1]
+    assert len(complete) < 25_000
+    assert "STEP-1 " in complete
+    assert "STEP-2000 " not in complete
+    assert "more steps not shown" in complete
+    assert "EXTRA-eeee" in complete and "e" * 5_000 not in complete
+    assert "METRIC-mmm" in complete and "m" * 5_000 not in complete
+
+
+async def test_projected_terminal_document_is_bounded_in_aggregate(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Many individually bounded projected turns, plus sealed metadata, still
+    cannot make a multi-megabyte terminal event (PR 243, Codex/Greptile/Macroscope)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 30_000)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    turns = [
+        json.dumps(
+            {
+                "type": "message",
+                "message": {
+                    "id": f"g{i}",
+                    "role": "assistant",
+                    "created": i,
+                    "content": [{"type": "text", "text": f"TURN-{i} " + "t" * 200}],
+                },
+            }
+        )
+        for i in range(1, 501)
+    ]
+    (trial / "agent" / "goose.txt").write_text("\n".join(turns) + "\n")
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose", "extra": {"blob": "EXTRA-" + "e" * 5_000}},
+            "steps": [{"step_id": 1, "source": "agent", "message": "x" * 40}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    complete = lines[lines.index("event: complete") + 1]
+    assert len(complete) < 40_000
+    assert "TURN-1 " in complete
+    assert "TURN-500 " not in complete
+    assert "more steps not shown" in complete
+    assert "EXTRA-eeee" in complete and "e" * 5_000 not in complete
+
+
+async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_ones(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """A sealed agent block with empty fields defers to the fold's values; a
+    non-empty sealed field still wins (PR 243, Codex)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(
+        '{"type":"message","message":{"id":"g","role":"assistant","created":1,'
+        '"content":[{"type":"text","text":"folded hello"}]}}\n'
+    )
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {
+                "name": "sealed-goose",
+                "version": None,
+                "model_name": "",
+                "extra": {},
+            },
+            "steps": [{"step_id": 1, "source": "agent", "message": "x" * 40}],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    complete = lines[lines.index("event: complete") + 1]
+    document = json.loads(complete.removeprefix("data: "))["trajectory"]
+    assert document["agent"]["name"] == "sealed-goose"
+    assert document["agent"]["version"] == "unknown"  # folded, not the sealed None
+    assert document["steps"][0]["message"] == "folded hello"
+
+
+async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """No projection (unprojectable transcript) must still never ship an
+    unbounded single-line document over the SSE terminal event (PR 243)."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+    from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
+
+    trial_artifacts_module._PROJECTION_CACHE.clear()
+    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 1_000)
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "goose.txt").write_text(
+        '{"type":"message","message":{"id":"g","role":"assistant","created":1,'
+        '"content":[{"type":"text","text":"'
+        + "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1)
+        + '"}]}}\n'
+    )
+    huge = "RAW-" + "z" * 50_000
+    nested = "ARG-" + "y" * 50_000
+    (trial / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},'
+        '"steps":[{"step_id":1,"source":"agent","message":"padding padding"}]}'
+    )
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    write_authoritative(
+        trial,
+        {
+            "schema_version": "ATIF-v1.2",
+            "agent": {"name": "goose"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "message": huge,
+                    "tool_calls": [
+                        {
+                            "tool_call_id": "c1",
+                            "function_name": "f",
+                            "arguments": {"body": nested},
+                        }
+                    ],
+                }
+            ],
+        },
+        stream_ref=stream_ref,
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="goose",
+            model_name="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=0,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert huge not in response.text
+    assert nested not in response.text
+    assert "RAW-zzz" in response.text
+    assert "ARG-yyy" in response.text
+    assert "more characters not shown" in response.text
 
 
 async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
