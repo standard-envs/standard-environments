@@ -4825,3 +4825,16 @@ def test_regrade_reference_ignores_malformed_source_jobs() -> None:
         _foreign_regrade_reference({"source_jobs": [{"path": "cas:onlydigest"}]})
         is None
     )
+
+
+def test_the_rebuild_hint_strips_a_digest_reference_to_its_registry() -> None:
+    """`GE_BATCH_REGISTRY` must be `host/project/repo` for a digest-pinned runner
+    image too, or the hint rebuilds into a nonsense repository (Codex, PR 252)."""
+    from ge_core.adapters.gcp_batch_runner import _registry_hint
+
+    digest = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    assert _registry_hint(digest) == "us-east1-docker.pkg.dev/proj/ge"
+    assert (
+        _registry_hint("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
+        == "us-east1-docker.pkg.dev/proj/ge"
+    )

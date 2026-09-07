@@ -233,3 +233,26 @@ async def test_manifest_schema_hash_for_is_cached_per_digest() -> None:
     await resolver.manifest_schema_hash_for(REF)
     manifest_gets = [c for c in calls if c.method == "GET"]
     assert len(manifest_gets) == 2  # one manifest GET + one blob GET, once only
+
+
+async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
+    """A mutable tag can be repointed at a huge config; cap what we buffer."""
+    from ge_core.gcp_batch.registry import MAX_METADATA_BYTES
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(200, json={"config": {"digest": CONFIG_DIGEST}})
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            padding = "x" * (MAX_METADATA_BYTES + 1)
+            return httpx.Response(
+                200,
+                content=('{"config": {"Labels": {"pad": "' + padding + '"}}}').encode(),
+                headers={"Content-Type": "application/json"},
+            )
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    with pytest.raises(ImageResolveError, match="labels unreadable"):
+        await _resolver(handler).manifest_schema_hash_for(REF)

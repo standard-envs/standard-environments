@@ -120,7 +120,7 @@ tf-apply:
 
 # 187: defaults from .env's own `GE_GCPBATCH__RUNNER_IMAGE` (host/project/ge),
 # stripping the `/batch-runner:<tag>` suffix, so the one-liner below is copy-pasteable.
-GE_BATCH_REGISTRY ?= $(shell grep -m1 '^GE_GCPBATCH__RUNNER_IMAGE=' .env 2>/dev/null | cut -d= -f2- | sed -E 's|/batch-runner:.*$$||')
+GE_BATCH_REGISTRY ?= $(shell grep -m1 '^GE_GCPBATCH__RUNNER_IMAGE=' .env 2>/dev/null | cut -d= -f2- | sed -E "s/^['\"]//; s/['\"]$$//; s|/batch-runner[:@].*$$||")
 
 build-batch-runner:
 	@test -n "$(GE_BATCH_REGISTRY)" || { \

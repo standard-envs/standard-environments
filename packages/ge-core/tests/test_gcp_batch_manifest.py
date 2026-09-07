@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from ge_core.gcp_batch.manifest import PhaseManifest, manifest_schema_hash
+from ge_core.gcp_batch.manifest import (
+    PhaseDone,
+    PhaseManifest,
+    SecretPayload,
+    manifest_schema_hash,
+)
 
 
 def test_the_hash_is_stable_across_calls() -> None:
@@ -34,3 +39,14 @@ def test_the_hash_is_insensitive_to_key_order() -> None:
     with patch.object(PhaseManifest, "model_json_schema", return_value=reversed_schema):
         reversed_hash = manifest_schema_hash()
     assert forward_hash == reversed_hash
+
+
+def test_the_hash_covers_every_model_crossing_the_runner_boundary() -> None:
+    """SecretPayload and PhaseDone are read/written across the VM boundary too;
+    a field added to either must change the fingerprint (Codex, PR 252)."""
+    baseline = manifest_schema_hash()
+    for model in (SecretPayload, PhaseDone):
+        schema = model.model_json_schema()
+        schema["properties"]["a_new_field_187"] = {"type": "string"}
+        with patch.object(model, "model_json_schema", return_value=schema):
+            assert manifest_schema_hash() != baseline

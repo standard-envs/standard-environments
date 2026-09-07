@@ -87,7 +87,7 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
-from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver, split_reference
+from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -2627,11 +2627,12 @@ async def _notify_ended(
 def _registry_hint(reference: str) -> str:
     """`host/project/repo` prefix for the 187 rebuild hint -- what `--registry`
     takes, mirroring the Makefile's own derivation from the runner image tag."""
-    try:
-        host, path, _ = split_reference(reference)
-    except ValueError:
+    named = reference.partition("@")[0]  # a digest reference has no tag to split
+    host, sep, path = named.partition("/")
+    if not sep:
         return reference
-    prefix = "/".join(path.split("/")[:-1])
+    repo = path.rpartition(":")[0] if ":" in path.rsplit("/", 1)[-1] else path
+    prefix = "/".join(repo.split("/")[:-1])
     return f"{host}/{prefix}" if prefix else host
 
 

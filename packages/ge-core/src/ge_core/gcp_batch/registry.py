@@ -9,6 +9,7 @@ runs that digest, so the VM spec stays reproducible without an operator editing
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
@@ -17,6 +18,9 @@ import httpx
 
 from .credentials import service_account_credentials
 from .manifest import MANIFEST_SCHEMA_LABEL
+
+#: Largest OCI manifest/config we will buffer; real configs are a few KB.
+MAX_METADATA_BYTES = 1_048_576
 
 MANIFEST_ACCEPT = ", ".join(
     (
@@ -80,7 +84,7 @@ class RegistryImageResolver:
         self._cache: dict[str, tuple[float, str]] = {}
         #: 187: OCI config labels per resolved digest reference, cached forever
         #: -- a digest is content-addressed, so its labels never change.
-        self._label_cache: dict[str, dict[str, str]] = {}
+        self._label_cache: dict[str, str | None] = {}
         self._lock = asyncio.Lock()
 
     @staticmethod
@@ -150,16 +154,17 @@ class RegistryImageResolver:
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )
         async with self._lock:
-            cached = self._label_cache.get(resolved)
-        if cached is None:
-            host, path, digest = _split_digest_reference(resolved)
-            labels = await self._labels(host, path, digest)
-            if labels is None:
-                raise ImageResolveError(f"{resolved}: image labels unreadable")
-            cached = labels
-            async with self._lock:
-                self._label_cache[resolved] = cached
-        return cached.get(MANIFEST_SCHEMA_LABEL)
+            if resolved in self._label_cache:
+                return self._label_cache[resolved]
+        host, path, digest = _split_digest_reference(resolved)
+        labels = await self._labels(host, path, digest)
+        if labels is None:
+            raise ImageResolveError(f"{resolved}: image labels unreadable")
+        value = labels.get(MANIFEST_SCHEMA_LABEL)
+        schema_label = value if isinstance(value, str) else None
+        async with self._lock:
+            self._label_cache[resolved] = schema_label  # confirmed value or absence
+        return schema_label
 
     async def _labels(self, host: str, path: str, digest: str) -> dict[str, str] | None:
         """OCI image config `Labels` for one manifest digest: `{}` when the config
@@ -198,18 +203,25 @@ class RegistryImageResolver:
         headers = {"Accept": accept, "Authorization": f"Bearer {await self._token()}"}
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
+        body = bytearray()
         try:
             # Artifact Registry serves blobs via a 302 to a same-host download path.
-            response = await http.get(url, headers=headers, follow_redirects=True)
+            async with http.stream(
+                "GET", url, headers=headers, follow_redirects=True
+            ) as response:
+                if response.status_code != 200:
+                    return None
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_METADATA_BYTES:
+                        return None  # a repointed tag must not exhaust the worker
         except httpx.HTTPError:
             return None
         finally:
             if owned:
                 await http.aclose()
-        if response.status_code != 200:
-            return None
         try:
-            parsed = response.json()
+            parsed = json.loads(bytes(body))
         except ValueError:
             return None
         return parsed if isinstance(parsed, dict) else None

@@ -135,9 +135,13 @@ class PhaseDone(BaseModel):
 
 
 def manifest_schema_hash() -> str:
-    """187: stable across runs, changes iff a `PhaseManifest` field does."""
+    """187: stable across runs; changes iff a field of any model that crosses
+    the worker/VM boundary (manifest, secret payload, done record) changes."""
+    boundary = (PhaseManifest, SecretPayload, PhaseDone)
     canonical = json.dumps(
-        PhaseManifest.model_json_schema(), sort_keys=True, separators=(",", ":")
+        {model.__name__: model.model_json_schema() for model in boundary},
+        sort_keys=True,
+        separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
