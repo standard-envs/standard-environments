@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-07T16:01:19Z"
+timestamp: "2026-09-07T19:00:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -22,9 +22,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T16:01:19Z"
-  method: "source-inspection; re-attested for ticket 187, which added manifest_schema_hash() and two OCI label constants to manifest.py for the runner-image preflight and touched none of this page's gateway-reachability subject matter"
+  by: "claude/lane-191"
+  at: "2026-09-07T19:00:00Z"
+  method: "source-inspection; re-attested for ticket 191, which added three new provider rows and their direct-API-key HTTP catalog adapters in ge_core.adapters -- a sibling of this page's LiteLLM gateway, not a change to gateway reachability -- and touched none of this page's subject matter"
   status: pass
 stale_after: "2027-09-03"
 related:

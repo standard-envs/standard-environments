@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - ssrf
   - litellm
-timestamp: "2026-09-02T14:00:00Z"
+timestamp: "2026-09-07T19:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
@@ -20,9 +20,9 @@ sources:
   - "services/api/src/ge_api/services/relay_plugin.py"
   - "infra/relay/frps.toml"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-02T14:00:00Z"
-  method: "automated-schema-check plus the ticket-144 unit and API suites"
+  by: "claude/lane-191"
+  at: "2026-09-07T19:00:00Z"
+  method: "source review; re-attested for ticket 191, which added openai/google direct-API-key rows and swapped claude-code's fetcher in model_providers.py alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision or its self-hosted row"
   status: pass
 stale_after: "2027-09-02"
 related:

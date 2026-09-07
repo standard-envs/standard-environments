@@ -10,16 +10,16 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-05T21:25:57Z"
+timestamp: "2026-09-07T19:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T21:25:57Z"
-  method: "source review and retained live gateway canary"
+  by: "claude/lane-191"
+  at: "2026-09-07T19:00:00Z"
+  method: "source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-03-07"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/self-hosted-model-relay.md"
@@ -42,6 +42,13 @@ covers:
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/agents.py"
   - "web/src/components/agent-selector.tsx"
+  - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
+  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "services/api/src/ge_api/deps.py"
+  - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/settings.py"
 ---
 
 # Harbor Harness and Provider Matrix Architecture
@@ -69,6 +76,24 @@ The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the
 caller lacks a runnable subscription credential. After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
+
+**Direct-API-key catalogs (ticket 191).** Three provider rows enumerate live
+over HTTP rather than a local CLI probe: `claude-code` (`GET
+api.anthropic.com/v1/models`), `openai` (`GET api.openai.com/v1/models`, feeds
+`qwen-coder`), and `google` (`GET generativelanguage.googleapis.com/v1beta/models`,
+feeds `gemini-cli`). `claude-code` no longer reads the local `claude /model`
+CLI: its catalog resolves a runnable Anthropic API-key credential independent
+of the credential the run itself launches with, so an OAuth-subscription launch
+and an API-key launch see the identical fetched list. `openai`/`google` are
+new `access_mode=API_KEY` rows with no `harness`, so the roster's
+credential-path fallback (previously `settings.credential_model_catalogs`,
+now empty by default) resolves them by `(credential_provider, kind)` instead.
+Each source is TTL-cached (`GE_API_CATALOG_REFRESH_DAYS`, default 7) in
+`ge_core.adapters.provider_http_catalogs`, with a `POST
+/settings/credentials/catalogs/refresh` action to clear the cache early. A
+provider with no stored key returns an empty catalog with
+`reason=credential_unusable`, rendered as "Add an API key to enumerate
+models." by `harness-routing.ts`'s `catalogUnavailableReasonLabel`.
 
 The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
 [gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.

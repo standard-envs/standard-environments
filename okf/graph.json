@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-07T23:45:34.710251+00:00",
+    "extracted_at": "2026-09-08T00:13:27.109541+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -212,12 +212,12 @@
       ],
       "description": "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias.",
       "resource": "packages/ge-core/src/ge_core/models/self_hosted.py",
-      "timestamp": "2026-09-02T14:00:00Z",
+      "timestamp": "2026-09-07T19:00:00Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5ae836c82a1b0e190f71e72e603a3dadef0bc880c92c566d88354e1540c55e88",
+        "sha256": "06ebdb7a8ba9aa4335bbc6f3b73b63fd9eeda98dc4cd106b6147741a2c30c5ce",
         "word_count": 950,
         "verified_count": 1
       }
@@ -355,17 +355,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-07T16:31:40Z",
+      "timestamp": "2026-09-07T22:26:58Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "164405f587187d842cfcf62fe6a890cb94c80396b548fbc402be269b7b7e962f",
+        "sha256": "cbdafc3f4d62fb7d7fb63bc616313897e074c18537efaf1d5a254a07c9ce24c0",
         "word_count": 3596,
         "verified_count": 1,
         "generated": {
-          "by": "claude-fable/5.1",
-          "at": "2026-09-07T16:31:40Z",
+          "by": "claude/lane-191",
+          "at": "2026-09-07T22:26:58Z",
           "tool": null,
           "metadata": {}
         }
@@ -416,13 +416,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-05T21:25:57Z",
-      "stale_after": "2027-08-29T00:00:00",
+      "timestamp": "2026-09-07T19:00:00Z",
+      "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "831966685e09695f4070d428c4549fbff2af3b27a81dabb28f9ce84a7dab8ce9",
-        "word_count": 747,
+        "sha256": "37646da73f009f536ec80cf9cab0d9d779b80129af5affad98dfcb89680304f8",
+        "word_count": 885,
         "verified_count": 1
       }
     },
@@ -498,12 +498,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-07T16:01:19Z",
+      "timestamp": "2026-09-07T19:00:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f7f97ef41171b73654939a3ec99218078d61d92661daefe71c091706b39d6be3",
+        "sha256": "f27133f17e5a541c8df9f7c4a248ff839ad01be15871d7f931fc02018dda8eaf",
         "word_count": 817,
         "verified_count": 1
       }
@@ -525,12 +525,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-07T23:14:25Z",
+      "timestamp": "2026-09-08T00:13:26Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0bd1c1857dad24131d4bb3679ebb60c240492d0ea87b2a5435321d5e4a2e236",
+        "sha256": "228ae1dc4554a601fd05b9356dabb87e9aedfb71e7f3ff7ae1b0e3a31f5e283a",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -1279,12 +1279,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-05T02:34:58Z",
+      "timestamp": "2026-09-07T19:00:00Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51458a08ebbdb8ebc1184d2eed9e1c93597b9e7d0455c3618f7572fd9eaf0767",
+        "sha256": "dc4215dbb92c7a1adac27adbe41e92449e72f9a017f18cfbcad528a1c5d086a1",
         "word_count": 595,
         "verified_count": 1
       }
@@ -1419,12 +1419,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-06T03:35:10Z",
+      "timestamp": "2026-09-07T19:00:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "377bc7f5c4d918b6883615ce3611f0661a23ce9065154b3815074113f75bad62",
+        "sha256": "43d12187c2463d3596377589607c10ab336f8f7ce65d1c9a1d8017b8063741e7",
         "word_count": 749,
         "verified_count": 1
       }
@@ -7276,7 +7276,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 73,
+        "line_number": 98,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -7290,7 +7290,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 73,
+        "line_number": 98,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
