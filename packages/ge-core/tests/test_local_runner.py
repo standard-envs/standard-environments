@@ -1626,7 +1626,7 @@ def test_read_handle_refuses_nonlegacy_insecure_permissions(tmp_path: Path) -> N
     handle_path = runner.job_dir(handle.job_id) / "handle.json"
     handle_path.chmod(0o666)
 
-    with pytest.raises(ValueError, match="owner-only regular file"):
+    with pytest.raises(ValueError, match=r"mode=0o666"):
         runner.read_handle(handle.job_id)
 
 
@@ -1646,7 +1646,7 @@ def test_read_handle_never_tightens_or_reads_a_hardlinked_legacy_file(
     os.link(handle_path, second_name)
     handle_path.chmod(0o644)
 
-    with pytest.raises(ValueError, match="owner-only regular file"):
+    with pytest.raises(ValueError, match=r"nlink=2"):
         runner.read_handle(handle.job_id)
 
     assert stat.S_IMODE(second_name.stat().st_mode) == 0o644
