@@ -14,7 +14,7 @@ status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/tickets/PROGRESS.md"
-  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
   by: "claude/ticket-182-infra-failure-retry-policy"
   at: "2026-09-05T22:00:00Z"

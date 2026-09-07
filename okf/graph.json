@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-07T16:06:58.808260+00:00",
+    "extracted_at": "2026-09-07T16:50:44.835508+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -161,7 +161,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "81c80145c3d039c7c56b1245cdff7d84af6a9e9f18ec28757754764378c61a4c",
+        "sha256": "6f4d235a45c39b2fff7d49200f9ee57f3c292ebfde2f343659df5904456849bf",
         "word_count": 389,
         "verified_count": 1
       }
@@ -188,7 +188,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4a82acbdfec5f1eda135635ffce88306d65f05ef04381a40ee06c72c94a1f416",
+        "sha256": "4f61b212c02ce11fd92f308e41a1091a28ee3c9482f44f42ea155105838b770f",
         "word_count": 315,
         "verified_count": 1
       }
@@ -246,7 +246,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b2868fa3b5c5170ae2ae07cb7fd0d0e22ab14ca072390b7fb884c7ccf94b4b61",
+        "sha256": "da817e9b08ed04716ca609da480f702eb2523c23f6d21711a347c6fd5fa4a04f",
         "word_count": 760,
         "verified_count": 1
       }
@@ -275,7 +275,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3989153d9cebb0182d43f14036a101923746da81f1fadc0d42a9a0c46124c802",
+        "sha256": "423fe090695cbd6e1e58a93ce12c93a8fc1c398652bb09de41f3efb6374e3f95",
         "word_count": 667,
         "verified_count": 1
       }
@@ -530,7 +530,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f48063d988822c56869b7a6c4d4c1d7d1d2acd6007a0491ca25d030133229301",
+        "sha256": "188e9d944747e48f804dbf459d7977960a9d203e4727a767176684650befe5bb",
         "word_count": 854,
         "verified_count": 1
       }
@@ -646,7 +646,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "caccc8b7b536e71495681c729074776635b66f68358db0959ce42184d0e4a6b9",
+        "sha256": "3f0cca9827d79c7f438771a7f8ec7a63949913dcf8037d03e14862ff615487a3",
         "word_count": 257,
         "verified_count": 1
       }
@@ -674,7 +674,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a3db6db96adf9e26dc9ff480fe3761327959425f85cd242768da5b98b0cd5142",
+        "sha256": "6e8ffb0ac5b24be19543ee2c139dd26b791fd2467ff2274923f947155777ae6f",
         "word_count": 1205,
         "verified_count": 1
       }
@@ -1397,7 +1397,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af9b11b4ee6adaa5bd1cb851a36b576cab1df8619448fc3e0dcebb80ef4c4d52",
+        "sha256": "5a2a7d09e600e541a01ab337738b1b45203d93a1c36a0f9051560c221d810c04",
         "word_count": 981,
         "verified_count": 1
       }
@@ -1844,17 +1844,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "id": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "label": "182 Infrastructure Failure Retry Policy",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "source_file": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "description": "Referenced target: .notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1920,17 +1920,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "id": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "label": "154 Multi Task Run Groups",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "source_file": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/154-multi-task-run-groups.md",
+      "description": "Referenced target: .notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2167,17 +2167,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "id": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "label": "166 Run Group Outcome Truth And Drilldown",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "source_file": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "description": "Referenced target: .notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5725,14 +5725,14 @@
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -5824,14 +5824,14 @@
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
-      "target": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/154-multi-task-run-groups.md"
+        "raw_target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
       }
     },
     {
@@ -6126,14 +6126,14 @@
     },
     {
       "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
-      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+        "raw_target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
       }
     },
     {
@@ -6258,14 +6258,14 @@
     },
     {
       "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
-      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+        "raw_target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
       }
     },
     {
@@ -7746,26 +7746,26 @@
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
-      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+        "raw_target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
       }
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -8656,14 +8656,14 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/154-multi-task-run-groups.md"
+        "raw_target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
       }
     },
     {
@@ -8858,14 +8858,14 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -11190,14 +11190,14 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {

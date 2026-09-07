@@ -14,7 +14,7 @@ status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
-  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
   by: "claude/ticket-181-goose-transcript-projector"
   at: "2026-09-06T00:24:46Z"

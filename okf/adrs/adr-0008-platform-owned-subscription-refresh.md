@@ -18,7 +18,7 @@ sources:
   - "services/api/src/ge_api/services/credentials.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
   - "services/worker/src/ge_worker/service.py"
-  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "claude/ticket-182-infra-failure-retry-policy"
   at: "2026-09-05T22:00:00Z"

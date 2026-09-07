@@ -16,7 +16,7 @@ sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - "packages/ge-core/src/ge_core/retry_policy.py"
-  - ".notes/tickets/functional/154-multi-task-run-groups.md"
+  - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "claude/ticket-180-quota-aware-wave-placement"
   at: "2026-09-06T03:35:10Z"

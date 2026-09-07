@@ -16,7 +16,7 @@ sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/planning/cloud-provider.md"
   - ".notes/tickets/functional/138-run-flow-architecture.md"
-  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
