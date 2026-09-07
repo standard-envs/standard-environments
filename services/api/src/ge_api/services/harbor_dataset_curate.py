@@ -59,7 +59,7 @@ from pydantic import ValidationError
 
 from ge_api.services.bundles import (
     BundleError,
-    harbor_content_digest,
+    harbor_content_digest_from_entries,
     infer_dataset_summary,
     parse_bundle,
 )
@@ -976,7 +976,9 @@ def _curate_task(
         # one of those is the same refusal, one upload later.
         raise _Unconvertible("unsupported_source_shape", str(exc)) from exc
 
-    bundle_digest = harbor_content_digest(target)
+    # `entries` already named every file's digest during the walk above;
+    # re-opening `target` to hash it again would be a second read of bytes.
+    bundle_digest = harbor_content_digest_from_entries(target, entries)
     checks = ["layer_manifest_encoded", "no_symlink_or_special_entry"]
     if member.declared_digest is not None:
         # The declared digest is recorded, not enforced. Measured against the
