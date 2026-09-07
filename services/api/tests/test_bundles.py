@@ -20,6 +20,7 @@ import os
 import tarfile
 import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import sqlalchemy as sa
@@ -38,6 +39,7 @@ from ge_api.services.bundles import (
     collect_hashed_files,
     extract_upload,
     harbor_content_digest,
+    harbor_content_digest_from_entries,
     index_prepared_bundle,
     infer_dataset_summary,
     ingest_bundle,
@@ -46,6 +48,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.task_taxonomy import TaxonomyCandidate
 from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_core.layer_manifest import tree_entries
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
@@ -699,6 +702,63 @@ def test_digest_matches_harbors_own() -> None:
     fails loudly.
     """
     assert harbor_content_digest(HARBOR_HELLO_WORLD) == HARBOR_HELLO_WORLD_DIGEST
+
+
+def test_content_digest_from_entries_matches_recomputed_hash(tmp_path: Path) -> None:
+    """The entries-sourced digest matches a full from-disk recompute, byte for byte."""
+    bundle = write_bundle(tmp_path / "b")
+    entries = tree_entries(bundle)
+    assert harbor_content_digest_from_entries(bundle, entries) == harbor_content_digest(
+        bundle
+    )
+
+
+def test_content_digest_from_entries_ignores_files_harbor_does_not_hash(
+    tmp_path: Path,
+) -> None:
+    """A stray file outside Harbor's hashed selection does not change the digest."""
+    bundle = write_bundle(tmp_path / "b")
+    (bundle / "NOTES.txt").write_text("thinking out loud")
+    entries = tree_entries(bundle)
+    assert harbor_content_digest_from_entries(bundle, entries) == harbor_content_digest(
+        bundle
+    )
+
+
+def test_content_digest_from_entries_raises_on_missing_digest(tmp_path: Path) -> None:
+    """A caller passing incomplete entries fails loudly, not with a wrong digest.
+
+    Guards a future caller whose `entries` drift from `root`'s real tree.
+    """
+    bundle = write_bundle(tmp_path / "b")
+    incomplete = [entry for entry in tree_entries(bundle) if entry.path != "task.toml"]
+    with pytest.raises(ValueError, match="task.toml"):
+        harbor_content_digest_from_entries(bundle, incomplete)
+
+
+def test_content_digest_from_entries_needs_no_file_reads(tmp_path: Path) -> None:
+    """No file already covered by `entries` is reopened for a second read."""
+    bundle = write_bundle(tmp_path / "b")
+    entries = tree_entries(bundle)
+    resolved_bundle = bundle.resolve()
+    hashed = {
+        path.relative_to(resolved_bundle).as_posix()
+        for path in collect_hashed_files(bundle)
+    }
+    real_open = Path.open
+
+    def guarded_open(self: Path, *args: object, **kwargs: object):
+        try:
+            relative = self.resolve().relative_to(resolved_bundle).as_posix()
+        except ValueError:
+            relative = None
+        if relative in hashed:
+            raise AssertionError(f"re-opened a hashed file: {self}")
+        return real_open(self, *args, **kwargs)
+
+    with mock.patch.object(Path, "open", guarded_open, autospec=False):
+        digest = harbor_content_digest_from_entries(bundle, entries)
+    assert digest == harbor_content_digest(bundle)
 
 
 def test_digest_ignores_files_harbor_does_not_hash(tmp_path: Path) -> None:

@@ -33,7 +33,11 @@ from pydantic import (
     model_validator,
 )
 
-from ge_api.services.bundles import BundleError, harbor_content_digest, parse_bundle
+from ge_api.services.bundles import (
+    BundleError,
+    harbor_content_digest_from_entries,
+    parse_bundle,
+)
 from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 from ge_core.ports.identity import Principal
@@ -1245,7 +1249,9 @@ def _validate_task_snapshot(
         metadata = parse_bundle(snapshot.path)
     except BundleError as exc:
         raise _Refusal("task_digest_mismatch", kind="task") from exc
-    actual_bundle = harbor_content_digest(snapshot.path)
+    # snapshot.entries already named every file's digest during the copy;
+    # re-opening those same files to hash them again would be a second read.
+    actual_bundle = harbor_content_digest_from_entries(snapshot.path, snapshot.entries)
     layer_bytes = encode_layer_manifest(snapshot.entries)
     actual_layer = digest_bytes(layer_bytes)
     layer_object = objects.get(task.bundle_manifest_digest)
