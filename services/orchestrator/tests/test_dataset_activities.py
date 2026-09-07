@@ -1776,3 +1776,76 @@ async def test_publish_and_replay_revalidate_retained_admission_before_import(
     assert caught.value.type == expected_code
     assert caught.value.message == expected_code
     assert caught.value.non_retryable is True
+
+
+async def test_curate_revalidates_when_the_persisted_report_is_another_receipts(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """255: a self-consistent body copied from another receipt (its own body
+    digest matches) is refused because its embedded receipt digest is not ours.
+    """
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    authoritative = validate_dataset_admission(
+        catalog_root, definition, mode="full", limits=ImportLimits()
+    )
+    foreign_document = json.loads(authoritative.report_bytes)
+    foreign_document["receipt_digest"] = "sha256:" + "e" * 64
+    foreign_report = (
+        json.dumps(foreign_document, separators=(",", ":"), sort_keys=True).encode()
+        + b"\n"
+    )
+    context = SimpleNamespace(
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=foreign_report.decode("utf-8"),
+            # Pinned digest still matches the definition and the body digest
+            # matches the copied body: only the embedded digest gives it away.
+            admission_report_digest=authoritative.receipt_digest,
+            admission_report_body_digest=_digest(foreign_report),
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    updates: list[dict[str, object]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert validations == 1
+    stored = updates[0]["admission_report"]
+    assert isinstance(stored, str)
+    assert json.loads(stored)["receipt_digest"] == authoritative.receipt_digest

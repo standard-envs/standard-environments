@@ -3220,3 +3220,15 @@ def test_admission_report_from_document_treats_a_nan_as_corrupt() -> None:
     )
     with pytest.raises(AdmissionReportCorrupt):
         admission_report_from_document(document)
+
+
+def test_admission_report_from_document_refuses_wrongly_typed_fields() -> None:
+    document = json.loads(
+        '{"decision": "pass", "receipt_path": null, "receipt_digest": null,'
+        ' "findings": [], "task_trees": [], "license_evidence": [],'
+        ' "source_manifest_digest": null, "product_metadata": {"title": "t",'
+        ' "summary": "s", "source_publication_date": 20260907, "domain": null,'
+        ' "category": null}}'
+    )
+    with pytest.raises(AdmissionReportCorrupt):
+        admission_report_from_document(document)

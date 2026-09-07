@@ -494,9 +494,14 @@ class DatasetActivities:
         if body_digest != _report_body_digest(raw.encode("utf-8")):
             return None
         try:
-            return admission_report_from_document(json.loads(raw))
+            report = admission_report_from_document(json.loads(raw))
         except (AdmissionReportCorrupt, json.JSONDecodeError):
             return None
+        # The body must be the report OF this receipt, not a self-consistent
+        # body copied from another: its embedded digest is the third check.
+        if report.receipt_digest != receipt_digest:
+            return None
+        return report
 
     async def _persist_admission_report(
         self, run_id: str, report: AdmissionReport

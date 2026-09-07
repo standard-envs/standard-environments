@@ -492,6 +492,18 @@ class AdmissionReportCorrupt(ValueError):
     """A persisted admission-report document does not match its own shape."""
 
 
+def _report_text(value: object, *, optional: bool = False) -> str | None:
+    """A persisted report field that must be a string (or null when `optional`);
+    anything else is a corrupt document, never a later TypeError in a consumer."""
+    if value is None and optional:
+        return None
+    if isinstance(value, str):
+        return value
+    raise AdmissionReportCorrupt(
+        f"admission report field has type {type(value).__name__}"
+    )
+
+
 def admission_report_from_document(document: object) -> AdmissionReport:
     """The inverse of `build_admission_report`, for a persisted document (254-F).
     Raises `AdmissionReportCorrupt` on any shape it cannot round-trip.
@@ -502,16 +514,16 @@ def admission_report_from_document(document: object) -> AdmissionReport:
         decision = document["decision"]
         if decision not in ("pass", "blocked"):
             raise AdmissionReportCorrupt(f"unknown decision {decision!r}")
-        raw_receipt_path = document.get("receipt_path")
+        raw_receipt_path = _report_text(document.get("receipt_path"), optional=True)
         receipt_path = (
             None if raw_receipt_path is None else PurePosixPath(raw_receipt_path)
         )
-        receipt_digest = document.get("receipt_digest")
+        receipt_digest = _report_text(document.get("receipt_digest"), optional=True)
         findings = tuple(
             AdmissionFinding(
-                code=item["code"],
-                detail=item["detail"],
-                evidence_path=item.get("evidence_path"),
+                code=_report_text(item["code"]),
+                detail=_report_text(item["detail"]),
+                evidence_path=_report_text(item.get("evidence_path"), optional=True),
             )
             for item in document["findings"]
         )
@@ -520,20 +532,27 @@ def admission_report_from_document(document: object) -> AdmissionReport:
             None
             if raw_metadata is None
             else ResolvedProductMetadata(
-                title=raw_metadata["title"],
-                summary=raw_metadata["summary"],
-                source_publication_date=raw_metadata["source_publication_date"],
-                domain=raw_metadata["domain"],
-                category=raw_metadata["category"],
+                title=_report_text(raw_metadata["title"]),
+                summary=_report_text(raw_metadata["summary"]),
+                source_publication_date=_report_text(
+                    raw_metadata["source_publication_date"], optional=True
+                ),
+                domain=_report_text(raw_metadata["domain"], optional=True),
+                category=_report_text(raw_metadata["category"], optional=True),
             )
         )
         task_trees = tuple(
-            AdmissionTaskTree(identity=item["identity"], digest=item["digest"])
+            AdmissionTaskTree(
+                identity=_report_text(item["identity"]),
+                digest=_report_text(item["digest"]),
+            )
             for item in document.get("task_trees", [])
         )
-        source_manifest_digest = document.get("source_manifest_digest")
+        source_manifest_digest = _report_text(
+            document.get("source_manifest_digest"), optional=True
+        )
         license_evidence = tuple(
-            (item["path"], item["digest"])
+            (_report_text(item["path"]), _report_text(item["digest"]))
             for item in document.get("license_evidence", [])
         )
     except (KeyError, TypeError) as exc:
