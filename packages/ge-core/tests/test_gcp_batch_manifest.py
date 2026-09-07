@@ -62,3 +62,13 @@ def test_the_hash_ignores_field_order_in_required_arrays() -> None:
         forward = manifest_schema_hash()
     with patch.object(PhaseManifest, "model_json_schema", return_value=reordered):
         assert manifest_schema_hash() == forward
+
+
+def test_the_hash_moves_with_the_boundary_contract_version() -> None:
+    """A validator-only wire change is declared by bumping the version constant,
+    which the fingerprint must include (Devin, PR 252)."""
+    import ge_core.gcp_batch.manifest as manifest_module
+
+    baseline = manifest_schema_hash()
+    with patch.object(manifest_module, "BOUNDARY_CONTRACT_VERSION", 999):
+        assert manifest_schema_hash() != baseline

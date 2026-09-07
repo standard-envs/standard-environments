@@ -134,14 +134,19 @@ class PhaseDone(BaseModel):
     image_digests: dict[str, str] = Field(default_factory=dict)
 
 
+#: Bump when a boundary validator's semantics change without a field change
+#: (e.g. `images_are_registry_digests`); the JSON schema cannot see those.
+BOUNDARY_CONTRACT_VERSION = 1
+
+
 def manifest_schema_hash() -> str:
     """187: stable across runs; changes iff a field of any model that crosses
     the worker/VM boundary (manifest, secret payload, done record) changes."""
     boundary = (PhaseManifest, SecretPayload, PhaseDone)
     canonical = json.dumps(
         {
-            model.__name__: _order_insensitive(model.model_json_schema())
-            for model in boundary
+            "contract_version": BOUNDARY_CONTRACT_VERSION,
+            **{m.__name__: _order_insensitive(m.model_json_schema()) for m in boundary},
         },
         sort_keys=True,
         separators=(",", ":"),

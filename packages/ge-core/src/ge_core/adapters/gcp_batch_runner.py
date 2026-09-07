@@ -346,8 +346,10 @@ class GcpBatchRunner:
         if remote_hash == manifest_schema_hash():
             return
         raise GcpBatchRefused(
-            f"runner image {digest} was built for an older manifest schema; "
-            f"rebuild it: GE_BATCH_REGISTRY={_registry_hint(reference)} "
+            f"runner image {digest} was built for a different manifest schema "
+            f"(image {remote_hash}, worker {manifest_schema_hash()}); deploy matching "
+            "ge-core for worker and image, e.g. rebuild the image from this checkout: "
+            f"GE_BATCH_REGISTRY={_registry_hint(reference)} "
             "DOCKER_HOST=ssh://beast make build-batch-runner"
         )
 

@@ -4601,7 +4601,7 @@ async def test_a_stale_manifest_schema_label_refuses_the_submit(
     h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
     spec = h.spec()
 
-    with pytest.raises(GcpBatchRefused, match="older manifest schema") as excinfo:
+    with pytest.raises(GcpBatchRefused, match="different manifest schema") as excinfo:
         await h.runner.submit(spec)
 
     message = str(excinfo.value)
@@ -4632,14 +4632,14 @@ async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
     handle = await h.runner.status(handle)
 
     assert handle.status is RunStatus.FAILED
-    assert handle.error is not None and "older manifest schema" in handle.error
+    assert handle.error is not None and "different manifest schema" in handle.error
     assert len(h.batch.requests) == created_before
     grader = _typed(handle).grader
     assert grader is None or grader.job_name is None
     # Devin (PR 252): the diagnostic must survive later polls of the settled handle.
     again = await h.runner.status(handle)
     assert again.status is RunStatus.FAILED
-    assert again.error is not None and "older manifest schema" in again.error
+    assert again.error is not None and "different manifest schema" in again.error
     assert again.failure_reason == "runner_image_stale"
     assert again.failure_retryable is False
 
