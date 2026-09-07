@@ -65,6 +65,28 @@ describe("the headline score", () => {
     expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
   });
 
+  it.each(["legacy-note", "structured"])("labels a %s no-answer attempt as not graded", (source) => {
+    renderPanel({
+      trialId: "no-answer", reward: { reward: 0, mean_score: 0 }, exceptionType: null,
+      scoreReason: source === "structured" ? "no_answer" : null,
+      rewardDetails: source === "legacy-note" ? {
+        mean_score: { score: 0, criteria: [], note: "no agent output; judge not invoked" },
+      } : null,
+    }, NO_GATE);
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("not graded");
+  });
+
+  it.each([null, "no_answer"] as const)("preserves mixed grades with score reason %s", (scoreReason) => {
+    renderPanel({
+      trialId: "mixed", reward: { reward: 0.5 }, exceptionType: null, scoreReason,
+      rewardDetails: {
+        empty: { score: 0, criteria: [], note: "judge not invoked" },
+        graded: { score: 1, criteria: [{ id: "c", name: "c", value: 1, weight: 1 }] },
+      },
+    }, NO_GATE);
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.50");
+  });
+
   it("keeps a fractional dimension score distinct from a zero aggregate", () => {
     // Real claude-code output on this task: mean_score 0.857, reward 0.0.
     // Showing only one of the two would erase the fact that most criteria
@@ -72,6 +94,18 @@ describe("the headline score", () => {
     renderPanel(artifactsOf(CLAUDE), NO_GATE);
     expect(screen.getByText("0.00")).toBeInTheDocument();
     expect(screen.getByText("0.86")).toBeInTheDocument();
+  });
+
+  it.each(["legacy-note", "structured"])("keeps a void trial's dash despite %s no-answer evidence", (source) => {
+    renderPanel({
+      trialId: "void-no-answer", reward: null, exceptionType: "RewardFileNotFoundError",
+      scoreReason: source === "structured" ? "no_answer" : null,
+      rewardDetails: source === "legacy-note" ? {
+        mean_score: { score: 0, criteria: [], note: "judge not invoked" },
+      } : null,
+    }, NO_GATE);
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
+    expect(screen.getByText(/Excluded from metrics/)).toBeInTheDocument();
   });
 
   it("renders a void trial as a dash, never a zero", () => {

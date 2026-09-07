@@ -196,4 +196,18 @@ __all__ = [
     "CriterionResult",
     "InvalidRewardDetails",
     "parse_reward_details",
+    "merge_reward_detail_document",
 ]
+
+
+def merge_reward_detail_document(
+    collected: dict[str, Any], document: Mapping[str, Any], prefix: str | None = None
+) -> None:
+    """Share root/step dimension names and reject collisions before classification."""
+    for dimension, detail in document.items():
+        if not isinstance(dimension, str):
+            raise InvalidRewardDetails("reward dimension must be a string")
+        name = f"{prefix}/{dimension}" if prefix else dimension
+        if name in collected:
+            raise InvalidRewardDetails("duplicate reward dimension")
+        collected[name] = detail

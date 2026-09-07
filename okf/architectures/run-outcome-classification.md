@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-07T17:57:46Z"
+timestamp: "2026-09-07T20:10:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "codex/benchmark-graded-results"
-  at: "2026-09-07T17:57:46Z"
-  method: "87 dataset/runs API tests; 154 focused web tests; production-build Playwright benchmark result test; benchmark result eligibility added, ingest and retry policy unchanged"
+  by: "codex/benchmark-not-judged"
+  at: "2026-09-07T20:10:00Z"
+  method: "Outcome, backfill, dataset, artifact, and ingest tests; frontend suite; seven historical trees refused after Batch digest revalidation"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -31,6 +31,8 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "services/api/src/ge_api/cli.py"
+  - "web/src/modules/verifier-panel/module.tsx"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/services/trial_analysis.py"
   - "services/api/src/ge_api/services/runs.py"
@@ -43,6 +45,8 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
   - "services/api/src/ge_api/services/results.py"
   - "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "packages/ge-core/src/ge_core/harbor/reward_details.py"
   - "services/worker/src/ge_worker/ingest.py"
   - "web/src/data/runs-client.ts"
   - "web/src/data/runs-hooks.ts"
@@ -70,7 +74,7 @@ list, the run-group panel, the trial page and the persisted rows all agree.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (a criteria-less dimension whose score is 0 and whose note says "judge not invoked"); a nonzero dimension is never `no_answer` | `score_reason = no_answer`; "no answer" chip |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
 | void | Harbor raised and no reward exists | `exception_type` set, reward null |
@@ -195,3 +199,47 @@ graded-results page refresh every 30 seconds, including initially empty results.
 This opt-in polling stops on unmount and does not poll taxonomy, corpus, or other
 benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
+
+
+## Legacy no-answer repair
+
+A trial ingested before score-reason classification can retain a scored zero
+and an attested verifier note saying no judge ran, while `_ge_score_reason` is
+absent. The trial panel's legacy-note fallback recognizes that state; SQL
+benchmark counts require the durable classification.
+
+Use `ge-ingest attempt-outcome-backfill --include-score-reasons --job-id <id>
+--dry-run` to inspect a specific job, then omit `--dry-run` to apply. This opt-in
+repair uses the shared score-reason classifier and the bounded, scrubbed retained
+artifact reader. It only labels unclassified host/batch-attested trials from a
+complete readable collection of root and step verifier details. Step dimensions
+use the same namespace and duplicate rejection as ingest. Descriptor-relative
+reads refuse symlinks, unsafe files, collections over 4 MiB or 1,000 steps, and
+steps with missing details. Missing, malformed, truncated, or
+unattested evidence cannot establish no-answer status. Existing score reasons
+are preserved. Original reward rows and trial history remain unchanged; the
+completed-grade filter excludes the new `no_answer` label. The existing host END-observation/HMAC or Batch phase digest inspector must
+revalidate the retained tree, and file identities are rechecked afterwards so
+changed bytes cannot supply the classification. A conditional JSONB update
+adds only the score-reason key and skips payloads changed during evidence reads.
+That same update checks stored rewards: at least one scored zero, all dimensions
+represented by the details (plus Harbor's root `reward` aggregate alias), no
+nonzero/errored rewards, and no persisted criterion rows. Dry runs use the same
+predicate. A grade changed during evidence reads therefore prevents repair.
+A second pass makes no further changes. The command's existing agent-failure backfill still runs;
+its dry-run report lists that separately from no-answer labels.
+
+The verifier panel displays **not graded** as the headline for structured or
+legacy-note no-answer evidence, retaining the verifier's raw dimension detail.
+Legitimate zero grades continue to display 0.00; mixed judged/unjudged dimensions
+and nonzero aggregates keep their headline score. Exception-bearing void trials
+retain their dash even if stale structured or legacy no-answer evidence exists. The opt-in scan preserves the
+existing agent-failure candidate set; use `--job-id`, `--limit`, and `--after`
+to bound operator work. Known classifications and unattested trials skip file reads.
+
+
+The seven initial manual labels were removed after review found that their
+retained Batch phase trees no longer match the recorded digests. Their notes
+still say the judge did not run, but the automated repair cannot establish
+attested provenance until that historical evidence is reconciled. No reward
+rows or other payload fields were changed by this rollback.

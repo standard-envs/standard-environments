@@ -41,7 +41,8 @@ import stat
 import tarfile
 import threading
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -55,6 +56,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.codex_projection import TailLimitError
+from ge_core.harbor.reward_details import (
+    merge_reward_detail_document,
+)
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
@@ -1188,3 +1192,108 @@ def _drop_partial_prefix(payload: bytes) -> bytes:
         if payload[offset] & 0xC0 != 0x80:
             return payload[offset:]
     return payload
+
+
+def read_retained_reward_details(
+    resolved: ResolvedTrialArtifacts,
+    *,
+    validate: Callable[[], bool] | None = None,
+) -> dict[str, Any] | None:
+    """Read bounded root/step evidence; refuse incomplete or unsafe collections."""
+    collected: dict[str, Any] = {}
+    remaining = MAX_ARTIFACT_BYTES
+    identities: dict[tuple[str, ...], tuple[int, ...]] = {}
+
+    def identity(info: os.stat_result) -> tuple[int, ...]:
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_nlink,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    @contextmanager
+    def open_directory(parent: int | None, name: str | Path) -> Iterator[int]:
+        descriptor = os.open(name, _directory_flags(), dir_fd=parent)
+        try:
+            _safe_directory(descriptor)
+            yield descriptor
+        finally:
+            os.close(descriptor)
+
+    def read_detail(parent: int, prefix: str | None, *, optional: bool) -> None:
+        nonlocal remaining
+        try:
+            with open_directory(parent, "verifier") as verifier:
+                descriptor = os.open(
+                    "reward-details.json", _file_flags(), dir_fd=verifier
+                )
+        except FileNotFoundError:
+            if optional:
+                return
+            raise
+        try:
+            file_stat = os.fstat(descriptor)
+            _safe_file(file_stat)
+            if file_stat.st_size > remaining:
+                raise ValueError("reward details exceed the collection limit")
+            payload = _read_exact(descriptor, file_stat)
+        finally:
+            os.close(descriptor)
+        if payload is None:
+            raise ValueError("reward details changed while reading")
+        segments = ("steps", prefix, "verifier") if prefix else ("verifier",)
+        identities[segments] = identity(file_stat)
+        remaining -= len(payload)
+        document = json.loads(scrub(payload.decode("utf-8")))
+        if not isinstance(document, dict):
+            raise ValueError("reward details must be an object")
+        merge_reward_detail_document(collected, document, prefix)
+
+    def finish(root: int) -> dict[str, Any] | None:
+        if validate is not None and not validate():
+            return None
+        for segments, expected in identities.items():
+            with ExitStack() as stack:
+                parent = root
+                for segment in segments:
+                    parent = stack.enter_context(open_directory(parent, segment))
+                descriptor = os.open(
+                    "reward-details.json", _file_flags(), dir_fd=parent
+                )
+                try:
+                    if identity(os.fstat(descriptor)) != expected:
+                        return None
+                finally:
+                    os.close(descriptor)
+        return collected or None
+
+    try:
+        _require_descriptor_traversal()
+        with open_directory(None, resolved.trial_dir) as root:
+            read_detail(root, None, optional=True)
+            try:
+                steps = os.open("steps", _directory_flags(), dir_fd=root)
+            except FileNotFoundError:
+                return finish(root)
+            try:
+                _safe_directory(steps)
+                names: list[str] = []
+                with os.scandir(steps) as entries:
+                    for entry in entries:
+                        if len(names) >= 1_000 or not entry.is_dir(
+                            follow_symlinks=False
+                        ):
+                            raise ValueError("unsafe or oversized step directory")
+                        names.append(entry.name)
+                for name in sorted(names):
+                    with open_directory(steps, name) as step:
+                        read_detail(step, name, optional=False)
+            finally:
+                os.close(steps)
+            return finish(root)
+    except (OSError, ValueError, RecursionError):
+        return None

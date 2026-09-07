@@ -32,7 +32,9 @@ from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.trial_artifacts import (
     _DOWNLOAD_READ_BYTES,
     MAX_ARTIFACT_BYTES,
+    ResolvedTrialArtifacts,
     download_filename,
+    read_retained_reward_details,
 )
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -868,3 +870,68 @@ def test_output_member_name_cannot_inject_a_download_header() -> None:
     filename = download_filename(trial_id, 'app/"answer"\r\nX-Evil: yes.md')
 
     assert filename == f"{trial_id}-app-answer-X-Evil-yes.md"
+
+
+@pytest.mark.parametrize(
+    "failure", ["malformed", "missing", "symlink", "duplicate", "oversized"]
+)
+def test_retained_details_refuse_incomplete_step_collections(
+    tmp_path: Path, failure: str
+):
+    root_detail = {
+        "mean_score": {"score": 0, "criteria": [], "note": "judge not invoked"}
+    }
+    verifier = tmp_path / "verifier"
+    verifier.mkdir()
+    if failure == "duplicate":
+        root_detail = {"step-1/mean_score": root_detail["mean_score"]}
+    (verifier / "reward-details.json").write_text(json.dumps(root_detail))
+    step = tmp_path / "steps" / "step-1" / "verifier"
+    step.mkdir(parents=True)
+    detail_file = step / "reward-details.json"
+    document = json.dumps({"mean_score": {"score": 1, "criteria": []}})
+    if failure == "symlink":
+        target = tmp_path / "other-details.json"
+        target.write_text(document)
+        detail_file.symlink_to(target)
+    elif failure != "missing":
+        detail_file.write_text(
+            "{"
+            if failure == "malformed"
+            else " " * MAX_ARTIFACT_BYTES + document
+            if failure == "oversized"
+            else document
+        )
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, AGENT)
+    assert read_retained_reward_details(resolved) is None
+
+
+def test_retained_details_namespace_root_and_step_grades(tmp_path: Path):
+    detail = {"mean_score": {"score": 0, "criteria": [], "note": "judge not invoked"}}
+    for directory in [
+        tmp_path / "verifier",
+        tmp_path / "steps" / "step-1" / "verifier",
+    ]:
+        directory.mkdir(parents=True)
+        (directory / "reward-details.json").write_text(json.dumps(detail))
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, AGENT)
+    assert read_retained_reward_details(resolved) == {
+        "mean_score": detail["mean_score"],
+        "step-1/mean_score": detail["mean_score"],
+    }
+
+
+def test_retained_details_refuse_mutation_during_attestation(tmp_path: Path):
+    verifier = tmp_path / "verifier"
+    verifier.mkdir()
+    path = verifier / "reward-details.json"
+    path.write_text('{"score":{"score":0,"criteria":[],"note":"judge not invoked"}}')
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, AGENT)
+
+    def validate():
+        path.write_text(
+            '{"score":{"score":1,"criteria":[],"note":"judge did run now"}}'
+        )
+        return True
+
+    assert read_retained_reward_details(resolved, validate=validate) is None
