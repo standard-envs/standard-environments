@@ -28,6 +28,14 @@ function corsHeaders(request: { headers(): Record<string, string> }) {
 }
 
 async function routeAuthoringWorkspace(target: BrowserContext | Page) {
+  await target.route("http://localhost:8000/judges/models", async (route) => {
+    const headers = corsHeaders(route.request());
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    await route.fulfill({ status: 200, headers, body: JSON.stringify({ sources: [] }) });
+  });
   await target.route(/http:\/\/localhost:8000\/tasks\?.*/, async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
@@ -211,6 +219,7 @@ async function routeAgentRoster(target: BrowserContext | Page) {
               model_name_separator: "/",
               credential_channel: "model_connection",
               source_sha256: "claude-code-fixture-proof",
+              gateway_blocker: null,
               gateway_smoke_proven: false,
               gateway_smoke_model: null,
               evidence_freshness: "fresh",
@@ -439,6 +448,7 @@ test("renders a server-only live model canary and disables stale metadata", asyn
               model_name_separator: "/",
               credential_channel: "model_connection",
               source_sha256: "aider-fixture-proof",
+              gateway_blocker: null,
               gateway_smoke_proven: false,
               gateway_smoke_model: null,
               evidence_freshness: "fresh",

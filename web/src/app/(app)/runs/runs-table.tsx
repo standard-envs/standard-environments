@@ -76,7 +76,7 @@ interface SortableColumn {
 
 const SORTABLE: readonly SortableColumn[] = [
   { key: "status", label: "Status" },
-  { key: "reward", label: "Reward" },
+  { key: "reward", label: "Score" },
   { key: "submitted_at", label: "Submitted" },
 ];
 

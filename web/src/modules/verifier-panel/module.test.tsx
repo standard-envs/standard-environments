@@ -62,7 +62,7 @@ const NO_GATE = null;
 describe("the headline score", () => {
   it("shows the real aggregate for a passing run", () => {
     renderPanel(artifactsOf(CODEX), NO_GATE);
-    expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("1.00");
   });
 
   it.each(["legacy-note", "structured"])("labels a %s no-answer attempt as not graded", (source) => {
@@ -73,7 +73,7 @@ describe("the headline score", () => {
         mean_score: { score: 0, criteria: [], note: "no agent output; judge not invoked" },
       } : null,
     }, NO_GATE);
-    expect(screen.getByLabelText("trial reward")).toHaveTextContent("not graded");
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("not graded");
   });
 
   it.each([null, "no_answer"] as const)("preserves mixed grades with score reason %s", (scoreReason) => {
@@ -84,16 +84,32 @@ describe("the headline score", () => {
         graded: { score: 1, criteria: [{ id: "c", name: "c", value: 1, weight: 1 }] },
       },
     }, NO_GATE);
-    expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.50");
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("0.50");
   });
 
-  it("keeps a fractional dimension score distinct from a zero aggregate", () => {
-    // Real claude-code output on this task: mean_score 0.857, reward 0.0.
-    // Showing only one of the two would erase the fact that most criteria
-    // passed and the aggregation still failed the run.
-    renderPanel(artifactsOf(CLAUDE), NO_GATE);
-    expect(screen.getByText("0.00")).toBeInTheDocument();
-    expect(screen.getByText("0.86")).toBeInTheDocument();
+  it("headlines the API-selected rubric score and retains Harbor's raw reward", () => {
+    renderPanel({
+      ...artifactsOf(CLAUDE),
+      score: { dimension: "mean_score", value: 0.8571 },
+    }, NO_GATE);
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("0.86");
+    expect(screen.getByText("Rubric score")).toBeInTheDocument();
+    expect(screen.getByText("Harbor reward 0.00")).toBeInTheDocument();
+  });
+
+  it("keeps a selected rubric zero instead of falling back to another reward", () => {
+    renderPanel({
+      trialId: "zero", reward: { reward: 1, mean_score: 0 },
+      score: { dimension: "mean_score", value: 0 }, exceptionType: null,
+      rewardDetails: { mean_score: { score: 0, criteria: [] } },
+    }, NO_GATE);
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("0.00");
+    expect(screen.getByText("Harbor reward 1.00")).toBeInTheDocument();
+  });
+
+  it("does not invent a headline when the API reports no selected score", () => {
+    renderPanel({ ...artifactsOf(CLAUDE), score: null }, NO_GATE);
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("—");
   });
 
   it.each(["legacy-note", "structured"])("keeps a void trial's dash despite %s no-answer evidence", (source) => {
@@ -104,7 +120,7 @@ describe("the headline score", () => {
         mean_score: { score: 0, criteria: [], note: "judge not invoked" },
       } : null,
     }, NO_GATE);
-    expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("—");
     expect(screen.getByText(/Excluded from metrics/)).toBeInTheDocument();
   });
 
@@ -115,7 +131,7 @@ describe("the headline score", () => {
       { trialId: "t", reward: null, rewardDetails: null, exceptionType: "RewardFileNotFoundError" },
       NO_GATE,
     );
-    expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
+    expect(screen.getByLabelText("trial score")).toHaveTextContent("—");
     expect(screen.queryByText("0.00")).not.toBeInTheDocument();
     expect(screen.getByText(/RewardFileNotFoundError/)).toBeInTheDocument();
     expect(screen.getByText(/Excluded from metrics/)).toBeInTheDocument();

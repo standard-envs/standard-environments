@@ -671,14 +671,19 @@ async def test_executed_task_digest_must_match_the_pinned_membership(
     )
 
 
+@pytest.mark.parametrize("mean_score", [None, 0.0, 0.7059])
 async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, mean_score
 ):
     dataset_id, tasks = await _publication(session)
     inventory = _inventory(tmp_path)
     inventory.trials[0].trial_candidate.result["verifier_result"]["rewards"][
         "reward"
     ] = 0.0
+    if mean_score is not None:
+        inventory.trials[0].trial_candidate.result["verifier_result"]["rewards"][
+            "mean_score"
+        ] = mean_score
     await _apply(session, inventory, tmp_path)
     expected = {
         str(x)
@@ -707,7 +712,7 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
     for offset in range(3):
         page = (
             await client.get(
-                f"/runs?dataset_id={dataset_id}&graded_only=true&limit=1&offset={offset}",
+                f"/runs?dataset_id={dataset_id}&graded_only=true&sort=reward&order=desc&limit=1&offset={offset}",
                 headers=headers,
             )
         ).json()
@@ -716,7 +721,16 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
         seen.add(page["items"][0]["job_id"])
         scores.append(page["items"][0]["best_reward"])
     assert seen == expected
-    assert sorted(scores) == [0.0, 1.0, 1.0]
+    assert scores == [1.0, 1.0, mean_score if mean_score is not None else 0.0]
+    first_id = inventory.trials[0].source_trial_id
+    detail = (await client.get(f"/trials/{first_id}", headers=headers)).json()
+    assert detail["reward"] == (mean_score if mean_score is not None else 0.0)
+    assert detail["reward_dimension"] == (
+        "mean_score" if mean_score is not None else "reward"
+    )
+    assert (
+        next(r for r in detail["rewards"] if r["dimension"] == "reward")["value"] == 0
+    )
     for artifact in inventory.trials:
         trial = await session.get(Trial, artifact.source_trial_id)
         assert trial.harbor_payload["_ge_evidence_authority"] == "legacy_unverified"

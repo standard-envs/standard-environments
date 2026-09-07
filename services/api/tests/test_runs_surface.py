@@ -1131,6 +1131,31 @@ def test_pick_reward_prefers_the_reward_dimension() -> None:
     assert pick_reward([("reward", None)]) == (None, None)
 
 
+@pytest.mark.parametrize("score", [0.0, 0.7059, 1.0])
+def test_pick_reward_prefers_recorded_rubric_score(score) -> None:
+    assert pick_reward([("reward", 0.0), ("mean_score", score)]) == (
+        "mean_score",
+        score,
+    )
+    assert pick_reward([("mean_score", None), ("reward", 0.4)]) == ("reward", 0.4)
+
+
+async def test_run_score_selects_each_trial_before_taking_the_best(
+    client, session, corpus
+) -> None:
+    job = corpus["private_succeeded"]
+    await _trial(
+        session,
+        job=job,
+        task=corpus["private_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.0, "mean_score": 0.7059},
+    )
+    await session.commit()
+    page = await _page(client, RUNNER, "?sort=reward&order=desc")
+    assert _row(page, job)["best_reward"] == 0.8
+
+
 # --------------------------------------------------------------------------
 # the predicate itself, away from HTTP
 # --------------------------------------------------------------------------

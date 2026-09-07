@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-07T21:16:27Z"
+timestamp: "2026-09-07T23:14:25Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "codex/benchmark-cli-grades"
-  at: "2026-09-07T21:16:27Z"
-  method: "129 importer, dataset, and Runs API tests; read-only live query restores 158 CLI task jobs; labels unchanged"
+  by: "codex/benchmark-rubric-score"
+  at: "2026-09-07T23:14:25Z"
+  method: "135 API and 78 web regressions; real trial browser shows 0.71 with raw reward 0; DB read-only"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -128,9 +128,9 @@ by the execution's status, not by current/replaced.
 
 The API run service projects retained trial IDs and reward summaries. Shared
 `trial_policy.py` excludes a predecessor only after a successful retry has
-produced a replacement trial. `reward_policy.py` prefers the `reward` dimension,
-then the highest available dimension for display; run summaries aggregate those
-retained values. This presentation policy does not recompute Harbor metrics.
+produced a replacement trial. `reward_policy.py` prefers the recorded `mean_score` for display, then
+`reward`, then the highest remaining scored dimension. Run summaries select
+each retained trial first and then take the best displayed score. This presentation policy does not recompute Harbor metrics.
 
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the
@@ -258,3 +258,48 @@ retained Batch phase trees no longer match the recorded digests. Their notes
 still say the judge did not run, but the automated repair cannot establish
 attested provenance until that historical evidence is reconciled. No reward
 rows or other payload fields were changed by this rollback.
+
+
+## Rubric score is the displayed score (principal decision, 2026-09-07)
+
+The trial panel, trial API summaries, run lists, and benchmark result rows must
+surface recorded partial credit when Harbor provides `mean_score`. A binary
+primary reward can discard nearly all of the rubric information: the reported
+APEX Accounting trial `0a297cd6-7939-4d9a-9a41-8d0940b043c3` passed 11 of 16
+criteria, earning 12 of 17 weighted points (`mean_score = 0.7059`), but its
+`tests/reward.toml` applies a 1.0 threshold and emitted `reward = 0.0`.
+The headline should therefore display 0.71 as the rubric score. The raw Harbor
+reward remains supporting detail. This supersedes a headline that prioritized
+the binary result while relegating partial credit to the dimension breakdown.
+
+`DISPLAY_REWARD_DIMENSIONS` in `reward_policy.py` owns the preference order.
+The verifier panel consumes the selected dimension/value from the trial API;
+it does not independently choose the largest score or recalculate the grade.
+Run sorting uses the same preference for each trial before taking the maximum
+for the job. A recorded mean_score of zero is selected, not treated as missing.
+Benchmarks without that dimension retain their existing primary reward fallback.
+No dimension is inferred or created for custom verifiers.
+
+Display score, official primary reward, completed grading, execution attestation,
+and task validity are separate facts. The primary reward remains unchanged in
+Harbor payloads and reward rows, and Harbor metrics are not recomputed. The
+completed-grade predicate still requires an explicit scored primary reward and
+all existing completion, no-answer/error, inventory, CLI provenance, visibility,
+and supersession checks. A raw zero is neither proof of an ungradeable task nor
+proof that a judge did not run. In this threshold task the primary reward can
+only be 0 or 1; Harbor itself accepts numeric rewards without a universal 0–1
+restriction.
+
+The retained reward file, trial result and DB rows agree on both numbers. A
+local probe reproduced 0.7059 and 0 using Harbor's aggregation function and
+confirmed 16 unique criteria with no criterion errors. This is presentation
+policy, not a repair of the historical scores or an audit of the reference answer.
+
+
+Upstream cross-check (2026-09-07): Mercor's APEX-Accounting paper, section 3.5,
+uses Mean Criteria@3 as its primary leaderboard metric specifically to preserve
+partial credit. Perfect-completion metrics are separate. This supports displaying
+the recorded rubric score; a single weighted trial score is not itself the
+multi-run leaderboard metric. No claim of exact upstream weighting equivalence
+is made by this display change.
+Source: https://arxiv.org/html/2607.27189v1#S3.SS5

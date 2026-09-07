@@ -239,9 +239,11 @@ export interface GateResult {
 
 /* ── host-supplied envelopes (see src/modules/types.ts ResourceMap) ────── */
 
-/** One trial's verifier output, exactly as the two files carry it. */
+/** Raw verifier artifacts plus the API-selected display score. */
 export interface VerifierArtifacts {
   readonly trialId: string;
+  /** Selected by the trial API's shared display policy; raw rewards stay below. */
+  readonly score?: { readonly dimension: string; readonly value: number } | null;
   readonly reward: RewardSummary | null;
   readonly rewardDetails: RewardDetails | null;
   /** Harbor exception type when the trial raised. Void iff reward is null. */
