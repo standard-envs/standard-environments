@@ -502,7 +502,10 @@ def admission_report_from_document(document: object) -> AdmissionReport:
         decision = document["decision"]
         if decision not in ("pass", "blocked"):
             raise AdmissionReportCorrupt(f"unknown decision {decision!r}")
-        receipt_path = document.get("receipt_path")
+        raw_receipt_path = document.get("receipt_path")
+        receipt_path = (
+            None if raw_receipt_path is None else PurePosixPath(raw_receipt_path)
+        )
         receipt_digest = document.get("receipt_digest")
         findings = tuple(
             AdmissionFinding(
@@ -537,17 +540,30 @@ def admission_report_from_document(document: object) -> AdmissionReport:
         raise AdmissionReportCorrupt(
             f"admission report shape is invalid: {exc}"
         ) from exc
-    return AdmissionReport(
-        decision=decision,
-        receipt_path=receipt_path,
-        receipt_digest=receipt_digest,
-        findings=findings,
-        report_bytes=_canonical_report_bytes(document),
-        product_metadata=product_metadata,
-        task_trees=task_trees,
-        source_manifest_digest=source_manifest_digest,
-        license_evidence=license_evidence,
-    )
+    # A strict inverse, not a lenient one: rebuild through the same builder
+    # that produced a genuine report, so every constraint it enforces --
+    # digest formats, path normalization, decision/findings agreement,
+    # finding order -- is re-checked here rather than re-implemented.
+    try:
+        rebuilt = build_admission_report(
+            decision=decision,
+            receipt_path=receipt_path,
+            receipt_digest=receipt_digest,
+            findings=findings,
+            product_metadata=product_metadata,
+            task_trees=task_trees,
+            source_manifest_digest=source_manifest_digest,
+            license_evidence=license_evidence,
+        )
+    except (ValueError, TypeError, ValidationError) as exc:
+        raise AdmissionReportCorrupt(
+            f"admission report failed strict reconstruction: {exc}"
+        ) from exc
+    if rebuilt.report_bytes != _canonical_report_bytes(document):
+        raise AdmissionReportCorrupt(
+            "admission report document is not its own builder's canonical form"
+        )
+    return rebuilt
 
 
 def _digest_bytes(value: bytes) -> str:

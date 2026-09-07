@@ -911,6 +911,20 @@ def test_admission_report_from_document_round_trips_a_minimal_blocked_report() -
         {"decision": "pass", "findings": [], "product_metadata": {"title": "x"}},
         {"decision": "pass", "findings": [], "task_trees": [{"identity": "x"}]},
         {"decision": "pass", "findings": [], "license_evidence": [{"path": "x"}]},
+        # A contradiction build_admission_report refuses but nothing here
+        # re-checks structurally: a "pass" decision with real findings.
+        {"decision": "pass", "findings": [{"code": "x", "detail": "y"}]},
+        # A receipt digest that isn't `sha256:<64 hex>`, stored as opaque text.
+        {
+            "decision": "blocked",
+            "findings": [{"code": "x", "detail": "y"}],
+            "receipt_digest": "not-a-real-digest",
+        },
+        # A host path smuggled into a finding's evidence_path.
+        {
+            "decision": "blocked",
+            "findings": [{"code": "x", "detail": "y", "evidence_path": "/etc/passwd"}],
+        },
     ],
 )
 def test_admission_report_from_document_refuses_malformed_shapes(
