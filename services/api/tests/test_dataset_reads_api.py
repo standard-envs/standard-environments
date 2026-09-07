@@ -20,6 +20,7 @@ whether the publisher writes them.
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -1310,3 +1311,115 @@ async def test_inventory_counts_superseded_trials_but_grades_only_retained_trial
     assert rows[str(source.job_id)]["trial_ids"] == [str(retained_id)]
     assert rows[str(source.job_id)]["best_reward"] == 0.0
     assert str(replacement.job_id) in rows
+
+
+async def test_legacy_no_answer_backfill_reconciles_counts_without_erasing_zero_grades(
+    client, session, two_publications, tmp_path
+) -> None:
+    from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+
+    dataset_id = two_publications["alpha"]
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .limit(1)
+    )
+    trials = []
+    jobs = []
+    for seed, note in [
+        ("no-answer", "no agent output; judge not invoked"),
+        ("real-zero", "judged"),
+    ]:
+        job = await _scored_run(session, task, seed=seed)
+        job.output_dir = str(tmp_path / seed)
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+        reward = await session.scalar(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+        reward.value = 0.0
+        verifier_dir = tmp_path / seed / trial.trial_name / "verifier"
+        verifier_dir.mkdir(parents=True)
+        (verifier_dir / "reward-details.json").write_text(
+            json.dumps({"mean_score": {"score": 0, "criteria": [], "note": note}})
+        )
+        trials.append(trial)
+        jobs.append(job)
+    await session.flush()
+    route = f"/runs?task_id={task.task_id}&graded_only=true"
+    assert (await client.get(route, headers=as_user(READER))).json()["total"] == 2
+
+    preview = await backfill_attempt_outcomes(
+        session, include_score_reasons=True, dry_run=True
+    )
+    assert preview.no_answer_trial_ids == [trials[0].trial_id]
+    assert "_ge_score_reason" not in trials[0].harbor_payload
+    report = await backfill_attempt_outcomes(session, include_score_reasons=True)
+    assert report.score_reasons_backfilled == 1
+    assert report.rewards_errored == 0
+    page = (await client.get(route, headers=as_user(READER))).json()
+    assert page["total"] == 1
+    assert page["items"][0]["job_id"] == str(jobs[1].job_id)
+    assert page["items"][0]["best_reward"] == 0.0
+    summary = (
+        await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+    ).json()
+    assert summary["scored_run_count"] == 1
+    membership = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=as_user(READER))
+    ).json()
+    assert sum(row["run_count"] for row in membership["items"]) == 1
+    detail = (
+        await client.get(f"/trials/{trials[0].trial_id}", headers=as_user(READER))
+    ).json()
+    assert detail["score_reason"] == "no_answer"
+    assert detail["rewards"][0]["value"] == 0.0
+    assert (
+        await client.get(f"/runs?task_id={task.task_id}", headers=as_user(READER))
+    ).json()["total"] == 2
+    again = await backfill_attempt_outcomes(session, include_score_reasons=True)
+    assert again.score_reasons_backfilled == 0
+
+
+@pytest.mark.parametrize(
+    "evidence", ["missing", "malformed", "truncated", "unattested", "classified"]
+)
+async def test_no_answer_backfill_preserves_unproven_or_classified_trials(
+    session, two_publications, tmp_path, evidence
+) -> None:
+    from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+
+    task = await session.scalar(sa.select(Task).limit(1))
+    job = await _scored_run(session, task, seed=evidence)
+    job.output_dir = str(tmp_path)
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    payload = dict(trial.harbor_payload)
+    if evidence == "unattested":
+        payload["_ge_evidence_authority"] = "invalid"
+    if evidence == "classified":
+        payload["_ge_score_reason"] = "existing-reason"
+    trial.harbor_payload = payload
+    verifier_dir = tmp_path / trial.trial_name / "verifier"
+    verifier_dir.mkdir(parents=True)
+    document = json.dumps(
+        {
+            "mean_score": {
+                "score": 0,
+                "criteria": [],
+                "note": "no agent output; judge not invoked",
+            }
+        }
+    )
+    if evidence != "missing":
+        (verifier_dir / "reward-details.json").write_text(
+            "{"
+            if evidence == "malformed"
+            else (" " * (4 * 1024 * 1024) if evidence == "truncated" else "") + document
+        )
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, job_id=job.job_id, include_score_reasons=True
+    )
+    assert report.score_reasons_backfilled == 0
+    assert report.rewards_errored == 0
+    assert trial.harbor_payload == payload

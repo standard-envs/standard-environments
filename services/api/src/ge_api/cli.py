@@ -421,6 +421,11 @@ def build_parser() -> argparse.ArgumentParser:
         "attempt-outcome-backfill",
         help="Classify stored trials that predate the 166 attempt outcome.",
     )
+    outcome_backfill.add_argument(
+        "--include-score-reasons",
+        action="store_true",
+        help="Recover no-answer labels from retained attested verifier details.",
+    )
     outcome_backfill.add_argument("--limit", type=int, default=None)
     outcome_backfill.add_argument("--job-id", type=UUID, default=None)
     outcome_backfill.add_argument(
@@ -2013,14 +2018,18 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             job_id=args.job_id,
             dry_run=args.dry_run,
             after=args.after,
+            include_score_reasons=args.include_score_reasons,
         )
     verb = "would reclassify" if args.dry_run else "reclassified"
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
-        f"{report.reclassified} rewards_errored={report.rewards_errored}"
+        f"{report.reclassified} rewards_errored={report.rewards_errored} "
+        f"no_answer={report.score_reasons_backfilled}"
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")
+    for trial_id in report.no_answer_trial_ids[:50]:
+        print(f"  no_answer: {trial_id}")
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
     return 0

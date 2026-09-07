@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-07T17:57:46Z"
+timestamp: "2026-09-07T19:16:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "codex/benchmark-graded-results"
-  at: "2026-09-07T17:57:46Z"
-  method: "87 dataset/runs API tests; 154 focused web tests; production-build Playwright benchmark result test; benchmark result eligibility added, ingest and retry policy unchanged"
+  by: "codex/benchmark-not-judged"
+  at: "2026-09-07T19:16:00Z"
+  method: "41 dataset and attempt-backfill API tests plus 6 targeted guard/regression tests; 39 verifier frontend tests; exact legacy trial dry run and live API exclusion verified"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -31,6 +31,8 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "services/api/src/ge_api/cli.py"
+  - "web/src/modules/verifier-panel/module.tsx"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/services/trial_analysis.py"
   - "services/api/src/ge_api/services/runs.py"
@@ -195,3 +197,26 @@ graded-results page refresh every 30 seconds, including initially empty results.
 This opt-in polling stops on unmount and does not poll taxonomy, corpus, or other
 benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
+
+
+## Legacy no-answer repair
+
+A trial ingested before score-reason classification can retain a scored zero
+and an attested verifier note saying no judge ran, while `_ge_score_reason` is
+absent. The trial panel's legacy-note fallback recognizes that state; SQL
+benchmark counts require the durable classification.
+
+Use `ge-ingest attempt-outcome-backfill --include-score-reasons --job-id <id>
+--dry-run` to inspect a specific job, then omit `--dry-run` to apply. This opt-in
+repair uses the shared score-reason classifier and the bounded, scrubbed retained
+artifact reader. It only labels unclassified host/batch-attested trials from a
+complete readable verifier details artifact. Missing, malformed, truncated, or
+unattested evidence cannot establish no-answer status. Existing score reasons
+are preserved. Original reward rows and trial history remain unchanged; the
+completed-grade filter excludes the new `no_answer` label. A second pass makes
+no further changes. The command's existing agent-failure backfill still runs;
+its dry-run report lists that separately from no-answer labels.
+
+The verifier panel displays **not graded** as the headline for structured or
+legacy-note no-answer evidence, retaining the verifier's raw dimension detail.
+Legitimate zero grades continue to display 0.00.
