@@ -327,3 +327,163 @@ async def test_google_catalog_filters_to_generate_content_and_strips_prefix() ->
     assert seen_params["key"] == "goog-live-key"
     assert [m.provider_model_id for m in result.models] == ["gemini-3.1-pro"]
     assert result.models[0].harbor_model_name == "google/gemini-3.1-pro"
+
+
+# --- PR 262 review findings (controller round). ------------------------------
+
+
+async def test_refresh_during_an_in_flight_fetch_forces_a_refetch() -> None:
+    """Devin: `clear_cache` racing a fetch must not be undone by that fetch."""
+    import asyncio
+
+    calls = 0
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return httpx.Response(
+            200,
+            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
+        )
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore(), transport=_client(handler), refresh_seconds=3600
+    )
+    credential = _credential(CredentialProvider.ANTHROPIC)
+    first = asyncio.create_task(
+        catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    catalog.clear_cache()
+    release.set()
+    await first
+    await catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert calls == 2
+
+
+async def test_anthropic_has_more_without_last_id_is_invalid_response() -> None:
+    """CodeRabbit: a truncated page sequence must not be cached FRESH."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=_anthropic_page(["claude-sonnet-5"], has_more=True, last_id=None),
+        )
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.ANTHROPIC),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_openai_catalog_excludes_non_chat_families() -> None:
+    """Devin: `/v1/models` has no capability field; non-chat families are named."""
+    body = json.dumps(
+        {
+            "object": "list",
+            "data": [
+                {"id": ident, "object": "model"}
+                for ident in [
+                    "gpt-5.4",
+                    "gpt-5.4-mini",
+                    "o3",
+                    "gpt-image-1",
+                    "sora-2",
+                    "gpt-4o-mini-search-preview",
+                    "gpt-4o-realtime-preview",
+                    "gpt-4o-transcribe",
+                    "gpt-3.5-turbo-instruct",
+                    "computer-use-preview",
+                    "omni-moderation-latest",
+                    "codex-mini-latest",
+                ]
+            ],
+        }
+    ).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["openai"]
+    catalog = OpenAIModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    result = await catalog.list_models(
+        _credential(CredentialProvider.OPENAI), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    assert [m.provider_model_id for m in result.models] == [
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "o3",
+    ]
+
+
+async def test_google_catalog_follows_next_page_token() -> None:
+    """Devin + CodeRabbit: `models.list` pages at 50; follow `nextPageToken`."""
+    pages = {
+        None: {
+            "models": [
+                {
+                    "name": "models/gemini-3.1-pro",
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+            ],
+            "nextPageToken": "page-2",
+        },
+        "page-2": {
+            "models": [
+                {
+                    "name": "models/gemini-3.1-flash",
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+            ]
+        },
+    }
+    tokens: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = request.url.params.get("pageToken")
+        tokens.append(token)
+        return httpx.Response(200, content=json.dumps(pages[token]).encode())
+
+    provider = MODEL_PROVIDERS["google"]
+    catalog = GoogleModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    result = await catalog.list_models(
+        _credential(CredentialProvider.GOOGLE), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    assert tokens == [None, "page-2"]
+    assert [m.provider_model_id for m in result.models] == [
+        "gemini-3.1-pro",
+        "gemini-3.1-flash",
+    ]
+
+
+async def test_oversized_body_fails_closed_before_it_is_fully_buffered() -> None:
+    """CodeRabbit: enforce `_MAX_BODY` while streaming, not after buffering."""
+    from ge_core.adapters import provider_http_catalogs as module
+
+    served = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        async def chunks():
+            nonlocal served
+            for _ in range(8):
+                served += 1
+                yield b"x" * (module._MAX_BODY // 2)
+
+        return httpx.Response(200, content=chunks())
+
+    provider = MODEL_PROVIDERS["openai"]
+    catalog = OpenAIModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    result = await catalog.list_models(
+        _credential(CredentialProvider.OPENAI), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    assert served < 8

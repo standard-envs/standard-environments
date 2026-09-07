@@ -1,8 +1,5 @@
 """Live provider-key model catalogs: Anthropic, OpenAI, Google (ticket 191).
-
-No enums: each fetches the provider's own listing endpoint with the operator's
-platform key, or else a caller's own runnable key, TTL-cached.
-"""
+Each fetches the provider's listing endpoint, platform key first, TTL-cached."""
 
 from __future__ import annotations
 
@@ -44,6 +41,7 @@ _MAX_BODY = 2 * 1024 * 1024
 _TIMEOUT_SECONDS = 10.0
 #: Above any real catalog size; a breach fails closed rather than truncating.
 _SAFETY_CEILING = 4096
+_MAX_PAGES = 20
 
 
 class _Failure(Exception):
@@ -76,11 +74,8 @@ def _parse_json(body: bytes) -> Any:
 
 
 class _CachedHttpCatalog:
-    """One provider's HTTP catalog, single-flight and TTL-cached.
-
-    The operator's platform key (191 scope ruling) enumerates once for every
-    caller; a caller's own runnable key is only the fallback.
-    """
+    """One provider's HTTP catalog, single-flight and TTL-cached: the operator's
+    platform key enumerates once for all callers; a caller's own key is the fallback."""
 
     ENDPOINT: str
     _PLATFORM_CACHE_KEY = "platform"
@@ -101,13 +96,15 @@ class _CachedHttpCatalog:
         self._platform_key = platform_key
         self._cache: dict[str, _Cached] = {}
         self._flight: asyncio.Lock | None = None
+        self._generation = 0
 
     @property
     def has_platform_key(self) -> bool:
         return self._platform_key is not None
 
     def clear_cache(self) -> None:
-        """The credentials page's "refresh now" action (ticket 191)."""
+        """ "Refresh now" (191): drop the cache and outdate any fetch in flight."""
+        self._generation += 1
         self._cache.clear()
 
     async def list_models(
@@ -142,8 +139,10 @@ class _CachedHttpCatalog:
                 )
                 if time.monotonic() - cached.at < ttl:
                     return cached.catalog
+            generation = self._generation
             catalog = await self._enumerate(secret, credential_id)
-            self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
+            if generation == self._generation:
+                self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
             return catalog
 
     async def _enumerate(self, secret: str, credential_id: UUID | None) -> ModelCatalog:
@@ -177,19 +176,25 @@ class _CachedHttpCatalog:
     ) -> bytes:
         owns_client = self._transport is None
         client = self._transport or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
+        body = bytearray()
         try:
-            response = await client.get(
+            async with client.stream(
+                "GET",
                 url,
                 headers=dict(headers),
                 params=dict(params or {}),
                 follow_redirects=False,
-            )
+            ) as response:
+                if response.status_code != 200:
+                    raise _status_failure(response.status_code)
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > _MAX_BODY:
+                        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         finally:
             if owns_client:
                 await client.aclose()
-        if response.status_code != 200:
-            raise _status_failure(response.status_code)
-        return response.content
+        return bytes(body)
 
     async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
         raise NotImplementedError
@@ -226,7 +231,7 @@ class AnthropicModelsCatalog(_CachedHttpCatalog):
     async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
         models: list[CatalogModel] = []
         after_id: str | None = None
-        for _ in range(20):  # 20 pages is far above any real catalog size
+        for _ in range(_MAX_PAGES):
             params = {"limit": "1000"} | ({"after_id": after_id} if after_id else {})
             body = await self._get(
                 self.ENDPOINT,
@@ -254,30 +259,35 @@ class AnthropicModelsCatalog(_CachedHttpCatalog):
                 if len(models) > _SAFETY_CEILING:
                     raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
             if not document.get("has_more"):
-                break
+                return tuple(models)
             after_id = document.get("last_id")
             if not isinstance(after_id, str) or not after_id:
-                break
-        return tuple(models)
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
 
 
 class OpenAIModelsCatalog(_CachedHttpCatalog):
-    """`GET /v1/models` -- bearer key, filtered to chat-capable ids.
-
-    The endpoint carries no capability field, so non-chat families (embeddings,
-    audio, image, moderation) are excluded by their well-known id substrings.
-    """
+    """`GET /v1/models` carries no capability field: chat families are admitted by
+    prefix, and the non-chat products that share those prefixes by marker."""
 
     ENDPOINT = "https://api.openai.com/v1/models"
+    _CHAT_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
     _NON_CHAT_MARKERS = (
         "embedding",
         "whisper",
-        "tts-",
+        "tts",
         "dall-e",
         "moderation",
-        "davinci-002",
-        "babbage-002",
+        "davinci",
+        "babbage",
         "audio",
+        "image",
+        "realtime",
+        "transcribe",
+        "search",
+        "instruct",
+        "sora",
+        "computer-use",
     )
 
     async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
@@ -297,7 +307,9 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
             model_id = item.get("id")
             if not isinstance(model_id, str):
                 continue
-            if any(marker in model_id for marker in self._NON_CHAT_MARKERS):
+            if not model_id.startswith(self._CHAT_PREFIXES) or any(
+                marker in model_id for marker in self._NON_CHAT_MARKERS
+            ):
                 continue
             model = self._model(model_id, model_id)
             if model is not None:
@@ -314,30 +326,40 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
     ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
     async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
-        body = await self._get(self.ENDPOINT, headers={}, params={"key": secret})
-        document = _parse_json(body)
-        if not isinstance(document, dict):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        data = document.get("models")
-        if not isinstance(data, list):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
         models: list[CatalogModel] = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            name = item.get("name")
-            if not isinstance(name, str):
-                continue
-            methods = item.get("supportedGenerationMethods")
-            if isinstance(methods, list) and "generateContent" not in methods:
-                continue
-            model_id = name.removeprefix("models/")
-            model = self._model(model_id, str(item.get("displayName") or model_id))
-            if model is not None:
-                models.append(model)
-            if len(models) > _SAFETY_CEILING:
-                raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
-        return tuple(models)
+        token: str | None = None
+        for _ in range(_MAX_PAGES):
+            params = {"key": secret, "pageSize": "1000"}
+            if token:
+                params["pageToken"] = token
+            body = await self._get(self.ENDPOINT, headers={}, params=params)
+            document = _parse_json(body)
+            if not isinstance(document, dict):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            data = document.get("models")
+            if not isinstance(data, list):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name")
+                if not isinstance(name, str):
+                    continue
+                methods = item.get("supportedGenerationMethods")
+                if isinstance(methods, list) and "generateContent" not in methods:
+                    continue
+                model_id = name.removeprefix("models/")
+                model = self._model(model_id, str(item.get("displayName") or model_id))
+                if model is not None:
+                    models.append(model)
+                if len(models) > _SAFETY_CEILING:
+                    raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+            token = document.get("nextPageToken")
+            if not token:
+                return tuple(models)
+            if not isinstance(token, str):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
 
 
 #: Provider id -> HTTP catalog class; a new direct-key provider is one row
