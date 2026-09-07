@@ -25,6 +25,7 @@ from harbor_dataset_curate_support import (
 )
 
 from ge_api.services.harbor_dataset_curate import (
+    _DIGEST_CACHE_FILENAME,
     _DIR_MODE,
     _POOL_DIRNAME,
     CurationRefused,
@@ -1731,3 +1732,28 @@ def test_a_pool_object_whose_bytes_do_not_match_its_digest_is_refused(
 
     assert caught.value.code == "object_corrupt"
     assert first.manifest.tasks  # sanity: the first run actually converted
+
+
+def test_a_malformed_cached_digest_is_never_looked_up(tmp_path: Path) -> None:
+    """A hand-edited or corrupt cache line must never crash curation.
+
+    An unvalidated digest could reach `Path.stat()` with an embedded NUL
+    byte and raise `ValueError` instead of falling back to a real read.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    victim_stat = (source / "tasks/alpha/environment/world.bin").stat()
+    bad_row = {
+        "dev": victim_stat.st_dev,
+        "ino": victim_stat.st_ino,
+        "size": victim_stat.st_size,
+        "mtime_ns": victim_stat.st_mtime_ns,
+        "ctime_ns": victim_stat.st_ctime_ns,
+        "digest": "sha256:not-a-real-digest\x00",
+    }
+    (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.metrics.cache_hits == 0
+    assert envelope.metrics.cache_misses == envelope.metrics.file_count
