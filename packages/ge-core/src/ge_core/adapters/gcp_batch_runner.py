@@ -1343,7 +1343,12 @@ class GcpBatchRunner:
         except GcpBatchRefused as exc:
             if hold is not None:
                 await self._release_reservation(hold.name, zone=hold.zone)
-            return await self._terminal(typed, RunStatus.FAILED, str(exc))
+            return await self._terminal(
+                typed,
+                RunStatus.FAILED,
+                str(exc),
+                failure=(typed.phase.value, "runner_image_stale", False),
+            )
         request = self._job_request(
             typed.job_id,
             typed.phase,

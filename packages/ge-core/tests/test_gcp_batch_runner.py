@@ -4636,6 +4636,12 @@ async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
     assert len(h.batch.requests) == created_before
     grader = _typed(handle).grader
     assert grader is None or grader.job_name is None
+    # Devin (PR 252): the diagnostic must survive later polls of the settled handle.
+    again = await h.runner.status(handle)
+    assert again.status is RunStatus.FAILED
+    assert again.error is not None and "older manifest schema" in again.error
+    assert again.failure_reason == "runner_image_stale"
+    assert again.failure_retryable is False
 
 
 async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:
