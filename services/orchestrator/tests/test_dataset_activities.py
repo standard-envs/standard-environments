@@ -582,6 +582,7 @@ async def test_prepare_force_add_preserves_findings_and_continues(
     # into the persisted report -- force_add bypassed the gate, not the record.
     raw_report = updates[0]["admission_report"]
     assert isinstance(raw_report, str)
+    assert isinstance(raw_report, str)
     persisted_report = json.loads(raw_report)
     assert persisted_report["decision"] == "blocked"
     assert persisted_report["findings"]
@@ -804,6 +805,7 @@ async def test_curate_reuses_prepares_persisted_report_without_revalidating(
 
     assert validations == 1
     persisted_report = prepare_updates[0]["admission_report"]
+    assert isinstance(persisted_report, str)
     persisted_digest = prepare_updates[0]["admission_report_digest"]
     persisted_body_digest = prepare_updates[0]["admission_report_body_digest"]
 
@@ -923,12 +925,12 @@ async def test_curate_revalidates_when_the_persisted_report_body_is_tampered(
     # A live full-mode validation ran despite the stale digest match, and it
     # persisted the correct ("pass") report in place of the tampered one.
     assert validations == 1
-    fresh_report = json.loads(updates[0]["admission_report"])
+    stored = updates[0]["admission_report"]
+    assert isinstance(stored, str)
+    fresh_report = json.loads(stored)
     assert fresh_report["decision"] == "pass"
     assert updates[0]["admission_report_digest"] == authoritative.receipt_digest
-    assert updates[0]["admission_report_body_digest"] == _digest(
-        updates[0]["admission_report"].encode()
-    )
+    assert updates[0]["admission_report_body_digest"] == _digest(stored.encode())
 
 
 async def test_prepare_reuses_a_persisted_report_on_a_retried_attempt(

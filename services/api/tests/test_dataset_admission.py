@@ -3210,3 +3210,13 @@ def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:
 )
 def test_gate_evidence_shape_failures_are_incomplete(doc: dict[str, object]) -> None:
     assert not _gate_document_complete(doc, "nop", {"ds/t1", "ds/t2"}, {"ds/t1"})
+
+
+def test_admission_report_from_document_treats_a_nan_as_corrupt() -> None:
+    document = json.loads(
+        '{"decision": "pass", "receipt_path": null, "receipt_digest": null,'
+        ' "findings": [], "task_trees": [], "license_evidence": [],'
+        ' "source_manifest_digest": null, "product_metadata": null, "nan": NaN}'
+    )
+    with pytest.raises(AdmissionReportCorrupt):
+        admission_report_from_document(document)

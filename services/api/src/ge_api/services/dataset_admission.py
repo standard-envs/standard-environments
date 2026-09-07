@@ -540,10 +540,8 @@ def admission_report_from_document(document: object) -> AdmissionReport:
         raise AdmissionReportCorrupt(
             f"admission report shape is invalid: {exc}"
         ) from exc
-    # A strict inverse, not a lenient one: rebuild through the same builder
-    # that produced a genuine report, so every constraint it enforces --
-    # digest formats, path normalization, decision/findings agreement,
-    # finding order -- is re-checked here rather than re-implemented.
+    # A strict inverse: rebuild through the same builder that produced a genuine
+    # report, so every constraint it enforces is re-checked, not re-implemented.
     try:
         rebuilt = build_admission_report(
             decision=decision,
@@ -559,7 +557,14 @@ def admission_report_from_document(document: object) -> AdmissionReport:
         raise AdmissionReportCorrupt(
             f"admission report failed strict reconstruction: {exc}"
         ) from exc
-    if rebuilt.report_bytes != _canonical_report_bytes(document):
+    try:
+        canonical = _canonical_report_bytes(document)
+    except (ValueError, TypeError) as exc:
+        # e.g. a NaN the parser accepted but allow_nan=False refuses to re-emit
+        raise AdmissionReportCorrupt(
+            f"admission report document cannot be canonicalised: {exc}"
+        ) from exc
+    if rebuilt.report_bytes != canonical:
         raise AdmissionReportCorrupt(
             "admission report document is not its own builder's canonical form"
         )
