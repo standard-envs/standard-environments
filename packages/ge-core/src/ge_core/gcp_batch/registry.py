@@ -194,7 +194,8 @@ class RegistryImageResolver:
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
         try:
-            response = await http.get(url, headers=headers)
+            # Artifact Registry serves blobs via a 302 to a same-host download path.
+            response = await http.get(url, headers=headers, follow_redirects=True)
         except httpx.HTTPError:
             return None
         finally:

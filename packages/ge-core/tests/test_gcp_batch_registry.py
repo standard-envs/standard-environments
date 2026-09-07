@@ -138,6 +138,29 @@ async def test_manifest_schema_hash_for_a_digest_reference_needs_no_head() -> No
     assert all(c.method != "HEAD" for c in calls)
 
 
+async def test_manifest_schema_hash_for_follows_the_blob_redirect() -> None:
+    """Artifact Registry answers a config-blob GET with a 302 to a same-host
+    download path (observed 2026-09-07); the label must survive the hop."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(200, json={"config": {"digest": CONFIG_DIGEST}})
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            return httpx.Response(
+                302, headers={"Location": "/artifacts-downloads/ns/proj/blob.json"}
+            )
+        if path == "/artifacts-downloads/ns/proj/blob.json":
+            return httpx.Response(
+                200, json={"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "abc123"}}}
+            )
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    assert await _resolver(handler).manifest_schema_hash_for(REF) == "abc123"
+
+
 async def test_manifest_schema_hash_for_is_none_when_the_label_is_absent() -> None:
     handler = _label_handler({"other": "x"})
     assert await _resolver(handler).manifest_schema_hash_for(REF) is None
